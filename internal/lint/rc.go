@@ -252,13 +252,28 @@ func (c *RCConfig) FileExcluded(filePath string) bool {
 	return false
 }
 
-// ApplyRuleOverrides returns a shallow-cloned RCConfig with .clif.json
-// `linting.rules` overrides applied on top. Values of "off"/"false" disable
-// the rule; "on"/"true" enable it with its default severity; any other value
-// enables the rule with that uppercased severity.
-func (c *RCConfig) ApplyRuleOverrides(overrides map[string]string) *RCConfig {
-	if len(overrides) == 0 {
-		return c
+// ConfigOverrides holds native lint configuration from .clif.json linting.*
+// layered on top of (or replacing) .cflintrc so projects can retire .cflintrc.
+type ConfigOverrides struct {
+	Includes     []string
+	Rules        map[string]string
+	Parameters   map[string]any
+	ExcludeFiles []string
+}
+
+// Empty reports whether no override fields are set.
+func (o ConfigOverrides) Empty() bool {
+	return len(o.Includes) == 0 && len(o.Rules) == 0 && len(o.Parameters) == 0 && len(o.ExcludeFiles) == 0
+}
+
+// ApplyConfigOverrides returns a cloned RCConfig with .clif.json linting.*
+// overrides applied on top. When o.Includes is non-empty, it replaces any
+// .cflintrc includes allowlist; o.Rules then enables/disables or overrides
+// severities; o.Parameters merges on top of .cflintrc parameters; and
+// o.ExcludeFiles appends compiled file-exclusion regexes.
+func (c *RCConfig) ApplyConfigOverrides(o ConfigOverrides) (*RCConfig, error) {
+	if o.Empty() {
+		return c, nil
 	}
 
 	out := &RCConfig{
@@ -272,10 +287,28 @@ func (c *RCConfig) ApplyRuleOverrides(overrides map[string]string) *RCConfig {
 		maps.Copy(out.Includes, c.Includes)
 		maps.Copy(out.Excludes, c.Excludes)
 		maps.Copy(out.Parameters, c.Parameters)
-		out.ExcludeFiles = c.ExcludeFiles
+
+		if len(c.ExcludeFiles) > 0 {
+			out.ExcludeFiles = append(out.ExcludeFiles, c.ExcludeFiles...)
+		}
 	}
 
-	for rawCode, rawVal := range overrides {
+	if len(o.Includes) > 0 {
+		out.HasIncludes = true
+		out.Includes = make(map[string]string, len(o.Includes))
+
+		for _, raw := range o.Includes {
+			code := strings.ToUpper(strings.TrimSpace(raw))
+			if code == "" {
+				continue
+			}
+
+			delete(out.Excludes, code)
+			out.Includes[code] = ""
+		}
+	}
+
+	for rawCode, rawVal := range o.Rules {
 		code := strings.ToUpper(strings.TrimSpace(rawCode))
 		val := strings.ToLower(strings.TrimSpace(rawVal))
 
@@ -295,6 +328,31 @@ func (c *RCConfig) ApplyRuleOverrides(overrides map[string]string) *RCConfig {
 			out.Includes[code] = strings.ToUpper(val)
 		}
 	}
+
+	maps.Copy(out.Parameters, o.Parameters)
+
+	for _, pat := range o.ExcludeFiles {
+		if strings.TrimSpace(pat) == "" {
+			continue
+		}
+
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			return nil, fmt.Errorf(".clif.json linting.excludeFiles invalid regex %q: %w", pat, err)
+		}
+
+		out.ExcludeFiles = append(out.ExcludeFiles, re)
+	}
+
+	return out, nil
+}
+
+// ApplyRuleOverrides returns a shallow-cloned RCConfig with .clif.json
+// `linting.rules` overrides applied on top. Values of "off"/"false" disable
+// the rule; "on"/"true" enable it with its default severity; any other value
+// enables the rule with that uppercased severity.
+func (c *RCConfig) ApplyRuleOverrides(overrides map[string]string) *RCConfig {
+	out, _ := c.ApplyConfigOverrides(ConfigOverrides{Rules: overrides})
 
 	return out
 }

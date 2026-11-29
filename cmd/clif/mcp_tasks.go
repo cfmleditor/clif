@@ -236,8 +236,8 @@ func newMCPLinter(root string) mcp.Linter {
 			engineName := ""
 
 			var (
-				lintRules map[string]string
-				mappings  map[string]string
+				lintOverrides lint.ConfigOverrides
+				mappings      map[string]string
 			)
 
 			wsRoots := []string{root}
@@ -250,7 +250,7 @@ func newMCPLinter(root string) mcp.Linter {
 			if cfg, _ := daemon.FindConfig(dir); cfg != nil {
 				minSeverity = cfg.LintMinSeverity()
 				engineName = cfg.LintEngine()
-				lintRules = cfg.LintRules()
+				lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
 				mappings = cfg.Resolved().Mappings
 				wsRoots = cflint.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
 			}
@@ -260,7 +260,7 @@ func newMCPLinter(root string) mcp.Linter {
 				return nil, fmt.Errorf("linter unavailable: %w", err)
 			}
 
-			lint.AttachRuleOverrides(r, lintRules)
+			lint.AttachConfigOverrides(r, lintOverrides)
 			lint.AttachResolver(r, &resolve.Resolver{
 				FS:               vfs.OS{},
 				Index:            index.New(),

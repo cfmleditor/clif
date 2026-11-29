@@ -260,7 +260,12 @@ func (s *Server) initLinter() {
 	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
 	lint.AttachResolver(runner, s.resolver)
-	lint.AttachRuleOverrides(runner, s.LintRules)
+	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
+		Includes:     s.LintIncludes,
+		Rules:        s.LintRules,
+		Parameters:   s.LintParameters,
+		ExcludeFiles: s.LintExcludeFiles,
+	})
 
 	s.mu.Lock()
 	s.linter = runner

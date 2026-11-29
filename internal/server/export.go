@@ -233,7 +233,12 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 		}
 
 		lint.AttachResolver(r, s.resolver)
-		lint.AttachRuleOverrides(r, s.LintRules)
+		lint.AttachConfigOverrides(r, lint.ConfigOverrides{
+			Includes:     s.LintIncludes,
+			Rules:        s.LintRules,
+			Parameters:   s.LintParameters,
+			ExcludeFiles: s.LintExcludeFiles,
+		})
 
 		runner = r
 	}

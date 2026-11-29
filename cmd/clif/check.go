@@ -497,16 +497,16 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	}
 
 	var (
-		lintRules map[string]string
-		mappings  map[string]string
+		lintOverrides lint.ConfigOverrides
+		mappings      map[string]string
 	)
 
 	if env.cfg != nil {
-		lintRules = env.cfg.LintRules()
+		lintOverrides = lint.ConfigOverridesFromResolved(env.cfg.Resolved())
 		mappings = env.cfg.Resolved().Mappings
 	}
 
-	lint.AttachRuleOverrides(runner, lintRules)
+	lint.AttachConfigOverrides(runner, lintOverrides)
 	lint.AttachResolver(runner, &resolve.Resolver{
 		FS:               vfs.OS{},
 		Index:            index.New(),

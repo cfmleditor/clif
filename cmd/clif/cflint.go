@@ -277,16 +277,16 @@ func cmdCFLint(args []string) {
 	engineName := ""
 
 	var (
-		knownIssues []config.KnownIssues
-		lintRules   map[string]string
-		mappings    map[string]string
+		knownIssues   []config.KnownIssues
+		lintOverrides lint.ConfigOverrides
+		mappings      map[string]string
 	)
 
 	if cfg, _ := daemon.FindConfig(dir); cfg != nil {
 		configDir = filepath.Dir(cfg.Path)
 		minSeverity = cfg.LintMinSeverity()
 		engineName = cfg.LintEngine()
-		lintRules = cfg.LintRules()
+		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
 		mappings = cfg.Resolved().Mappings
 		knownIssues = cfg.KnownIssues()
 		scanRoots = cflint.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
@@ -330,7 +330,7 @@ func cmdCFLint(args []string) {
 	}
 
 	runner := buildLintEngine(engineName, minSeverity)
-	lint.AttachRuleOverrides(runner, lintRules)
+	lint.AttachConfigOverrides(runner, lintOverrides)
 	lint.AttachResolver(runner, &resolve.Resolver{
 		FS:               vfs.OS{},
 		Index:            index.New(),

@@ -187,3 +187,65 @@ func TestImplicitStructCreation(t *testing.T) {
 		t.Errorf("IMPLICIT_STRUCT_CREATION on .cfc = %v, want 1 (cfg only)", got)
 	}
 }
+
+func TestConfigOverridesStandaloneWithoutCFLintRC(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	// No .cflintrc file anywhere in dir — configure purely via ConfigOverrides (.clif.json).
+	svcPath := filepath.Join(dir, "Svc.cfc")
+	svcSrc := `<cfcomponent output="false">
+	<cffunction name="run" access="public" returntype="void" output="false">
+		<cfargument name="id" type="numeric" required="true" />
+		<cfset var tablePrefix = "app_" />
+		<cfquery name="local.q" datasource="dsn">
+			SELECT * FROM #tablePrefix#users WHERE id = #arguments.id#
+		</cfquery>
+	</cffunction>
+</cfcomponent>
+`
+	ignoredPath := filepath.Join(dir, "generated", "Auto.cfc")
+
+	if err := os.MkdirAll(filepath.Dir(ignoredPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	if err := os.WriteFile(svcPath, []byte(svcSrc), 0o600); err != nil {
+		t.Fatalf("write Svc.cfc: %v", err)
+	}
+
+	if err := os.WriteFile(ignoredPath, []byte(svcSrc), 0o600); err != nil {
+		t.Fatalf("write Auto.cfc: %v", err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "standalone-test")
+	runner.SetConfigOverrides(ConfigOverrides{
+		Includes: []string{"CFQUERYPARAM_REQ"},
+		Rules: map[string]string{
+			"CFQUERYPARAM_REQ": "error",
+		},
+		Parameters: map[string]any{
+			"QueryParamChecker.allowVariableExpression": "tablePrefix",
+		},
+		ExcludeFiles: []string{"generated/"},
+	})
+
+	run, err := runner.Lint(context.Background(), []string{svcPath, ignoredPath})
+	if err != nil {
+		t.Fatalf("Lint: %v", err)
+	}
+
+	// SQL_SELECT_STAR is excluded by Includes; tablePrefix is allowed by Parameters;
+	// generated/Auto.cfc is skipped by ExcludeFiles; only arguments.id in Svc.cfc remains.
+	if len(run.Issues) != 1 || run.Issues[0].ID != "CFQUERYPARAM_REQ" || run.Issues[0].Severity != "ERROR" {
+		t.Fatalf("got %+v, want 1 CFQUERYPARAM_REQ(ERROR) for arguments.id in Svc.cfc", run.Issues)
+	}
+
+	// Invalid excludeFiles regex must return an error rather than silently ignoring it.
+	badRunner := NewNativeRunner(DefaultRegistry, "", "bad-regex")
+	badRunner.SetConfigOverrides(ConfigOverrides{ExcludeFiles: []string{"[unclosed"}})
+
+	if _, err := badRunner.Lint(context.Background(), []string{svcPath}); err == nil {
+		t.Error("expected error for invalid linting.excludeFiles regex, got nil")
+	}
+}

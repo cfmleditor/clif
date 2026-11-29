@@ -43,6 +43,37 @@ func AttachRuleOverrides(eng Engine, overrides map[string]string) {
 	}
 }
 
+// AttachConfigOverrides applies .clif.json linting.* overrides (includes, rules,
+// parameters, excludeFiles) to eng when eng supports them.
+func AttachConfigOverrides(eng Engine, overrides ConfigOverrides) {
+	if overrides.Empty() {
+		return
+	}
+
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetConfigOverrides(overrides)
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetConfigOverrides(overrides)
+		}
+	}
+}
+
+// ConfigOverridesFromResolved builds a ConfigOverrides from a resolved .clif.json.
+func ConfigOverridesFromResolved(r *config.Resolved) ConfigOverrides {
+	if r == nil {
+		return ConfigOverrides{}
+	}
+
+	return ConfigOverrides{
+		Includes:     r.LintIncludes,
+		Rules:        r.LintRules,
+		Parameters:   r.LintParameters,
+		ExcludeFiles: r.LintExcludeFiles,
+	}
+}
+
 // NewEngine constructs the requested lint Engine ("native", "hybrid", or
 // "cflint"). Empty engineName defaults to "native"; any other name is an
 // error, so a misspelt linting.engine never quietly runs the CFLint subprocess.
