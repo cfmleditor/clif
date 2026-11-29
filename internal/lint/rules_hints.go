@@ -80,11 +80,23 @@ var funcAccessModifiers = map[string]bool{
 // extractFuncReturnType returns the declared return type of a FunctionSpan,
 // or "" if omitted.
 func extractFuncReturnType(src string, sp *parser.FunctionSpan) string {
-	if sp.Start < 0 || sp.Body <= sp.Start {
+	// The header runs to the body, or, for a declaration with none (an
+	// interface method), to its parameters or its end: read only to the body,
+	// every typed interface method had no return type.
+	end := sp.Body
+	if end <= sp.Start {
+		end = sp.Params
+	}
+
+	if end <= sp.Start {
+		end = sp.End
+	}
+
+	if sp.Start < 0 || end <= sp.Start || end > len(src) {
 		return ""
 	}
 
-	header := src[sp.Start:sp.Body]
+	header := src[sp.Start:end]
 
 	// Tag function: `<cffunction ...>`
 	if sp.Params < 0 {

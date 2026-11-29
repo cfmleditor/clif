@@ -223,7 +223,7 @@ func checkArgTypeMissing(fc *FileContext) []report.Issue {
 
 		if _, ok := tag.Attr("type"); !ok {
 			name, _ := tag.Attr("name")
-			out = append(out, fc.IssueAt(tag.Start, fmt.Sprintf("Argument %s is missing a type.", name), name))
+			out = append(out, issueInFunc(fc, tag.Start, fmt.Sprintf("Argument %s is missing a type.", name), name, fc.functionBodies().nameAt(tag.Start)))
 		}
 	}
 
@@ -287,7 +287,8 @@ func checkScriptArgTypes(fc *FileContext, text string, baseOffset int) []report.
 
 			// Only one identifier means untyped (`a` or `required a`); 2+ tokens means typed (`string a` or `models.User a`).
 			if len(head) == 1 && head[0].Kind == parser.TokIdent {
-				out = append(out, fc.IssueAt(baseOffset+cur.Offset, fmt.Sprintf("Argument %s is missing a type.", head[0].Value), head[0].Value))
+				off := baseOffset + cur.Offset
+				out = append(out, issueInFunc(fc, off, fmt.Sprintf("Argument %s is missing a type.", head[0].Value), head[0].Value, fc.functionBodies().nameAt(off)))
 			}
 
 			paramTokens = paramTokens[:0]
@@ -719,6 +720,7 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
+	bodies := fc.functionBodies()
 
 	var (
 		out         []report.Issue
@@ -741,7 +743,7 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 
 			if cur.Kind == parser.TokString {
 				absOff := r.Offset + cur.Offset
-				if !offsetInsideAnySpan(absOff, spans) {
+				if !bodies.inBody(absOff) {
 					forEachStringHashExpr(cur, func(expr string, relOff int) {
 						out = append(out, scanGlobalVarScript(fc, expr, absOff+relOff, topReported)...)
 					})
@@ -750,7 +752,7 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 
 			if cur.Kind == parser.TokIdent && (next.Kind == parser.TokDot || next.Kind == parser.TokLBracket) && prev.Kind != parser.TokDot {
 				absOff := r.Offset + cur.Offset
-				if !offsetInsideAnySpan(absOff, spans) {
+				if !bodies.inBody(absOff) {
 					low := strings.ToLower(cur.Value)
 					if globalScopes[low] && !topReported[low] {
 						topReported[low] = true
@@ -807,10 +809,43 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 	return out
 }
 
-// offsetInsideAnySpan reports whether off falls within any FunctionSpan body.
-// Spans are sorted by Start, so we binary search for the last span starting at
-// or before off (O(log F)) rather than scanning linearly on every token.
-func offsetInsideAnySpan(off int, spans []parser.FunctionSpan) bool {
+// spanIndex answers whether an offset lies in a function's body, for files
+// whose functions nest (a named function declared in another's body). Spans
+// are sorted by Start; parent[i] is the innermost span enclosing span i, or
+// -1. A lookup binary-searches the last span starting at or before the offset
+// and walks up its ancestors: walking back through the list instead, and
+// stopping at the first span that had ended, took code after a nested
+// function for code outside every function.
+type spanIndex struct {
+	spans  []parser.FunctionSpan
+	parent []int
+}
+
+func newSpanIndex(spans []parser.FunctionSpan) *spanIndex {
+	parent := make([]int, len(spans))
+
+	var stack []int
+
+	for i := range spans {
+		for len(stack) > 0 && spans[stack[len(stack)-1]].End <= spans[i].Start {
+			stack = stack[:len(stack)-1]
+		}
+
+		parent[i] = -1
+		if len(stack) > 0 {
+			parent[i] = stack[len(stack)-1]
+		}
+
+		stack = append(stack, i)
+	}
+
+	return &spanIndex{spans: spans, parent: parent}
+}
+
+// inBody reports whether off lies in the body of any function.
+func (x *spanIndex) inBody(off int) bool {
+	spans := x.spans
+
 	lo, hi := 0, len(spans)
 	for lo < hi {
 		mid := lo + (hi-lo)/2
@@ -821,18 +856,38 @@ func offsetInsideAnySpan(off int, spans []parser.FunctionSpan) bool {
 		}
 	}
 
-	// Check the candidate span (and any enclosing outer span if nested).
-	for i := lo - 1; i >= 0; i-- {
+	for i := lo - 1; i >= 0; i = x.parent[i] {
 		if spans[i].Body >= 0 && off >= spans[i].Body && off < spans[i].BodyEnd {
 			return true
-		}
-
-		if spans[i].End <= off {
-			break
 		}
 	}
 
 	return false
+}
+
+// nameAt is the name of the innermost function whose declaration holds off,
+// parameters included, or "" when none does: what CFLint reports as the
+// function an argument's finding is in.
+func (x *spanIndex) nameAt(off int) string {
+	spans := x.spans
+
+	lo, hi := 0, len(spans)
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if spans[mid].Start <= off {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+
+	for i := lo - 1; i >= 0; i = x.parent[i] {
+		if off >= spans[i].Start && off < spans[i].End {
+			return spans[i].Name
+		}
+	}
+
+	return ""
 }
 
 func scanGlobalVarScript(fc *FileContext, text string, baseOffset int, reported map[string]bool) []report.Issue {
