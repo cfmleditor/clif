@@ -1307,10 +1307,10 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 	return out
 }
 
-// checkCFMImplicitScope matches ImplicitScopeChecker's file-wide mode for .cfm
-// templates: scans script blocks, expression tags, and #...# interpolations in
-// the template and flags single-identifier reads never established in the file.
-func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][2]int) []report.Issue {
+// analyzeCFMScope reads a template's writes and unscoped reads: the tags
+// binding a name, its script blocks, its expression tags and its `#expr#`
+// interpolations, as ImplicitScopeChecker's file-wide mode does.
+func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 	src := fc.Text()
 	a := &funcScopeAnalysis{
 		params:      make(map[string]bool),
@@ -1378,6 +1378,23 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 	slices.SortStableFunc(a.implicitReads, func(x, y identUse) int { return cmp.Compare(x.offset, y.offset) })
 
+	return a
+}
+
+// checkCFMImplicitScope matches ImplicitScopeChecker's file-wide mode for .cfm
+// templates: scans script blocks, expression tags, and #...# interpolations in
+// the template and flags single-identifier reads never established in the file.
+// With a workspace resolver it also counts the names a custom tag the template
+// calls sets in its caller, the names a template it includes sets (from the
+// include on), and the names a template including this one sets.
+func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][2]int) []report.Issue {
+	a := analyzeCFMScope(fc)
+
+	recordCallerWrites(fc, a)
+	recordIncludedWrites(fc, a)
+
+	fromIncluders := includerWrites(fc)
+
 	firstWrite := firstWriteOffsets(a.bareWrites)
 	bodies := fc.functionBodies()
 
@@ -1387,7 +1404,7 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 	for _, u := range a.implicitReads {
 		low := strings.ToLower(u.name)
-		if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || offsetInAnyRange(u.offset, qSpans) {
+		if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || fromIncluders[low] || offsetInAnyRange(u.offset, qSpans) {
 			continue
 		}
 

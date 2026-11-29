@@ -11,14 +11,14 @@ were either false positives or rules its CFLint-based CI never reports.
 
 Each entry gives the rule, what was decided, why, and the test that holds it.
 
-After the changes below, the same codebase reports 883 findings (from 1,502):
+After the changes below, the same codebase reports 840 findings (from 1,502):
 
 | Rule | Before | After |
 |---|---|---|
 | NEVER_USE_QUERY_IN_CFM | 467 | 0 |
 | FILE_SHOULD_START_WITH_LOWERCASE | 20 | 0 |
 | IMPLICIT_STRUCT_CREATION | 264 | 155 |
-| IMPLICIT_SCOPE | 162 | 144 |
+| IMPLICIT_SCOPE | 162 | 101 |
 | UNUSED_PRIVATE_METHOD | 58 | 51 |
 | SQL_SELECT_STAR | 3 | 3 |
 | GLOBAL_VAR | 3 | 5 |
@@ -118,11 +118,34 @@ reported (`rules_implicit_struct.go`):
   first sets the variable, e.g. `PageNo` set at the bottom of a paging loop.
   CFLint reports these too, and the first pass really does read an unset
   variable unless something before the loop sets it.
-- **A custom tag setting `caller.x`** (26) and **a variable set by the
-  template that includes this one** (15). Both need the workspace: the
-  custom tag's template, or every template that includes this one. They are
-  real false positives and could be done later, through the resolver the
-  rules already get.
+
+## IMPLICIT_SCOPE: names set by other templates in the same scope
+
+**Decision:** in a `.cfm`, a name is established by any template that runs
+in the same variables scope (`rules_scope_workspace.go`):
+
+1. **A custom tag setting `caller.x`** (`caller.x = ...`, `caller["x"] =
+   ...`, or a tag binding `caller.x`), from the tag call on. The tag's
+   template is found as go-to-definition finds it: `cf_`, `cfmodule`,
+   `cfimport` prefixes and configured tag paths.
+2. **A template this one includes**, from the include on, two levels of
+   includes deep, its own custom tags included.
+3. **A template that includes this one**, up to three levels up. Where in
+   the includer the name is set is not checked (the includer may set it
+   after the include); a name it never sets is still reported.
+
+**CFLint:** judges each file alone, so it reports all three. On the reviewed
+codebase they were 43 findings (26 custom tag, 15 includer, 2 include), and
+all 43 go.
+
+**Needs the workspace.** The editor's resolver has the include graph from
+indexing; `clif lint` and `clif check` now record every CFML file's include
+list under the scan roots before linting (`indexIncludes`). With the
+templates the rule then reads, a lint of 6,800 files went from about 5.5s to
+about 6.7s. Without a resolver (a single file linted alone) the rule reports
+as before.
+
+**Test:** `TestImplicitScopeSeesWorkspaceWrites`.
 
 **Tests:** `TestImplicitScopeLetsATemplateFunctionReadALaterPageVariable`,
 `TestImplicitScopeSeesACFParamInTheVariablesScope`,

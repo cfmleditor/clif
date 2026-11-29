@@ -3,10 +3,15 @@ package lint
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"sync"
+	"sync/atomic"
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/index"
+	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -82,13 +87,54 @@ func ConfigOverridesFromResolved(r *config.Resolved) ConfigOverrides {
 // so a rule asking what a variable holds gets the answer those commands give.
 // With no config it knows only the workspace folders.
 func WorkspaceResolver(r *config.Resolved, folders []string) *resolve.Resolver {
+	var res *resolve.Resolver
+
 	if r == nil {
-		return &resolve.Resolver{FS: vfs.OS{}, Index: index.New(), WorkspaceFolders: folders}
+		res = &resolve.Resolver{FS: vfs.OS{}, Index: index.New(), WorkspaceFolders: folders}
+	} else {
+		s := resolve.SettingsFromConfig(r, folders)
+		res = resolve.NewBatchResolver(vfs.OS{}, index.New(), &s)
 	}
 
-	s := resolve.SettingsFromConfig(r, folders)
+	indexIncludes(res, folders)
 
-	return resolve.NewBatchResolver(vfs.OS{}, index.New(), &s)
+	return res
+}
+
+// indexIncludes records each CFML file's includes under folders in the
+// resolver's index, so a rule can ask which templates include a file
+// (IMPLICIT_SCOPE reads the names they set). The editor's resolver has them
+// from indexing the workspace; the command line's starts empty. Only the
+// include lists are recorded: a scan, not a parse, of each file.
+func indexIncludes(res *resolve.Resolver, folders []string) {
+	files := cfpath.CollectCFML(res.FS, folders)
+
+	var (
+		wg   sync.WaitGroup
+		next atomic.Int64
+	)
+
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(files) {
+					return
+				}
+
+				content, err := res.FS.ReadFile(files[i])
+				if err != nil {
+					continue
+				}
+
+				if incs := parser.ExtractIncludes(string(content)); len(incs) > 0 {
+					res.Index.SetIncludes(cfpath.ToURI(files[i]), incs)
+				}
+			}
+		})
+	}
+
+	wg.Wait()
 }
 
 // NewEngine constructs the requested lint Engine ("native", "hybrid", or
