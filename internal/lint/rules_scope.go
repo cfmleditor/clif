@@ -1545,17 +1545,51 @@ func queryLoopSpans(src string) [][2]int {
 		*stack = append(*stack, frame{openEnd: tag.End, isQuery: hasQuery})
 	}
 
+	if len(spans) > 1 {
+		slices.SortFunc(spans, func(a, b [2]int) int {
+			if a[0] != b[0] {
+				return cmp.Compare(a[0], b[0])
+			}
+
+			return cmp.Compare(a[1], b[1])
+		})
+
+		merged := spans[:1]
+		for _, s := range spans[1:] {
+			last := &merged[len(merged)-1]
+			if s[0] <= last[1] {
+				if s[1] > last[1] {
+					last[1] = s[1]
+				}
+			} else {
+				merged = append(merged, s)
+			}
+		}
+
+		spans = merged
+	}
+
 	return spans
 }
 
+// offsetInAnyRange reports whether off falls inside any sorted, non-overlapping
+// [start, end) range in O(log R) time.
 func offsetInAnyRange(off int, ranges [][2]int) bool {
-	for _, r := range ranges {
-		if off >= r[0] && off < r[1] {
-			return true
+	lo, hi := 0, len(ranges)
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if ranges[mid][0] <= off {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
 
-	return false
+	if lo == 0 {
+		return false
+	}
+
+	return off < ranges[lo-1][1]
 }
 
 // collectComponentVars collects declared component properties (`property foo;`,

@@ -1,0 +1,133 @@
+package lint
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/cfmleditor/clif/internal/cflint"
+)
+
+// assertLinearScaling fails when 8x the input takes more than 24x as long
+// (quadratic work is ~64x). Mirrors internal/parser/pathological_scaling_test.go.
+func assertLinearScaling(t *testing.T, small, large string, run func(string)) {
+	t.Helper()
+
+	measure := func(s string) int64 {
+		r := testing.Benchmark(func(b *testing.B) {
+			for range b.N {
+				run(s)
+			}
+		})
+
+		return r.NsPerOp()
+	}
+
+	// Warm up once before measuring.
+	run(small)
+	run(large)
+
+	tSmall := measure(small)
+	tLarge := measure(large)
+
+	if tSmall > 0 && tLarge > tSmall*24 {
+		t.Errorf("non-linear scaling: 8x input took %.1fx (%dns vs %dns; limit 24x)", float64(tLarge)/float64(tSmall), tLarge, tSmall)
+	}
+}
+
+func runAllNativeRulesOnSource(t *testing.T, name, content string) {
+	t.Helper()
+
+	runner := NewNativeRunner(DefaultRegistry, "", "scaling")
+
+	if _, err := runner.LintContent(context.Background(), []cflint.Source{{Path: name, Content: []byte(content)}}); err != nil {
+		t.Fatalf("LintContent(%s): %v", name, err)
+	}
+}
+
+// TestNativeLintScalesLinearly verifies that running all registered native lint
+// rules stays O(N) (no quadratic blowup) on large inputs with many functions,
+// query loops, and comments/interpolations.
+func TestNativeLintScalesLinearly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping scaling benchmark under -short")
+	}
+
+	makeManyFunctions := func(n int) string {
+		var b strings.Builder
+
+		b.WriteString("component output=\"false\" hint=\"test\" {\n")
+
+		for i := range n {
+			fmt.Fprintf(&b, "\tpublic numeric function fn%d(required numeric x%d) output=\"false\" hint=\"h\" {\n", i, i)
+			fmt.Fprintf(&b, "\t\tvar localVal = arguments.x%d + 1;\n", i)
+			fmt.Fprintf(&b, "\t\treturn localVal;\n")
+			b.WriteString("\t}\n")
+		}
+
+		b.WriteString("}\n")
+
+		return b.String()
+	}
+
+	makeManyQueryLoops := func(n int) string {
+		var b strings.Builder
+
+		b.WriteString("<cfcomponent output=\"false\" hint=\"test\">\n<cffunction name=\"run\" output=\"false\" returntype=\"void\" hint=\"h\">\n")
+
+		for i := range n {
+			fmt.Fprintf(&b, "<cfloop query=\"local.q%d\"><cfoutput>#col%d#</cfoutput></cfloop>\n", i, i)
+		}
+
+		b.WriteString("</cffunction>\n</cfcomponent>\n")
+
+		return b.String()
+	}
+
+	t.Run("ManyFunctionsAllRules", func(t *testing.T) {
+		assertLinearScaling(t, makeManyFunctions(50), makeManyFunctions(400), func(s string) {
+			runAllNativeRulesOnSource(t, "ManyFunctions.cfc", s)
+		})
+	})
+
+	t.Run("ManyQueryLoopsAllRules", func(t *testing.T) {
+		assertLinearScaling(t, makeManyQueryLoops(50), makeManyQueryLoops(400), func(s string) {
+			runAllNativeRulesOnSource(t, "ManyQueryLoops.cfc", s)
+		})
+	})
+}
+
+// FuzzNativeLint throws arbitrary/malformed byte streams at every registered
+// native lint rule (both .cfc and .cfm) to ensure zero panics and zero
+// non-advancing loops.
+func FuzzNativeLint(f *testing.F) {
+	seeds := []string{
+		`component { function f(a) { x = 1; path &= '/'; } }`,
+		`<cfcomponent><cffunction name="f"><cfquery name="q">SELECT * FROM t WHERE id=#id#</cfquery></cffunction></cfcomponent>`,
+		`<!--- unclosed comment`,
+		`/* unclosed block comment @CFLintIgnore MISSING_VAR`,
+		`<cfoutput>###unclosed###</cfoutput>`,
+		`component { function f() { {{{[[[((("unclosed`,
+		`<cfif a && !b || c && d || !e && f><cfset x = { a = 1, b: 2 }></cfif>`,
+		`<cfloop query="q"><cfoutput query="q2">#col#`,
+	}
+
+	for _, s := range seeds {
+		f.Add(s)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "fuzz")
+
+	f.Fuzz(func(t *testing.T, src string) {
+		if len(src) > 64*1024 {
+			return
+		}
+
+		for _, name := range []string{"FuzzTest.cfc", "fuzzTest.cfm"} {
+			if _, err := runner.LintContent(context.Background(), []cflint.Source{{Path: name, Content: []byte(src)}}); err != nil {
+				t.Fatalf("LintContent(%s): %v", name, err)
+			}
+		}
+	})
+}
