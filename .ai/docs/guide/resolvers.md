@@ -488,7 +488,10 @@ verifying the method exists in the resolved component
 where the resolved component is approximate, Java objects whose stub coverage is incomplete, or
 any pattern where "this variable came from X" is enough and method checking is noise.
 `CanResolveCall` checks it at three points: the primary variable resolver, the full-line-text
-fallback resolver, and the altComp fallback resolver.
+fallback resolver, and the altComp fallback resolver. A variable assigned a call on a name such a
+resolver matches, `<cfset x = name.m()>`, is dynamic (`$any`) rather than given the resolver's
+component (`"nocheck"`, which names no file): nothing says what a dynamic value's method returns
+(`tagParser.resolveRHS`, `TestAValueMadeByANoFollowReceiverIsDynamic`).
 
 ## Triaging "method not found" / "no component ref" lint errors
 

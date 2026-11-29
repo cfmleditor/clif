@@ -888,16 +888,56 @@ func (p *tagParser) resolveRHS(rhs, varName string, line int) bool {
 		if comp := matchResolverWithCache(funcName, r); comp != "" {
 			p.resolverSet.noteSoft(r, comp)
 
-			p.addRef(&ComponentRef{
+			ref := ComponentRef{
 				Variable: varName, Component: comp,
 				URI: uriFromString(p.fileURI), Line: conv.Uint32(line),
-			})
+			}
+
+			// The rule matched the receiver alone and says noFollow:
+			// `x = name.m()` holds what m returns on a dynamic value, which
+			// nothing says, so x is dynamic too. Typed by the name, x was
+			// given the rule's component, the conventional "nocheck", and
+			// every call on it was reported against a component that does
+			// not exist.
+			if r.NoFollow && len(callsOnName(rhs, funcName)) > 0 {
+				ref.Component = "$any"
+			}
+
+			p.addRef(&ref)
 
 			return true
 		}
 	}
 
 	return false
+}
+
+// callsOnName lists the methods rhs calls in turn on the bare name, when rhs
+// is nothing but such calls, `name.a( … ).b( … )`, outermost last; nil for
+// any other expression. init() returns its receiver, so it is not listed.
+func callsOnName(rhs, name string) []string {
+	var methods []string
+
+	expr := rhs
+
+	for {
+		receiver, method := callReceiver(expr)
+		if receiver == "" {
+			break
+		}
+
+		if !strings.EqualFold(method, "init") {
+			methods = append([]string{method}, methods...)
+		}
+
+		expr = receiver
+	}
+
+	if !strings.EqualFold(strings.TrimSpace(expr), name) {
+		return nil
+	}
+
+	return methods
 }
 
 // methodCallRHS handles `x = baseVar.method(...)`: the call, and a pending
