@@ -112,3 +112,35 @@ reported (`rules_implicit_struct.go`):
 `TestImplicitScopeSeesACFParamInTheVariablesScope`,
 `TestImplicitScopeReadsDoesNotContainAsAnOperator`,
 `TestImplicitScopeSeesACaseBlock`.
+
+## SQL_SELECT_STAR: CFLint's `SELECT *` only
+
+**Decision:** match CFLint. Only `SELECT *` with nothing between is reported;
+`SELECT TOP 10 *` and `SELECT DISTINCT *` are not (`sqlSelectStarRe`).
+
+**CFLint:** 1.5.17 reports neither form (checked on one file holding all
+three). clif matched both, 3 findings on the reviewed codebase.
+
+**Cost:** these are real select-stars, and clif no longer reports them; one of
+the three on the reviewed codebase was worth fixing. The choice keeps clif's
+count equal to CI's; widening it again is a deliberate decision for this
+file, not a parity bug.
+
+**Test:** `TestSelectStarMatchesCFLint`.
+
+## GLOBAL_VAR: a tag function's first reference, wherever it is
+
+**Decision:** in a tag function, read every place an expression is evaluated,
+in source order: script blocks, `<cfset>`/`<cfif>`/`<cfelseif>`/`<cfreturn>`,
+`#expr#` in any other CF tag's attributes, and `#expr#` in `<cfoutput>` text
+(`globalVarTagPieces`). The rule reports a scope once per function, so which
+reference comes first decides the line.
+
+**Why:** that is where CFLint reports it. clif read only the first two, so a
+function whose first `REQUEST.` sat in a `<cfqueryparam value="#...#">` was
+reported at a later `<cfset>`, below the `@CFLintIgnore` written above the
+query, and a function using a global only in an attribute or in output was
+missed.
+
+**Test:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`, whose lines
+are CFLint's for the same file.
