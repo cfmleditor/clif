@@ -149,20 +149,11 @@ update-d3:
 		&& { echo "ERROR: the bundle contains </script and cannot be inlined"; exit 1; } || true
 	@echo "Rebuilt $(VENDOR)/d3.bundle.js ($$(wc -c < $(VENDOR)/d3.bundle.js) bytes) - commit it"
 
-# Built from the committed docs (no fetch; `make generate` refreshes them) and
-# as releases are, with CFLint inside: scripts/fetch-cflint.sh puts this
-# platform's pinned CFLint in internal/cflint/embedded/ (gitignored, and only
-# downloaded when it is not already there) for -tags cflint_embed. When it
-# cannot (no CFLint build for this platform, no network to GitHub's release
-# downloads), the build carries none, says so, and downloads CFLint on first
-# use, as `go build ./cmd/clif` does. The release workflow does not fall back.
+# Built from the committed docs (no fetch; `make generate` refreshes them).
+# Uses the native pure-Go lint engine by default; no embedded CFLint binary.
 build:
 	@mkdir -p target/release
-	@tags=cflint_embed; \
-	if ! bash scripts/fetch-cflint.sh "$$(go env GOOS)" "$$(go env GOARCH)"; then \
-		echo "warning: building without CFLint inside; it is downloaded on first use"; tags=; \
-	fi; \
-	set -x; go build -trimpath -tags "$$tags" -ldflags="-s -w -X main.version=$(VERSION)" -o $(OUT) ./cmd/clif
+	go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(OUT) ./cmd/clif
 	@ln -sfn $(BINARY) $(LEGACY_OUT)
 
 build-wasm:

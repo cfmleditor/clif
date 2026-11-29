@@ -259,7 +259,7 @@ func (s *Server) initLinter() {
 
 	engineName := s.LintEngine
 	if engineName == "" {
-		engineName = config.LintEngineCFLint
+		engineName = config.LintEngineNative
 	}
 
 	s.mu.Lock()

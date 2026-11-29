@@ -79,8 +79,9 @@ Severity:
   --strict            report and fail on every level, whatever the config says
 
 Engine:
-  --engine <e>        lint backend: cflint (default), native (pure-Go in-process),
-                      or hybrid (native rules + cflint fallback for uncovered rules).
+  --engine <e>        lint backend: native (default, pure-Go in-process),
+                      cflint (external CFLint binary), or hybrid (native rules
+                      + cflint fallback for uncovered rules).
                       Overrides linting.engine in the config
   --compare           run both native and cflint over the selection and print a
                       per-rule parity and timing comparison
@@ -299,7 +300,7 @@ func cmdCFLint(args []string) {
 	}
 
 	if engineName == "" {
-		engineName = config.LintEngineCFLint
+		engineName = config.LintEngineNative
 	}
 
 	var targets []string
