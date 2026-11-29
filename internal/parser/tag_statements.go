@@ -888,16 +888,58 @@ func (p *tagParser) resolveRHS(rhs, varName string, line int) bool {
 		if comp := matchResolverWithCache(funcName, r); comp != "" {
 			p.resolverSet.noteSoft(r, comp)
 
-			p.addRef(&ComponentRef{
+			ref := ComponentRef{
 				Variable: varName, Component: comp,
 				URI: uriFromString(p.fileURI), Line: conv.Uint32(line),
-			})
+			}
+
+			// The rule matched the receiver alone: `x = name.m()` holds what m
+			// returns, walked from the name's component as any chain is, and
+			// is dynamic when the rule says noFollow, since nothing says what
+			// a dynamic value's method returns. Typed by the name, x had every
+			// method of m's value reported missing from the name's component.
+			if hops := callsOnName(rhs, funcName); len(hops) > 0 {
+				ref.ChainRest = hops
+				if r.NoFollow {
+					ref.Component, ref.ChainRest = "$any", nil
+				}
+			}
+
+			p.addRef(&ref)
 
 			return true
 		}
 	}
 
 	return false
+}
+
+// callsOnName lists the methods rhs calls in turn on the bare name, when rhs
+// is nothing but such calls, `name.a( … ).b( … )`, outermost last; nil for
+// any other expression. init() returns its receiver, so it is not listed.
+func callsOnName(rhs, name string) []string {
+	var methods []string
+
+	expr := rhs
+
+	for {
+		receiver, method := callReceiver(expr)
+		if receiver == "" {
+			break
+		}
+
+		if !strings.EqualFold(method, "init") {
+			methods = append([]string{method}, methods...)
+		}
+
+		expr = receiver
+	}
+
+	if !strings.EqualFold(strings.TrimSpace(expr), name) {
+		return nil
+	}
+
+	return methods
 }
 
 // methodCallRHS handles `x = baseVar.method(...)`: the call, and a pending

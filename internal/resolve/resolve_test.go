@@ -15,17 +15,19 @@ import (
 
 // TestCanResolveCall_ResolverFallbackWhenRefDerivesWrongComponent covers the case where
 // a variable (objFile) receives a component ref via a broad resolver matching its RHS
-// expression (e.g. the "_parent" resolver matches "_parent.getFile()"), but that
+// expression (e.g. the "_parent.$1" resolver matches "_parent.getFile()"), but that
 // component does not have the called method. The variable-name resolver ("objFile" →
 // FileObject) should be tried as a fallback and resolve the call correctly.
 func TestCanResolveCall_ResolverFallbackWhenRefDerivesWrongComponent(t *testing.T) {
 	dir := testutil.Testdata()
 
 	resolvers := []parser.Resolver{
-		// Broad resolver: any expression containing "_parent" → models.Base.
-		// This also matches "var objFile = _parent.getFile()" RHS, giving objFile
-		// a component ref of models.Base even though that is the wrong type.
-		{Match: `_parent`, Resolve: "models.Base", Prefix: "_parent"},
+		// Broad resolver: any call on "_parent" → models.Base. It matches the
+		// whole "var objFile = _parent.getFile()" RHS, giving objFile a
+		// component ref of models.Base even though that is the wrong type. (A
+		// rule matching "_parent" alone types the receiver, and objFile then
+		// holds what getFile returns.)
+		{Match: `_parent.$1`, Resolve: "models.Base", Prefix: "_parent"},
 		// Specific variable-name resolver: objFile → models.FileObject.
 		{Match: `objFile`, Resolve: "models.FileObject", Prefix: "objFile"},
 	}

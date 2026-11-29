@@ -154,10 +154,19 @@ func (p *scriptParser) walkBareCallHops(caller, comp, hop string) bool {
 	var chainHops []string
 
 	first := true
+	afterProperty := false
 
 	// Check for .method( chain
 	for {
 		if p.sc.PeekSkipComments().Kind == TokLBracket {
+			// An index on a property is an element of it, which the chain
+			// cannot name: the walk stops, and the hop after the `]` is
+			// recorded on `$any` by the loop that meets it, as it is when
+			// the chain is an assignment's right-hand side.
+			if afterProperty {
+				return true
+			}
+
 			// Dynamic index between hops (e.g. someFunc()[key].method()) —
 			// skip it and keep walking the chain; no receiver identifier is
 			// at risk of misattribution here (the base is a call return, not
@@ -221,8 +230,19 @@ func (p *scriptParser) walkBareCallHops(caller, comp, hop string) bool {
 			}
 
 			hop = p.hopSince(methTok.Value, argStart)
+			afterProperty = false
 		} else {
-			break
+			// A property read between hops, `f().context.g()`: it joins the
+			// chain as the statement and assignment walks write it, and the
+			// walk goes on. Stopping here left `.g()` to the next loop, which
+			// recorded it as a bare call to a function named g.
+			if comp == "" || !first {
+				chainHops = append(chainHops, hop)
+			}
+
+			first = false
+			hop = PropertyHop(methTok.Value)
+			afterProperty = true
 		}
 	}
 

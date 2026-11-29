@@ -202,6 +202,13 @@ the *formatter*, not the parser.
   receiver and no chain is indistinguishable from a bare call to a function named
   g. 26,014 hops over the corpus. `super::m()` is `super.m()`, not a static call
   on a component named super.
+  **A property between the hops joins the chain** (`walkBareCallHops`):
+  `assertEquals( x, f(a).context.g() )` records `g` with Chain
+  `[$call:f(a), $property:context]`, as the assignment walk always did. The
+  walk stopped at the property, so in an argument list, a statement, a
+  `return` or a `<cfset>`/`<cfif>` expression the next loop met `.g()` alone
+  and recorded a bare `g`. An index on a property ends the walk, leaving the
+  hop after the `]` to `$any` (`TestAPropertyAfterABareCallKeepsTheChain`).
 - **A call is on the line its name is written on**, whatever chain it ends. Eleven
   places stamped a call with the line the chain *began* on instead — every hop
   after a bare call, a scope's first call (in a function and at the top level),
@@ -227,6 +234,13 @@ the *formatter*, not the parser.
   the script scanner only when a `<cfscript>` opener precedes the first closer or a second closer follows
   with no opener between, so a string holding `</cfscript>` does not end it. .ai/docs/PARSER-GAPS.md §4.5
   has the six-corpus numbers, the four gaps and the two deliberate differences left.
+  **`functionClose` finds the `</cffunction>` that ends a tag function**, for both places that look
+  (`findTagFuncScopesIdx`, which `FunctionSpans` reads, and the tag walk's `functionCloseAfter`).
+  `<cfif line CONTAINS "</cffunction>">` ended the function on that line, and every local it set
+  above stopped typing the calls below. It walks the body tag by tag, over each CF tag's quoted
+  attributes and a `<cfscript>` body, only when a quote stands before the first close on its line,
+  so an ordinary function costs the one search it always did
+  (`TestAQuotedCloseTagDoesNotEndTheFunction`).
 - **A bracket index is an expression, and `skipBracketIndex` mirrored the *old*
   `skipParens`** — it discarded its group a token at a time. `sorted[ sorted.len() ]`
   and `arr[ f() ]` recorded nothing at all, and `g( arr[ f() ] )` only `g`: the

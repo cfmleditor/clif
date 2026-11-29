@@ -377,7 +377,12 @@ func findTagFuncScopesIdx(src string, baseLine int, idx LineTable, regions []Reg
 			span.Name, span.Access = funcName, funcAccess
 		}
 
-		closeIdx := indexCFTag(src[i+11:], "/cffunction")
+		closeFrom := i + 11
+		if bodyFrom >= 0 {
+			closeFrom = bodyFrom
+		}
+
+		closeIdx := functionClose(src[closeFrom:])
 		if closeIdx < 0 {
 			span.End = len(src)
 			scopes = append(scopes, FuncScope{Name: funcName, Access: funcAccess, ReturnType: funcReturn, Start: startLine, End: baseLine + len(idx) - 1, span: span})
@@ -385,7 +390,7 @@ func findTagFuncScopesIdx(src string, baseLine int, idx LineTable, regions []Reg
 			break
 		}
 
-		closeEnd := i + 11 + closeIdx
+		closeEnd := closeFrom + closeIdx
 
 		if bodyFrom >= 0 && bodyFrom <= closeEnd {
 			span.Body, span.BodyEnd = bodyFrom, closeEnd
@@ -823,6 +828,66 @@ func indexCFTag(s, suffix string) int {
 
 		if strings.EqualFold(s[at+1:at+1+len(suffix)], suffix) {
 			return at
+		}
+	}
+
+	return -1
+}
+
+// functionClose is the offset in body of the </cffunction> that ends a
+// <cffunction> whose body starts at the beginning of body, or -1 when there is
+// none.
+//
+// It is indexCFTag's answer unless a quote stands before that close on its
+// line: `<cfif line CONTAINS "</cffunction>">` holds the text in a string, and
+// taking it for the close ended the function there, so every variable the
+// function set above it stopped typing the calls below it. Only then is the
+// body walked tag by tag, stepping over each CF tag's quoted attributes
+// (tagEndIndex), a <cfscript> body (cfscriptClose) and a comment, so an
+// ordinary function costs the one search it always did.
+func functionClose(body string) int {
+	first := indexCFTag(body, "/cffunction")
+	if first < 0 {
+		return first
+	}
+
+	lineStart := strings.LastIndexByte(body[:first], '\n') + 1
+	if !strings.ContainsAny(body[lineStart:first], `"'`) {
+		return first
+	}
+
+	return functionCloseWalk(body)
+}
+
+// functionCloseWalk is functionClose found by walking body's tags.
+func functionCloseWalk(body string) int {
+	for off := 0; off < len(body); {
+		i := strings.IndexByte(body[off:], '<')
+		if i < 0 {
+			return -1
+		}
+
+		at := off + i
+		off = at + 1
+
+		switch {
+		case strings.HasPrefix(body[at:], "<!---"):
+			off = max(SkipCFMLComment(body, at), at+1)
+		case lex.HasPrefixFold(body[at:], "</cffunction"):
+			return at
+		case lex.HasPrefixFold(body[at:], "<cf"):
+			gt := tagEndIndex(body[at:])
+			if gt < 0 {
+				continue
+			}
+
+			off = at + gt + 1
+
+			if lex.HasPrefixFold(body[at:], "<cfscript") && !strings.HasSuffix(strings.TrimRight(body[at:off-1], " \t\r\n"), "/") {
+				if c := cfscriptClose(body[off:]); c >= 0 {
+					off += c + len("</cfscript>")
+				}
+			}
 		}
 	}
 

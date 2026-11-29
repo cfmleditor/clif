@@ -63,6 +63,8 @@ var notCalls = map[string]bool{
 	"if": true, "else": true, "while": true, "for": true, "switch": true, "catch": true,
 	"return": true, "function": true, "in": true, "and": true, "or": true, "not": true, "eq": true,
 	"neq": true, "is": true, "contains": true, "case": true, "throw": true, "try": true,
+	"gt": true, "lt": true, "gte": true, "lte": true, "ge": true, "le": true, "xor": true, "eqv": true,
+	"imp": true, "mod": true, "contain": true, "than": true,
 }
 
 // structBefore are the tokens after which a `{` opens a struct literal.
