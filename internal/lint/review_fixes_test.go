@@ -142,3 +142,73 @@ func TestCompareRunsPairsAFindingAtAnotherLine(t *testing.T) {
 		t.Errorf("the summary does not count the finding matched at another line:\n%s", out)
 	}
 }
+
+// TestPrefixAndPostfixRulesFlagWhatCFLintFlags pins the names the four
+// *_HAS_PREFIX_OR_POSTFIX rules flag to what CFLint flags for them, as CFLint
+// itself answered for a file declaring each candidate: the prefixes s, st,
+// str, o, obj, b, q, a, arr, this and my, and the postfixes S, Q, O, Str, Obj
+// and Arr. The native lists held a dozen more (i, n, d, fn, Date, List,
+// String, ...) and lacked this, my and the one-letter postfixes, so on
+// ContentBox it flagged expirationDate and missed oCurrentAuthor's sibling
+// thisSubMenu.
+func TestPrefixAndPostfixRulesFlagWhatCFLintFlags(t *testing.T) {
+	flagged := []string{"sName", "stData", "strName", "oUser", "objUser", "bFlag", "qData", "aList", "arrList", "thisThing", "myThing", "nameStr", "userObj", "itemArr", "dataQ", "dataS", "userO"}
+	clean := []string{"iCount", "nCount", "dDate", "dtDate", "fnCall", "vValue", "lList", "gGlobal", "intCount", "numCount", "boolFlag", "qryData", "userObject", "listArray", "dataQry", "flagBool", "countInt", "countNum", "itemList", "expirationDate", "nameString", "dataStruct", "dataQuery", "plainname", "thisTag"}
+
+	for _, name := range flagged {
+		if !hasPrefixOrPostfix(name) {
+			t.Errorf("%s is not taken for a prefixed or postfixed name; CFLint flags it", name)
+		}
+	}
+
+	for _, name := range clean {
+		if hasPrefixOrPostfix(name) {
+			t.Errorf("%s is taken for a prefixed or postfixed name; CFLint does not flag it", name)
+		}
+	}
+}
+
+// TestPrefixAndPostfixMessagesAreCFLints: each rule words its message as
+// CFLint does.
+func TestPrefixAndPostfixMessagesAreCFLints(t *testing.T) {
+	for _, c := range []struct{ code, file, src, want string }{
+		{"VAR_HAS_PREFIX_OR_POSTFIX", "svc.cfc", "component {\n\tfunction run() {\n\t\tvar sName = 1;\n\t\treturn sName;\n\t}\n}\n", "Variable has prefix or postfix sName and could be named better."},
+		{"ARGUMENT_HAS_PREFIX_OR_POSTFIX", "svc.cfc", "component {\n\tfunction run( userObj ) { return arguments.userObj; }\n}\n", "Argument has prefix or postfix userObj and could be named better."},
+		{"METHOD_HAS_PREFIX_OR_POSTFIX", "svc.cfc", "component {\n\tfunction userObj() { return 1; }\n}\n", "Method name userObj has prefix or postfix and could be named better."},
+		{"COMPONENT_HAS_PREFIX_OR_POSTFIX", "sComp.cfc", "component {\n}\n", "Component name sComp has prefix or postfix and could be named better."},
+	} {
+		got := runNativeRuleIssues(t, c.file, c.code, c.src)
+		if len(got) != 1 {
+			t.Errorf("%s: %d findings, want 1", c.code, len(got))
+
+			continue
+		}
+
+		if msg := got[0].Locations[0].Message; msg != c.want {
+			t.Errorf("%s: message %q, want %q", c.code, msg, c.want)
+		}
+	}
+}
+
+// TestAnInterfaceMethodsReturnTypeIsRead: an interface method has no body, and
+// the return type was read from its header only up to the body, so every
+// typed interface method was reported as missing one (ContentBox's
+// `Author function authenticate( ... );`).
+func TestAnInterfaceMethodsReturnTypeIsRead(t *testing.T) {
+	for name, src := range map[string]string{
+		"one line":   "interface {\n\tAuthor function authenticate( required username );\n}\n",
+		"multi-line": "interface {\n\tAuthor function authenticate(\n\t\trequired username,\n\t\tboolean logThemIn = false\n\t);\n}\n",
+	} {
+		if got := runNativeRule(t, "I.cfc", "FUNCTION_TYPE_MISSING", src); len(got) != 0 {
+			t.Errorf("%s: a typed interface method is reported as missing a return type", name)
+		}
+	}
+
+	if got := runNativeRule(t, "I.cfc", "FUNCTION_TYPE_MISSING", "interface {\n\tfunction authenticate( required username );\n}\n"); len(got) != 1 {
+		t.Errorf("an untyped interface method: %d findings, want 1", len(got))
+	}
+
+	if got := runNativeRule(t, "I.cfc", "FUNCTION_TYPE_ANY", "interface {\n\tany function authenticate( required username );\n}\n"); len(got) != 1 {
+		t.Errorf("an interface method typed any: %d FUNCTION_TYPE_ANY findings, want 1", len(got))
+	}
+}

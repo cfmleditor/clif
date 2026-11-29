@@ -161,14 +161,16 @@ func isTemporaryName(s string) bool {
 	return false
 }
 
+// hungarianPrefixes and hungarianPostfixes are the ones CFLint avoids, as
+// CFLint itself answered for a file declaring every candidate
+// (TestPrefixAndPostfixRulesFlagWhatCFLintFlags): a longer list here flagged
+// names CFLint accepts (expirationDate, iCount) and missed `this` and `my`.
 var hungarianPrefixes = []string{
-	"s", "st", "str", "o", "obj", "b", "bool", "a", "arr",
-	"q", "qry", "i", "int", "n", "num", "d", "dt", "fn", "v", "l", "g",
+	"s", "st", "str", "o", "obj", "b", "q", "a", "arr", "this", "my",
 }
 
 var hungarianPostfixes = []string{
-	"str", "string", "obj", "object", "arr", "array",
-	"qry", "bool", "int", "num", "list", "date",
+	"s", "q", "o", "str", "obj", "arr",
 }
 
 func hasPrefixOrPostfix(s string) bool {
@@ -305,7 +307,7 @@ func checkComponentHasPrefixOrPostfix(fc *FileContext) []report.Issue {
 		return nil
 	}
 
-	return []report.Issue{fc.IssueAt(off, fmt.Sprintf("Component name %s has prefix or postfix.", name), "")}
+	return []report.Issue{fc.IssueAt(off, fmt.Sprintf("Component name %s has prefix or postfix and could be named better.", name), "")}
 }
 
 // --- Method naming ---
@@ -383,7 +385,7 @@ func checkMethodIsTemporary(fc *FileContext) []report.Issue {
 func checkMethodHasPrefixOrPostfix(fc *FileContext) []report.Issue {
 	return checkMethodNames(fc, func(name string) (bool, string) {
 		if hasPrefixOrPostfix(name) {
-			return true, fmt.Sprintf("Method name %s has prefix or postfix.", name)
+			return true, fmt.Sprintf("Method name %s has prefix or postfix and could be named better.", name)
 		}
 
 		return false, ""
@@ -521,7 +523,7 @@ func checkArgTooWordy(fc *FileContext) []report.Issue {
 func checkArgHasPrefixOrPostfix(fc *FileContext) []report.Issue {
 	return checkArgNames(fc, func(name string) (bool, string) {
 		if hasPrefixOrPostfix(name) {
-			return true, fmt.Sprintf("Argument %s has prefix or postfix.", name)
+			return true, fmt.Sprintf("Argument has prefix or postfix %s and could be named better.", name)
 		}
 
 		return false, ""
@@ -899,7 +901,7 @@ func checkVarIsTemporary(fc *FileContext) []report.Issue {
 func checkVarHasPrefixOrPostfix(fc *FileContext) []report.Issue {
 	return checkVarNames(fc, func(site varNameSite) (bool, string) {
 		if hasPrefixOrPostfix(site.name) {
-			return true, fmt.Sprintf("Variable %s has prefix or postfix.", site.name)
+			return true, fmt.Sprintf("Variable has prefix or postfix %s and could be named better.", site.name)
 		}
 
 		return false, ""
