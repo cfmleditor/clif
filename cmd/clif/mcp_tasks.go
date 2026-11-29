@@ -15,6 +15,7 @@ import (
 	"github.com/cfmleditor/clif/internal/codemap/mcp"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lint"
 	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
@@ -234,6 +235,13 @@ func newMCPLinter(root string) mcp.Linter {
 			minSeverity := ""
 			engineName := ""
 
+			var (
+				lintRules map[string]string
+				mappings  map[string]string
+			)
+
+			wsRoots := []string{root}
+
 			dir := abs[0]
 			if info, err := os.Stat(dir); err == nil && !info.IsDir() {
 				dir = filepath.Dir(dir)
@@ -242,12 +250,23 @@ func newMCPLinter(root string) mcp.Linter {
 			if cfg, _ := daemon.FindConfig(dir); cfg != nil {
 				minSeverity = cfg.LintMinSeverity()
 				engineName = cfg.LintEngine()
+				lintRules = cfg.LintRules()
+				mappings = cfg.Resolved().Mappings
+				wsRoots = cflint.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
 			}
 
 			r, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
 			if err != nil {
 				return nil, fmt.Errorf("linter unavailable: %w", err)
 			}
+
+			lint.AttachRuleOverrides(r, lintRules)
+			lint.AttachResolver(r, &resolve.Resolver{
+				FS:               vfs.OS{},
+				Index:            index.New(),
+				WorkspaceFolders: wsRoots,
+				Mappings:         mappings,
+			})
 
 			runner = r
 		}
