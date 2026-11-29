@@ -338,3 +338,59 @@ func TestCFQueryParamLoopCounterJudgedByEnclosingLoop(t *testing.T) {
 		t.Errorf("flagged %q, want the list loop's, the reassigned loop's and the read after the loops", got)
 	}
 }
+
+// A list loop's item is safe when the list is a literal, or a variable that
+// is itself safe; not when the list comes from input.
+func TestCFQueryParamListLoopOverLiteral(t *testing.T) {
+	t.Parallel()
+
+	src := strings.Join([]string{
+		`<cfcomponent>`,
+		`<cffunction name="f">`,
+		`  <cfargument name="cols">`,
+		`  <cfset var c = "">`,
+		`  <cfset var fixed = "a,b">`,
+		`  <cfquery name="q">`,
+		`    SELECT 1`,
+		`    <cfloop list="name,code,year" index="c">, t.#c#</cfloop>`,
+		`    <cfloop list="#fixed#" index="c">, u.#c#</cfloop>`,
+		`    <cfloop list="#arguments.cols#" index="c">, v.#c#</cfloop>`,
+		`    <cfloop array="#arguments.cols#" item="c">, w.#c#</cfloop>`,
+		`    FROM t`,
+		`  </cfquery>`,
+		`</cffunction>`,
+		`</cfcomponent>`,
+	}, "\n")
+
+	if got := cfqueryParamExprsIn(t, "repo.cfc", src); !slices.Equal(got, []string{"c", "c"}) {
+		t.Errorf("flagged %q, want the two loops over the argument", got)
+	}
+}
+
+// Built-ins that can only produce a number or a date are safe, as is a
+// formatter with a literal mask; a mask from input is not.
+func TestCFQueryParamSafeBuiltins(t *testing.T) {
+	t.Parallel()
+
+	src := strings.Join([]string{
+		`<cfcomponent>`,
+		`<cffunction name="f">`,
+		`  <cfargument name="m">`,
+		`  <cfset var today = now()>`,
+		`  <cfset var n = val(arguments.m) + 1>`,
+		`  <cfquery name="q">`,
+		`    SELECT 1 FROM t WHERE d = #DateFormat(Now(),"yyyy-mm-dd")#`,
+		`    AND e = #createODBCDate(arguments.m)# AND f = #today# AND g = #n#`,
+		`    AND h = #len(arguments.m)# AND i = #q.recordCount# AND j = #dateFormat(now())#`,
+		`    AND k = #dateFormat(now(), arguments.m)#`,
+		`    AND l = #ucase(arguments.m)#`,
+		`  </cfquery>`,
+		`</cffunction>`,
+		`</cfcomponent>`,
+	}, "\n")
+
+	want := []string{`dateFormat(now(), arguments.m)`, `ucase(arguments.m)`}
+	if got := cfqueryParamExprsIn(t, "repo.cfc", src); !slices.Equal(got, want) {
+		t.Errorf("flagged %q, want %q", got, want)
+	}
+}

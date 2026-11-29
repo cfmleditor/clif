@@ -81,12 +81,12 @@ const trustedBody = `    AND #helper.clause("a", "#arguments.x#")#
     #helper.limit(10)#
     AND #other.clause("c", arguments.x)#
     AND #helper.clause("d", arguments.x) & arguments.x#
-    AND #dateFormat(now(), "yyyy-mm-dd")#`
+    AND #ucase(arguments.x)#`
 
 func TestCFQueryParamTrustedMethodByResolvedComponent(t *testing.T) {
 	t.Parallel()
 
-	got := trustedQueryExprs(t, `"lib.SqlHelper.clause, dateFormat"`, trustedBody, true)
+	got := trustedQueryExprs(t, `"lib.SqlHelper.clause, ucase"`, trustedBody, true)
 	want := []string{
 		`helper.limit(10)`,
 		`other.clause("c", arguments.x)`,
@@ -105,7 +105,7 @@ func TestCFQueryParamTrustedWildcardAndArray(t *testing.T) {
 	want := []string{
 		`other.clause("c", arguments.x)`,
 		`helper.clause("d", arguments.x) & arguments.x`,
-		`dateFormat(now(), "yyyy-mm-dd")`,
+		`ucase(arguments.x)`,
 	}
 
 	if !slices.Equal(got, want) {
@@ -118,9 +118,9 @@ func TestCFQueryParamTrustedWildcardAndArray(t *testing.T) {
 func TestCFQueryParamTrustedNeedsResolverForMethods(t *testing.T) {
 	t.Parallel()
 
-	got := trustedQueryExprs(t, `"lib.SqlHelper.*, dateFormat"`, trustedBody, false)
-	if len(got) != 5 || slices.Contains(got, `dateFormat(now(), "yyyy-mm-dd")`) {
-		t.Errorf("flagged %q, want every helper call and not dateFormat", got)
+	got := trustedQueryExprs(t, `"lib.SqlHelper.*, ucase"`, trustedBody, false)
+	if len(got) != 5 || slices.Contains(got, `ucase(arguments.x)`) {
+		t.Errorf("flagged %q, want every helper call and not ucase", got)
 	}
 }
 

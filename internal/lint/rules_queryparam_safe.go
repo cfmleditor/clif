@@ -45,11 +45,15 @@ type safeVarAnalyzer struct {
 	loops     []cfloopSpan
 }
 
-// cfloopSpan is one <cfloop>...</cfloop> in the file: the index it binds, if
-// any, whether it counts (from=), and its body's bounds.
+// cfloopSpan is one <cfloop>...</cfloop> in the file: the variable it binds
+// (index=, or item=), what it iterates, and its body's bounds.
 type cfloopSpan struct {
 	index              string
-	numeric            bool
+	numeric            bool   // from= / to=: the index is a number
+	list               string // list=, when that is what it iterates
+	hasList            bool
+	other              bool // array=, query=, collection=, file=, ...: values from elsewhere
+	openStart          int
 	bodyStart, bodyEnd int
 }
 
@@ -66,7 +70,13 @@ var safeVarExprRe = regexp.MustCompile(`(?i)^(?:(local|variables)\s*\.\s*)?([a-z
 
 // safe reports whether the interpolated expression expr, at file offset off,
 // is a variable that can only hold values the code wrote itself.
-func (a *safeVarAnalyzer) safe(expr string, off int) bool {
+func (a *safeVarAnalyzer) safe(expr string, off int) bool { return a.safeAt(expr, off, 0) }
+
+// maxLoopSourceDepth bounds how far a list loop's source is followed (a list
+// built from a variable that is itself a list loop's item, ...).
+const maxLoopSourceDepth = 4
+
+func (a *safeVarAnalyzer) safeAt(expr string, off, depth int) bool {
 	m := safeVarExprRe.FindStringSubmatch(strings.TrimSpace(expr))
 	if m == nil {
 		return false
@@ -74,7 +84,7 @@ func (a *safeVarAnalyzer) safe(expr string, off int) bool {
 
 	prefix, name := strings.ToLower(m[1]), strings.ToLower(m[2])
 
-	if prefix == "" && a.inNumericLoop(name, off) {
+	if prefix == "" && a.inSafeLoop(name, off, depth) {
 		return true
 	}
 
@@ -116,11 +126,13 @@ func (a *safeVarAnalyzer) safe(expr string, off int) bool {
 	return v
 }
 
-// inNumericLoop reports whether a read of name at off is the counter of the
-// innermost <cfloop> around it that binds name, a from=/to= loop whose body
-// writes name only safely. Whatever else the function does with the name
-// (a list loop elsewhere reusing `i`, say), here it holds a number.
-func (a *safeVarAnalyzer) inNumericLoop(name string, off int) bool {
+// inSafeLoop reports whether a read of name at off is bound by the innermost
+// <cfloop> around it that binds name, and that loop can only give it values
+// the code wrote: a from=/to= counter, or an item of a list= that is a literal
+// ("a,b,c") or a single #variable# that is itself safe. Its body must also
+// write name only safely. Whatever else the function does with the name (a
+// loop elsewhere reusing `i` over input, say), here it holds one of those.
+func (a *safeVarAnalyzer) inSafeLoop(name string, off, depth int) bool {
 	var inner *cfloopSpan
 
 	loops := a.cfloops()
@@ -135,7 +147,7 @@ func (a *safeVarAnalyzer) inNumericLoop(name string, off int) bool {
 		}
 	}
 
-	if inner == nil || !inner.numeric {
+	if inner == nil || !a.loopSourceSafe(inner, depth) {
 		return false
 	}
 
@@ -144,6 +156,28 @@ func (a *safeVarAnalyzer) inNumericLoop(name string, off int) bool {
 	ok, _ := sc.writesSafe(name, map[string]bool{name: true})
 
 	return ok
+}
+
+var hashExprOnlyRe = regexp.MustCompile(`^\s*#([^#]+)#\s*$`)
+
+// loopSourceSafe reports whether every value lp binds is one the code wrote.
+func (a *safeVarAnalyzer) loopSourceSafe(lp *cfloopSpan, depth int) bool {
+	switch {
+	case lp.other:
+		return false
+	case lp.numeric:
+		return true
+	case !lp.hasList:
+		return false
+	}
+
+	if !strings.Contains(strings.ReplaceAll(lp.list, "##", ""), "#") {
+		return true // a literal list
+	}
+
+	m := hashExprOnlyRe.FindStringSubmatch(lp.list)
+
+	return m != nil && depth < maxLoopSourceDepth && a.safeAt(m[1], lp.openStart, depth+1)
 }
 
 // cfloops lists the file's <cfloop> blocks, pairing each opening tag with its
@@ -163,11 +197,29 @@ func (a *safeVarAnalyzer) cfloops() []cfloopSpan {
 				continue
 			}
 
-			idx, _ := tag.Attr("index")
+			idx, ok := tag.Attr("index")
+			if !ok {
+				idx, _ = tag.Attr("item")
+			}
+
 			_, from := tag.Attr("from")
+			list, hasList := tag.Attr("list")
+
+			other := false
+
+			for _, attr := range []string{"array", "query", "collection", "file", "characters", "condition"} {
+				if _, ok := tag.Attr(attr); ok {
+					other = true
+				}
+			}
+
 			stack = append(stack, cfloopSpan{
 				index:     strings.ToLower(strings.TrimSpace(idx)),
 				numeric:   from,
+				list:      list,
+				hasList:   hasList,
+				other:     other,
+				openStart: tag.Start,
 				bodyStart: tag.End,
 			})
 
@@ -581,7 +633,7 @@ func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth, at 
 		default:
 			m := operandVarRe.FindStringSubmatch(op)
 			if m == nil {
-				if s.trusted != nil && s.trusted(op, s.base+at) {
+				if safeBuiltinValue(op) || (s.trusted != nil && s.trusted(op, s.base+at)) {
 					continue
 				}
 
@@ -641,4 +693,101 @@ func splitOperands(expr string) ([]string, bool) {
 	}
 
 	return append(out, expr[last:]), true
+}
+
+// valueBuiltins are built-in functions whose result is a number, a date or a
+// boolean whatever their arguments: interpolated, they cannot carry text.
+var valueBuiltins = map[string]bool{
+	"abs": true, "arraylen": true, "ceiling": true, "compare": true, "comparenocase": true,
+	"createdate": true, "createdatetime": true, "createodbcdate": true, "createodbcdatetime": true,
+	"createodbctime": true, "createtime": true, "createtimespan": true, "dateadd": true,
+	"datecompare": true, "datediff": true, "datepart": true, "day": true, "dayofweek": true,
+	"dayofyear": true, "daysinmonth": true, "daysinyear": true, "find": true, "findnocase": true,
+	"fix": true, "gettickcount": true, "hour": true, "int": true, "isnumeric": true, "len": true,
+	"listfind": true, "listfindnocase": true, "listlen": true, "minute": true, "month": true,
+	"now": true, "parsedatetime": true, "quarter": true, "rand": true, "randrange": true,
+	"round": true, "second": true, "sgn": true, "structcount": true, "val": true, "week": true,
+	"year": true,
+}
+
+// maskBuiltins are formatting functions that copy their mask's other
+// characters into the result: safe only with a literal mask, keyed by the
+// mask's argument position (absent, the default mask applies).
+var maskBuiltins = map[string]int{
+	"dateformat": 1, "datetimeformat": 1, "lsdateformat": 1, "lsdatetimeformat": 1,
+	"lsnumberformat": 1, "lstimeformat": 1, "numberformat": 1, "timeformat": 1,
+}
+
+var (
+	builtinCallHeadRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*\(`)
+	queryCountRe      = regexp.MustCompile(`(?i)^[a-z_]\w*\s*\.\s*(?:recordcount|currentrow)$`)
+)
+
+// safeBuiltinValue reports whether expr is a call to a built-in that can only
+// produce a number, a date or a boolean (or a formatted one, with a literal
+// mask), or a query's recordCount / currentRow.
+func safeBuiltinValue(expr string) bool {
+	expr = strings.TrimSpace(expr)
+
+	if queryCountRe.MatchString(expr) {
+		return true
+	}
+
+	m := builtinCallHeadRe.FindStringSubmatchIndex(expr)
+	if m == nil || !closesAtEnd(expr, m[1]-1) {
+		return false
+	}
+
+	name := strings.ToLower(expr[m[2]:m[3]])
+	if valueBuiltins[name] {
+		return true
+	}
+
+	pos, ok := maskBuiltins[name]
+	if !ok {
+		return false
+	}
+
+	args := splitArgs(expr[m[1] : len(expr)-1])
+	if len(args) <= pos {
+		return true
+	}
+
+	mask := strings.TrimSpace(args[pos])
+
+	return len(mask) >= 2 && (mask[0] == '"' || mask[0] == '\'') && skipQuoted(mask, 0) == len(mask) &&
+		!strings.Contains(strings.ReplaceAll(mask, "##", ""), "#")
+}
+
+// splitArgs splits a call's argument text at top-level commas.
+func splitArgs(s string) []string {
+	var (
+		out   []string
+		depth int
+		last  int
+	)
+
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"', '\'':
+			if j := skipQuoted(s, i); j > 0 {
+				i = j - 1
+			}
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, s[last:i])
+				last = i + 1
+			}
+		}
+	}
+
+	if strings.TrimSpace(s[last:]) != "" || len(out) > 0 {
+		out = append(out, s[last:])
+	}
+
+	return out
 }

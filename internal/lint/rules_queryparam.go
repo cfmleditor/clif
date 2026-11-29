@@ -100,7 +100,7 @@ func (m *queryParamMatcher) allowed(expr, lineText string) bool {
 // exempt reports whether the analysis, rather than a regex parameter, shows
 // expr at file offset off needs no <cfqueryparam>.
 func (m *queryParamMatcher) exempt(expr string, off int) bool {
-	if m.safeVars != nil && m.safeVars.safe(expr, off) {
+	if m.safeVars != nil && (m.safeVars.safe(expr, off) || safeBuiltinValue(expr)) {
 		return true
 	}
 
