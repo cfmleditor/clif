@@ -97,10 +97,15 @@ type Server struct {
 	// lintConfigPath is the config file that governs this session, and
 	// editorLinting the linting block the editor sent: what reloadLintConfig
 	// re-reads and re-merges when that file changes.
-	lintConfigPath   string
-	editorLinting    *config.Linting
-	lintCancels      map[uri.URI]context.CancelFunc
-	lintTimers       map[uri.URI]*time.Timer
+	lintConfigPath string
+	editorLinting  *config.Linting
+	lintCancels    map[uri.URI]context.CancelFunc
+	lintTimers     map[uri.URI]*time.Timer
+	// shadowChecked holds the directories whose .cflintrc was compared with
+	// linting.includes, and shadowWarned the .cflintrc files reported, so
+	// each is checked and reported once (see warnIncludesShadow).
+	shadowChecked    map[string]bool
+	shadowWarned     map[string]bool
 	compCache        *cache.Cache
 	funcRanges       map[uri.URI][]cache.FuncRange   // cached function line ranges per file
 	cacheTimers      map[uri.URI]*time.Timer         // debounce timers for completion cache rebuild

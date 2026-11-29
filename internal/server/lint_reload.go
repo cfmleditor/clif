@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/lint"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"go.lsp.dev/protocol"
 )
@@ -86,6 +88,8 @@ func (s *Server) reloadLintConfig(ctx context.Context) {
 	s.LintParameters = next.Parameters
 	s.LintExcludeFiles = next.ExcludeFiles
 	s.linter = nil
+	s.shadowChecked = nil
+	s.shadowWarned = nil
 
 	open := slices.Collect(maps.Keys(s.documents))
 	s.mu.Unlock()
@@ -102,5 +106,51 @@ func (s *Server) reloadLintConfig(ctx context.Context) {
 		}
 
 		s.safeGo("relint", func() { s.runDiagnostics(ctx, u) })
+	}
+}
+
+// warnIncludesShadow reports, once per .cflintrc, that the session's
+// linting.includes replaces the includes list of the .cflintrc governing
+// filePath and differs from it (see lint.IncludesShadow). The first is shown
+// to the user; every one is logged.
+func (s *Server) warnIncludesShadow(ctx context.Context, filePath string) {
+	dir := filepath.Dir(filePath)
+
+	s.mu.Lock()
+
+	includes := s.LintIncludes
+	if len(includes) == 0 || s.shadowChecked[dir] {
+		s.mu.Unlock()
+
+		return
+	}
+
+	if s.shadowChecked == nil {
+		s.shadowChecked = make(map[string]bool)
+		s.shadowWarned = make(map[string]bool)
+	}
+
+	s.shadowChecked[dir] = true
+	s.mu.Unlock()
+
+	for _, sh := range lint.ShadowedIncludes([]string{filePath}, includes) {
+		s.mu.Lock()
+		first := len(s.shadowWarned) == 0
+		seen := s.shadowWarned[sh.CFLintRC]
+		s.shadowWarned[sh.CFLintRC] = true
+		s.mu.Unlock()
+
+		if seen {
+			continue
+		}
+
+		s.log.Warn(sh.String())
+
+		if first {
+			s.notify(ctx, protocol.MethodWindowShowMessage, &protocol.ShowMessageParams{
+				Type:    protocol.MessageTypeWarning,
+				Message: "clif: " + sh.String() + ". Other folders may differ too; see the clif log.",
+			})
+		}
 	}
 }

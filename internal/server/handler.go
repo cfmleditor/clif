@@ -815,6 +815,8 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 
 	filePath := docURI.Path()
 
+	s.warnIncludesShadow(ctx, filePath)
+
 	var (
 		diags []protocol.Diagnostic
 		err   error

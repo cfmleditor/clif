@@ -60,6 +60,9 @@ type RCConfig struct {
 	Parameters map[string]any
 	// ExcludeFiles holds compiled excludeFiles regexes.
 	ExcludeFiles []*regexp.Regexp
+	// IncludesFrom is the nearest .cflintrc in the chain that lists includes,
+	// "" when none does.
+	IncludesFrom string
 }
 
 // LoadRC resolves the effective .cflintrc for filePath by walking upward from
@@ -74,17 +77,22 @@ func LoadRC(filePath string) (*RCConfig, error) {
 	return LoadRCForDir(filepath.Dir(abs))
 }
 
-// LoadRCForDir resolves the effective .cflintrc for dir.
-func LoadRCForDir(dir string) (*RCConfig, error) {
-	var chain []rcFile
-
+// rcChain reads the .cflintrc files that apply to dir, nearest first, up to
+// one that sets "inheritParent": false, and the nearest one listing includes.
+func rcChain(dir string) (chain []rcFile, includesFrom string, err error) {
 	for cur := dir; ; {
-		rc, found, err := readRCFile(filepath.Join(cur, cflint.ConfigFile))
+		path := filepath.Join(cur, cflint.ConfigFile)
+
+		rc, found, err := readRCFile(path)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 
 		if found {
+			if includesFrom == "" && len(rc.Includes) > 0 {
+				includesFrom = path
+			}
+
 			chain = append(chain, rc)
 			if rc.InheritParent != nil && !*rc.InheritParent {
 				break
@@ -99,10 +107,21 @@ func LoadRCForDir(dir string) (*RCConfig, error) {
 		cur = parent
 	}
 
+	return chain, includesFrom, nil
+}
+
+// LoadRCForDir resolves the effective .cflintrc for dir.
+func LoadRCForDir(dir string) (*RCConfig, error) {
+	chain, includesFrom, err := rcChain(dir)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &RCConfig{
-		Includes:   make(map[string]string),
-		Excludes:   make(map[string]bool),
-		Parameters: make(map[string]any),
+		Includes:     make(map[string]string),
+		Excludes:     make(map[string]bool),
+		Parameters:   make(map[string]any),
+		IncludesFrom: includesFrom,
 	}
 
 	// Merge parent -> child so child entries override parent entries.

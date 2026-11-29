@@ -331,6 +331,10 @@ func cmdCFLint(args []string) {
 	lint.AttachConfigOverrides(runner, lintOverrides)
 	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
 
+	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes) {
+		logf("warning: %s\n", sh)
+	}
+
 	logf("Running lint (%s) over %d files...\n", engineName, len(sel.files))
 
 	run, err := lintSelection(runner, &sel)

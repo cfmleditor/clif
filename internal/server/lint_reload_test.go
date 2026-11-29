@@ -70,3 +70,40 @@ func TestLintConfigReloadsWhenTheConfigFileChanges(t *testing.T) {
 		t.Errorf("linting switched off: Linting %v, linter %v", srv.Linting, srv.linter)
 	}
 }
+
+// A linting.includes that differs from a folder's .cflintrc is reported once
+// per .cflintrc, and checked again after the lint config changes.
+func TestIncludesShadowWarnedOncePerCFLintRC(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rc := filepath.Join(dir, "sub", ".cflintrc")
+	if err := os.MkdirAll(filepath.Dir(rc), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(rc, []byte(`{"inheritParent": false, "includes": [{"code": "MISSING_VAR"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newTestServer()
+	srv.LintIncludes = []string{"MISSING_VAR", "OUTPUT_ATTR"}
+
+	srv.warnIncludesShadow(t.Context(), filepath.Join(dir, "sub", "a.cfc"))
+	srv.warnIncludesShadow(t.Context(), filepath.Join(dir, "sub", "b.cfc"))
+
+	if !srv.shadowWarned[rc] || len(srv.shadowWarned) != 1 {
+		t.Fatalf("shadowWarned = %v, want only %s", srv.shadowWarned, rc)
+	}
+
+	srv.LintIncludes = []string{"MISSING_VAR"}
+	srv.shadowChecked, srv.shadowWarned = nil, nil // what reloadLintConfig does
+
+	srv.warnIncludesShadow(t.Context(), filepath.Join(dir, "sub", "a.cfc"))
+
+	if len(srv.shadowWarned) != 0 {
+		t.Errorf("lists now match, but warned about %v", srv.shadowWarned)
+	}
+}

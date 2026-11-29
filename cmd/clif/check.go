@@ -507,6 +507,10 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	lint.AttachConfigOverrides(runner, lintOverrides)
 	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
 
+	for _, sh := range lint.ShadowedIncludes(files, lintOverrides.Includes) {
+		env.logf("warning: %s\n", sh)
+	}
+
 	env.logf("lint: linting %d files...\n", len(files))
 
 	run, err := runner.Lint(context.Background(), files)
