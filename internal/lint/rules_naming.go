@@ -25,9 +25,19 @@ func registerNamingRules(reg *Registry) {
 
 	// Method naming rules.
 	reg.Register(Rule{Code: "METHOD_ALLCAPS_NAME", DefaultSeverity: "INFO", Check: checkMethodAllCapsName})
+	reg.Register(Rule{Code: "METHOD_INVALID_NAME", DefaultSeverity: "INFO", Check: checkMethodInvalidName})
+	reg.Register(Rule{Code: "METHOD_TOO_SHORT", DefaultSeverity: "INFO", Check: checkMethodTooShort})
 	reg.Register(Rule{Code: "METHOD_TOO_LONG", DefaultSeverity: "INFO", Check: checkMethodTooLong})
+	reg.Register(Rule{Code: "METHOD_TOO_WORDY", DefaultSeverity: "INFO", Check: checkMethodTooWordy})
+	reg.Register(Rule{Code: "METHOD_IS_TEMPORARY", DefaultSeverity: "INFO", Check: checkMethodIsTemporary})
+	reg.Register(Rule{Code: "METHOD_HAS_PREFIX_OR_POSTFIX", DefaultSeverity: "INFO", Check: checkMethodHasPrefixOrPostfix})
 
 	// Argument naming rules.
+	reg.Register(Rule{Code: "ARGUMENT_ALLCAPS_NAME", DefaultSeverity: "INFO", Check: checkArgAllCapsName})
+	reg.Register(Rule{Code: "ARGUMENT_INVALID_NAME", DefaultSeverity: "INFO", Check: checkArgInvalidName})
+	reg.Register(Rule{Code: "ARGUMENT_TOO_SHORT", DefaultSeverity: "INFO", Check: checkArgTooShort})
+	reg.Register(Rule{Code: "ARGUMENT_TOO_LONG", DefaultSeverity: "INFO", Check: checkArgTooLong})
+	reg.Register(Rule{Code: "ARGUMENT_TOO_WORDY", DefaultSeverity: "INFO", Check: checkArgTooWordy})
 	reg.Register(Rule{Code: "ARGUMENT_HAS_PREFIX_OR_POSTFIX", DefaultSeverity: "INFO", Check: checkArgHasPrefixOrPostfix})
 	reg.Register(Rule{Code: "ARGUMENT_IS_TEMPORARY", DefaultSeverity: "INFO", Check: checkArgIsTemporary})
 
@@ -317,13 +327,81 @@ func checkMethodAllCapsName(fc *FileContext) []cflint.Issue {
 func checkMethodTooLong(fc *FileContext) []cflint.Issue {
 	maxLen := rcIntParam(fc, "MethodNameChecker.maxLength", 25)
 
+	return checkMethodNames(fc, func(name string) (bool, string) {
+		if len(name) > maxLen {
+			return true, fmt.Sprintf("Method name %s is longer than %d characters.", name, maxLen)
+		}
+
+		return false, ""
+	})
+}
+
+func checkMethodInvalidName(fc *FileContext) []cflint.Issue {
+	return checkMethodNames(fc, func(name string) (bool, string) {
+		if !isValidCamelVarName(name) {
+			return true, fmt.Sprintf("Method name %s is not a valid name. Please use camelCase or underscores.", name)
+		}
+
+		return false, ""
+	})
+}
+
+func checkMethodTooShort(fc *FileContext) []cflint.Issue {
+	minLen := rcIntParam(fc, "MethodNameChecker.minLength", 3)
+
+	return checkMethodNames(fc, func(name string) (bool, string) {
+		if len(name) < minLen {
+			return true, fmt.Sprintf("Method name %s is shorter than %d characters.", name, minLen)
+		}
+
+		return false, ""
+	})
+}
+
+func checkMethodTooWordy(fc *FileContext) []cflint.Issue {
+	maxWords := rcIntParam(fc, "MethodNameChecker.maxWords", 5)
+
+	return checkMethodNames(fc, func(name string) (bool, string) {
+		if countCamelWords(name) > maxWords {
+			return true, fmt.Sprintf("Method name %s is too wordy (more than %d words).", name, maxWords)
+		}
+
+		return false, ""
+	})
+}
+
+func checkMethodIsTemporary(fc *FileContext) []cflint.Issue {
+	return checkMethodNames(fc, func(name string) (bool, string) {
+		if isTemporaryName(name) {
+			return true, fmt.Sprintf("Method name %s could be named better.", name)
+		}
+
+		return false, ""
+	})
+}
+
+func checkMethodHasPrefixOrPostfix(fc *FileContext) []cflint.Issue {
+	return checkMethodNames(fc, func(name string) (bool, string) {
+		if hasPrefixOrPostfix(name) {
+			return true, fmt.Sprintf("Method name %s has prefix or postfix.", name)
+		}
+
+		return false, ""
+	})
+}
+
+func checkMethodNames(fc *FileContext, pred func(name string) (bool, string)) []cflint.Issue {
 	var out []cflint.Issue
 
 	spans := fc.ParseResult().FunctionSpans()
 	for i := range spans {
 		sp := &spans[i]
-		if len(sp.Name) > maxLen {
-			out = append(out, issueInFunc(fc, sp.Start, fmt.Sprintf("Method name %s is longer than %d characters.", sp.Name, maxLen), sp.Name, sp.Name))
+		if sp.Name == "" {
+			continue
+		}
+
+		if ok, msg := pred(sp.Name); ok {
+			out = append(out, issueInFunc(fc, sp.Start, msg, sp.Name, sp.Name))
 		}
 	}
 
@@ -372,28 +450,92 @@ func collectAllFunctionArgs(fc *FileContext) []namedArg {
 	return out
 }
 
-func checkArgHasPrefixOrPostfix(fc *FileContext) []cflint.Issue {
+func checkArgNames(fc *FileContext, pred func(name string) (bool, string)) []cflint.Issue {
 	var out []cflint.Issue
 
 	for _, a := range fc.functionArgs() {
-		if hasPrefixOrPostfix(a.name) {
-			out = append(out, issueInFunc(fc, a.offset, fmt.Sprintf("Argument %s has prefix or postfix.", a.name), a.name, a.funcName))
+		if ok, msg := pred(a.name); ok {
+			out = append(out, issueInFunc(fc, a.offset, msg, a.name, a.funcName))
 		}
 	}
 
 	return out
 }
 
-func checkArgIsTemporary(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
-
-	for _, a := range fc.functionArgs() {
-		if isTemporaryName(a.name) {
-			out = append(out, issueInFunc(fc, a.offset, fmt.Sprintf("Argument %s could be named better.", a.name), a.name, a.funcName))
+func checkArgAllCapsName(fc *FileContext) []cflint.Issue {
+	return checkArgNames(fc, func(name string) (bool, string) {
+		if isAllCapsName(name) {
+			return true, fmt.Sprintf("Argument %s should not be all caps.", name)
 		}
-	}
 
-	return out
+		return false, ""
+	})
+}
+
+func checkArgInvalidName(fc *FileContext) []cflint.Issue {
+	return checkArgNames(fc, func(name string) (bool, string) {
+		if !isValidCamelVarName(name) {
+			return true, fmt.Sprintf("Argument %s is not a valid name. Please use camelCase or underscores.", name)
+		}
+
+		return false, ""
+	})
+}
+
+func checkArgTooShort(fc *FileContext) []cflint.Issue {
+	minLen := rcIntParam(fc, "ArgumentNameChecker.minLength", 3)
+
+	return checkArgNames(fc, func(name string) (bool, string) {
+		if len(name) < minLen {
+			return true, fmt.Sprintf("Argument %s is shorter than %d characters.", name, minLen)
+		}
+
+		return false, ""
+	})
+}
+
+func checkArgTooLong(fc *FileContext) []cflint.Issue {
+	maxLen := rcIntParam(fc, "ArgumentNameChecker.maxLength", 20)
+
+	return checkArgNames(fc, func(name string) (bool, string) {
+		if len(name) > maxLen {
+			return true, fmt.Sprintf("Argument %s is longer than %d characters.", name, maxLen)
+		}
+
+		return false, ""
+	})
+}
+
+func checkArgTooWordy(fc *FileContext) []cflint.Issue {
+	maxWords := rcIntParam(fc, "ArgumentNameChecker.maxWords", 4)
+
+	return checkArgNames(fc, func(name string) (bool, string) {
+		if countCamelWords(name) > maxWords {
+			return true, fmt.Sprintf("Argument %s is too wordy (more than %d words).", name, maxWords)
+		}
+
+		return false, ""
+	})
+}
+
+func checkArgHasPrefixOrPostfix(fc *FileContext) []cflint.Issue {
+	return checkArgNames(fc, func(name string) (bool, string) {
+		if hasPrefixOrPostfix(name) {
+			return true, fmt.Sprintf("Argument %s has prefix or postfix.", name)
+		}
+
+		return false, ""
+	})
+}
+
+func checkArgIsTemporary(fc *FileContext) []cflint.Issue {
+	return checkArgNames(fc, func(name string) (bool, string) {
+		if isTemporaryName(name) {
+			return true, fmt.Sprintf("Argument %s could be named better.", name)
+		}
+
+		return false, ""
+	})
 }
 
 // --- Scope & variable naming ---

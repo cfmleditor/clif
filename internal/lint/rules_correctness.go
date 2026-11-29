@@ -21,6 +21,31 @@ func registerCorrectnessRules(reg *Registry) {
 		Check:           checkQueryNewDuplicateColumns,
 	})
 	reg.Register(Rule{
+		Code:            "QUERYNEW_DATATYPE",
+		DefaultSeverity: "WARNING",
+		Check:           checkQueryNewDatatype,
+	})
+	reg.Register(Rule{
+		Code:            "CFTAG_PREFERRED_CASE",
+		DefaultSeverity: "INFO",
+		Check:           checkCFTagPreferredCase,
+	})
+	reg.Register(Rule{
+		Code:            "EXPLICIT_BOOLEAN_CHECK",
+		DefaultSeverity: "INFO",
+		Check:           checkExplicitBooleanCheck,
+	})
+	reg.Register(Rule{
+		Code:            "COMPLEX_BOOLEAN_CHECK",
+		DefaultSeverity: "INFO",
+		Check:           checkComplexBooleanCheck,
+	})
+	reg.Register(Rule{
+		Code:            "POINTLESS_CHECK",
+		DefaultSeverity: "WARNING",
+		Check:           checkPointlessCheck,
+	})
+	reg.Register(Rule{
 		Code:            "FUNCTION_NAME_COLLISION",
 		DefaultSeverity: "WARNING",
 		Check:           checkFunctionNameCollision,
@@ -419,4 +444,408 @@ func unquoteCFMLString(s string) string {
 	}
 
 	return s
+}
+
+// checkQueryNewDatatype flags `QueryNew("a,b")` calls that omit the 2nd
+// column-datatype argument.
+func checkQueryNewDatatype(fc *FileContext) []cflint.Issue {
+	src := fc.Text()
+	if parser.IndexFold(src, "querynew") < 0 {
+		return nil
+	}
+
+	var out []cflint.Issue
+
+	scan := func(text string, baseOffset int) {
+		if parser.IndexFold(text, "querynew") < 0 {
+			return
+		}
+
+		sc := parser.NewSourceScanner(text)
+
+		var prev parser.Token
+
+		cur := sc.NextSkipComments()
+		for cur.Kind != parser.TokEOF {
+			next := sc.NextSkipComments()
+
+			if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, "querynew") &&
+				prev.Kind != parser.TokDot && next.Kind == parser.TokLParen {
+				if !hasSecondCallArg(sc) {
+					out = append(out, fc.IssueAt(baseOffset+cur.Offset, "QueryNew() should specify column data types as a second argument.", "queryNew"))
+				}
+			}
+
+			prev = cur
+			cur = next
+		}
+	}
+
+	for _, r := range fc.Regions() {
+		if r.Kind == parser.RegionScript {
+			scan(r.Text, r.Offset)
+		}
+	}
+
+	for _, tag := range parser.CFTags(src, "cfset", "cfreturn") {
+		if tag.Close {
+			continue
+		}
+
+		body := tag.Text()
+		if len(body) <= len(tag.Name)+2 {
+			continue
+		}
+
+		innerStart := len(tag.Name) + 1
+		scan(body[innerStart:len(body)-1], tag.Start+innerStart)
+	}
+
+	return out
+}
+
+func hasSecondCallArg(sc *parser.Scanner) bool {
+	depth := 1
+	hasFirst := false
+
+	for depth > 0 {
+		tok := sc.NextSkipComments()
+		if tok.Kind == parser.TokEOF {
+			return false
+		}
+
+		switch tok.Kind {
+		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
+			depth++
+			hasFirst = true
+		case parser.TokRParen:
+			depth--
+		case parser.TokRBracket, parser.TokRBrace:
+			if depth > 1 {
+				depth--
+			}
+		case parser.TokComma:
+			if depth == 1 && hasFirst {
+				return true
+			}
+		default:
+			hasFirst = true
+		}
+	}
+
+	return false
+}
+
+// checkCFTagPreferredCase flags CFML tags whose case does not match
+// `CFTagCaseChecker.PreferCase` ("lower" by default, or "upper").
+func checkCFTagPreferredCase(fc *FileContext) []cflint.Issue {
+	prefer := "lower"
+
+	if fc.RC != nil {
+		if p := strings.TrimSpace(fc.RC.ParamString("CFTagCaseChecker.PreferCase")); p != "" {
+			prefer = strings.ToLower(p)
+		}
+	}
+
+	src := fc.Text()
+
+	var out []cflint.Issue
+
+	for _, tag := range parser.CFTags(src) {
+		if tag.Close {
+			continue
+		}
+
+		raw := tag.Text()
+		if len(raw) < 3 {
+			continue
+		}
+
+		rawName := raw[1 : 1+len(tag.Name)]
+
+		var bad bool
+
+		if prefer == "upper" {
+			bad = rawName != strings.ToUpper(rawName)
+		} else {
+			bad = rawName != strings.ToLower(rawName) && isAllCapsName(rawName)
+		}
+
+		if bad {
+			out = append(out, fc.IssueAt(tag.Start, fmt.Sprintf("Tag <%s> does not match preferred %scase.", rawName, prefer), rawName))
+		}
+	}
+
+	return out
+}
+
+// checkExplicitBooleanCheck flags redundant boolean comparisons like
+// `x == true`, `x is false`, `x eq true`, `x != false`.
+func checkExplicitBooleanCheck(fc *FileContext) []cflint.Issue {
+	src := fc.Text()
+	if parser.IndexFold(src, "true") < 0 && parser.IndexFold(src, "false") < 0 {
+		return nil
+	}
+
+	var out []cflint.Issue
+
+	for _, r := range fc.Regions() {
+		if r.Kind == parser.RegionScript {
+			out = append(out, scanExplicitBooleanText(fc, r.Text, r.Offset)...)
+		}
+	}
+
+	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn") {
+		if tag.Close {
+			continue
+		}
+
+		body := tag.Text()
+		if len(body) <= len(tag.Name)+2 {
+			continue
+		}
+
+		innerStart := len(tag.Name) + 1
+		out = append(out, scanExplicitBooleanText(fc, body[innerStart:len(body)-1], tag.Start+innerStart)...)
+	}
+
+	return out
+}
+
+func scanExplicitBooleanText(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+	if parser.IndexFold(text, "true") < 0 && parser.IndexFold(text, "false") < 0 {
+		return nil
+	}
+
+	sc := parser.NewSourceScanner(text)
+
+	var toks []parser.Token
+
+	for {
+		tok := sc.NextSkipComments()
+		if tok.Kind == parser.TokEOF {
+			break
+		}
+
+		toks = append(toks, tok)
+	}
+
+	var out []cflint.Issue
+
+	for i := 1; i < len(toks); i++ {
+		if toks[i].Kind != parser.TokIdent {
+			continue
+		}
+
+		low := strings.ToLower(toks[i].Value)
+		if low != "true" && low != "false" {
+			continue
+		}
+
+		if isBooleanComparisonOp(toks, i-1) {
+			out = append(out, fc.IssueAt(baseOffset+toks[i].Offset, fmt.Sprintf("Explicit check of boolean expression (%s) is not needed.", toks[i].Value), toks[i].Value))
+		}
+	}
+
+	return out
+}
+
+func isBooleanComparisonOp(toks []parser.Token, opIdx int) bool {
+	if opIdx < 0 {
+		return false
+	}
+
+	op := toks[opIdx]
+	if op.Kind == parser.TokIdent {
+		switch strings.ToLower(op.Value) {
+		case "eq", "neq", "is":
+			return true
+		}
+
+		return false
+	}
+
+	if op.Kind == parser.TokEquals && opIdx > 0 {
+		prev := toks[opIdx-1]
+		if (prev.Kind == parser.TokEquals || prev.Kind == parser.TokBang) && prev.Offset+1 == op.Offset {
+			return true
+		}
+	}
+
+	return false
+}
+
+// checkComplexBooleanCheck flags boolean expressions with more than
+// `ComplexBooleanExpressionChecker.max` (default 5) boolean operators.
+func checkComplexBooleanCheck(fc *FileContext) []cflint.Issue {
+	maxOps := rcIntParam(fc, "ComplexBooleanExpressionChecker.max", 5)
+	src := fc.Text()
+
+	var out []cflint.Issue
+
+	for _, r := range fc.Regions() {
+		if r.Kind == parser.RegionScript {
+			out = append(out, scanComplexBooleanScript(fc, r.Text, r.Offset, maxOps)...)
+		}
+	}
+
+	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn") {
+		if tag.Close {
+			continue
+		}
+
+		body := tag.Text()
+		if len(body) <= len(tag.Name)+2 {
+			continue
+		}
+
+		innerStart := len(tag.Name) + 1
+		if countBoolOps(body[innerStart:len(body)-1]) > maxOps {
+			out = append(out, fc.IssueAt(tag.Start, "Boolean expression is too complex. Consider simplifying it.", ""))
+		}
+	}
+
+	return out
+}
+
+func scanComplexBooleanScript(fc *FileContext, text string, baseOffset, maxOps int) []cflint.Issue {
+	sc := parser.NewSourceScanner(text)
+
+	var (
+		out      []cflint.Issue
+		stmtToks []parser.Token
+	)
+
+	flush := func() {
+		if len(stmtToks) == 0 {
+			return
+		}
+
+		ops := countBoolOpsTokens(stmtToks)
+		if ops > maxOps {
+			out = append(out, fc.IssueAt(baseOffset+stmtToks[0].Offset, "Boolean expression is too complex. Consider simplifying it.", ""))
+		}
+
+		stmtToks = stmtToks[:0]
+	}
+
+	for {
+		tok := sc.NextSkipComments()
+		if tok.Kind == parser.TokEOF {
+			flush()
+
+			break
+		}
+
+		if tok.Kind == parser.TokSemicolon || tok.Kind == parser.TokLBrace || tok.Kind == parser.TokRBrace {
+			flush()
+
+			continue
+		}
+
+		stmtToks = append(stmtToks, tok)
+	}
+
+	return out
+}
+
+func countBoolOps(expr string) int {
+	sc := parser.NewSourceScanner(expr)
+
+	var toks []parser.Token
+
+	for {
+		tok := sc.NextSkipComments()
+		if tok.Kind == parser.TokEOF {
+			break
+		}
+
+		toks = append(toks, tok)
+	}
+
+	return countBoolOpsTokens(toks)
+}
+
+func countBoolOpsTokens(toks []parser.Token) int {
+	count := 0
+
+	for i := range toks {
+		switch toks[i].Kind {
+		case parser.TokIdent:
+			switch strings.ToLower(toks[i].Value) {
+			case "and", "or", "not", "xor":
+				count++
+			}
+		case parser.TokBang:
+			if i+1 >= len(toks) || toks[i+1].Kind != parser.TokEquals {
+				count++
+			}
+		case parser.TokAmpersand:
+			if i+1 < len(toks) && toks[i+1].Kind == parser.TokAmpersand && toks[i+1].Offset == toks[i].Offset+1 {
+				count++
+			}
+		case parser.TokPipe:
+			if i+1 < len(toks) && toks[i+1].Kind == parser.TokPipe && toks[i+1].Offset == toks[i].Offset+1 {
+				count++
+			}
+		default:
+		}
+	}
+
+	return count
+}
+
+// checkPointlessCheck flags `if (cond);` empty-body conditional statements.
+func checkPointlessCheck(fc *FileContext) []cflint.Issue {
+	var out []cflint.Issue
+
+	for _, r := range fc.Regions() {
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		sc := parser.NewSourceScanner(r.Text)
+
+		var toks []parser.Token
+
+		for {
+			tok := sc.NextSkipComments()
+			if tok.Kind == parser.TokEOF {
+				break
+			}
+
+			toks = append(toks, tok)
+		}
+
+		for i := range toks {
+			if toks[i].Kind != parser.TokIdent || !strings.EqualFold(toks[i].Value, "if") {
+				continue
+			}
+
+			if i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen {
+				continue
+			}
+
+			depth := 1
+			j := i + 2
+
+			for j < len(toks) && depth > 0 {
+				switch toks[j].Kind {
+				case parser.TokLParen:
+					depth++
+				case parser.TokRParen:
+					depth--
+				default:
+				}
+
+				j++
+			}
+
+			if depth == 0 && j < len(toks) && toks[j].Kind == parser.TokSemicolon {
+				out = append(out, fc.IssueAt(r.Offset+toks[i].Offset, "Pointless if statement with empty body (;).", ""))
+			}
+		}
+	}
+
+	return out
 }

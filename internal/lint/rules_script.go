@@ -25,6 +25,8 @@ var bannedCallRules = []bannedCallRule{
 	{"AVOID_USING_EVALUATE", "evaluate", "WARNING"},
 	{"AVOID_USING_ISDEFINED", "isDefined", "WARNING"},
 	{"AVOID_USING_ISDATE", "isDate", "WARNING"},
+	{"AVOID_USING_ARRAYNEW", "arrayNew", "INFO"},
+	{"AVOID_USING_STRUCTNEW", "structNew", "INFO"},
 }
 
 func registerScriptRules(reg *Registry) {

@@ -40,9 +40,29 @@ func registerHintAndTypeRules(reg *Registry) {
 		Check:           checkArgHintMissing,
 	})
 	reg.Register(Rule{
+		Code:            "ARG_HINT_MISSING_SCRIPT",
+		DefaultSeverity: "INFO",
+		Check:           checkArgHintMissingScript,
+	})
+	reg.Register(Rule{
+		Code:            "ARGUMENT_MISSING_NAME",
+		DefaultSeverity: "INFO",
+		Check:           checkArgMissingName,
+	})
+	reg.Register(Rule{
 		Code:            "ARG_DEFAULT_MISSING",
 		DefaultSeverity: "WARNING",
 		Check:           checkArgDefaultMissing,
+	})
+	reg.Register(Rule{
+		Code:            "ARG_TYPE_ANY",
+		DefaultSeverity: "WARNING",
+		Check:           checkArgTypeAny,
+	})
+	reg.Register(Rule{
+		Code:            "USE_DISPLAY_NAME",
+		DefaultSeverity: "INFO",
+		Check:           checkUseDisplayName,
 	})
 }
 
@@ -342,6 +362,95 @@ func checkArgHintMissing(fc *FileContext) []cflint.Issue {
 	return out
 }
 
+func checkArgMissingName(fc *FileContext) []cflint.Issue {
+	var out []cflint.Issue
+
+	for _, tag := range parser.CFTags(fc.Text(), "cfargument") {
+		if tag.Close {
+			continue
+		}
+
+		if name, ok := tag.Attr("name"); !ok || strings.TrimSpace(name) == "" {
+			out = append(out, fc.IssueAt(tag.Start, "Argument is missing a name.", ""))
+		}
+	}
+
+	return out
+}
+
+func checkArgHintMissingScript(fc *FileContext) []cflint.Issue {
+	src := fc.Text()
+	spans := fc.ParseResult().FunctionSpans()
+
+	var out []cflint.Issue
+
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Params < 0 {
+			continue
+		}
+
+		pText := sp.ParamsText(src)
+		if pText == "" {
+			continue
+		}
+
+		doc := precedingDocCommentBody(src, sp.Start)
+		a := &unusedFuncAnalysis{localSeen: map[string]bool{}, used: map[string]bool{}, paramNames: map[string]bool{}}
+		collectUnusedScriptParams(pText, sp.Params+1, a)
+
+		for _, p := range a.params {
+			if hasDocArgTag(doc, p.name) {
+				continue
+			}
+
+			out = append(out, issueInFunc(fc, p.offset, fmt.Sprintf("Argument %s is missing a hint. Use javadoc style annotations.", p.name), p.name, sp.Name))
+		}
+	}
+
+	return out
+}
+
+func precedingDocCommentBody(src string, offset int) string {
+	if offset <= 0 || offset > len(src) {
+		return ""
+	}
+
+	before := strings.TrimRight(src[:offset], " \t\r\n")
+	if !strings.HasSuffix(before, "*/") {
+		return ""
+	}
+
+	openIdx := strings.LastIndex(before, "/*")
+	if openIdx < 0 {
+		return ""
+	}
+
+	return before[openIdx+2 : len(before)-2]
+}
+
+func hasDocArgTag(doc, argName string) bool {
+	if doc == "" {
+		return false
+	}
+
+	tag := "@" + strings.ToLower(argName)
+
+	for line := range strings.SplitSeq(doc, "\n") {
+		t := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "*"))
+		low := strings.ToLower(t)
+
+		if strings.HasPrefix(low, tag) {
+			rest := strings.TrimSpace(t[len(tag):])
+			if rest != "" {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 func checkArgDefaultMissing(fc *FileContext) []cflint.Issue {
 	src := fc.Text()
 
@@ -457,4 +566,173 @@ func checkScriptArgDefaults(fc *FileContext, paramsText string, baseOffset int, 
 	}
 
 	return out
+}
+
+func checkArgTypeAny(fc *FileContext) []cflint.Issue {
+	src := fc.Text()
+
+	var out []cflint.Issue
+
+	// 1. Tag `<cfargument type="any">`.
+	for _, tag := range parser.CFTags(src, "cfargument") {
+		if tag.Close {
+			continue
+		}
+
+		name, ok := tag.Attr("name")
+		if !ok || strings.TrimSpace(name) == "" {
+			continue
+		}
+
+		if typ, has := tag.Attr("type"); has && strings.EqualFold(strings.TrimSpace(typ), "any") {
+			out = append(out, fc.IssueAt(tag.Start, fmt.Sprintf("Argument %s type is any. Please change to be the correct type.", name), name))
+		}
+	}
+
+	// 2. Script `[required] any paramName`.
+	spans := fc.ParseResult().FunctionSpans()
+	for i := range spans {
+		sp := &spans[i]
+
+		pText := sp.ParamsText(src)
+		if pText == "" || sp.Params < 0 {
+			continue
+		}
+
+		out = append(out, checkScriptArgTypeAny(fc, pText, sp.Params+1, sp.Name)...)
+	}
+
+	return out
+}
+
+func checkScriptArgTypeAny(fc *FileContext, paramsText string, baseOffset int, funcName string) []cflint.Issue {
+	sc := parser.NewSourceScanner(paramsText)
+
+	var (
+		out   []cflint.Issue
+		toks  []parser.Token
+		depth = 0
+	)
+
+	flush := func() {
+		if len(toks) == 0 {
+			return
+		}
+
+		var head []parser.Token
+
+		for _, t := range toks {
+			if t.Kind == parser.TokEquals {
+				break
+			}
+
+			if t.Kind == parser.TokIdent && !strings.EqualFold(t.Value, "required") {
+				head = append(head, t)
+			}
+		}
+
+		if len(head) >= 2 && strings.EqualFold(head[0].Value, "any") {
+			nameTok := head[len(head)-1]
+			out = append(out, issueInFunc(fc, baseOffset+nameTok.Offset, fmt.Sprintf("Argument %s type is any. Please change to be the correct type.", nameTok.Value), nameTok.Value, funcName))
+		}
+
+		toks = toks[:0]
+	}
+
+	for {
+		tok := sc.NextSkipComments()
+		if tok.Kind == parser.TokEOF {
+			flush()
+
+			break
+		}
+
+		switch tok.Kind {
+		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
+			depth++
+		case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
+			if depth > 0 {
+				depth--
+			}
+		case parser.TokComma:
+			if depth == 0 {
+				flush()
+
+				continue
+			}
+		default:
+		}
+
+		toks = append(toks, tok)
+	}
+
+	return out
+}
+
+func checkUseDisplayName(fc *FileContext) []cflint.Issue {
+	src := fc.Text()
+
+	for _, tag := range parser.CFTags(src, "cfcomponent") {
+		if tag.Close {
+			continue
+		}
+
+		if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
+			return []cflint.Issue{fc.IssueAt(tag.Start, fmt.Sprintf("Use displayName attribute instead of name attribute on component %s.", name), name)}
+		}
+
+		return nil
+	}
+
+	for _, r := range fc.Regions() {
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		sc := parser.NewSourceScanner(r.Text)
+		for {
+			tok := sc.NextSkipComments()
+			if tok.Kind == parser.TokEOF {
+				break
+			}
+
+			if tok.Kind == parser.TokIdent && strings.EqualFold(tok.Value, "component") {
+				absOff := r.Offset + tok.Offset
+				braceRel := strings.IndexByte(r.Text[tok.Offset:], '{')
+
+				header := r.Text[tok.Offset:]
+				if braceRel >= 0 {
+					header = r.Text[tok.Offset : tok.Offset+braceRel]
+				}
+
+				if name := extractNamedAttr(header, "name"); name != "" {
+					return []cflint.Issue{fc.IssueAt(absOff, fmt.Sprintf("Use displayName attribute instead of name attribute on component %s.", name), name)}
+				}
+
+				return nil
+			}
+		}
+	}
+
+	return nil
+}
+
+func extractNamedAttr(header, attr string) string {
+	sc := parser.NewSourceScanner(header)
+	for {
+		tok := sc.NextSkipComments()
+		if tok.Kind == parser.TokEOF {
+			return ""
+		}
+
+		if tok.Kind == parser.TokIdent && strings.EqualFold(tok.Value, attr) {
+			eq := sc.NextSkipComments()
+			if eq.Kind == parser.TokEquals {
+				val := sc.NextSkipComments()
+				if val.Kind == parser.TokString {
+					return strings.TrimSpace(unquoteCFMLString(val.Value))
+				}
+			}
+		}
+	}
 }
