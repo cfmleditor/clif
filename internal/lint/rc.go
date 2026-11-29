@@ -63,6 +63,10 @@ type RCConfig struct {
 	// IncludesFrom is the nearest .cflintrc in the chain that lists includes,
 	// "" when none does.
 	IncludesFrom string
+	// Enabled holds the uppercased rule codes .clif.json's linting.rules turns
+	// on by name (on, true, enabled, or a severity): the only switch that runs
+	// an Experimental rule.
+	Enabled map[string]bool
 }
 
 // LoadRC resolves the effective .cflintrc for filePath by walking upward from
@@ -228,6 +232,12 @@ func (c *RCConfig) RuleEnabled(code string) bool {
 	return true
 }
 
+// RuleEnabledByName reports whether .clif.json's linting.rules turns rule
+// code on by name, which an Experimental rule needs before it runs.
+func (c *RCConfig) RuleEnabledByName(code string) bool {
+	return c != nil && c.Enabled[strings.ToUpper(strings.TrimSpace(code))]
+}
+
 // RuleSeverity returns the configured severity override for code, or
 // defaultSev when none is specified.
 func (c *RCConfig) RuleSeverity(code, defaultSev string) string {
@@ -328,11 +338,13 @@ func (c *RCConfig) ApplyConfigOverrides(o ConfigOverrides) (*RCConfig, error) {
 		Includes:    make(map[string]string),
 		Excludes:    make(map[string]bool),
 		Parameters:  make(map[string]any),
+		Enabled:     make(map[string]bool),
 	}
 
 	if c != nil {
 		maps.Copy(out.Includes, c.Includes)
 		maps.Copy(out.Excludes, c.Excludes)
+		maps.Copy(out.Enabled, c.Enabled)
 		maps.Copy(out.Parameters, c.Parameters)
 
 		if len(c.ExcludeFiles) > 0 {
@@ -367,12 +379,15 @@ func (c *RCConfig) ApplyConfigOverrides(o ConfigOverrides) (*RCConfig, error) {
 		case "off", "false", "disabled", "none":
 			out.Excludes[code] = true
 			delete(out.Includes, code)
+			delete(out.Enabled, code)
 		case "on", "true", "enabled":
 			delete(out.Excludes, code)
 			out.Includes[code] = ""
+			out.Enabled[code] = true
 		default:
 			delete(out.Excludes, code)
 			out.Includes[code] = strings.ToUpper(val)
+			out.Enabled[code] = true
 		}
 	}
 

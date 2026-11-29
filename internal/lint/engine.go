@@ -40,6 +40,12 @@ type Rule struct {
 	// applies .cflintrc severity overrides, inline suppressions, and
 	// minSeverity filtering automatically.
 	Check func(fc *FileContext) []report.Issue
+	// Experimental marks a rule in CFLint's "Experimental" group, which CFLint
+	// never runs: not when a .cflintrc lists it, not with -configfile, not with
+	// -rulegroups (1.5.17). Such a rule runs only when .clif.json's
+	// linting.rules turns it on by name, so a project's clif findings match
+	// what its CFLint-based CI reports. See .ai/docs/LINT-DECISIONS.md.
+	Experimental bool
 }
 
 // Registry holds a set of native lint rules keyed by uppercased rule code.

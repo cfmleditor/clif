@@ -273,7 +273,7 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 	var out []report.RunIssue
 
 	for _, rule := range rules {
-		if !rc.RuleEnabled(rule.Code) {
+		if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) {
 			continue
 		}
 

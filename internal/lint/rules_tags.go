@@ -67,6 +67,7 @@ func registerTagRules(reg *Registry) {
 		Code:            "FILE_SHOULD_START_WITH_LOWERCASE",
 		DefaultSeverity: "INFO",
 		Check:           checkFileStartsLowercase,
+		Experimental:    true,
 	})
 	reg.Register(Rule{
 		Code:            "AVOID_EMPTY_FILES",
@@ -77,6 +78,7 @@ func registerTagRules(reg *Registry) {
 		Code:            "NEVER_USE_QUERY_IN_CFM",
 		DefaultSeverity: "WARNING",
 		Check:           checkQueryInCFM,
+		Experimental:    true,
 	})
 }
 
