@@ -12,7 +12,7 @@ import (
 // reader is held to.
 var (
 	oracleFailedMethod    = regexp.MustCompile(`^method '([^']+)' not found`)
-	oracleMethodNotFound  = regexp.MustCompile(`^method '[^']+' not found in (.+)$`)
+	oracleMethodNotFound  = regexp.MustCompile(`^method '[^']+' not found in ([^\n]+?)(?:; [^\n]*)?$`)
 	oracleMissingCompoent = regexp.MustCompile(`^component '([^']+)' does not exist`)
 	oracleUnchecked       = regexp.MustCompile(`; \d+ (?:inherited )?calls? not checked`)
 	oracleQuoted          = regexp.MustCompile(`'[^']*'|"[^"]*"`)
@@ -23,6 +23,8 @@ var (
 var reasonCases = []string{
 	"method 'run' not found in mura.servletEvent|mura.event",
 	"method 'getEmail' not found in Foo (chain to 'bar')",
+	"method 'addCode' not found in persist; it is commented out in persist.cfc", "method 'a' not found in X;Y; note",
+	"method 'a' not found in ; note", "method 'a' not found in X;", "method 'a' not found in X; a\nb",
 	"method 'x' not found on builtin native.string",
 	"method '' not found in X", "method 'a' not found", "method 'a' not found in ", "method 'a' not found in X\nY",
 	"method 'a'  not found in X", "method 'a' not foundX", "Method 'a' not found in X", " method 'a' not found in X",
@@ -38,7 +40,7 @@ var reasonCases = []string{
 var reasonFragments = []string{
 	"method", " ", "'", "\"", " not found", " not found in ", " does not exist", "component", "x", "Y", ".", "(", ")", ";", "; ",
 	"1", "23", "4567", "a1", "1a", "_", "inherited ", "call", "calls", " not checked", "\n", "\r", "\t", "é", "\xff", "#", "|",
-	"method '", "component '", "chain to ",
+	"method '", "component '", "chain to ", "; it is commented out in ",
 }
 
 func randomReason(rng *rand.Rand) string {

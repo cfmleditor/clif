@@ -238,7 +238,7 @@ func (r *Resolver) missingChainHop(comp, softComp, hop, funcName string, pr *par
 		return MissingBaseReason(base)
 	}
 
-	return "method '" + hop + "' not found in " + displayComponent(comp) + " (chain to '" + funcName + "')"
+	return "method '" + hop + "' not found in " + displayComponent(comp) + " (chain to '" + funcName + "')" + r.commentedOutNote(comp, hop, baseDir)
 }
 
 // componentMissingBase is MissingBase for the chain comp extends: a method
