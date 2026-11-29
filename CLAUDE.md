@@ -11,9 +11,9 @@ For sandbox proxy failures, follow the execution-context retry guidance in
 `AGENTS.md` before diagnosing an outage.
 
 ```bash
-make build          # build target/release/clif from the committed docs, with CFLint inside, as
-                    # releases are (scripts/fetch-cflint.sh, cached in internal/cflint/embedded/)
-make check          # everything CI runs on a PR: build, vet (incl. -tags cflint_embed),
+make build          # build target/release/clif from the committed docs, as releases are (no CFLint
+                    # inside; the native lint engine is the default)
+make check          # everything CI runs on a PR: build, vet (incl. the opt-in -tags cflint_embed),
                     # gofmt, go test -short -race, lint, vuln
 make test           # go test ./...
 make lint           # golangci-lint run ./... (pinned scanner, built from source)

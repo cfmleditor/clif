@@ -257,10 +257,7 @@ func (s *Server) initLinter() {
 		return
 	}
 
-	engineName := s.LintEngine
-	if engineName == "" {
-		engineName = config.LintEngineCFLint
-	}
+	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
 	s.mu.Lock()
 	s.linter = runner

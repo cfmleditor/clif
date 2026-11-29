@@ -79,8 +79,9 @@ Severity:
   --strict            report and fail on every level, whatever the config says
 
 Engine:
-  --engine <e>        lint backend: cflint (default), native (pure-Go in-process),
-                      or hybrid (native rules + cflint fallback for uncovered rules).
+  --engine <e>        lint backend: native (default, pure-Go in-process),
+                      cflint (external CFLint binary), or hybrid (native rules
+                      + cflint fallback for uncovered rules).
                       Overrides linting.engine in the config
   --compare           run both native and cflint over the selection and print a
                       per-rule parity and timing comparison
@@ -236,7 +237,7 @@ func checkCFLintFlags(fl *cflintFlags) {
 		}
 	}
 
-	if fl.engine != "" && fl.engine != config.LintEngineCFLint && fl.engine != config.LintEngineNative && fl.engine != config.LintEngineHybrid {
+	if _, ok := config.NormalizeLintEngine(fl.engine); !ok {
 		cflintFailf("--engine %q: want one of cflint, native, hybrid\n\n%s", fl.engine, cflintUsage)
 	}
 
@@ -298,8 +299,9 @@ func cmdCFLint(args []string) {
 		engineName = fl.engine
 	}
 
-	if engineName == "" {
-		engineName = config.LintEngineCFLint
+	// An unknown name stays as written, for NewEngine to refuse by name.
+	if n, ok := config.NormalizeLintEngine(engineName); ok {
+		engineName = n
 	}
 
 	var targets []string
@@ -344,7 +346,7 @@ func cmdCFLint(args []string) {
 	}
 
 	if fl.format == "report" {
-		writeCFLintReports(&fl, run, targets, confine.Roots(roots...), logf)
+		writeCFLintReports(&fl, run, engineName, targets, confine.Roots(roots...), logf)
 	} else {
 		root := configDir
 		if sel.repo != "" {
@@ -549,8 +551,8 @@ func lintSelection(runner lint.Engine, sel *cflintSelection) (*cflint.Run, error
 
 // writeCFLintReports writes the known-issues report: to stdout, or to the
 // files --out or --write name.
-func writeCFLintReports(fl *cflintFlags, run *cflint.Run, targets, writeRoots []string, logf func(string, ...any)) {
-	reports, left := cflint.Reports(run.Diagnostics(), targets, version)
+func writeCFLintReports(fl *cflintFlags, run *cflint.Run, engineName string, targets, writeRoots []string, logf func(string, ...any)) {
+	reports, left := cflint.Reports(run.Diagnostics(), targets, version, engineName)
 
 	for _, r := range reports {
 		if !fl.write && fl.out == "" {

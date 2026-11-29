@@ -294,10 +294,11 @@ jobs:
           (Get-Content $verification -Raw).Replace('__VERSION__', $version).Replace('__URL__', $url).Replace('__ZIP_CHECKSUM__', $zipSum).Replace('__EXE_CHECKSUM__', $exeSum) | Set-Content $verification -NoNewline
 
           # The licence clif is distributed under, and the notices of what this
-          # release's binary carries, from its own archive: from 0.5.2 the
-          # archive holds THIRD_PARTY_NOTICES.md (CFLint, and the GraalVM
-          # runtime compiled into it); 0.5.1's binary carries neither and its
-          # archive has no notices. The repository's copy would describe main,
+          # release's binary carries, from its own archive: from 0.5.2 until
+          # the native lint engine became the default the archive held
+          # THIRD_PARTY_NOTICES.md (CFLint, and the GraalVM runtime compiled
+          # into it); 0.5.1's binary and those since carry neither, and their
+          # archives have no notices. The repository's copy would describe main,
           # not the release being packed.
           $license = 'packaging/chocolatey/legal/LICENSE.txt'
           $text = Get-Content LICENSE -Raw

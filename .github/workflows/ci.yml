@@ -52,8 +52,10 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # Release builds embed CFLint (-tags cflint_embed); compile that path
-      # here too, against a stand-in archive, so a break shows before a tag.
+      # Releases no longer embed CFLint, but -tags cflint_embed stays the
+      # documented way to build an offline clif for the cflint and hybrid
+      # engines; compile that path against a stand-in archive so it keeps
+      # building.
       - name: Vet the CFLint-embedding build
         run: |
           touch internal/cflint/embedded/cflint.archive

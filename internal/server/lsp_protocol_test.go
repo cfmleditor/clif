@@ -278,7 +278,7 @@ func TestWorkflowWatchedFilesPublishIndexChanges(t *testing.T) {
 
 func TestWorkflowBackgroundReportsComplete(t *testing.T) {
 	root := t.TempDir()
-	writeCFC(t, filepath.Join(root, ".clif.json"), `{"linting":{"enabled":false}}`)
+	writeCFC(t, filepath.Join(root, ".clif.json"), `{"linting":{"enabled":false,"engine":"cflint"}}`)
 	writeCFC(t, filepath.Join(root, "Tasks.cfc"), "component { function run() { workflowMissingTask(); } }")
 	client := startWorkflowWithCapabilities(t, root, map[string]any{},
 		protocol.MethodWindowShowMessage, protocol.MethodWindowLogMessage)
@@ -336,7 +336,7 @@ func TestWorkflowBackgroundReportsFailWithoutWedgingSession(t *testing.T) {
 	root := t.TempDir()
 	missingCFLint := filepath.Join(root, "missing-cflint")
 	t.Setenv("CLIF_CFLINT", missingCFLint)
-	writeCFC(t, filepath.Join(root, ".clif.json"), `{"linting":{"enabled":false}}`)
+	writeCFC(t, filepath.Join(root, ".clif.json"), `{"linting":{"enabled":false,"engine":"cflint"}}`)
 
 	client := startWorkflowWithCapabilities(t, root, map[string]any{},
 		protocol.MethodWindowLogMessage, protocol.MethodWindowShowMessage)

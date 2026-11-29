@@ -143,13 +143,7 @@ jobs:
           ext=""
           if [ "${GOOS}" = "windows" ]; then ext=".exe"; fi
 
-          # CFLint goes inside the binary (internal/cflint/embedded.go), so
-          # every way of installing clif lints without downloading it. Not
-          # `make build`: that falls back to a build without CFLint when the
-          # fetch fails, and a release must fail instead.
-          bash scripts/fetch-cflint.sh "${GOOS}" "${GOARCH}"
-
-          go build -trimpath -tags cflint_embed -ldflags="-s -w -X main.version=${VERSION}" \
+          go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
             -o "clif${ext}" ./cmd/clif
 
       - name: Verify the binary is for the target platform
@@ -159,7 +153,6 @@ jobs:
           if [ "${{ matrix.goos }}" = "windows" ]; then ext=".exe"; fi
           file "clif${ext}"
           go version -m "clif${ext}" | grep -E "GOARCH=${{ matrix.goarch }}$"
-          go version -m "clif${ext}" | grep -E -- "-tags=cflint_embed$"
 
       - name: Package
         id: package
@@ -176,10 +169,6 @@ jobs:
           mkdir -p legacy
           cp "clif${ext}" "legacy/cfmleditor-lsp${ext}"
 
-          # The binary carries CFLint, whose BSD licence asks for its notice
-          # to travel with every binary copy.
-          cp THIRD_PARTY_NOTICES.md legacy/
-
           for name in clif cfmleditor-lsp; do
             base="${name}-${platform}"
             dir="."
@@ -192,13 +181,13 @@ jobs:
               # for the same extension: the Zed extension requests
               # <name>-windows-amd64.tar.gz and fails to install without it.
               # Publishing both costs 5MB and satisfies each.
-              (cd "$dir" && zip -q "${GITHUB_WORKSPACE}/${base}.zip" "${name}.exe" THIRD_PARTY_NOTICES.md)
-              tar czf "${base}.tar.gz" -C "$dir" "${name}.exe" THIRD_PARTY_NOTICES.md
+              (cd "$dir" && zip -q "${GITHUB_WORKSPACE}/${base}.zip" "${name}.exe")
+              tar czf "${base}.tar.gz" -C "$dir" "${name}.exe"
             else
               # macOS bsdtar otherwise stores AppleDouble "._" resource-fork
               # entries alongside the binary, which show up when the tarball is
               # unpacked anywhere else.
-              COPYFILE_DISABLE=1 tar czf "${base}.tar.gz" -C "$dir" "${name}" THIRD_PARTY_NOTICES.md
+              COPYFILE_DISABLE=1 tar czf "${base}.tar.gz" -C "$dir" "${name}"
             fi
           done
 

@@ -452,6 +452,21 @@ const (
 	LintEngineHybrid = "hybrid"
 )
 
+// NormalizeLintEngine lowercases and trims a linting.engine value, maps the
+// empty string to the default (native), and reports whether the result is one
+// of the supported engines. Every reader of the value goes through it, so the
+// server, clif lint, clif check and MCP agree on what a name means.
+func NormalizeLintEngine(name string) (string, bool) {
+	switch n := strings.ToLower(strings.TrimSpace(name)); n {
+	case "":
+		return LintEngineNative, true
+	case LintEngineNative, LintEngineHybrid, LintEngineCFLint:
+		return n, true
+	default:
+		return n, false
+	}
+}
+
 // Linting holds linting configuration.
 type Linting struct {
 	Enabled *bool `json:"enabled"`
@@ -468,9 +483,8 @@ type Linting struct {
 	// than merely making them quiet.
 	MinSeverity string `json:"minSeverity"`
 
-	// Engine selects the lint backend: "cflint" (default during migration),
-	// "native" (pure-Go clif rules), or "hybrid" (native rules where
-	// implemented, falling back to cflint for remaining .cflintrc rules).
+	// Engine selects the lint backend: "native" (default, pure-Go in-process),
+	// "hybrid" (native rules with CFLint fallback), or "cflint" (legacy subprocess).
 	Engine string `json:"engine"`
 }
 
