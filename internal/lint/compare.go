@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 // FindingKey uniquely identifies a finding for parity comparison between two
@@ -26,14 +26,14 @@ type FindingKey struct {
 // CFLint baseline run.
 type Comparison struct {
 	Matched    int
-	OnlyNative []cflint.RunIssue
-	OnlyCFLint []cflint.RunIssue
+	OnlyNative []report.RunIssue
+	OnlyCFLint []report.RunIssue
 }
 
 // CompareRuns diffs native and cflintRun by (file, line, rule) counts so
 // corpus parity checks can pinpoint false positives (OnlyNative) and false
 // negatives (OnlyCFLint).
-func CompareRuns(native, cflintRun *cflint.Run) Comparison {
+func CompareRuns(native, cflintRun *report.Run) Comparison {
 	var cmp Comparison
 
 	nativeCounts := make(map[FindingKey]int)
@@ -96,7 +96,7 @@ func CompareRuns(native, cflintRun *cflint.Run) Comparison {
 	return cmp
 }
 
-func keyOf(iss *cflint.RunIssue) FindingKey {
+func keyOf(iss *report.RunIssue) FindingKey {
 	loc := firstLoc(iss.Issue)
 
 	return FindingKey{
@@ -186,14 +186,14 @@ func FormatComparison(cmp *Comparison, nativeDur, cflintDur time.Duration, showS
 //
 // Running CFLint one file at a time avoids cross-file state leaks in CFLint
 // 1.5.9 that silently drop findings in large batch runs.
-func RunPerFile(ctx context.Context, engine Engine, files []string, sources []cflint.Source, workers int) (*cflint.Run, error) {
+func RunPerFile(ctx context.Context, engine Engine, files []string, sources []report.Source, workers int) (*report.Run, error) {
 	n := len(files)
 	if sources != nil {
 		n = len(sources)
 	}
 
 	if n == 0 {
-		return &cflint.Run{}, nil
+		return &report.Run{}, nil
 	}
 
 	if workers <= 0 {
@@ -202,7 +202,7 @@ func RunPerFile(ctx context.Context, engine Engine, files []string, sources []cf
 
 	workers = min(workers, n)
 
-	results := make([]*cflint.Run, n)
+	results := make([]*report.Run, n)
 	errs := make([]error, n)
 
 	jobs := make(chan int, n)
@@ -224,7 +224,7 @@ func RunPerFile(ctx context.Context, engine Engine, files []string, sources []cf
 				}
 
 				if sources != nil {
-					results[idx], errs[idx] = engine.LintContent(ctx, []cflint.Source{sources[idx]})
+					results[idx], errs[idx] = engine.LintContent(ctx, []report.Source{sources[idx]})
 				} else {
 					results[idx], errs[idx] = engine.Lint(ctx, []string{files[idx]})
 				}
@@ -234,7 +234,7 @@ func RunPerFile(ctx context.Context, engine Engine, files []string, sources []cf
 
 	wg.Wait()
 
-	merged := &cflint.Run{}
+	merged := &report.Run{}
 
 	for i := range n {
 		if errs[i] != nil {

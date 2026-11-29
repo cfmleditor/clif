@@ -328,7 +328,8 @@ Editor document change
 | `internal/docs` | Built-in CFML function/tag signatures and return types (**generated — do not hand-edit**) |
 | `internal/docs/sources` | The docs generator's shared checks, used by `cmd/docpipe` and the docs tests: parsing `generated_sources.txt` (shared with the `internal/docs` tests, so they agree on a valid line), entry names, removals, fallbacks to a lower source, per-entry precedence (`Pick`), `DOCS_ALLOW_REMOVALS`, and the names in a `generated_docs.go`. Imports nothing from `internal/docs`, so a broken generated file cannot stop the generator |
 | `internal/flock` | Exclusive, non-blocking OS file lock (`flock` on Unix, `LockFileEx` on Windows), released however its holder ends; stop-signal helpers for `cmd/docpipe`, the only docs writer |
-| `internal/cflint` | Downloads/runs the CFLint binary, maps JSON output to LSP diagnostics |
+| `internal/cflint` | CFLint itself: finds, unpacks (`embedded.go`) or downloads the pinned binary, runs it (`Runner`: `Scan`, `ScanFiles`, `Lint`, `LintContent`), decodes its JSON report into a `report.Run`, and checks the `.cflintrc` files it reads (`CheckConfigs`, `ConfigFile`) |
+| `internal/lint/report` | Engine-neutral lint results and output, used by the native engine (`internal/lint`) and CFLint alike: `Run`/`RunIssue`/`Issue`/`Location`/`Source`, the severity scale (`MinSeverityRank`, `MeetsFloor`, `mapSeverity`, `EachDiagnostic`), the writers (`WriteText`, `WriteJSON`, `WriteSARIF`, `WriteSonar`), the known-issues reports (`Reports`, `EngineOf`), `Findings`, the scope rules (`ScanRoots`, `WriteTargets`, `Within`) and `@CFLintIgnore`/baseline counting (`suppressions.go`, `Run.Subtract`). Imports neither engine: `internal/cflint` and `internal/lint` import it |
 | `internal/cache` | Per-file, per-scope completion item cache with content hashing |
 | `internal/refs` | Shared reference-finding + `Trace` (multi-hop wrapper following) for the `refs` CLI, `clif.findRefs` and `textDocument/references` |
 | `internal/frameworkapi` | The presets' frameworks' API, bundled: generated stubs (`stubs/`, from `cmd/cfstubgen`), the overlay filesystem that serves them under the virtual `Root`, and their doc comments (`DocAt`). See "Framework presets" in [`resolvers.md`](.ai/docs/guide/resolvers.md) |
@@ -389,7 +390,7 @@ the user-facing view and all `formatting` defaults.
 | `javaStubsPath` | Auto-synthesizes a `createObject("java", "X")` → `<javaStubsPath>.X` resolver |
 | `formatting` | Formatter options |
 | `linting.enabled` | Enable CFLint diagnostics |
-| `linting.minSeverity` | Least severe CFLint level reported, on CFLint's own scale (`FATAL`…`COSMETIC`); unset reports everything. See `mapSeverity` and `meetsFloor` in [`lsp.md`](.ai/docs/guide/lsp.md) |
+| `linting.minSeverity` | Least severe CFLint level reported, on CFLint's own scale (`FATAL`…`COSMETIC`); unset reports everything. See `mapSeverity` and `MeetsFloor` (`internal/lint/report`) in [`lsp.md`](.ai/docs/guide/lsp.md) |
 | `check` | What `clif check` runs (`checks`, default `["cflint"]`) and, per check, `maxFindings`, `baseline` and (cflint) `minSeverity`. Merged key by key (`mergeCheck`); `config.ResolveCheck` |
 | `references.enabled` | Answer `textDocument/references` (off by default; see [`lsp.md`](.ai/docs/guide/lsp.md)) |
 | `features` | Per-capability switches: Every switch defaults **on** (`documentHighlight`, `watchedFiles`, `rangeFormatting`, `folding`, `typeDefinition`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, `semanticTokens`, …) and is an opt-out, for when one misbehaves; `references` is the capability that is still off unless asked for. See "`features`" in [`lsp.md`](.ai/docs/guide/lsp.md) |

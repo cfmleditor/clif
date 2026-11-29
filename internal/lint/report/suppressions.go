@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"cmp"
@@ -292,7 +292,7 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 	issues := map[baselineKey][]int{}
 
 	for i := range run.Issues {
-		loc := firstLocation(&run.Issues[i].Issue)
+		loc := FirstLocation(&run.Issues[i].Issue)
 		k := baselineKey{filepath.Clean(loc.File), run.Issues[i].ID, loc.Message}
 		issues[k] = append(issues[k], i)
 	}
@@ -342,7 +342,7 @@ func pairNearest(issues []RunIssue, idx []int, baseline []knownissues.Entry, ent
 			}
 
 			// CFLint's lines are 1-based; a known-issues entry's are 0-based.
-			line := firstLocation(&issues[i].Issue).Line - 1
+			line := FirstLocation(&issues[i].Issue).Line - 1
 
 			for _, e := range ents {
 				if used[e] {

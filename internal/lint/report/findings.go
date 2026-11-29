@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"slices"

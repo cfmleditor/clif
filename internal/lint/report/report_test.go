@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"path/filepath"
@@ -54,10 +54,10 @@ func TestReportsSplitByDirectoryAndCarryTheRule(t *testing.T) {
 	}
 }
 
-// TestReportEngine: a report names the engine that wrote it; one from before
+// TestEngineOf: a report names the engine that wrote it; one from before
 // engines were recorded is CFLint's; a file that is no generated report names
 // none.
-func TestReportEngine(t *testing.T) {
+func TestEngineOf(t *testing.T) {
 	reports, _ := Reports(nil, []string{filepath.Join(t.TempDir(), "lint.txt")}, "test", "hybrid")
 
 	for _, tc := range []struct{ name, content, want string }{
@@ -66,8 +66,8 @@ func TestReportEngine(t *testing.T) {
 		{"hand-written", "a.cfm:1:1: [warning X] y\n", ""},
 		{"header after entries is not read", "a.cfm:1:1: [warning X] y\n# Lint engine: native.\n", ""},
 	} {
-		if got := ReportEngine(tc.content); got != tc.want {
-			t.Errorf("%s: ReportEngine = %q, want %q", tc.name, got, tc.want)
+		if got := EngineOf(tc.content); got != tc.want {
+			t.Errorf("%s: EngineOf = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

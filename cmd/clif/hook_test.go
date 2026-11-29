@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 func TestParseAddedLines(t *testing.T) {
@@ -108,12 +108,12 @@ func TestChangedLinesKeepFindingsOnGitPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var run cflint.Run
+			var run report.Run
 
 			for _, line := range []int{1, 3, 5} {
-				var issue cflint.RunIssue
+				var issue report.RunIssue
 
-				issue.Locations = []cflint.Location{{File: path, Line: line}}
+				issue.Locations = []report.Location{{File: path, Line: line}}
 				run.Issues = append(run.Issues, issue)
 			}
 

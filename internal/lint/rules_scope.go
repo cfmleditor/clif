@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -1097,7 +1097,7 @@ func skipBracketGroup(toks []parser.Token, start int) int {
 	return -1
 }
 
-func checkMissingVar(fc *FileContext) []cflint.Issue {
+func checkMissingVar(fc *FileContext) []report.Issue {
 	qSpans := queryLoopSpans(fc.Text())
 
 	return checkUnscopedUses(fc, func(a *funcScopeAnalysis) []identUse {
@@ -1120,7 +1120,7 @@ func checkMissingVar(fc *FileContext) []cflint.Issue {
 	}, "Variable %s is not declared with a var statement.")
 }
 
-func issueInFunc(fc *FileContext, offset int, msg, variable, funcName string) cflint.Issue {
+func issueInFunc(fc *FileContext, offset int, msg, variable, funcName string) report.Issue {
 	iss := fc.IssueAt(offset, msg, variable)
 	if len(iss.Locations) > 0 {
 		iss.Locations[0].Function = funcName
@@ -1129,10 +1129,10 @@ func issueInFunc(fc *FileContext, offset int, msg, variable, funcName string) cf
 	return iss
 }
 
-func checkUnscopedUses(fc *FileContext, pick func(*funcScopeAnalysis) []identUse, msgFmt string) []cflint.Issue {
+func checkUnscopedUses(fc *FileContext, pick func(*funcScopeAnalysis) []identUse, msgFmt string) []report.Issue {
 	compVars := collectComponentVars(fc)
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, a := range fc.functionScopes() {
 		reported := map[string]bool{}
@@ -1157,8 +1157,8 @@ func checkUnscopedUses(fc *FileContext, pick func(*funcScopeAnalysis) []identUse
 	return out
 }
 
-func checkArgVarConflict(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkArgVarConflict(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, a := range fc.functionScopes() {
 		reported := map[string]bool{}
@@ -1188,8 +1188,8 @@ func checkArgVarConflict(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkArgVarMixed(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkArgVarMixed(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, a := range fc.functionScopes() {
 		reported := map[string]bool{}
@@ -1217,7 +1217,7 @@ func checkArgVarMixed(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkImplicitScope(fc *FileContext) []cflint.Issue {
+func checkImplicitScope(fc *FileContext) []report.Issue {
 	compVars := collectComponentVars(fc)
 
 	funcs := fc.ParseResult().Funcs
@@ -1233,7 +1233,7 @@ func checkImplicitScope(fc *FileContext) []cflint.Issue {
 		return checkCFMImplicitScope(fc, compVars, qSpans)
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, a := range fc.functionScopes() {
 		reported := map[string]bool{}
@@ -1270,7 +1270,7 @@ func checkImplicitScope(fc *FileContext) []cflint.Issue {
 // checkCFMImplicitScope matches ImplicitScopeChecker's file-wide mode for .cfm
 // templates: scans script blocks, expression tags, and #...# interpolations in
 // the template and flags single-identifier reads never established in the file.
-func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][2]int) []cflint.Issue {
+func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][2]int) []report.Issue {
 	src := fc.Text()
 	a := &funcScopeAnalysis{
 		params:      make(map[string]bool),
@@ -1340,7 +1340,7 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 	firstWrite := firstWriteOffsets(a.bareWrites)
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	reported := map[string]bool{}
 

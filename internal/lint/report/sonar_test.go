@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ type sonarReport struct {
 	Rules []struct {
 		ID                 string `json:"id"`
 		Name               string `json:"name"`
+		Description        string `json:"description"`
 		EngineID           string `json:"engineId"`
 		CleanCodeAttribute string `json:"cleanCodeAttribute"`
 		Impacts            []struct {
@@ -65,7 +66,7 @@ func TestSonarFormat(t *testing.T) {
 
 	for _, rl := range r.Rules {
 		w := wantRules[rl.ID]
-		if rl.EngineID != "clif" || rl.Name == "" || len(rl.Impacts) != 1 ||
+		if rl.EngineID != "clif" || rl.Name == "" || rl.Description != "clif lint rule "+rl.ID+"." || len(rl.Impacts) != 1 ||
 			rl.Impacts[0].SoftwareQuality != w.quality || rl.Impacts[0].Severity != w.severity || rl.CleanCodeAttribute != w.attr {
 			t.Errorf("rule %s = %+v, want %+v", rl.ID, rl, w)
 		}

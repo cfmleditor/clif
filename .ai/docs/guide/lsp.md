@@ -326,7 +326,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   older clif filled the same directory unchecked. `TestFetchAssetRefusesTheWrongChecksum`
   and `TestTheDownloadIsThePinnedVersionChecked`.
 
-  **`mapSeverity` may return only Error or Warning.** CFLint's seven levels
+  **`mapSeverity` (`internal/lint/report/severity.go`) may return only Error or Warning.** CFLint's seven levels
   (`com.cflint.Levels`: FATAL, CRITICAL, ERROR, WARNING, CAUTION, INFO, COSMETIC,
   plus UNKNOWN) fold onto the LSP's four, and an editor shows neither Hint nor
   Information by default — VS Code draws a Hint as a faint underline and keeps it
@@ -342,7 +342,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   **`linting.minSeverity` filters on CFLint's raw scale, not the mapped severity.**
   Because INFO and COSMETIC fold up onto Warning, a floor applied after the fold
   could not tell them from a real WARNING and would keep every INFO it was meant
-  to drop. `meetsFloor` therefore runs in `toDiagnostics` against `issue.Severity`
+  to drop. `report.MeetsFloor` therefore runs in `report.EachDiagnostic` against `issue.Severity`
   before `mapSeverity` sees it, and a severity the enum does not list is kept
   whatever the floor — a setting that never mentioned a level should not be what
   hides it.
@@ -365,7 +365,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   references" gesture dropped two files beside the source file being read. The plain code actions
   pass two arguments; a separate "Export references to X to a file" action passes the third.
 - **A known-issues report named in the config is written only where `internal/confine`
-  allows** (`exportScope`'s `writeRoots`; the CLI's `reportRoots` and `cflint.WriteTargets`): the
+  allows** (`exportScope`'s `writeRoots`; the CLI's `reportRoots` and `report.WriteTargets`): the
   folders open in the editor and the config's directory for `clif.exportUnresolved`/`.exportCFLint`,
   the directories scanned and the config's directory for `unresolved --write`, the directories
   linted for `cflint --write`, compared after symlinks. The configured `workspacePaths` do not

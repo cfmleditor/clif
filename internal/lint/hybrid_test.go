@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"go.lsp.dev/protocol"
 )
 
@@ -16,15 +16,15 @@ type fakeFallback struct {
 	ids []string
 }
 
-func (f *fakeFallback) run(files []string) *cflint.Run {
-	run := &cflint.Run{}
+func (f *fakeFallback) run(files []string) *report.Run {
+	run := &report.Run{}
 
 	for _, file := range files {
 		for _, id := range f.ids {
-			run.Issues = append(run.Issues, cflint.RunIssue{
+			run.Issues = append(run.Issues, report.RunIssue{
 				ID:        id,
 				Severity:  "WARNING",
-				Locations: []cflint.Location{{File: file, Line: 1, Column: 1}},
+				Locations: []report.Location{{File: file, Line: 1, Column: 1}},
 			})
 		}
 	}
@@ -32,11 +32,11 @@ func (f *fakeFallback) run(files []string) *cflint.Run {
 	return run
 }
 
-func (f *fakeFallback) Lint(_ context.Context, files []string) (*cflint.Run, error) {
+func (f *fakeFallback) Lint(_ context.Context, files []string) (*report.Run, error) {
 	return f.run(files), nil
 }
 
-func (f *fakeFallback) LintContent(_ context.Context, sources []cflint.Source) (*cflint.Run, error) {
+func (f *fakeFallback) LintContent(_ context.Context, sources []report.Source) (*report.Run, error) {
 	files := make([]string, len(sources))
 	for i := range sources {
 		files[i] = sources[i].Path

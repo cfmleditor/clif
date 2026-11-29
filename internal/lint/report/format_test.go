@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"encoding/json"
@@ -9,8 +9,9 @@ import (
 )
 
 // capturedRun is CFLint 1.5.17's own JSON report for testdata's fixture, two
-// files with errors and warnings, read into a Run the way Lint builds one.
-func capturedRun(t *testing.T, minRank int) *Run {
+// files with errors and warnings, read into a Run as the CFLint runner builds
+// one (internal/cflint's addReport), with no severity floor.
+func capturedRun(t *testing.T) *Run {
 	t.Helper()
 
 	data, err := os.ReadFile("testdata/cflint-1.5.17.json")
@@ -18,17 +19,30 @@ func capturedRun(t *testing.T, minRank int) *Run {
 		t.Fatal(err)
 	}
 
-	var report rawReport
-	if err := json.Unmarshal(data, &report); err != nil {
+	var raw struct {
+		Version string            `json:"version"`
+		Issues  []json.RawMessage `json:"issues"`
+		Counts  struct {
+			TotalFiles int `json:"totalFiles"`
+			TotalLines int `json:"totalLines"`
+		} `json:"counts"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatal(err)
 	}
 
-	run := &Run{}
-	if err := run.add(&report, minRank); err != nil {
-		t.Fatal(err)
+	run := &Run{Version: raw.Version, TotalFiles: raw.Counts.TotalFiles, TotalLines: raw.Counts.TotalLines}
+
+	for _, js := range raw.Issues {
+		var issue Issue
+		if err := json.Unmarshal(js, &issue); err != nil {
+			t.Fatal(err)
+		}
+
+		run.Issues = append(run.Issues, RunIssue{Issue: issue, Raw: js})
 	}
 
-	run.sort()
+	run.Sort()
 
 	return run
 }
@@ -63,7 +77,7 @@ func TestTextMatchesCFLints(t *testing.T) {
 	}
 
 	var got strings.Builder
-	if err := WriteText(&got, capturedRun(t, noSeverityFloor)); err != nil {
+	if err := WriteText(&got, capturedRun(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -111,7 +125,7 @@ func TestTextReportsZeroIssues(t *testing.T) {
 // counts cover the run.
 func TestJSONKeepsCFLintsIssues(t *testing.T) {
 	var got strings.Builder
-	if err := WriteJSON(&got, capturedRun(t, noSeverityFloor)); err != nil {
+	if err := WriteJSON(&got, capturedRun(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -143,32 +157,22 @@ func TestJSONKeepsCFLintsIssues(t *testing.T) {
 	}
 }
 
-// TestSeverityFloorAppliesToEveryFormat: what is reported is what fails the
-// run, so the floor removes issues before any writer sees them.
-func TestSeverityFloorAppliesToEveryFormat(t *testing.T) {
-	rank, _ := MinSeverityRank("ERROR")
-
-	run := capturedRun(t, rank)
-	if len(run.Issues) != 2 {
-		t.Fatalf("at ERROR and above: %d issues, want the 2 MISSING_VAR", len(run.Issues))
-	}
-
-	for i := range run.Issues {
-		if run.Issues[i].ID != "MISSING_VAR" {
-			t.Errorf("kept %s", run.Issues[i].ID)
-		}
-	}
-}
-
 func TestSARIF(t *testing.T) {
 	var got strings.Builder
-	if err := WriteSARIF(&got, capturedRun(t, noSeverityFloor), "/fixture"); err != nil {
+	if err := WriteSARIF(&got, capturedRun(t), "/fixture"); err != nil {
 		t.Fatal(err)
 	}
 
 	var log struct {
 		Version string `json:"version"`
 		Runs    []struct {
+			Tool struct {
+				Driver struct {
+					Name           string `json:"name"`
+					Version        string `json:"version"`
+					InformationURI string `json:"informationUri"`
+				} `json:"driver"`
+			} `json:"tool"`
 			OriginalURIBaseIDs map[string]struct {
 				URI string `json:"uri"`
 			} `json:"originalUriBaseIds"`
@@ -196,6 +200,12 @@ func TestSARIF(t *testing.T) {
 
 	if log.Version != "2.1.0" || len(log.Runs) != 1 || len(log.Runs[0].Results) != 6 {
 		t.Fatalf("got version %q, %d runs; want 2.1.0 with 6 results", log.Version, len(log.Runs))
+	}
+
+	// The driver is clif, whichever engine found the issues; its version is
+	// the run's.
+	if d := log.Runs[0].Tool.Driver; d.Name != "clif" || d.InformationURI != "https://github.com/cfmleditor/clif" || d.Version != "1.5.17" {
+		t.Errorf("driver = %+v; want clif, its repository and the run's version", d)
 	}
 
 	if base := log.Runs[0].OriginalURIBaseIDs["SRCROOT"].URI; base != "file:///fixture/" {

@@ -11,12 +11,12 @@ import (
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/codemap/mcp"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/lint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/unresolved"
@@ -252,7 +252,7 @@ func newMCPLinter(root string) mcp.Linter {
 				engineName = cfg.LintEngine()
 				lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
 				resolved = cfg.Resolved()
-				wsRoots = cflint.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
+				wsRoots = report.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
 			}
 
 			r, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
@@ -276,7 +276,7 @@ func newMCPLinter(root string) mcp.Linter {
 			return nil, fmt.Errorf("cflint failed: %w", err)
 		}
 
-		out := mcp.Limited("findings", cflint.Findings(found), limit)
+		out := mcp.Limited("findings", report.Findings(found), limit)
 		out["filesLinted"] = len(files)
 
 		return out, nil

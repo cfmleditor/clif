@@ -8,7 +8,7 @@ import (
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -107,7 +107,7 @@ func cmdSuppressions(args []string) {
 		roots = append(roots, abs)
 	}
 
-	counts, err := cflint.CountSuppressions(cfpath.CollectCFML(vfs.OS{}, roots))
+	counts, err := report.CountSuppressions(cfpath.CollectCFML(vfs.OS{}, roots))
 	if err != nil {
 		cflintFailf("%v\n", err)
 	}
@@ -119,7 +119,7 @@ func cmdSuppressions(args []string) {
 	}
 
 	if fl.update {
-		if err := cflint.WriteSuppressionBaseline(fl.baseline, counts); err != nil {
+		if err := report.WriteSuppressionBaseline(fl.baseline, counts); err != nil {
 			cflintFailf("could not write %s: %v\n", fl.baseline, err)
 		}
 
@@ -128,7 +128,7 @@ func cmdSuppressions(args []string) {
 		return
 	}
 
-	baseline, err := cflint.ReadSuppressionBaseline(fl.baseline)
+	baseline, err := report.ReadSuppressionBaseline(fl.baseline)
 	if err != nil {
 		cflintFailf("--baseline: %v\n", err)
 	}
@@ -138,7 +138,7 @@ func cmdSuppressions(args []string) {
 	}
 }
 
-func printSuppressions(fl *suppressionsFlags, counts *cflint.Suppressions) {
+func printSuppressions(fl *suppressionsFlags, counts *report.Suppressions) {
 	if fl.format == "json" {
 		out, err := json.MarshalIndent(counts, "", "  ")
 		if err != nil {
@@ -159,10 +159,10 @@ func printSuppressions(fl *suppressionsFlags, counts *cflint.Suppressions) {
 
 // ratchetSuppressions prints how the counts moved against the baseline and
 // reports whether anything rose.
-func ratchetSuppressions(fl *suppressionsFlags, baseline, counts *cflint.Suppressions) bool {
-	rose, fell := cflint.Compare(baseline, counts)
+func ratchetSuppressions(fl *suppressionsFlags, baseline, counts *report.Suppressions) bool {
+	rose, fell := report.Compare(baseline, counts)
 
-	name := func(c cflint.Change) string {
+	name := func(c report.Change) string {
 		if c.Code == "" {
 			return "total"
 		}

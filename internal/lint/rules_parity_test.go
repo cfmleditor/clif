@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 func TestRuleParityFixes(t *testing.T) {
@@ -38,7 +38,7 @@ func TestRuleParityFixes(t *testing.T) {
 
 		runner := NewNativeRunner(DefaultRegistry, "", "test")
 
-		run, err := runner.LintContent(context.Background(), []cflint.Source{{
+		run, err := runner.LintContent(context.Background(), []report.Source{{
 			Path:    filepath.Join(dir, "svc.cfc"),
 			Content: []byte("component {\n\tfunction myFunc() {\n\t\treturn unknownVar;\n\t}\n}\n"),
 		}})
@@ -90,7 +90,7 @@ func TestRuleParityFixes(t *testing.T) {
 
 		runner := NewNativeRunner(DefaultRegistry, "", "test")
 
-		run, err := runner.LintContent(context.Background(), []cflint.Source{{
+		run, err := runner.LintContent(context.Background(), []report.Source{{
 			Path:    filepath.Join(dir, "index.cfs"),
 			Content: []byte("binary search index {{{{"),
 		}})

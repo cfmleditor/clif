@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 const RegenerateHint = "clif lint --write <project>, or the editor's clif.exportLint command"
 
 // engineHeader opens the report header line naming the lint engine that wrote
-// it. clif check reads it back (ReportEngine) so a baseline is compared with
+// it. clif check reads it back (EngineOf) so a baseline is compared with
 // findings from the engine that produced it: native and CFLint word some
 // findings differently, and entries match by exact message.
 const engineHeader = "Lint engine: "
@@ -25,10 +25,10 @@ const engineHeader = "Lint engine: "
 // engine was recorded, when CFLint was the only engine.
 const legacyHeader = "CFLint issues across the project"
 
-// ReportEngine reads the engine a known-issues report was written by from its
+// EngineOf reads the engine a known-issues report was written by from its
 // header: the recorded name, "cflint" for a report from before engines were
 // recorded, or "" when the file is not a generated lint report.
-func ReportEngine(content string) string {
+func EngineOf(content string) string {
 	legacy := false
 
 	for line := range strings.Lines(content) {

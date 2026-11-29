@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/lint"
+	lintreport "github.com/cfmleditor/clif/internal/lint/report"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/unresolved"
 )
@@ -120,7 +120,7 @@ func (s *Server) handleExport(kind string) (any, error) {
 
 // exportScope is what an export scans and the files it writes. The unresolved
 // report scans every workspace folder, since resolving a call reads them all.
-// The CFLint report scans only the folders open in the editor (cflint.ScanRoots,
+// The CFLint report scans only the folders open in the editor (lintreport.ScanRoots,
 // as the cflint CLI does with its arguments), and refuses a report file whose
 // directory holds more than that, which rewriting would empty of everything
 // else's entries. It used to lint every workspace folder: a tassweb window,
@@ -160,7 +160,7 @@ func (s *Server) exportScope(kind string) (roots, targets, writeRoots []string, 
 		open = []string{configDir}
 	}
 
-	targets, err = cflint.WriteTargets(targets, open)
+	targets, err = lintreport.WriteTargets(targets, open)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf(`%w. Open that folder, or list a report file under %s in knownIssues with "generate": "lint"`,
 			err, strings.Join(open, ", "))
@@ -170,7 +170,7 @@ func (s *Server) exportScope(kind string) (roots, targets, writeRoots []string, 
 		return nil, nil, nil, err
 	}
 
-	roots = cflint.ScanRoots(open, configDir, s.WorkspaceFolders)
+	roots = lintreport.ScanRoots(open, configDir, s.WorkspaceFolders)
 
 	return roots, targets, writeRoots, nil
 }
@@ -249,7 +249,7 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 	}
 
 	engine, _ := config.NormalizeLintEngine(s.LintEngine)
-	reports, left := cflint.Reports(found, targets, s.Version, engine)
+	reports, left := lintreport.Reports(found, targets, s.Version, engine)
 
 	out := make([]report, 0, len(reports))
 	for _, r := range reports {

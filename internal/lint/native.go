@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
@@ -57,7 +57,7 @@ func NewNativeRunner(reg *Registry, minSeverity, version string) *NativeRunner {
 	minRank := 0
 
 	if minSeverity != "" {
-		if r, ok := cflint.MinSeverityRank(minSeverity); ok {
+		if r, ok := report.MinSeverityRank(minSeverity); ok {
 			minRank = r
 		}
 	}
@@ -80,8 +80,8 @@ func (n *NativeRunner) Registry() *Registry {
 }
 
 // Lint runs native rules over files read from disk.
-func (n *NativeRunner) Lint(ctx context.Context, files []string) (*cflint.Run, error) {
-	sources := make([]cflint.Source, 0, len(files))
+func (n *NativeRunner) Lint(ctx context.Context, files []string) (*report.Run, error) {
+	sources := make([]report.Source, 0, len(files))
 
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
@@ -93,7 +93,7 @@ func (n *NativeRunner) Lint(ctx context.Context, files []string) (*cflint.Run, e
 			return nil, err
 		}
 
-		sources = append(sources, cflint.Source{Path: f, Content: data})
+		sources = append(sources, report.Source{Path: f, Content: data})
 	}
 
 	return n.LintContent(ctx, sources)
@@ -110,8 +110,8 @@ func isLintableExt(filePath string) bool {
 
 // LintContent runs native rules over in-memory sources in parallel across
 // available CPU cores, returning deterministically sorted findings.
-func (n *NativeRunner) LintContent(ctx context.Context, sources []cflint.Source) (*cflint.Run, error) {
-	run := &cflint.Run{Version: n.version}
+func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source) (*report.Run, error) {
+	run := &report.Run{Version: n.version}
 	if len(sources) == 0 {
 		return run, nil
 	}
@@ -207,7 +207,7 @@ func (n *NativeRunner) Scan(ctx context.Context, filePath string) ([]protocol.Di
 // diagnostics without reading from disk, enabling instant live diagnostics on
 // unsaved editor buffers.
 func (n *NativeRunner) ScanContent(ctx context.Context, filePath string, content []byte) ([]protocol.Diagnostic, error) {
-	run, err := n.LintContent(ctx, []cflint.Source{{Path: filePath, Content: content}})
+	run, err := n.LintContent(ctx, []report.Source{{Path: filePath, Content: content}})
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func (n *NativeRunner) ScanContent(ctx context.Context, filePath string, content
 	return runToDiagnostics(run), nil
 }
 
-func runToDiagnostics(run *cflint.Run) []protocol.Diagnostic {
+func runToDiagnostics(run *report.Run) []protocol.Diagnostic {
 	diags := make([]protocol.Diagnostic, 0, len(run.Issues))
 
 	for i := range run.Issues {
@@ -259,7 +259,7 @@ func (n *NativeRunner) ScanFiles(ctx context.Context, files []string) (map[strin
 	return run.Diagnostics(), nil
 }
 
-func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) []cflint.RunIssue {
+func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) []report.RunIssue {
 	fc := &FileContext{
 		Path:     filePath,
 		Content:  content,
@@ -270,7 +270,7 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 
 	suppressions := ParseSuppressions(string(content))
 
-	var out []cflint.RunIssue
+	var out []report.RunIssue
 
 	for _, rule := range rules {
 		if !rc.RuleEnabled(rule.Code) {
@@ -279,7 +279,7 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 
 		sev := rc.RuleSeverity(rule.Code, rule.DefaultSeverity)
 		if n.minRank > 0 {
-			if rank, ok := cflint.MinSeverityRank(sev); ok && rank > n.minRank {
+			if rank, ok := report.MinSeverityRank(sev); ok && rank > n.minRank {
 				continue
 			}
 		}
@@ -306,11 +306,11 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 					loc.FileName = filepath.Base(filePath)
 				}
 
-				single := cflint.Issue{
+				single := report.Issue{
 					Severity:  iss.Severity,
 					ID:        iss.ID,
 					Message:   iss.Message,
-					Locations: []cflint.Location{loc},
+					Locations: []report.Location{loc},
 				}
 
 				raw, err := json.Marshal(single)
@@ -318,7 +318,7 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 					continue
 				}
 
-				out = append(out, cflint.RunIssue{Issue: single, Raw: raw})
+				out = append(out, report.RunIssue{Issue: single, Raw: raw})
 			}
 		}
 	}
@@ -385,8 +385,8 @@ func countLines(content []byte) int {
 	return n
 }
 
-func sortRunIssues(issues []cflint.RunIssue) {
-	slices.SortFunc(issues, func(a, b cflint.RunIssue) int {
+func sortRunIssues(issues []report.RunIssue) {
+	slices.SortFunc(issues, func(a, b report.RunIssue) int {
 		la, lb := firstLoc(a.Issue), firstLoc(b.Issue)
 
 		return cmp.Or(
@@ -399,9 +399,9 @@ func sortRunIssues(issues []cflint.RunIssue) {
 	})
 }
 
-func firstLoc(iss cflint.Issue) cflint.Location {
+func firstLoc(iss report.Issue) report.Location {
 	if len(iss.Locations) == 0 {
-		return cflint.Location{}
+		return report.Location{}
 	}
 
 	return iss.Locations[0]

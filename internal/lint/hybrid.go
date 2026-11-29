@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"go.lsp.dev/protocol"
 )
 
@@ -25,7 +25,7 @@ func NewHybridRunner(native *NativeRunner, fallback Engine) *HybridRunner {
 
 // Lint runs native rules and, if needed, merges fallback findings for rules
 // not yet covered natively.
-func (h *HybridRunner) Lint(ctx context.Context, files []string) (*cflint.Run, error) {
+func (h *HybridRunner) Lint(ctx context.Context, files []string) (*report.Run, error) {
 	nativeRun, err := h.native.Lint(ctx, files)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func fallbackRuleEnabled(cache *rcDirCache, filePath, code string) bool {
 
 // LintContent runs native rules over in-memory sources and merges fallback
 // findings when needed.
-func (h *HybridRunner) LintContent(ctx context.Context, sources []cflint.Source) (*cflint.Run, error) {
+func (h *HybridRunner) LintContent(ctx context.Context, sources []report.Source) (*report.Run, error) {
 	nativeRun, err := h.native.LintContent(ctx, sources)
 	if err != nil {
 		return nil, err
@@ -163,13 +163,13 @@ func (h *HybridRunner) needsFallback(files []string) bool {
 	return false
 }
 
-func (h *HybridRunner) merge(nativeRun, fbRun *cflint.Run) *cflint.Run {
+func (h *HybridRunner) merge(nativeRun, fbRun *report.Run) *report.Run {
 	reg := h.native.Registry()
-	out := &cflint.Run{
+	out := &report.Run{
 		Version:    nativeRun.Version,
 		TotalFiles: max(nativeRun.TotalFiles, fbRun.TotalFiles),
 		TotalLines: max(nativeRun.TotalLines, fbRun.TotalLines),
-		Issues:     append([]cflint.RunIssue(nil), nativeRun.Issues...),
+		Issues:     append([]report.RunIssue(nil), nativeRun.Issues...),
 	}
 
 	cache := h.newRCCache()

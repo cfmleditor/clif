@@ -1,49 +1,15 @@
 package cflint
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 
-	"go.lsp.dev/protocol"
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
-
-// Run is a whole lint run's result, as CFLint reports it, merged across the
-// several CFLint processes one run takes: the issues at or above the runner's
-// severity floor, and the totals CFLint's own reports print.
-type Run struct {
-	// Version is CFLint's, as its JSON report gives it.
-	Version string
-	// Issues hold one location each, ordered by file, line, column and rule,
-	// so the same project gives the same report.
-	Issues []RunIssue
-	// TotalFiles and TotalLines are what CFLint read.
-	TotalFiles int
-	TotalLines int
-}
-
-// RunIssue is one issue, parsed, together with CFLint's JSON for it, which the
-// JSON report passes through unchanged so a consumer of CFLint's own schema
-// reads every field it always did.
-type RunIssue struct {
-	Issue
-
-	Raw json.RawMessage
-}
-
-// Source is a file's path and the content to lint under it: what is staged,
-// say, rather than what is on disk. CFLint reads .cflintrc and resolves
-// @CFLintIgnore against the path, so they apply as they would to the file.
-type Source struct {
-	Path    string
-	Content []byte
-}
 
 // rawReport is CFLint's JSON report, keeping each issue's JSON.
 type rawReport struct {
@@ -57,7 +23,7 @@ type rawReport struct {
 
 // Lint runs CFLint over files from disk, several to a process and a few
 // processes at once, as ScanFiles does.
-func (r *Runner) Lint(ctx context.Context, files []string) (*Run, error) {
+func (r *Runner) Lint(ctx context.Context, files []string) (*report.Run, error) {
 	var jobs [][]string
 
 	for start := 0; start < len(files); start += filesPerRun {
@@ -70,7 +36,7 @@ func (r *Runner) Lint(ctx context.Context, files []string) (*Run, error) {
 
 // LintContent runs CFLint over each source's content, one process each, since
 // CFLint reads only one file from stdin.
-func (r *Runner) LintContent(ctx context.Context, sources []Source) (*Run, error) {
+func (r *Runner) LintContent(ctx context.Context, sources []report.Source) (*report.Run, error) {
 	jobs := make([][]string, 0, len(sources))
 	stdin := make([][]byte, 0, len(sources))
 
@@ -82,8 +48,8 @@ func (r *Runner) LintContent(ctx context.Context, sources []Source) (*Run, error
 	return r.lintJobs(ctx, jobs, stdin)
 }
 
-func (r *Runner) lintJobs(ctx context.Context, jobs [][]string, stdin [][]byte) (*Run, error) {
-	run := &Run{}
+func (r *Runner) lintJobs(ctx context.Context, jobs [][]string, stdin [][]byte) (*report.Run, error) {
+	run := &report.Run{}
 
 	var (
 		mu       sync.Mutex
@@ -112,13 +78,13 @@ func (r *Runner) lintJobs(ctx context.Context, jobs [][]string, stdin [][]byte) 
 				in = stdin[i]
 			}
 
-			report, err := r.runRaw(ctx, in, append(args, "-json", "-stdout", "-q")...)
+			raw, err := r.runRaw(ctx, in, append(args, "-json", "-stdout", "-q")...)
 
 			mu.Lock()
 			defer mu.Unlock()
 
 			if err == nil {
-				err = run.add(report, r.minRank)
+				err = addReport(run, raw, r.minRank)
 			}
 
 			if err != nil && firstErr == nil {
@@ -137,47 +103,32 @@ func (r *Runner) lintJobs(ctx context.Context, jobs [][]string, stdin [][]byte) 
 		return nil, firstErr
 	}
 
-	run.sort()
+	run.Sort()
 
 	return run, nil
 }
 
-// sort orders the issues by file, line, column and rule. The processes of one
-// run finish in any order, so without it the same project gave a differently
-// ordered report each time.
-func (run *Run) sort() {
-	slices.SortStableFunc(run.Issues, func(a, b RunIssue) int {
-		la, lb := firstLocation(&a.Issue), firstLocation(&b.Issue)
-
-		return cmp.Or(
-			cmp.Compare(la.File, lb.File),
-			cmp.Compare(la.Line, lb.Line),
-			cmp.Compare(la.Column, lb.Column),
-			cmp.Compare(a.ID, b.ID),
-		)
-	})
-}
-
-// add merges one CFLint report into the run, dropping issues under minRank.
-func (run *Run) add(report *rawReport, minRank int) error {
+// addReport merges one CFLint report into the run, dropping issues under
+// minRank.
+func addReport(run *report.Run, raw *rawReport, minRank int) error {
 	if run.Version == "" {
-		run.Version = report.Version
+		run.Version = raw.Version
 	}
 
-	run.TotalFiles += report.Counts.TotalFiles
-	run.TotalLines += report.Counts.TotalLines
+	run.TotalFiles += raw.Counts.TotalFiles
+	run.TotalLines += raw.Counts.TotalLines
 
-	for _, raw := range report.Issues {
-		var issue Issue
-		if err := json.Unmarshal(raw, &issue); err != nil {
+	for _, js := range raw.Issues {
+		var issue report.Issue
+		if err := json.Unmarshal(js, &issue); err != nil {
 			return fmt.Errorf("parsing a cflint issue: %w", err)
 		}
 
-		if !meetsFloor(issue.Severity, minRank) {
+		if !report.MeetsFloor(issue.Severity, minRank) {
 			continue
 		}
 
-		run.Issues = append(run.Issues, RunIssue{Issue: issue, Raw: raw})
+		run.Issues = append(run.Issues, report.RunIssue{Issue: issue, Raw: js})
 	}
 
 	return nil
@@ -201,56 +152,10 @@ func (r *Runner) runRaw(ctx context.Context, stdin []byte, args ...string) (*raw
 		return nil, fmt.Errorf("cflint failed: %w; stderr: %s", err, stderr.String())
 	}
 
-	var report rawReport
-	if err := json.Unmarshal(out, &report); err != nil {
+	var raw rawReport
+	if err := json.Unmarshal(out, &raw); err != nil {
 		return nil, fmt.Errorf("parsing cflint output: %w\nstdout: %s\nstderr: %s", err, string(out), stderr.String())
 	}
 
-	return &report, nil
-}
-
-// firstLocation is where an issue is, for ordering: CFLint gives each issue
-// one location, but an empty list must not panic.
-func firstLocation(issue *Issue) Location {
-	if len(issue.Locations) == 0 {
-		return Location{}
-	}
-
-	return issue.Locations[0]
-}
-
-// Diagnostics is the run as editor diagnostics keyed by file, the shape the
-// known-issues report is written from.
-func (run *Run) Diagnostics() map[string][]protocol.Diagnostic {
-	out := map[string][]protocol.Diagnostic{}
-
-	issues := make([]Issue, 0, len(run.Issues))
-	for i := range run.Issues {
-		issues = append(issues, run.Issues[i].Issue)
-	}
-
-	eachDiagnostic(Result{Issues: issues}, noSeverityFloor, func(file string, d protocol.Diagnostic) {
-		file = filepath.Clean(file)
-		out[file] = append(out[file], d)
-	})
-
-	return out
-}
-
-// KeepLines drops every issue not on one of lines (by cleaned path, then
-// 1-based line), returning how many it dropped.
-func (run *Run) KeepLines(lines map[string]map[int]bool) int {
-	kept := run.Issues[:0]
-
-	for i := range run.Issues {
-		loc := firstLocation(&run.Issues[i].Issue)
-		if lines[filepath.Clean(loc.File)][loc.Line] {
-			kept = append(kept, run.Issues[i])
-		}
-	}
-
-	dropped := len(run.Issues) - len(kept)
-	run.Issues = kept
-
-	return dropped
+	return &raw, nil
 }

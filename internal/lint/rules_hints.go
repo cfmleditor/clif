@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -128,11 +128,11 @@ func extractFuncReturnType(src string, sp *parser.FunctionSpan) string {
 	return retType.String()
 }
 
-func checkFunctionTypeMissing(fc *FileContext) []cflint.Issue {
+func checkFunctionTypeMissing(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -148,11 +148,11 @@ func checkFunctionTypeMissing(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkFunctionTypeAny(fc *FileContext) []cflint.Issue {
+func checkFunctionTypeAny(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -241,7 +241,7 @@ func hasHintAttrInHeader(header string) bool {
 	}
 }
 
-func checkComponentHintMissing(fc *FileContext) []cflint.Issue {
+func checkComponentHintMissing(fc *FileContext) []report.Issue {
 	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
 		return nil
 	}
@@ -263,7 +263,7 @@ func checkComponentHintMissing(fc *FileContext) []cflint.Issue {
 			return nil
 		}
 
-		return []cflint.Issue{fc.IssueAt(tag.Start, fmt.Sprintf("Component %s is missing a hint.", compName), compName)}
+		return []report.Issue{fc.IssueAt(tag.Start, fmt.Sprintf("Component %s is missing a hint.", compName), compName)}
 	}
 
 	// Script component: `component ... {`
@@ -292,7 +292,7 @@ func checkComponentHintMissing(fc *FileContext) []cflint.Issue {
 					return nil
 				}
 
-				return []cflint.Issue{fc.IssueAt(absOff, fmt.Sprintf("Component %s is missing a hint.", compName), compName)}
+				return []report.Issue{fc.IssueAt(absOff, fmt.Sprintf("Component %s is missing a hint.", compName), compName)}
 			}
 		}
 	}
@@ -300,11 +300,11 @@ func checkComponentHintMissing(fc *FileContext) []cflint.Issue {
 	return nil
 }
 
-func checkFunctionHintMissing(fc *FileContext) []cflint.Issue {
+func checkFunctionHintMissing(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -337,10 +337,10 @@ func checkFunctionHintMissing(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkArgHintMissing(fc *FileContext) []cflint.Issue {
+func checkArgHintMissing(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, tag := range parser.CFTags(src, "cfargument") {
 		if tag.Close {
@@ -362,8 +362,8 @@ func checkArgHintMissing(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkArgMissingName(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkArgMissingName(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, tag := range parser.CFTags(fc.Text(), "cfargument") {
 		if tag.Close {
@@ -378,11 +378,11 @@ func checkArgMissingName(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkArgHintMissingScript(fc *FileContext) []cflint.Issue {
+func checkArgHintMissingScript(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -451,10 +451,10 @@ func hasDocArgTag(doc, argName string) bool {
 	return false
 }
 
-func checkArgDefaultMissing(fc *FileContext) []cflint.Issue {
+func checkArgDefaultMissing(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	// 1. Tag `<cfargument>` without `required="true"` and without `default`.
 	for _, tag := range parser.CFTags(src, "cfargument") {
@@ -494,11 +494,11 @@ func checkArgDefaultMissing(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkScriptArgDefaults(fc *FileContext, paramsText string, baseOffset int, funcName string) []cflint.Issue {
+func checkScriptArgDefaults(fc *FileContext, paramsText string, baseOffset int, funcName string) []report.Issue {
 	sc := parser.NewSourceScanner(paramsText)
 
 	var (
-		out   []cflint.Issue
+		out   []report.Issue
 		toks  []parser.Token
 		depth = 0
 	)
@@ -568,10 +568,10 @@ func checkScriptArgDefaults(fc *FileContext, paramsText string, baseOffset int, 
 	return out
 }
 
-func checkArgTypeAny(fc *FileContext) []cflint.Issue {
+func checkArgTypeAny(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	// 1. Tag `<cfargument type="any">`.
 	for _, tag := range parser.CFTags(src, "cfargument") {
@@ -605,11 +605,11 @@ func checkArgTypeAny(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkScriptArgTypeAny(fc *FileContext, paramsText string, baseOffset int, funcName string) []cflint.Issue {
+func checkScriptArgTypeAny(fc *FileContext, paramsText string, baseOffset int, funcName string) []report.Issue {
 	sc := parser.NewSourceScanner(paramsText)
 
 	var (
-		out   []cflint.Issue
+		out   []report.Issue
 		toks  []parser.Token
 		depth = 0
 	)
@@ -669,7 +669,7 @@ func checkScriptArgTypeAny(fc *FileContext, paramsText string, baseOffset int, f
 	return out
 }
 
-func checkUseDisplayName(fc *FileContext) []cflint.Issue {
+func checkUseDisplayName(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
 	for _, tag := range parser.CFTags(src, "cfcomponent") {
@@ -678,7 +678,7 @@ func checkUseDisplayName(fc *FileContext) []cflint.Issue {
 		}
 
 		if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
-			return []cflint.Issue{fc.IssueAt(tag.Start, fmt.Sprintf("Use displayName attribute instead of name attribute on component %s.", name), name)}
+			return []report.Issue{fc.IssueAt(tag.Start, fmt.Sprintf("Use displayName attribute instead of name attribute on component %s.", name), name)}
 		}
 
 		return nil
@@ -706,7 +706,7 @@ func checkUseDisplayName(fc *FileContext) []cflint.Issue {
 				}
 
 				if name := extractNamedAttr(header, "name"); name != "" {
-					return []cflint.Issue{fc.IssueAt(absOff, fmt.Sprintf("Use displayName attribute instead of name attribute on component %s.", name), name)}
+					return []report.Issue{fc.IssueAt(absOff, fmt.Sprintf("Use displayName attribute instead of name attribute on component %s.", name), name)}
 				}
 
 				return nil

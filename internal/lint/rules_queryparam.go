@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -107,7 +107,7 @@ func (m *queryParamMatcher) exempt(expr string, off int) bool {
 	return m.trusted != nil && m.trusted.trusted(expr, off)
 }
 
-func checkCFQueryParamReq(fc *FileContext) []cflint.Issue {
+func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "<cfquery") < 0 {
 		return nil
@@ -116,7 +116,7 @@ func checkCFQueryParamReq(fc *FileContext) []cflint.Issue {
 	matcher := newQueryParamMatcher(fc)
 	lines := fc.Lines()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	openEnd := -1
 
@@ -150,8 +150,8 @@ func checkCFQueryParamReq(fc *FileContext) []cflint.Issue {
 
 // scanQueryBodyHashes finds `#expr#` interpolations inside a <cfquery> body
 // that are outside <cfqueryparam>, <cfprocparam>, and CFML comments.
-func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []string, matcher *queryParamMatcher) []cflint.Issue {
-	var out []cflint.Issue
+func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []string, matcher *queryParamMatcher) []report.Issue {
+	var out []report.Issue
 
 	for i := 0; i < len(body); {
 		switch body[i] {
@@ -328,7 +328,7 @@ func skipTag(s string, start int) int {
 	return start
 }
 
-func checkQueryParamReq(fc *FileContext) []cflint.Issue {
+func checkQueryParamReq(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "queryExecute") < 0 && parser.IndexFold(src, "setSQL") < 0 {
 		return nil
@@ -337,7 +337,7 @@ func checkQueryParamReq(fc *FileContext) []cflint.Issue {
 	matcher := newQueryParamMatcher(fc)
 	lines := fc.Lines()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript {

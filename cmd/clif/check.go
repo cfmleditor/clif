@@ -17,6 +17,7 @@ import (
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/unresolved"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -198,7 +199,7 @@ func parseCheckFlags(args []string) checkFlags {
 	}
 
 	if fl.minSeverity != "" {
-		if _, ok := cflint.MinSeverityRank(fl.minSeverity); !ok {
+		if _, ok := report.MinSeverityRank(fl.minSeverity); !ok {
 			checkFailf("--min-severity %q is not a CFLint level\n\n%s", fl.minSeverity, checkUsage)
 		}
 	}
@@ -431,7 +432,7 @@ func (env *checkEnv) lintEngineFor(rule *config.ResolvedCheckRule, configured st
 			if n, ok := config.NormalizeLintEngine(configured); ok && n != be {
 				env.warnf("lint: the baseline was written by the %s engine but linting.engine is %s; "+
 					"findings worded differently will show as new until it is regenerated (%s)\n",
-					be, n, cflint.RegenerateHint)
+					be, n, report.RegenerateHint)
 			}
 		}
 
@@ -444,7 +445,7 @@ func (env *checkEnv) lintEngineFor(rule *config.ResolvedCheckRule, configured st
 	}
 
 	env.warnf("lint: the baseline was written by the %s engine, so check lints with %s to match it; "+
-		"regenerate the baseline (%s) to move to the native default\n", be, be, cflint.RegenerateHint)
+		"regenerate the baseline (%s) to move to the native default\n", be, be, report.RegenerateHint)
 
 	return be
 }
@@ -455,7 +456,7 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	engineName := ""
 
 	if env.cfg != nil {
-		scanRoots = cflint.ScanRoots(env.roots, env.configDir, env.cfg.WorkspaceFolders())
+		scanRoots = report.ScanRoots(env.roots, env.configDir, env.cfg.WorkspaceFolders())
 		minSeverity = env.cfg.LintMinSeverity()
 		engineName = env.cfg.LintEngine()
 	}
@@ -464,7 +465,7 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	case env.fl.minSeverity != "":
 		minSeverity = env.fl.minSeverity
 	case rule.MinSeverity != "":
-		if _, ok := cflint.MinSeverityRank(rule.MinSeverity); !ok {
+		if _, ok := report.MinSeverityRank(rule.MinSeverity); !ok {
 			return fmt.Errorf("check.cflint.minSeverity %q is not a CFLint level", rule.MinSeverity)
 		}
 
@@ -545,9 +546,9 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 }
 
 // firstLocation is where a CFLint issue is reported.
-func firstLocation(issue *cflint.Issue) cflint.Location {
+func firstLocation(issue *report.Issue) report.Location {
 	if len(issue.Locations) == 0 {
-		return cflint.Location{Message: issue.Message}
+		return report.Location{Message: issue.Message}
 	}
 
 	return issue.Locations[0]
@@ -657,7 +658,7 @@ func (env *checkEnv) baselineLintEngine(rule *config.ResolvedCheckRule) string {
 			return ""
 		}
 
-		e := cflint.ReportEngine(string(data))
+		e := report.EngineOf(string(data))
 		if e == "" || (engine != "" && e != engine) {
 			return ""
 		}
