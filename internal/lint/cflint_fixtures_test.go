@@ -79,9 +79,6 @@ var vendoredLineOverrides = map[string][]lineRule{
 
 // vendoredSkips records vendored fixtures intentionally not matched.
 var vendoredSkips = map[string]string{
-	// @CFLintIgnore placed above an HTML <div> wrapping <cfsavecontent><cfscript>;
-	// native intentionally does not extend suppressions across arbitrary HTML containers.
-	"Ignores/ignoreCFMLAny3_Nested.cfc": "suppression above HTML <div> wrapper",
 	// Upstream .expected.txt has malformed JSON (`/"qry/"` instead of `\"qry\"`).
 	"VarScoper/cfqueryparam_569.cfc": "malformed JSON in upstream expected.txt",
 	// Upstream .expected.txt has malformed JSON (`/"abs/"` instead of `\"abs\"`).

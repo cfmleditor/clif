@@ -74,10 +74,11 @@ func (s *LineSuppressions) addNextNonBlank(lines []string, startIdx int, codes [
 }
 
 // extendOverTarget extends a suppression placed directly above a multi-line
-// opening tag (e.g. `<cfif>`, `<cfset>`, `<cfloop>`), a `<cfquery>`,
-// `<cfscript>`, `<cffunction>`, `<cfcomponent>`, or a script `component`/`function`
-// declaration to cover that target's body. It intentionally does NOT extend over
-// arbitrary container tags like `<cftry>`.
+// opening tag, an enclosing tag element (e.g. `<cfquery>`, `<cftry>`, `<cfif>`,
+// `<cffunction>`, `<cfscript>`, `<div>`, `<form>`), `<cfcomponent>`, or a script
+// `component`/`function` declaration to cover that target's body. Void or
+// self-closing tags without a matching closing tag only cover their own opening
+// tag lines.
 func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimmed string, codes []string) {
 	low := strings.ToLower(trimmed)
 
@@ -102,39 +103,176 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 		return
 	}
 
-	// 1. Cover all lines of a multi-line opening tag `<cf... \n ... >`.
-	endTagIdx := findTagCloseLine(lines, startIdx)
+	// 1. Cover all lines of a multi-line opening tag `<tag \n ... >`.
+	endTagIdx, closeCol, selfClosing := findTagClosePos(lines, startIdx)
 	for l := startIdx + 1; l <= endTagIdx; l++ {
 		s.addLine(l+1, codes)
 	}
 
+	tagName := extractLeadingTagName(low)
+	if tagName == "" {
+		return
+	}
+
 	// 2. `<cfcomponent>` suppresses the entire component file.
-	if hasTagPrefix(low, "<cfcomponent") {
+	if tagName == "cfcomponent" {
 		s.addFileWide(codes)
 
 		return
 	}
 
-	// 3. Cover body of `<cfquery>`, `<cffunction>`, and `<cfscript>` through closing tag.
-	for _, pair := range [][2]string{
-		{"<cfquery", "</cfquery>"},
-		{"<cffunction", "</cffunction>"},
-		{"<cfscript", "</cfscript>"},
-	} {
-		if hasTagPrefix(low, pair[0]) {
-			for l := startIdx; l < len(lines); l++ {
-				s.addLine(l+1, codes)
+	// 3. Cover the body of any paired opening tag (`<cfquery>`, `<cffunction>`,
+	// `<cfscript>`, `<cftry>`, `<cfif>`, `<div>`, `<form>`, custom tags, etc.)
+	// through its matching closing tag, respecting nesting and CFML comments.
+	if selfClosing || isVoidTagForSuppress(tagName) {
+		return
+	}
 
-				if strings.Contains(strings.ToLower(lines[l]), pair[1]) {
-					return
-				}
-			}
+	if closeLine := findMatchingCloseTagLine(lines, endTagIdx, closeCol+1, tagName); closeLine >= startIdx {
+		for l := endTagIdx + 1; l <= closeLine; l++ {
+			s.addLine(l+1, codes)
 		}
 	}
 }
 
-func hasTagPrefix(low, prefix string) bool {
-	return strings.HasPrefix(low, prefix) && (len(low) == len(prefix) || !isTagNameChar(low[len(prefix)]))
+func extractLeadingTagName(low string) string {
+	if len(low) < 2 || low[0] != '<' {
+		return ""
+	}
+
+	end := 1
+	for end < len(low) && (isTagNameChar(low[end]) || low[end] == ':') {
+		end++
+	}
+
+	return low[1:end]
+}
+
+// isVoidTagForSuppress lists common CFML and HTML tags that never have a
+// matching closing tag so we avoid scanning ahead unnecessarily when they are
+// written without a trailing `/>`.
+func isVoidTagForSuppress(tagName string) bool {
+	switch tagName {
+	case "cfset", "cfparam", "cfreturn", "cfinclude", "cfargument", "cfproperty",
+		"cfabort", "cfbreak", "cfcontinue", "cfdump", "cflocation", "cfheader",
+		"cfcookie", "cfcontent", "cfexit", "cfimport", "cfrethrow", "cfthrow",
+		"cfsetting", "cflog", "cftrace", "cfflush", "cfqueryparam", "cfprocparam",
+		"cfprocresult", "cfhttpparam", "cfmailparam", "cfobject", "cfdirectory",
+		"cffile", "input", "br", "hr", "img", "meta", "link":
+		return true
+	default:
+		return false
+	}
+}
+
+// findMatchingCloseTagLine scans forward from (startLine, startCol) to find the
+// 0-based line index of the matching `</tagName>` for an opening tag at depth 1.
+// Returns -1 if no matching closing tag exists before EOF.
+func findMatchingCloseTagLine(lines []string, startLine, startCol int, tagName string) int {
+	depth := 1
+	inCFComment := false
+
+	for l := startLine; l < len(lines); l++ {
+		line := lines[l]
+
+		col := 0
+		if l == startLine {
+			col = startCol
+		}
+
+		for col < len(line) {
+			if inCFComment {
+				if end := strings.Index(line[col:], "--->"); end >= 0 {
+					col += end + 4
+					inCFComment = false
+
+					continue
+				}
+
+				break
+			}
+
+			if strings.HasPrefix(line[col:], "<!---") {
+				inCFComment = true
+				col += 5
+
+				continue
+			}
+
+			if line[col] != '<' {
+				col++
+
+				continue
+			}
+
+			closing := col+1 < len(line) && line[col+1] == '/'
+			nameStart := col + 1
+
+			if closing {
+				nameStart++
+			}
+
+			nameEnd := nameStart
+			for nameEnd < len(line) {
+				b := line[nameEnd]
+				if b >= 'A' && b <= 'Z' {
+					b += 'a' - 'A'
+				}
+
+				if !isTagNameChar(b) && b != ':' {
+					break
+				}
+
+				nameEnd++
+			}
+
+			if nameEnd > nameStart && strings.EqualFold(line[nameStart:nameEnd], tagName) {
+				if closing {
+					depth--
+					if depth == 0 {
+						return l
+					}
+				} else if !isSelfClosingTagOnLine(line, nameEnd) {
+					depth++
+				}
+
+				col = nameEnd
+
+				continue
+			}
+
+			col++
+		}
+	}
+
+	return -1
+}
+
+func isSelfClosingTagOnLine(line string, from int) bool {
+	var quote byte
+
+	for i := from; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+
+			continue
+		}
+
+		if c == '"' || c == '\'' {
+			quote = c
+
+			continue
+		}
+
+		if c == '>' {
+			return i > from && line[i-1] == '/'
+		}
+	}
+
+	return false
 }
 
 func isScriptComponentHeader(low string) bool {
@@ -196,9 +334,9 @@ func isTagNameChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
 }
 
-// findTagCloseLine returns the 0-based line index where the opening tag
-// starting on lines[startIdx] closes with `>` outside quotes.
-func findTagCloseLine(lines []string, startIdx int) int {
+// findTagClosePos returns the 0-based line index, column of the closing `>`,
+// and whether the opening tag starting on lines[startIdx] is self-closing (`/>`).
+func findTagClosePos(lines []string, startIdx int) (endLine, closeCol int, selfClosing bool) {
 	var quote byte
 
 	for l := startIdx; l < len(lines); l++ {
@@ -228,12 +366,14 @@ func findTagCloseLine(lines []string, startIdx int) int {
 			}
 
 			if c == '>' {
-				return l
+				selfClosing = i > startCol && line[i-1] == '/'
+
+				return l, i, selfClosing
 			}
 		}
 	}
 
-	return startIdx
+	return startIdx, len(lines[startIdx]), false
 }
 
 func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []string, openTok, closeTok string) {

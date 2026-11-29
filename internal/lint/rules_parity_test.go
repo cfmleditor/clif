@@ -63,42 +63,6 @@ func TestRuleParityFixes(t *testing.T) {
 		}
 	})
 
-	t.Run("SuppressionCoversMultilineTagAndCFQueryNotCFTry", func(t *testing.T) {
-		src := `<cfcomponent>
-	<cffunction name="f" output="false">
-		<!--- @CFLintIgnore SQL_SELECT_STAR,CFQUERYPARAM_REQ --->
-		<cfquery name="local.q" datasource="dsn">
-			SELECT *
-			FROM users
-			WHERE id = #arguments.id#
-		</cfquery>
-		<!--- @CFLintIgnore AVOID_USING_ISDEFINED --->
-		<cfif isDefined("a")
-			AND isDefined("b")>
-		</cfif>
-		<!--- @CFLintIgnore AVOID_USING_CFEXECUTE_TAG --->
-		<cftry>
-			<cfexecute name="ls" />
-		<cfcatch></cfcatch>
-		</cftry>
-	</cffunction>
-</cfcomponent>
-`
-		sup := ParseSuppressions(src)
-
-		if !sup.IsSuppressed(5, "SQL_SELECT_STAR") || !sup.IsSuppressed(7, "CFQUERYPARAM_REQ") {
-			t.Error("expected @CFLintIgnore above <cfquery> to cover its whole SQL body")
-		}
-
-		if !sup.IsSuppressed(11, "AVOID_USING_ISDEFINED") {
-			t.Error("expected @CFLintIgnore above multi-line <cfif> to cover all condition lines")
-		}
-
-		if sup.IsSuppressed(15, "AVOID_USING_CFEXECUTE_TAG") {
-			t.Error("expected @CFLintIgnore above <cftry> NOT to extend into its body")
-		}
-	})
-
 	t.Run("NestedQuotesInHashStringsNotVariables", func(t *testing.T) {
 		src := `<cfcomponent output="false">
 	<cffunction name="f" output="false">
@@ -292,16 +256,16 @@ func TestRuleParityClosureAndTagFixes(t *testing.T) {
 		t.Errorf("ARG_VAR_CONFLICT on cfset call with inline comment = %v, want 0", got)
 	}
 
-	// Named UDF params in `.cfm <cfscript>` should not trigger IMPLICIT_SCOPE,
-	// while custom-tag `returnVariable` still lands unscoped in VARIABLES.
+	// Named UDF params in `.cfm <cfscript>` and custom-tag `returnVariable`
+	// bindings (matching CFLint's CFMLTagInfo) should not trigger IMPLICIT_SCOPE.
 	cfmUDF := "<cfscript>function sortIt(any a, any k){ return a; }</cfscript>\n"
 	if got := runNativeRule(t, "page.cfm", "IMPLICIT_SCOPE", cfmUDF); len(got) != 0 {
 		t.Errorf("IMPLICIT_SCOPE on .cfm UDF params = %v, want 0", got)
 	}
 
 	cfmCustomTag := "<ns:lock returnVariable=\"isLocked\"></ns:lock><cfif isLocked></cfif>\n"
-	if got := runNativeRule(t, "page.cfm", "IMPLICIT_SCOPE", cfmCustomTag); len(got) != 1 {
-		t.Errorf("IMPLICIT_SCOPE on custom-tag returnVariable = %v, want 1", got)
+	if got := runNativeRule(t, "page.cfm", "IMPLICIT_SCOPE", cfmCustomTag); len(got) != 0 {
+		t.Errorf("IMPLICIT_SCOPE on custom-tag returnVariable = %v, want 0", got)
 	}
 
 	// Unscoped column names inside `<cfloop query="q">` and `<cfoutput query="q">`
@@ -372,5 +336,101 @@ func TestRuleParityClosureAndTagFixes(t *testing.T) {
 	cfldapSrc := "<cfldap action=\"query\" name=\"ldapRes\" server=\"localhost\" start=\"dc=example\">\n<cfif structKeyExists(ldapRes, \"recordCount\")></cfif>\n"
 	if got := runNativeRule(t, "auth.cfm", "IMPLICIT_SCOPE", cfldapSrc); len(got) != 0 {
 		t.Errorf("IMPLICIT_SCOPE on <cfldap name> = %v, want 0", got)
+	}
+}
+
+func TestImplicitScopeCustomTagAndFunctionValues(t *testing.T) {
+	t.Parallel()
+
+	// Custom tags (`<prefix:tag returnVariable="...">`, `<cf_tag returnVariable="...">`)
+	// and `<cfmodule returnVariable="...">` bind the named variable in caller scope.
+	customTagCFM := `<ui:lock mode="set" returnVariable="locked" />
+<cf_helper returnVariable="status" />
+<cfmodule template="mod.cfm" returnVariable="cfg" />
+<cfif locked AND status EQ "ok">
+	<cfset cfg.ready = true />
+	<cfoutput>#cfg.ready#</cfoutput>
+</cfif>
+`
+	if got := runNativeRule(t, "page.cfm", "IMPLICIT_SCOPE", customTagCFM); len(got) != 0 {
+		t.Errorf("IMPLICIT_SCOPE on custom-tag/cfmodule returnVariable = %v, want 0", got)
+	}
+
+	if got := runNativeRule(t, "page.cfm", "IMPLICIT_STRUCT_CREATION", customTagCFM); len(got) != 0 {
+		t.Errorf("IMPLICIT_STRUCT_CREATION on cfmodule returnVariable = %v, want 0", got)
+	}
+
+	// Declared functions in the same file are bound in variables scope and may be
+	// referenced as first-class values without triggering IMPLICIT_SCOPE.
+	funcValueCFC := `<cfcomponent output="false">
+	<cffunction name="renderHelper" access="public" returntype="string" output="false">
+		<cfreturn "ok" />
+	</cffunction>
+	<cffunction name="onStart" access="public" returntype="void" output="false">
+		<cfset request.renderer = renderHelper />
+		<cfset request.missing = unknownRef />
+	</cffunction>
+</cfcomponent>
+`
+	if got := runNativeRule(t, "App.cfc", "IMPLICIT_SCOPE", funcValueCFC); len(got) != 1 {
+		t.Errorf("IMPLICIT_SCOPE on declared function value = %v, want 1 issue on line 7 (unknownRef)", got)
+	}
+}
+
+func TestSuppressionCoversEnclosingTags(t *testing.T) {
+	t.Parallel()
+
+	src := `<cfcomponent>
+	<cffunction name="f" output="false">
+		<!--- @CFLintIgnore SQL_SELECT_STAR,CFQUERYPARAM_REQ --->
+		<cfquery name="local.q" datasource="dsn">
+			SELECT *
+			FROM users
+			WHERE id = #arguments.id#
+		</cfquery>
+		<!--- @CFLintIgnore AVOID_USING_ISDEFINED --->
+		<cfif isDefined("a")
+			AND isDefined("b")>
+			<cfif true>
+				<cfset local.x = isDefined("c") />
+			</cfif>
+		</cfif>
+		<cfset local.y = isDefined("d") />
+		<!--- @CFLintIgnore AVOID_USING_CFEXECUTE_TAG --->
+		<cftry>
+			<cfexecute name="ls" />
+		<cfcatch></cfcatch>
+		</cftry>
+		<cfexecute name="pwd" />
+		<!--- @CFLintIgnore GLOBAL_VAR --->
+		<cfset request.a = 1>
+		<cfset request.b = 2>
+	</cffunction>
+</cfcomponent>
+`
+	sup := ParseSuppressions(src)
+
+	if !sup.IsSuppressed(5, "SQL_SELECT_STAR") || !sup.IsSuppressed(7, "CFQUERYPARAM_REQ") {
+		t.Error("expected @CFLintIgnore above <cfquery> to cover its whole SQL body")
+	}
+
+	if !sup.IsSuppressed(11, "AVOID_USING_ISDEFINED") || !sup.IsSuppressed(13, "AVOID_USING_ISDEFINED") {
+		t.Error("expected @CFLintIgnore above <cfif> to cover condition and nested body")
+	}
+
+	if sup.IsSuppressed(16, "AVOID_USING_ISDEFINED") {
+		t.Error("expected @CFLintIgnore above <cfif> NOT to leak past </cfif>")
+	}
+
+	if !sup.IsSuppressed(19, "AVOID_USING_CFEXECUTE_TAG") {
+		t.Error("expected @CFLintIgnore above <cftry> to cover its body through </cftry>")
+	}
+
+	if sup.IsSuppressed(22, "AVOID_USING_CFEXECUTE_TAG") {
+		t.Error("expected @CFLintIgnore above <cftry> NOT to leak past </cftry>")
+	}
+
+	if !sup.IsSuppressed(24, "GLOBAL_VAR") || sup.IsSuppressed(25, "GLOBAL_VAR") {
+		t.Error("expected @CFLintIgnore above void <cfset> to cover only line 24, not line 25")
 	}
 }
