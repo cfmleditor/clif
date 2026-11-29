@@ -31,6 +31,10 @@ entry replaced Lucee's instead. `docs.IsBuiltinFunction` then said no, and the u
 report flagged each call to them as a call to an undeclared function. These files
 were rebuilt from the last generated docs that still held those entries.
 
+It also holds the few engine built-ins no source has ever documented, so that a call
+to one is not reported as a call to an undeclared function: `getcloudservice.json`
+(Adobe ColdFusion 2021's `GetCloudService`, which neither cfdocs nor Lucee lists).
+
 ## Adding to it
 
 `make generate` refuses to write a file that is missing entries the committed docs have

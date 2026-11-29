@@ -1,0 +1,21 @@
+{
+    "name": "GetCloudService",
+    "description": "Returns a handle to a cloud service (Amazon S3, Azure Blob, SQS, SNS, DynamoDB and others) configured by a credential and a service configuration, each given as a struct or as the alias of one defined in the ColdFusion Administrator. Adobe ColdFusion 2021 and later.",
+    "syntax": "GetCloudService( any cloudCred, any cloudConfig )",
+    "returns": "any",
+    "type": "function",
+    "params": [
+        {
+            "name": "cloudCred",
+            "description": "The credential alias defined in the Administrator, or a struct of the vendor's credential keys",
+            "type": "any",
+            "required": true
+        },
+        {
+            "name": "cloudConfig",
+            "description": "The service configuration alias defined in the Administrator, or a struct with the service name and its options",
+            "type": "any",
+            "required": true
+        }
+    ]
+}
