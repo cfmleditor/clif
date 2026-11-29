@@ -14,6 +14,7 @@ import (
 	"github.com/cfmleditor/clif/internal/language"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/resolve"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	"go.lsp.dev/protocol"
 )
@@ -108,9 +109,10 @@ var DefaultRegistry = NewRegistry()
 // FileContext provides parsed and raw representations of a single CFML file to
 // native lint rules, lazily parsing the tree-sitter CST once per file.
 type FileContext struct {
-	Path    string
-	Content []byte
-	RC      *RCConfig
+	Path     string
+	Content  []byte
+	RC       *RCConfig
+	Resolver *resolve.Resolver
 
 	textOnce sync.Once
 	text     string
