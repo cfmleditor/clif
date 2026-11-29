@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0]
+
 ### Added
 
 - **Native pure-Go lint engine (`linting.engine: "native"` / `"hybrid"`, now default).** Implements **99/99 (100%)** of `cfmleditor/cflint`'s `cflint.definition.json` rules in-process (zero JVM startup) with **206/206** asserted vendored `cfmleditor/cflint` fixtures passing, hierarchical `.cflintrc` inheritance and `QueryParamChecker` regex parameters, single-line, multiline, and block-scoped `@CFLintIgnore` / `// cflint ignore:` suppressions, parallel execution across `GOMAXPROCS`, live debounced in-memory LSP diagnostics on `didOpen`/`didChange`, `clif lint --engine cflint|native|hybrid`, and `clif lint --compare` parity/timing reports.
