@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- **An editor started from a rebuilt or upgraded clif joined the old daemon.** A daemon outlives the editor that started it while another is connected, and every later editor proxied into it, running the old build's code and its reading of the config. The daemon's socket now names the build as well as the project, so a new binary starts its own daemon while the old one serves its existing editors until they close; sockets left by daemons that died are removed, and `clif mcp` joins whichever build's daemon is running.
 - **`CFQUERYPARAM_REQ` split `#helper(value="#x#")#` into three findings.** A `#` inside a string literal no longer ends the interpolation, and an interpolation may span lines.
 - **The hybrid engine's CFLint fallback ignored `.clif.json` linting overrides.** With `linting.includes` set and no `.cflintrc`, CFLint ran every rule and its findings were merged unfiltered; the fallback decision and merge now use the same effective config as the native rules.
 

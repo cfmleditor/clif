@@ -219,6 +219,10 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 	// daemon and serve this client over stdio
 	log.Info("starting daemon mode", cflog.String("socket", sock), cflog.Err(proxyErr))
 
+	// Sockets left by daemons of earlier builds that died without unlinking
+	// them; a live one, of any build, keeps serving its own editors.
+	cfg.PruneStaleSockets(sock)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
