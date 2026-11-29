@@ -170,6 +170,10 @@ func collectTagInitVars(text string, dst map[string]bool) {
 			}
 		}
 	}
+
+	collectCustomTagReturnVars(text, 0, func(val string, _ int) {
+		recordTagInitName(val, dst)
+	})
 }
 
 // recordTagInitName records a top-level variable name bound by a tag attribute.

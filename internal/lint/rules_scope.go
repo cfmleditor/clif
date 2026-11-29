@@ -99,6 +99,7 @@ var scriptTagOutputAttrs = map[string]map[string]bool{
 	"cfprocresult":  {"name": true},
 	"cfstoredproc":  {"result": true},
 	"cfinvoke":      {"returnvariable": true},
+	"cfmodule":      {"returnvariable": true},
 	"cfwddx":        {"output": true},
 	"cfxml":         {"variable": true},
 	"cfpdf":         {"name": true},
@@ -212,6 +213,10 @@ func analyzeFunctionScope(content string, span *parser.FunctionSpan) *funcScopeA
 			recordOutputVarName(val, span.Body+tag.Start, a)
 		}
 	}
+
+	collectCustomTagReturnVars(body, span.Body, func(val string, off int) {
+		recordOutputVarName(val, off, a)
+	})
 
 	// 3. Scan script regions inside the function body (or <cfset> tags in tag functions).
 	if span.Params >= 0 {
@@ -1214,6 +1219,14 @@ func checkArgVarMixed(fc *FileContext) []cflint.Issue {
 
 func checkImplicitScope(fc *FileContext) []cflint.Issue {
 	compVars := collectComponentVars(fc)
+
+	funcs := fc.ParseResult().Funcs
+	for i := range funcs {
+		if funcs[i].Name != "" {
+			compVars[strings.ToLower(funcs[i].Name)] = true
+		}
+	}
+
 	qSpans := queryLoopSpans(fc.Text())
 
 	if strings.EqualFold(filepath.Ext(fc.Path), ".cfm") {
@@ -1289,6 +1302,10 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 			}
 		}
 	}
+
+	collectCustomTagReturnVars(src, 0, func(val string, off int) {
+		recordOutputVarName(val, off, a)
+	})
 
 	cfoutputDepth := 0
 
@@ -1716,4 +1733,149 @@ func collectScriptPropertyName(first parser.Token, sc *parser.Scanner, dst map[s
 			dst[strings.ToLower(last.Value)] = true
 		}
 	}
+}
+
+// collectCustomTagReturnVars scans text in a single pass for custom tags
+// (`<prefix:name ...>`, `<cf_name ...>`) and `<cfmodule ...>` carrying a
+// `returnVariable="..."` attribute (matching CFLint's CFMLTagInfo), invoking
+// onVar with the attribute value and absolute byte offset of the tag.
+func collectCustomTagReturnVars(text string, baseOffset int, onVar func(val string, offset int)) {
+	for i := 0; i < len(text); {
+		if strings.HasPrefix(text[i:], "<!---") {
+			i = parser.SkipCFMLComment(text, i)
+
+			continue
+		}
+
+		if text[i] != '<' || i+2 >= len(text) || text[i+1] == '/' || text[i+1] == '!' {
+			i++
+
+			continue
+		}
+
+		nameStart := i + 1
+		j := nameStart
+		hasColon := false
+
+		for j < len(text) {
+			b := text[j]
+			if b == ':' {
+				hasColon = true
+				j++
+
+				continue
+			}
+
+			if isIdentChar(b) || (b >= 'A' && b <= 'Z') || b == '-' {
+				j++
+
+				continue
+			}
+
+			break
+		}
+
+		if j == nameStart {
+			i++
+
+			continue
+		}
+
+		tagName := text[nameStart:j]
+		isCustomOrModule := hasColon ||
+			strings.EqualFold(tagName, "cfmodule") ||
+			(len(tagName) > 3 && strings.EqualFold(tagName[:3], "cf_"))
+
+		end := findTagCloseOffset(text, j)
+		if isCustomOrModule && end > j {
+			attrEnd := end
+			if text[end-1] == '>' {
+				attrEnd--
+			}
+
+			if val, ok := extractTagAttr(text[j:attrEnd], "returnvariable"); ok && val != "" {
+				onVar(val, baseOffset+i)
+			}
+		}
+
+		i = end
+	}
+}
+
+// extractTagAttr extracts the unquoted value of a named attribute from a tag's
+// attribute slice, matching attrName case-insensitively.
+func extractTagAttr(attrs, attrName string) (string, bool) {
+	n := len(attrs)
+	i := 0
+
+	for i < n {
+		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n' || attrs[i] == '/') {
+			i++
+		}
+
+		if i >= n {
+			return "", false
+		}
+
+		nameStart := i
+		for i < n && (isIdentChar(attrs[i]) || (attrs[i] >= 'A' && attrs[i] <= 'Z') || attrs[i] == '-' || attrs[i] == ':') {
+			i++
+		}
+
+		if i == nameStart {
+			i++
+
+			continue
+		}
+
+		name := attrs[nameStart:i]
+
+		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+			i++
+		}
+
+		if i >= n || attrs[i] != '=' {
+			continue
+		}
+
+		i++ // skip '='
+
+		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+			i++
+		}
+
+		if i >= n {
+			return "", false
+		}
+
+		var val string
+
+		if attrs[i] == '"' || attrs[i] == '\'' {
+			q := attrs[i]
+			i++
+			valStart := i
+
+			for i < n && attrs[i] != q {
+				i++
+			}
+
+			val = attrs[valStart:i]
+			if i < n {
+				i++
+			}
+		} else {
+			valStart := i
+			for i < n && attrs[i] != ' ' && attrs[i] != '\t' && attrs[i] != '\r' && attrs[i] != '\n' {
+				i++
+			}
+
+			val = attrs[valStart:i]
+		}
+
+		if strings.EqualFold(name, attrName) {
+			return val, true
+		}
+	}
+
+	return "", false
 }
