@@ -221,7 +221,7 @@ func (a *unusedFuncAnalysis) addLocal(name string, offset int) {
 func scanTagsForUnused(body string, baseOffset int, a *unusedFuncAnalysis) {
 	// Tag output attributes (e.g. `<cfloop index="iIdx">`, `<cfquery name="qWork">`):
 	// mark matching pre-declared var as used; if `local.foo`, record as local decl.
-	for _, tag := range parser.CFTags(body, "cfloop", "cfquery", "cfhttp", "cffile", "cfsavecontent", "cfdirectory", "cfprocresult", "cfstoredproc", "cfinvoke", "cfwddx", "cfxml") {
+	for _, tag := range parser.CFTags(body, outputBindingTagNames...) {
 		if tag.Close {
 			continue
 		}

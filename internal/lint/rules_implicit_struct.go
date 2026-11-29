@@ -150,7 +150,8 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 }
 
 func collectTagInitVars(text string, dst map[string]bool) {
-	for _, tag := range parser.CFTags(text, "cfparam", "cfloop", "cfquery", "cfhttp", "cffile", "cfsavecontent", "cfdirectory", "cfprocresult", "cfstoredproc", "cfinvoke", "cfwddx", "cfxml") {
+	bindTags := append([]string{"cfparam"}, outputBindingTagNames...)
+	for _, tag := range parser.CFTags(text, bindTags...) {
 		if tag.Close {
 			continue
 		}

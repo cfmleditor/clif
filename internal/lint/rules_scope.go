@@ -103,6 +103,21 @@ var scriptTagOutputAttrs = map[string]map[string]bool{
 	"cfxml":         {"variable": true},
 	"cfpdf":         {"name": true},
 	"cfimage":       {"name": true, "structname": true},
+	"cfldap":        {"name": true},
+	"cfsearch":      {"name": true},
+	"cfpop":         {"name": true},
+	"cfimap":        {"name": true},
+	"cfregistry":    {"variable": true, "name": true},
+	"cfzip":         {"name": true},
+	"cfspreadsheet": {"query": true, "name": true},
+	"cfcollection":  {"name": true},
+}
+
+var outputBindingTagNames = []string{
+	"cfloop", "cfquery", "cfhttp", "cffile", "cfsavecontent",
+	"cfdirectory", "cfprocresult", "cfstoredproc", "cfinvoke",
+	"cfwddx", "cfxml", "cfpdf", "cfimage", "cfldap", "cfsearch",
+	"cfpop", "cfimap", "cfregistry", "cfzip", "cfspreadsheet", "cfcollection",
 }
 
 func hasModernLocalMode(header string) bool {
@@ -182,7 +197,7 @@ func analyzeFunctionScope(content string, span *parser.FunctionSpan) *funcScopeA
 	}
 
 	// 2. Collect tag output attributes inside the function body.
-	for _, tag := range parser.CFTags(body, "cfloop", "cfquery", "cfhttp", "cffile", "cfsavecontent", "cfdirectory", "cfprocresult", "cfstoredproc", "cfinvoke", "cfwddx", "cfxml") {
+	for _, tag := range parser.CFTags(body, outputBindingTagNames...) {
 		if tag.Close {
 			continue
 		}
@@ -1253,8 +1268,9 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 		argScoped:   make(map[string]bool),
 	}
 
-	// Collect tag-bound variables (<cfparam name>, <cfquery name>, <cfloop index/item>, etc.).
-	for _, tag := range parser.CFTags(src, "cfparam", "cfloop", "cfquery", "cfhttp", "cffile", "cfsavecontent", "cfdirectory", "cfprocresult", "cfstoredproc", "cfinvoke", "cfwddx", "cfxml") {
+	// Collect tag-bound variables (<cfparam name>, <cfquery name>, <cfloop index/item>, <cfldap name>, etc.).
+	cfmBindTags := append([]string{"cfparam"}, outputBindingTagNames...)
+	for _, tag := range parser.CFTags(src, cfmBindTags...) {
 		if tag.Close {
 			continue
 		}
