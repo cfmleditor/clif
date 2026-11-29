@@ -14,6 +14,51 @@ import (
 // from the command line diffs clean.
 const RegenerateHint = "clif lint --write <project>, or the editor's clif.exportLint command"
 
+// engineHeader opens the report header line naming the lint engine that wrote
+// it. clif check reads it back (ReportEngine) so a baseline is compared with
+// findings from the engine that produced it: native and CFLint word some
+// findings differently, and entries match by exact message.
+const engineHeader = "Lint engine: "
+
+// legacyHeader is the first header line every CFLint known-issues report has
+// carried. A report that has it but no engine line was written before the
+// engine was recorded, when CFLint was the only engine.
+const legacyHeader = "CFLint issues across the project"
+
+// ReportEngine reads the engine a known-issues report was written by from its
+// header: the recorded name, "cflint" for a report from before engines were
+// recorded, or "" when the file is not a generated lint report.
+func ReportEngine(content string) string {
+	legacy := false
+
+	for line := range strings.Lines(content) {
+		h, ok := strings.CutPrefix(line, "# ")
+		if !ok {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+
+			break
+		}
+
+		h = strings.TrimSpace(h)
+
+		if e, ok := strings.CutPrefix(h, engineHeader); ok {
+			return strings.ToLower(strings.TrimSuffix(e, "."))
+		}
+
+		if strings.HasPrefix(h, legacyHeader) {
+			legacy = true
+		}
+	}
+
+	if legacy {
+		return "cflint"
+	}
+
+	return ""
+}
+
 // Report is one generated CFLint known-issues file, before it is written.
 type Report struct {
 	Path    string
@@ -23,9 +68,9 @@ type Report struct {
 
 // Reports splits a ScanFiles result across the target files: each gets the
 // issues under its own directory, the deepest when directories nest, as a
-// known-issues file relative to that directory. It also returns how many
-// issues fell under no target.
-func Reports(found map[string][]protocol.Diagnostic, targets []string, version string) ([]Report, int) {
+// known-issues file relative to that directory, its header naming the engine
+// that found them. It also returns how many issues fell under no target.
+func Reports(found map[string][]protocol.Diagnostic, targets []string, version, engine string) ([]Report, int) {
 	rows := map[string][]knownissues.Row{}
 	left := 0
 
@@ -65,6 +110,7 @@ func Reports(found map[string][]protocol.Diagnostic, targets []string, version s
 			"to CFLint's own results once it is linted on save. Regenerate with:",
 			"  " + RegenerateHint,
 			fmt.Sprintf("%d entries; clif %s.", len(rows[t]), version),
+			engineHeader + engine + ".",
 		}, rows[t])
 
 		out = append(out, Report{Path: t, Content: b.String(), Entries: len(rows[t])})

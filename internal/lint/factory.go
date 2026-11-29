@@ -2,27 +2,38 @@ package lint
 
 import (
 	"context"
-	"strings"
+	"fmt"
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 )
 
 // NewEngine constructs the requested lint Engine ("native", "hybrid", or
-// "cflint"). Empty engineName defaults to "native".
+// "cflint"). Empty engineName defaults to "native"; any other name is an
+// error, so a misspelt linting.engine never quietly runs the CFLint subprocess.
 func NewEngine(ctx context.Context, engineName, minSeverity, version string) (Engine, error) {
-	switch strings.ToLower(strings.TrimSpace(engineName)) {
-	case "", config.LintEngineNative:
-		return NewNativeRunner(DefaultRegistry, minSeverity, version), nil
+	name, ok := config.NormalizeLintEngine(engineName)
+	if !ok {
+		return nil, fmt.Errorf("unknown lint engine %q: want one of native, hybrid, cflint", engineName)
+	}
+
+	switch name {
 	case config.LintEngineHybrid:
 		native := NewNativeRunner(DefaultRegistry, minSeverity, version)
 
 		// When CFLint is unavailable in hybrid mode, still allow native rules
-		// (which covers 100% of a native-only .cflintrc).
-		fb, _ := cflint.NewRunner(ctx, minSeverity)
+		// (which covers 100% of a native-only .cflintrc). The fallback stays
+		// a nil interface then: a typed nil *cflint.Runner stored in it would
+		// pass HybridRunner's nil check and panic on first use.
+		var fb Engine
+		if r, err := cflint.NewRunner(ctx, minSeverity); err == nil {
+			fb = r
+		}
 
 		return NewHybridRunner(native, fb), nil
-	default:
+	case config.LintEngineCFLint:
 		return cflint.NewRunner(ctx, minSeverity)
+	default:
+		return NewNativeRunner(DefaultRegistry, minSeverity, version), nil
 	}
 }

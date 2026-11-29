@@ -1258,15 +1258,17 @@ top-level keys, `references` additionally defaulting to *off*.
 
 ### Linting
 
-CFLint diagnostics are off by default and enabled per workspace. A released
-clif carries CFLint inside it (the native build, so no Java), at the version
-`scripts/fetch-cflint.sh` pins, and unpacks it into its cache the first time it
-lints, so linting needs no download. CFLint's licence is in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which each release archive
-carries. A `cflint` already on `PATH` wins. A clif
-built from source has none inside, and downloads that same pinned version
-from the `cfmleditor/CFLint` releases on first use, refusing it unless it has
-the checksum compiled into clif:
+Lint diagnostics are off by default and enabled per workspace. By default
+clif lints with its own native engine, in process, so linting needs no
+download and no Java. The `cflint` and `hybrid` engines run CFLint: a `cflint`
+already on `PATH` wins, and otherwise clif downloads the version
+`scripts/fetch-cflint.sh` pins from the `cfmleditor/CFLint` releases on first
+use, refusing it unless it has the checksum compiled into clif. Released
+binaries no longer carry CFLint inside them, so on a machine with no network
+to GitHub either put a `cflint` on `PATH` (or name one with `CLIF_CFLINT`), or
+build clif with CFLint inside: `bash scripts/fetch-cflint.sh "$(go env GOOS)"
+"$(go env GOARCH)" && go build -tags cflint_embed ./cmd/clif`. Such a binary
+must carry [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) with it:
 
 ```json
 {
@@ -1276,13 +1278,24 @@ the checksum compiled into clif:
 
 `engine` chooses the lint backend:
 
-- `"cflint"` (default) — runs the pinned `cfmleditor/cflint` subprocess on save.
-- `"native"` — runs clif's pure-Go in-process lint engine (zero JVM startup,
+- `"native"` (default) — runs clif's pure-Go in-process lint engine (zero JVM startup,
   honors `.cflintrc` inheritance/parameters and inline `@CFLintIgnore` /
   `// cflint ignore:` suppressions, and provides live debounced diagnostics as
   you type without waiting for save).
 - `"hybrid"` — runs native rules first and falls back to `cflint` only when a
-  file's `.cflintrc` enables rules not yet implemented natively.
+  file's `.cflintrc` enables rules not yet implemented natively. If CFLint
+  cannot be had, hybrid lints with the native rules alone.
+- `"cflint"` — runs the pinned `cfmleditor/cflint` subprocess on save.
+
+Any other value is an error: linting stays off and the server logs why, and
+`clif lint` and `clif check` fail naming it, rather than quietly running CFLint.
+
+A known-issues report written by `clif lint --write` (or the editor's
+`clif.exportLint`) records the engine that wrote it. `clif check` compares a
+baseline with findings from that same engine, since native and CFLint word
+some findings differently: a config that names no engine but whose baseline
+CFLint wrote (any report from before engines were recorded) is checked with
+CFLint, with a warning to regenerate the baseline to move to native.
 
 You can compare native vs `cflint` parity and timing on any project with
 `clif lint --compare <path>`.
@@ -1293,7 +1306,7 @@ set where clif or the editor starts, take over:
 
 | Variable | Effect |
 |---|---|
-| `CLIF_CFLINT` | The CFLint binary to run, ahead of PATH and the copy inside clif. An error if it names no executable file |
+| `CLIF_CFLINT` | The CFLint binary to run, ahead of PATH and any copy built inside clif. An error if it names no executable file |
 | `CLIF_CFLINT_DIR` | Where clif unpacks (or downloads) CFLint instead of the cache, as `<dir>/<version>/`. An error, not a fall-back to the temp folder, if it cannot be written |
 
 Use absolute paths: a relative one is read from the directory clif starts in,
@@ -1895,7 +1908,7 @@ just made is shadowed by another `clif` earlier on `PATH`.
 
 | Command | Description |
 |---|---|
-| `make build` | Build the binary from the committed docs, with CFLint inside, as releases are (`go build ./cmd/clif` builds without it). |
+| `make build` | Build the binary from the committed docs, as releases are. |
 | `make generate` | Fetch the pinned cfdocs commit (`docs/sources.lock`) and regenerate the built-in docs from it, `docs/retained` and the vendored Lucee docs (`docs/lucee`); refuses when an entry would be lost (see `docs/retained/README.md`). |
 | `make docs-bump` | Move the cfdocs pin and the vendored Lucee docs to upstream's latest; follow with `make generate` and review the diffs. |
 | `make test` | Run all tests. |

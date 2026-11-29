@@ -15,10 +15,9 @@
 # The tap publishes it as clif-source beside the prebuilt clif
 # (formula.sh). It is the formula homebrew-core would take, which accepts
 # only source builds: renaming the class to Clif and dropping conflicts_with
-# is the whole difference. It has no CFLint inside: a release embeds CFLint's
-# prebuilt binary (-tags cflint_embed), and a source formula should not ship
-# one, so clif uses a cflint on PATH, or downloads the pinned one on first
-# use. It builds with Homebrew's go, so it builds only once that is at least
+# is the whole difference. Like a release, it has no CFLint inside: clif
+# lints with its native engine, and for the cflint or hybrid engine uses a
+# cflint on PATH, or downloads the pinned one on first use. It builds with Homebrew's go, so it builds only once that is at least
 # go.mod's go line; the package-managers workflow builds and tests it, and
 # publishes it only when that passes.
 set -euo pipefail

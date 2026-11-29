@@ -274,7 +274,8 @@ lint: $(GOLANGCI_BIN)
 	$(GOLANGCI_BIN) run $(GOLANGCI_FLAGS) ./...
 
 # Every check CI runs on a pull request, in one command, to run before pushing:
-# build, vet (plain and with CFLint embedded), gofmt, the tests under the race
+# build, vet (plain and with CFLint embedded: the opt-in offline build the
+# README documents, no longer what releases ship), gofmt, the tests under the race
 # detector (which fail on everything a plain run would), the scan-passes guard
 # (built with its counters), lint and govulncheck.
 # The CFLint-embedding build is vetted against an empty stand-in archive, as CI

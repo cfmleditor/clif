@@ -240,7 +240,8 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 		return nil, 0, err
 	}
 
-	reports, left := cflint.Reports(found, targets, s.Version)
+	engine, _ := config.NormalizeLintEngine(s.LintEngine)
+	reports, left := cflint.Reports(found, targets, s.Version, engine)
 
 	out := make([]report, 0, len(reports))
 	for _, r := range reports {

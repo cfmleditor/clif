@@ -452,6 +452,21 @@ const (
 	LintEngineHybrid = "hybrid"
 )
 
+// NormalizeLintEngine lowercases and trims a linting.engine value, maps the
+// empty string to the default (native), and reports whether the result is one
+// of the supported engines. Every reader of the value goes through it, so the
+// server, clif lint, clif check and MCP agree on what a name means.
+func NormalizeLintEngine(name string) (string, bool) {
+	switch n := strings.ToLower(strings.TrimSpace(name)); n {
+	case "":
+		return LintEngineNative, true
+	case LintEngineNative, LintEngineHybrid, LintEngineCFLint:
+		return n, true
+	default:
+		return n, false
+	}
+}
+
 // Linting holds linting configuration.
 type Linting struct {
 	Enabled *bool `json:"enabled"`

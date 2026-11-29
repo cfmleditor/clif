@@ -136,6 +136,12 @@ type checkEnv struct {
 	logf      func(string, ...any)
 }
 
+// warnf writes to stderr even under --quiet: it is for what the user must act
+// on, not progress.
+func (env *checkEnv) warnf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "warning: "+format, args...)
+}
+
 func checkFailf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format, args...)
 	os.Exit(exitCheckError)
@@ -413,6 +419,36 @@ func firstDifferentLine(a, b []byte) int {
 	return line
 }
 
+// lintEngineFor picks the engine check lints with. A config that names one
+// gets it. One that names none gets the default (native), unless its baseline
+// was written by another engine: entries match by exact message, and native
+// and CFLint word some findings differently, so comparing a CFLint baseline
+// with native findings would report unchanged code as new. Check then lints
+// with the baseline's engine and says how to move the baseline to native.
+func (env *checkEnv) lintEngineFor(rule *config.ResolvedCheckRule, configured string) string {
+	if strings.TrimSpace(configured) != "" {
+		if be := env.baselineLintEngine(rule); be != "" {
+			if n, ok := config.NormalizeLintEngine(configured); ok && n != be {
+				env.warnf("lint: the baseline was written by the %s engine but linting.engine is %s; "+
+					"findings worded differently will show as new until it is regenerated (%s)\n",
+					be, n, cflint.RegenerateHint)
+			}
+		}
+
+		return configured
+	}
+
+	be := env.baselineLintEngine(rule)
+	if be == "" || be == config.LintEngineNative {
+		return config.LintEngineNative
+	}
+
+	env.warnf("lint: the baseline was written by the %s engine, so check lints with %s to match it; "+
+		"regenerate the baseline (%s) to move to the native default\n", be, be, cflint.RegenerateHint)
+
+	return be
+}
+
 func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule) error {
 	scanRoots := env.roots
 	minSeverity := ""
@@ -450,6 +486,8 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	if err := cflint.CheckConfigs(files); err != nil {
 		return err
 	}
+
+	engineName = env.lintEngineFor(rule, engineName)
 
 	runner, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
 	if err != nil {
@@ -531,33 +569,21 @@ func unresolvedEntryText(call, reason string) string {
 // against: the rule's file, or the reports the config generates for kind
 // that exist. It returns nil for no baseline.
 func (env *checkEnv) baseline(rule *config.ResolvedCheckRule, kind string) ([]knownissues.Entry, error) {
-	if env.fl.noBaseline || rule.Baseline == config.BaselineNone {
-		return nil, nil
-	}
-
-	if rule.Baseline != "" {
-		entries, err := readBaseline(rule.Baseline)
-		if err != nil {
-			return nil, fmt.Errorf("baseline: %w", err)
-		}
-
-		return entries, nil
-	}
-
-	if env.cfg == nil {
+	paths, explicit := env.baselinePaths(rule, kind)
+	if paths == nil {
 		return nil, nil
 	}
 
 	var out []knownissues.Entry
 
-	for _, t := range config.GenerateTargets(env.cfg.KnownIssues(), kind, env.configDir) {
-		if _, err := os.Stat(t); err != nil {
-			continue
-		}
-
+	for _, t := range paths {
 		entries, err := readBaseline(t)
 		if err != nil {
 			return nil, fmt.Errorf("baseline: %w", err)
+		}
+
+		if explicit {
+			return entries, nil
 		}
 
 		env.logf("%s: baseline %s (%d entries)\n", kind, t, len(entries))
@@ -566,6 +592,58 @@ func (env *checkEnv) baseline(rule *config.ResolvedCheckRule, kind string) ([]kn
 	}
 
 	return out, nil
+}
+
+// baselinePaths names the files baseline reads: the rule's own baseline
+// (explicit), or each generated report of kind that exists. Nil means no
+// baseline applies.
+func (env *checkEnv) baselinePaths(rule *config.ResolvedCheckRule, kind string) (paths []string, explicit bool) {
+	if env.fl.noBaseline || rule.Baseline == config.BaselineNone {
+		return nil, false
+	}
+
+	if rule.Baseline != "" {
+		return []string{rule.Baseline}, true
+	}
+
+	if env.cfg == nil {
+		return nil, false
+	}
+
+	for _, t := range config.GenerateTargets(env.cfg.KnownIssues(), kind, env.configDir) {
+		if _, err := os.Stat(t); err == nil {
+			paths = append(paths, t)
+		}
+	}
+
+	if paths == nil {
+		return nil, false
+	}
+
+	return paths, false
+}
+
+// baselineLintEngine is the engine the lint baseline files were written by,
+// when they agree on one ("" otherwise, or when none records it).
+func (env *checkEnv) baselineLintEngine(rule *config.ResolvedCheckRule) string {
+	paths, _ := env.baselinePaths(rule, config.GenerateLint)
+	engine := ""
+
+	for _, p := range paths {
+		data, err := vfs.ReadRegular(p)
+		if err != nil {
+			return ""
+		}
+
+		e := cflint.ReportEngine(string(data))
+		if e == "" || (engine != "" && e != engine) {
+			return ""
+		}
+
+		engine = e
+	}
+
+	return engine
 }
 
 func readBaseline(path string) ([]knownissues.Entry, error) {
