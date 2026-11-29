@@ -38,9 +38,10 @@ func TestGlobalVarReportsTheFirstReferenceInATagFunction(t *testing.T) {
 
 	var lines []int
 
-	for _, iss := range runNativeRuleIssues(t, "svc.cfc", "GLOBAL_VAR", src) {
-		for _, loc := range iss.Locations {
-			lines = append(lines, loc.Line)
+	issues := runNativeRuleIssues(t, "svc.cfc", "GLOBAL_VAR", src)
+	for i := range issues {
+		for j := range issues[i].Locations {
+			lines = append(lines, issues[i].Locations[j].Line)
 		}
 	}
 

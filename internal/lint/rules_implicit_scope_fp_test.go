@@ -6,14 +6,15 @@ import (
 )
 
 // implicitScopeNames returns the variable names IMPLICIT_SCOPE reports in src.
-func implicitScopeNames(t *testing.T, filename, src string) []string {
+func implicitScopeNames(t *testing.T, src string) []string {
 	t.Helper()
 
 	var names []string
 
-	for _, iss := range runNativeRuleIssues(t, filename, "IMPLICIT_SCOPE", src) {
-		for _, loc := range iss.Locations {
-			names = append(names, loc.Variable)
+	issues := runNativeRuleIssues(t, "page.cfm", "IMPLICIT_SCOPE", src)
+	for i := range issues {
+		for j := range issues[i].Locations {
+			names = append(names, issues[i].Locations[j].Variable)
 		}
 	}
 
@@ -29,7 +30,7 @@ func TestImplicitScopeSeesACFParamInTheVariablesScope(t *testing.T) {
 <cfparam name="VARIABLES.opts.mode" default="">
 <cflocation url="edit.cfm?type=#searchType#&m=#opts.mode#&n=#missing#" addtoken="false">`
 
-	if got := implicitScopeNames(t, "page.cfm", src); !slices.Equal(got, []string{"missing"}) {
+	if got := implicitScopeNames(t, src); !slices.Equal(got, []string{"missing"}) {
 		t.Errorf("got %v, want [missing]", got)
 	}
 }
@@ -40,7 +41,7 @@ func TestImplicitScopeReadsDoesNotContainAsAnOperator(t *testing.T) {
 	src := `<cfset strX = "abc">
 <cfif strX DOES NOT CONTAIN "z"><cfset useC = 1></cfif>`
 
-	if got := implicitScopeNames(t, "page.cfm", src); len(got) != 0 {
+	if got := implicitScopeNames(t, src); len(got) != 0 {
 		t.Errorf("got %v, want none", got)
 	}
 }
@@ -63,7 +64,7 @@ s = {default: {c = 1}};
 writeOutput(a & b & c);
 </cfscript>`
 
-	if got := implicitScopeNames(t, "page.cfm", src); !slices.Equal(got, []string{"c"}) {
+	if got := implicitScopeNames(t, src); !slices.Equal(got, []string{"c"}) {
 		t.Errorf("got %v, want [c]: a struct key named default is still a struct", got)
 	}
 }
@@ -80,7 +81,7 @@ writeOutput(readTooEarly);
 readTooEarly = 1;
 </cfscript>`
 
-	if got := implicitScopeNames(t, "page.cfm", src); !slices.Equal(got, []string{"neverSet", "readTooEarly"}) {
+	if got := implicitScopeNames(t, src); !slices.Equal(got, []string{"neverSet", "readTooEarly"}) {
 		t.Errorf("got %v, want [neverSet readTooEarly]", got)
 	}
 }

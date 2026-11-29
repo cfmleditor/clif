@@ -65,15 +65,7 @@ func checkUnusedPrivateMethod(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	type privMethod struct {
-		name      string
-		low       string
-		start     int
-		declStart int
-		declEnd   int
-	}
-
-	var privates []privMethod
+	var privates []privMethodHeader
 
 	privateSet := map[string]bool{}
 
@@ -97,7 +89,7 @@ func checkUnusedPrivateMethod(fc *FileContext) []report.Issue {
 			declEnd = sp.Start + len(sp.Name)
 		}
 
-		privates = append(privates, privMethod{
+		privates = append(privates, privMethodHeader{
 			name:      sp.Name,
 			low:       low,
 			start:     sp.Start,
@@ -163,8 +155,8 @@ func privateRefsInIncludes(fc *FileContext, targets, used map[string]bool) {
 	}
 }
 
-// privMethodHeader is the element type collectPrivateMethodRefs takes, for a
-// caller with no declarations of its own to exclude.
+// privMethodHeader is a private method of the component being linted: its
+// name and where its declaration's header lies, which is not a use of it.
 type privMethodHeader struct {
 	name      string
 	low       string

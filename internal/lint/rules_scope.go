@@ -477,6 +477,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 			if kind == braceStruct && prev.Kind == parser.TokColon && isCaseLabelColon(toks, i-1, braceKinds) {
 				kind = braceBlock
 			}
+
 			if kind == braceClosure {
 				pendingClosureBrace = false
 				closureDepth++

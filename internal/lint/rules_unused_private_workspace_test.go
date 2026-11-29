@@ -55,8 +55,8 @@ func TestUnusedPrivateMethodSeesOverridesAndMixins(t *testing.T) {
 	var got []string
 
 	for i := range run.Issues {
-		for _, loc := range run.Issues[i].Locations {
-			got = append(got, loc.Variable)
+		for j := range run.Issues[i].Locations {
+			got = append(got, run.Issues[i].Locations[j].Variable)
 		}
 	}
 
