@@ -144,3 +144,26 @@ missed.
 
 **Test:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`, whose lines
 are CFLint's for the same file.
+
+## UNUSED_PRIVATE_METHOD: overrides and mixins are used
+
+**Decision:** a private method is not reported when (`rules_workspace.go`):
+
+1. **An ancestor declares the same name.** The subclass's version overrides a
+   hook the ancestor calls (`<cfreturn hook()>` in the base), and the call
+   dispatches to it. Looked up through the extends chain with the workspace
+   resolver, so a lint run without one (no workspace) still reports it.
+2. **A template the component includes names it.** A mixin's code runs as
+   the component's, so `<cfinclude template="svc-extra.cfm">` calling
+   `helper()` uses it. Only the component's direct includes are read.
+
+**CFLint:** judges each file alone, so it reports both. clif departs from it
+here on purpose: these were 7 findings on the reviewed codebase, all wrong,
+and their fix (making the method public) would be the wrong change.
+
+**Left as they are:** private methods that other components call (11 on the
+reviewed codebase, such as API controllers' `callFunction`). The call cannot
+work at runtime unless something unusual is going on, so the finding points
+at a real question, even if "unused" is the wrong word for it.
+
+**Test:** `TestUnusedPrivateMethodSeesOverridesAndMixins`.

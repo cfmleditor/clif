@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **`UNUSED_PRIVATE_METHOD` skips an override of an ancestor's method, and a method a mixin template calls.** A private method whose name an ancestor declares is a hook the ancestor calls; one called from a template the component `<cfinclude>`s is used there. Both need the workspace resolver. Test: `TestUnusedPrivateMethodSeesOverridesAndMixins`.
 - **`SQL_SELECT_STAR` reports what CFLint reports: `SELECT *`.** `SELECT TOP 10 *` and `SELECT DISTINCT *`, which CFLint 1.5.17 does not report, are no longer matched. Test: `TestSelectStarMatchesCFLint`.
 - **`GLOBAL_VAR` reports a tag function's first global reference, as CFLint does.** `#expr#` in a CF tag's attributes and in `<cfoutput>` text are read too, in source order, so a reference in `<cfqueryparam value="#REQUEST.x#">` is the one reported, and an `@CFLintIgnore` above it applies. Test: `TestGlobalVarReportsTheFirstReferenceInATagFunction`.
 - **`IMPLICIT_SCOPE` reads four more things right.** A function in a `.cfm` may read a page variable set after it is written (it runs when called); `<cfparam name="VARIABLES.x">` establishes `x`; `DOES NOT CONTAIN` is an operator, not the variables `DOES` and `CONTAIN`; and the `{` after `case x:` opens a block, not a struct literal. Tests: `TestImplicitScopeLetsATemplateFunctionReadALaterPageVariable`, `TestImplicitScopeSeesACFParamInTheVariablesScope`, `TestImplicitScopeReadsDoesNotContainAsAnOperator`, `TestImplicitScopeSeesACaseBlock`.

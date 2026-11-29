@@ -2,6 +2,7 @@ package lint
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -112,6 +113,10 @@ func checkUnusedPrivateMethod(fc *FileContext) []report.Issue {
 
 	// Collect every identifier occurrence across the file outside private method headers.
 	referenced := collectPrivateMethodRefs(fc, privateSet, privates)
+	privateRefsInIncludes(fc, privateSet, referenced)
+
+	pr := fc.ParseResult()
+	baseDir := filepath.Dir(fc.Path)
 
 	var out []report.Issue
 
@@ -120,10 +125,52 @@ func checkUnusedPrivateMethod(fc *FileContext) []report.Issue {
 			continue
 		}
 
+		// An override of a method an ancestor declares is a hook the
+		// ancestor calls, which dispatches to this component's version.
+		if fc.Resolver != nil && pr.Extends != "" && !isBuiltinBaseComponent(pr.Extends) &&
+			fc.Resolver.ResolveFunc(pr.Extends, pm.name, baseDir) != nil {
+			continue
+		}
+
 		out = append(out, issueInFunc(fc, pm.start, fmt.Sprintf("Private method %s is never used in this component.", pm.name), pm.name, pm.name))
 	}
 
 	return out
+}
+
+// privateRefsInIncludes adds to used the targets named in the templates the
+// component includes directly: a mixin template's code runs as the
+// component's, so a call there to a private method is a use of it.
+func privateRefsInIncludes(fc *FileContext, targets, used map[string]bool) {
+	if fc.Resolver == nil || fc.Resolver.FS == nil {
+		return
+	}
+
+	for _, raw := range parser.ExtractIncludes(fc.Text()) {
+		inc := fc.Resolver.IncludePath(raw, fc.Path)
+		if inc == "" {
+			continue
+		}
+
+		content, err := fc.Resolver.FS.ReadFile(inc)
+		if err != nil {
+			continue
+		}
+
+		ifc := &FileContext{Path: inc, Content: content}
+		maps.Copy(used, collectPrivateMethodRefs(ifc, targets, []privMethodHeader(nil)))
+		ifc.Close()
+	}
+}
+
+// privMethodHeader is the element type collectPrivateMethodRefs takes, for a
+// caller with no declarations of its own to exclude.
+type privMethodHeader struct {
+	name      string
+	low       string
+	start     int
+	declStart int
+	declEnd   int
 }
 
 func isPrivateFunctionSpan(src string, sp *parser.FunctionSpan) bool {
