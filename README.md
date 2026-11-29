@@ -348,10 +348,18 @@ more work.
 
 ## Replacing CFLint
 
-`clif cflint` runs CFLint itself: a native build, so no Java is involved, with
-the same rules, the same `.cflintrc` files (folder overrides, `inheritParent`
-and `parameters` included) and the same `@CFLintIgnore` comments. What it
-replaces is how CFLint gets invoked. Hooks, CI jobs, scripts and editor
+`clif cflint` lints as CFLint does, and by default with clif's own engine, so
+no Java is involved: CFLint's rules, the same `.cflintrc` files (folder
+overrides, `inheritParent` and `parameters` included) and the same
+`@CFLintIgnore` comments. The native engine passes CFLint's own test fixtures,
+but on real code it does not report finding for finding what CFLint does: each
+rule is a reimplementation, and some read code differently (where CFLint is
+wrong, as with an argument hinted by `@arg.hint`, and where it is narrower, as
+`MISSING_SEMI`, which flags only a bare identifier left as a statement, not
+every statement without a semicolon, since CFScript makes them optional).
+`clif lint --compare <path>` shows how the two differ on a project, and
+`--engine cflint` runs CFLint itself. What it replaces is how CFLint gets
+invoked. Hooks, CI jobs, scripts and editor
 gates all call one command, which exits with a meaningful status on every
 platform.
 

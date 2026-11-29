@@ -367,6 +367,17 @@ func checkMissingSemi(fc *FileContext) []report.Issue {
 	return out
 }
 
+// isScriptTagStatement reports whether name opens a script-syntax tag
+// statement (`thread name="x" { }`, `application name="x";`), whose
+// attributes may follow on the next line: a documented tag of that name, cf
+// prefix and all. A lone identifier of that name is the tag, not a statement
+// missing its semicolon.
+func isScriptTagStatement(name string) bool {
+	_, ok := docs.LookupTag("cf" + name)
+
+	return ok
+}
+
 func scanMissingSemi(fc *FileContext, text string, baseOffset int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
@@ -389,7 +400,7 @@ func scanMissingSemi(fc *FileContext, text string, baseOffset int) []report.Issu
 		// Only flag standalone identifier statements (e.g. `name_1` on its own line
 		// followed by another statement on the next line) to match CFLint's parser
 		// recovery behavior without false positives on modern semicolon-optional CFScript.
-		if len(lineToks) == 1 && first.Kind == parser.TokIdent && !isControlOrDeclKeyword(first.Value) &&
+		if len(lineToks) == 1 && first.Kind == parser.TokIdent && !isControlOrDeclKeyword(first.Value) && !isScriptTagStatement(first.Value) &&
 			nextTok.Kind == parser.TokIdent && parenD == 0 && brackD == 0 {
 			out = append(out, fc.IssueAt(baseOffset+last.Offset, fmt.Sprintf("End of statement(;) expected instead of %s.", first.Value), first.Value))
 		}

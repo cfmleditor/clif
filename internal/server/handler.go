@@ -783,6 +783,38 @@ type contentLintScanner interface {
 	ScanContent(ctx context.Context, filePath string, content []byte) ([]protocol.Diagnostic, error)
 }
 
+// lintScan is one lint pass's entry in lintCancels.
+type lintScan struct{ cancel context.CancelFunc }
+
+// beginLintScan cancels the pass in flight for docURI, if any, and registers a
+// new one, returning its context and the func that ends it. The end removes
+// the entry only while it is still this pass's: a cancelled pass can finish
+// after its successor began, and removing the successor's entry left the pass
+// after that unable to cancel it, so a stale pass could publish its
+// diagnostics over newer ones.
+func (s *Server) beginLintScan(ctx context.Context, docURI uri.URI) (context.Context, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if prev, ok := s.lintCancels[docURI]; ok {
+		prev.cancel()
+	}
+
+	scanCtx, cancel := context.WithCancel(ctx)
+	mine := &lintScan{cancel: cancel}
+	s.lintCancels[docURI] = mine
+
+	return scanCtx, func() {
+		s.mu.Lock()
+		if s.lintCancels[docURI] == mine {
+			delete(s.lintCancels, docURI)
+		}
+		s.mu.Unlock()
+
+		cancel()
+	}
+}
+
 func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 	// initLinter publishes s.linter from its own goroutine under s.mu, so this
 	// read has to take the lock too.
@@ -796,22 +828,8 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 		return
 	}
 
-	// Cancel any in-flight scan for this file
-	s.mu.Lock()
-	if cancel, ok := s.lintCancels[docURI]; ok {
-		cancel()
-	}
-
-	scanCtx, cancel := context.WithCancel(ctx)
-	s.lintCancels[docURI] = cancel
-	s.mu.Unlock()
-
-	defer func() {
-		s.mu.Lock()
-		delete(s.lintCancels, docURI)
-		s.mu.Unlock()
-		cancel()
-	}()
+	scanCtx, finish := s.beginLintScan(ctx, docURI)
+	defer finish()
 
 	filePath := docURI.Path()
 

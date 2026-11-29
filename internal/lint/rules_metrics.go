@@ -281,11 +281,11 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 
 		counts := map[string]int{}
 		if sp.Params >= 0 {
-			out = append(out, scanLiteralsText(fc, body, sp.Body, maxOcc, counts, sp.Name)...)
+			out = append(out, scanLiteralsText(fc, body, sp.Body, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
 		} else {
 			for _, r := range parser.ClassifyRegions(body) {
 				if r.Kind == parser.RegionScript {
-					out = append(out, scanLiteralsText(fc, r.Text, sp.Body+r.Offset, maxOcc, counts, sp.Name)...)
+					out = append(out, scanLiteralsText(fc, r.Text, sp.Body+r.Offset, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
 				}
 			}
 
@@ -300,7 +300,7 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 				}
 
 				innerStart := len(tag.Name) + 1
-				out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, maxOcc, counts, sp.Name)...)
+				out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
 			}
 		}
 	}
@@ -313,11 +313,16 @@ func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	counts := map[string]int{}
 
+	// A literal inside a function is the local rule's, counted per function:
+	// counted here too, every repeat in a function was reported twice.
+	spans := fc.ParseResult().FunctionSpans()
+	inFunction := func(offset int) bool { return offsetInsideAnySpan(offset, spans) }
+
 	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
-			out = append(out, scanLiteralsText(fc, r.Text, r.Offset, maxOcc, counts, "")...)
+			out = append(out, scanLiteralsText(fc, r.Text, r.Offset, maxOcc, counts, "", globalLiteralMessage, inFunction)...)
 		}
 	}
 
@@ -332,13 +337,24 @@ func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 		}
 
 		innerStart := len(tag.Name) + 1
-		out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], tag.Start+innerStart, maxOcc, counts, "")...)
+		out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], tag.Start+innerStart, maxOcc, counts, "", globalLiteralMessage, inFunction)...)
 	}
 
 	return out
 }
 
-func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, counts map[string]int, funcName string) []report.Issue {
+// Messages of the two literal rules, as CFLint words them: a literal inside a
+// function is counted per function and reported as local, one outside every
+// function is counted per file and reported as global.
+const (
+	localLiteralMessage  = "Literal %s occurs several times in the same file. Consider giving it a name and not hard coding values."
+	globalLiteralMessage = "Literal %s occurs several times in one or more files. Consider giving it a name and not hard coding values."
+)
+
+// scanLiteralsText counts the literals in text and reports each one past
+// maxOcc with msgFormat. A token at an offset skip accepts is not counted: the
+// global rule skips the literals of functions, which are the local rule's.
+func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, counts map[string]int, funcName, msgFormat string, skip func(offset int) bool) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var out []report.Issue
@@ -350,6 +366,10 @@ func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, coun
 		}
 
 		if tok.Kind != parser.TokString && tok.Kind != parser.TokNumber {
+			continue
+		}
+
+		if skip != nil && skip(baseOffset+tok.Offset) {
 			continue
 		}
 
@@ -365,7 +385,7 @@ func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, coun
 
 		counts[val]++
 		if counts[val] > maxOcc {
-			msg := fmt.Sprintf("Literal %s occurs several times in one or more files. Consider giving it a name and not hard coding values.", val)
+			msg := fmt.Sprintf(msgFormat, val)
 			if funcName != "" {
 				out = append(out, issueInFunc(fc, baseOffset+tok.Offset, msg, val, funcName))
 			} else {

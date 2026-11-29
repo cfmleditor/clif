@@ -34,6 +34,17 @@ code lines before and after), then `unresolved` byte-identical on a corpus.
 - `internal/parser/ast.go` — resolver matching: `BuildResolverSet`, `ResolveFromCall(Full)`,
   `matchResolverWithCache`, `splitPrefix`/`findPrefixPos`, `substitutePlaceholder`
 - `internal/server/server.go` — `Server` struct, capabilities, per-URI caches
+- `internal/lint/engine.go` — `Engine`, `Rule`, `Registry`, `FileContext` (the per-file text,
+  regions, parse and line table every rule reads, each made once); `native.go` — `NativeRunner`;
+  `hybrid.go` — `HybridRunner`; `factory.go` — `NewEngine`; `rc.go` — `.cflintrc` loading;
+  `suppress.go` — `@CFLintIgnore`; `shadow.go` — includes that a nested `.cflintrc` shadows;
+  `compare.go` — `CompareRuns` (exact, then the same file, rule and variable at another line) and
+  `FormatComparison`. The rules are split by family: `rules_naming.go` (the `VAR_*`, `ARGUMENT_*`,
+  `METHOD_*` and `COMPONENT_*` name rules, all through `collectVarNameSites`),
+  `rules_metrics.go` (lengths, complexity, the literal rules), `rules_scope.go`, `rules_structure.go`,
+  `rules_correctness.go`, `rules_hints.go`, `rules_tags.go`, `rules_script.go`, `rules_unused.go`,
+  `rules_queryparam*.go`, `rules_implicit_struct.go` and `rules_workspace.go` (rules that need the
+  resolver). `internal/lint/report` holds the engine-neutral results and writers.
 - `internal/server/handler.go` — LSP method dispatch and `workspace/executeCommand`
 - `internal/parser/rename_local.go` — `PlanLocalRename`: one walk over a function's tokens finds the
   ranges a local variable's rename edits and the names it already uses (`Taken`), and refuses with a

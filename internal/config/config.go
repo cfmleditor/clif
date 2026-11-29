@@ -438,13 +438,6 @@ func JavaStubResolver(javaStubsPath string) Resolver {
 	}
 }
 
-// Linting holds linting configuration.
-//
-// Enabled is a pointer for the reason the completions and features blocks
-// document: the block now has more than one key, so a plain bool could not tell
-// "the config turned linting off" from "the config named minSeverity and said
-// nothing about enabled". Without that distinction a child config setting only
-// `minSeverity` would switch linting off in the course of tuning it.
 // Supported linting.engine values.
 const (
 	LintEngineCFLint = "cflint"
@@ -468,6 +461,12 @@ func NormalizeLintEngine(name string) (string, bool) {
 }
 
 // Linting holds linting configuration.
+//
+// Enabled is a pointer for the reason the completions and features blocks
+// document: the block now has more than one key, so a plain bool could not tell
+// "the config turned linting off" from "the config named minSeverity and said
+// nothing about enabled". Without that distinction a child config setting only
+// `minSeverity` would switch linting off in the course of tuning it.
 type Linting struct {
 	Enabled *bool `json:"enabled"`
 
