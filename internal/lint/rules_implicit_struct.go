@@ -76,42 +76,50 @@ func checkImplicitStructCreation(fc *FileContext) []report.Issue {
 			// written, so a `<cfset var x = ArrayNew(1)>` initializes x for a
 			// script block after it. Scanning every script block before any
 			// cfset reported `x[i] = ...` in the block as an implicit struct.
-			type piece struct {
-				text string
-				at   int
-			}
-
-			var pieces []piece
-
-			for _, r := range parser.ClassifyRegions(body) {
-				if r.Kind == parser.RegionScript {
-					pieces = append(pieces, piece{r.Text, r.Offset})
-				}
-			}
-
-			for _, tag := range parser.CFTags(body, "cfset", "cfif", "cfelseif", "cfreturn") {
-				if tag.Close || !strings.EqualFold(tag.Name, "cfset") {
-					continue
-				}
-
-				txt := tag.Text()
-				if len(txt) <= len(tag.Name)+2 {
-					continue
-				}
-
-				innerStart := len(tag.Name) + 1
-				pieces = append(pieces, piece{txt[innerStart : len(txt)-1], tag.Start + innerStart})
-			}
-
-			slices.SortStableFunc(pieces, func(a, b piece) int { return cmp.Compare(a.at, b.at) })
-
-			for _, pc := range pieces {
+			for _, pc := range tagFuncPieces(body) {
 				out = append(out, scanImplicitStructScript(fc, pc.text, sp.Body+pc.at, sp.Name, initialized, reported)...)
 			}
 		}
 	}
 
 	return out
+}
+
+// codePiece is a stretch of script inside a tag function's body: a
+// <cfscript> block, or the inside of a <cfset>; at is its offset in the body.
+type codePiece struct {
+	text string
+	at   int
+}
+
+// tagFuncPieces returns a tag function body's script blocks and <cfset>
+// contents in source order.
+func tagFuncPieces(body string) []codePiece {
+	var pieces []codePiece
+
+	for _, r := range parser.ClassifyRegions(body) {
+		if r.Kind == parser.RegionScript {
+			pieces = append(pieces, codePiece{r.Text, r.Offset})
+		}
+	}
+
+	for _, tag := range parser.CFTags(body, "cfset", "cfif", "cfelseif", "cfreturn") {
+		if tag.Close || !strings.EqualFold(tag.Name, "cfset") {
+			continue
+		}
+
+		txt := tag.Text()
+		if len(txt) <= len(tag.Name)+2 {
+			continue
+		}
+
+		innerStart := len(tag.Name) + 1
+		pieces = append(pieces, codePiece{txt[innerStart : len(txt)-1], tag.Start + innerStart})
+	}
+
+	slices.SortStableFunc(pieces, func(a, b codePiece) int { return cmp.Compare(a.at, b.at) })
+
+	return pieces
 }
 
 func checkImplicitStructInCFM(fc *FileContext, src string) []report.Issue {
@@ -147,6 +155,17 @@ func checkImplicitStructInCFM(fc *FileContext, src string) []report.Issue {
 	return out
 }
 
+// collectComponentInitVars returns the component-scope names a component
+// initializes anywhere: in its pseudo-constructor, as a <cfproperty>, by a
+// `variables.x = ...` or `this.x = ...` in any of its methods, or, for a
+// method that copies its arguments into the variables scope
+// (`variables[key] = arguments[key]` in a loop, or
+// `structAppend(variables, arguments)`), each of that method's arguments.
+//
+// Methods count whatever order they run in: init() setting
+// `variables.cache = {}` initializes cache for every other method, as CFLint
+// judges it. Only the pseudo-constructor counted, so each such method was
+// reported (85 findings on one project).
 func collectComponentInitVars(fc *FileContext) map[string]bool {
 	vars := map[string]bool{}
 	src := fc.Text()
@@ -165,7 +184,90 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 		}
 	}
 
+	spans := fc.ParseResult().FunctionSpans()
+	for i := range spans {
+		sp := &spans[i]
+
+		body := sp.BodyText(src)
+		if body == "" {
+			continue
+		}
+
+		var pieces []codePiece
+		if sp.Params >= 0 {
+			pieces = []codePiece{{body, 0}}
+		} else {
+			pieces = tagFuncPieces(body)
+		}
+
+		copiesArgs := false
+
+		for _, pc := range pieces {
+			if collectScopeAssigns(pc.text, vars) {
+				copiesArgs = true
+			}
+		}
+
+		if !copiesArgs {
+			continue
+		}
+
+		if pText := sp.ParamsText(src); pText != "" {
+			collectScriptParamNames(pText, vars)
+		}
+
+		for _, tag := range parser.CFTags(body, "cfargument") {
+			if name, ok := tag.Attr("name"); ok && !tag.Close && strings.TrimSpace(name) != "" {
+				vars[strings.ToLower(strings.TrimSpace(name))] = true
+			}
+		}
+	}
+
 	return vars
+}
+
+// collectScopeAssigns records in dst each name text assigns directly in the
+// variables or this scope (`variables.x = ...`, not `variables.x.y = ...`),
+// and reports whether text copies the arguments scope into the variables
+// scope: `variables[k] = arguments[k]` or `structAppend(variables, arguments)`.
+func collectScopeAssigns(text string, dst map[string]bool) (copiesArgs bool) {
+	sc := parser.NewSourceScanner(text)
+
+	var toks []parser.Token
+
+	for tok := sc.NextSkipComments(); tok.Kind != parser.TokEOF; tok = sc.NextSkipComments() {
+		toks = append(toks, tok)
+	}
+
+	is := func(i int, kind parser.TokenKind, word string) bool {
+		return i < len(toks) && toks[i].Kind == kind && (word == "" || strings.EqualFold(toks[i].Value, word))
+	}
+
+	for i := range toks {
+		if i > 0 && toks[i-1].Kind == parser.TokDot {
+			continue
+		}
+
+		if toks[i].Kind != parser.TokIdent {
+			continue
+		}
+
+		low := strings.ToLower(toks[i].Value)
+
+		switch {
+		case (low == "variables" || low == "this") && is(i+1, parser.TokDot, "") && is(i+2, parser.TokIdent, "") && isDirectAssignLHS(toks, i+2):
+			dst[strings.ToLower(toks[i+2].Value)] = true
+		case low == "variables" && is(i+1, parser.TokLBracket, "") && is(i+2, parser.TokIdent, "") && is(i+3, parser.TokRBracket, "") &&
+			is(i+4, parser.TokEquals, "") && is(i+5, parser.TokIdent, "arguments") && is(i+6, parser.TokLBracket, "") &&
+			is(i+7, parser.TokIdent, toks[i+2].Value) && is(i+8, parser.TokRBracket, ""):
+			copiesArgs = true
+		case low == "structappend" && is(i+1, parser.TokLParen, "") && is(i+2, parser.TokIdent, "variables") &&
+			is(i+3, parser.TokComma, "") && is(i+4, parser.TokIdent, "arguments") && (is(i+5, parser.TokRParen, "") || is(i+5, parser.TokComma, "")):
+			copiesArgs = true
+		}
+	}
+
+	return copiesArgs
 }
 
 func collectTagInitVars(text string, dst map[string]bool) {
@@ -178,6 +280,7 @@ func collectTagInitVars(text string, dst map[string]bool) {
 		if strings.EqualFold(tag.Name, "cfparam") {
 			if raw, ok := tag.Attr("name"); ok {
 				recordTagInitName(raw, dst)
+				recordParamRoot(raw, dst)
 			}
 
 			continue
@@ -213,6 +316,26 @@ func recordTagInitName(raw string, dst map[string]bool) {
 
 	if (strings.EqualFold(prefix, "variables") || strings.EqualFold(prefix, "local")) && !strings.Contains(after, ".") {
 		dst[strings.ToLower(after)] = true
+	}
+}
+
+// recordParamRoot records the struct a dotted <cfparam> name creates:
+// `<cfparam name="cfg.mode" default="x">` makes cfg a struct when it is
+// missing, as `variables.cfg.mode` does, so a later `cfg.other = 1` adds to a
+// struct the code created rather than creating one implicitly.
+func recordParamRoot(raw string, dst map[string]bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.Contains(trimmed, "#") {
+		return
+	}
+
+	parts := strings.Split(trimmed, ".")
+	if len(parts) > 2 && (strings.EqualFold(parts[0], "variables") || strings.EqualFold(parts[0], "local")) {
+		parts = parts[1:]
+	}
+
+	if len(parts) > 1 && parts[0] != "" {
+		dst[strings.ToLower(parts[0])] = true
 	}
 }
 

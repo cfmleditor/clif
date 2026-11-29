@@ -47,3 +47,31 @@ honouring it would keep reporting what CI never does. Naming the rule in
 `linting.rules` is a deliberate act, so it is the switch.
 
 **Test:** `TestExperimentalRulesRunOnlyWhenNamedInLintingRules`.
+
+## IMPLICIT_STRUCT_CREATION: what counts as initializing a variable
+
+**Decision:** three more things initialize a name before a dotted or indexed
+assignment to it (`x.y = ...`, `x[k] = ...`), so that assignment is not
+reported (`rules_implicit_struct.go`):
+
+1. **A `variables.x = ...` or `this.x = ...` in any method of the
+   component**, not only in the pseudo-constructor
+   (`collectComponentInitVars`). `init()` setting `variables.cache = {}`
+   initializes `cache` for every other method. The order methods run in is
+   not checked: a method called before `init()` would be missed, which is
+   the price of judging each file on its own, and CFLint does not check it
+   either. On the reviewed codebase this was 85 findings.
+2. **A method copying its arguments into the variables scope**,
+   `variables[key] = arguments[key]` (the same loop variable on both sides)
+   or `structAppend(variables, arguments)`. Each of that method's arguments
+   counts as initialized component-wide (23 findings). The pattern is matched
+   narrowly on purpose: a copy from anything else, or under another key, is
+   not trusted.
+3. **A dotted `<cfparam>`.** `<cfparam name="cfg.mode" default="x">` creates
+   `cfg` when it is missing, so it initializes `cfg` (`recordParamRoot`).
+   Output-binding attributes (`<cfquery name="a.b">`) still do not: they
+   write into a struct that must already exist.
+
+**Tests:** `TestImplicitStructSeesAnotherMethodsInit`,
+`TestImplicitStructSeesArgumentsCopiedIntoVariables`,
+`TestImplicitStructSeesADottedCFParam`.
