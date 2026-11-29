@@ -653,6 +653,7 @@ func TestCFLintJavaPorts(t *testing.T) {
 			}
 
 			runner := NewNativeRunner(DefaultRegistry, "", "java-port")
+			runner.SetRuleOverrides(map[string]string{tc.rule: "on"})
 
 			run, err := runner.Lint(context.Background(), []string{p})
 			if err != nil {

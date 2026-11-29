@@ -357,6 +357,10 @@ rule is a reimplementation, and some read code differently (where CFLint is
 wrong, as with an argument hinted by `@arg.hint`, and where it is narrower, as
 `MISSING_SEMI`, which flags only a bare identifier left as a statement, not
 every statement without a semicolon, since CFScript makes them optional).
+CFLint's two Experimental rules (`NEVER_USE_QUERY_IN_CFM`,
+`FILE_SHOULD_START_WITH_LOWERCASE`), which CFLint never reports, run only when
+`.clif.json`'s `linting.rules` names them; an includes list does not run them.
+`.ai/docs/LINT-DECISIONS.md` records each deliberate difference.
 `clif lint --compare <path>` shows how the two differ on a project, and
 `--engine cflint` runs CFLint itself. What it replaces is how CFLint gets
 invoked. Hooks, CI jobs, scripts and editor

@@ -1,10 +1,12 @@
 package lint
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
@@ -377,6 +379,10 @@ func checkFunctionAccessRemote(fc *FileContext) []report.Issue {
 	return out
 }
 
+// noDefaultInsideSwitchMsg is CFLint's message for NO_DEFAULT_INSIDE_SWITCH,
+// word for word, so a report or baseline reads the same from either engine.
+const noDefaultInsideSwitchMsg = "Not having a Default statement defined for a switch could pose potential issues."
+
 func checkNoDefaultInsideSwitch(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
@@ -401,7 +407,7 @@ func checkNoDefaultInsideSwitch(fc *FileContext) []report.Issue {
 					stack = stack[:len(stack)-1]
 
 					if !top.hasDefault {
-						out = append(out, fc.IssueAt(top.offset, "Switch statement has no default case.", "cfswitch"))
+						out = append(out, fc.IssueAt(top.offset, noDefaultInsideSwitchMsg, "cfswitch"))
 					}
 				}
 			case "cfdefaultcase":
@@ -489,7 +495,7 @@ func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []re
 		}
 
 		if !hasDefault {
-			out = append(out, fc.IssueAt(baseOffset+cur.Offset, "Switch statement has no default case.", "switch"))
+			out = append(out, fc.IssueAt(baseOffset+cur.Offset, noDefaultInsideSwitchMsg, "switch"))
 		}
 	}
 
@@ -642,6 +648,9 @@ func isStandaloneEquals(prev, tok, next parser.Token) bool {
 	return true
 }
 
+// sqlSelectStarRe matches `SELECT *`, and `SELECT DISTINCT *` and
+// `SELECT TOP n *` as well. CFLint 1.5.17 reports only the first; clif reports
+// all three on purpose, being select-stars alike (.ai/docs/LINT-DECISIONS.md).
 var sqlSelectStarRe = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`)
 
 func checkSQLSelectStar(fc *FileContext) []report.Issue {
@@ -783,25 +792,11 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 		if sp.Params >= 0 {
 			out = append(out, scanGlobalVarScript(fc, body, sp.Body, fnReported)...)
 		} else {
-			for _, r := range parser.ClassifyRegions(body) {
-				if r.Kind == parser.RegionScript {
-					out = append(out, scanGlobalVarScript(fc, r.Text, sp.Body+r.Offset, fnReported)...)
-				}
-			}
-
-			for _, tag := range parser.CFTags(body, "cfset", "cfif", "cfelseif", "cfreturn") {
-				if tag.Close {
-					continue
-				}
-
-				txt := tag.Text()
-				if len(txt) <= len(tag.Name)+2 {
-					continue
-				}
-
-				innerStart := len(tag.Name) + 1
-				inner := txt[innerStart : len(txt)-1]
-				out = append(out, scanGlobalVarScript(fc, inner, sp.Body+tag.Start+innerStart, fnReported)...)
+			// In source order, so the first reference is the one reported,
+			// as CFLint reports it: an @CFLintIgnore above that first line
+			// then silences the function's finding.
+			for _, pc := range globalVarTagPieces(body) {
+				out = append(out, scanGlobalVarScript(fc, pc.text, sp.Body+pc.at, fnReported)...)
 			}
 		}
 	}
@@ -888,6 +883,92 @@ func (x *spanIndex) nameAt(off int) string {
 	}
 
 	return ""
+}
+
+// globalVarTagPieces returns, in source order, the expressions a tag
+// function's body evaluates: its <cfscript> blocks, the insides of <cfset>,
+// <cfif>, <cfelseif> and <cfreturn>, each `#expr#` in another CF tag's
+// attributes but <cfargument>'s (`<cfqueryparam value="#REQUEST.user.id#">`),
+// and each `#expr#` in a <cfoutput> block's text. Only the first two were read, so a function
+// whose first global reference sat in an attribute was reported at a later
+// line, below the @CFLintIgnore meant for it, or not at all.
+func globalVarTagPieces(body string) []codePiece {
+	var pieces []codePiece
+
+	exprTags := map[string]bool{"cfset": true, "cfif": true, "cfelseif": true, "cfreturn": true}
+
+	for _, r := range parser.ClassifyRegions(body) {
+		if r.Kind == parser.RegionScript {
+			pieces = append(pieces, codePiece{r.Text, r.Offset})
+
+			continue
+		}
+
+		outputDepth, outputFrom := 0, 0
+
+		for _, tag := range parser.CFTags(r.Text) {
+			txt := tag.Text()
+
+			switch {
+			case tag.Name == "cfoutput" && !tag.Close:
+				if outputDepth == 0 {
+					outputFrom = tag.End
+				}
+
+				outputDepth++
+			case tag.Name == "cfoutput" && outputDepth > 0:
+				outputDepth--
+				if outputDepth == 0 {
+					pieces = appendHashExprs(pieces, r.Text[outputFrom:tag.Start], r.Offset+outputFrom)
+				}
+			case tag.Close || tag.Name == "cfscript" || tag.Name == "cfargument":
+				// CFLint reads no <cfargument> attribute for this rule, so a
+				// `default="#REQUEST.user.id#"` is not reported by either.
+			case exprTags[tag.Name]:
+				if len(txt) > len(tag.Name)+2 {
+					innerStart := len(tag.Name) + 1
+					pieces = append(pieces, codePiece{txt[innerStart : len(txt)-1], r.Offset + tag.Start + innerStart})
+				}
+			default:
+				pieces = appendHashExprs(pieces, txt, r.Offset+tag.Start)
+			}
+		}
+	}
+
+	slices.SortStableFunc(pieces, func(a, b codePiece) int { return cmp.Compare(a.at, b.at) })
+
+	return pieces
+}
+
+// appendHashExprs appends each unescaped `#expr#` in text, at its offset
+// (text starting at base).
+func appendHashExprs(pieces []codePiece, text string, base int) []codePiece {
+	for i := 0; i < len(text); {
+		if text[i] != '#' {
+			i++
+
+			continue
+		}
+
+		if i+1 < len(text) && text[i+1] == '#' {
+			i += 2
+
+			continue
+		}
+
+		end := skipHashExprInString(text, i+1)
+		if end <= i+1 || text[end-1] != '#' {
+			break
+		}
+
+		if expr := text[i+1 : end-1]; strings.TrimSpace(expr) != "" {
+			pieces = append(pieces, codePiece{expr, base + i + 1})
+		}
+
+		i = end
+	}
+
+	return pieces
 }
 
 func scanGlobalVarScript(fc *FileContext, text string, baseOffset int, reported map[string]bool) []report.Issue {

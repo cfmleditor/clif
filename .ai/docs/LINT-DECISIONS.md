@@ -1,0 +1,267 @@
+# Native lint: decisions on where clif follows CFLint and where it does not
+
+clif's native engine reimplements CFLint's rules. On real code it does not
+always report what CFLint does, and sometimes that is on purpose. This file
+records each deliberate choice, so a later parity sweep does not "fix" one
+back, and so a reader can tell a known difference from a bug.
+
+The decisions below came from a false-positive review of a large production
+CFML codebase on 2026-11-30: 1,502 native findings, of which about 1,150
+were either false positives or rules its CFLint-based CI never reports.
+
+Each entry gives the rule, what was decided, why, and the test that holds it.
+
+After the changes below, the same codebase reports 840 findings (from 1,502):
+
+| Rule | Before | After |
+|---|---|---|
+| NEVER_USE_QUERY_IN_CFM | 467 | 0 |
+| FILE_SHOULD_START_WITH_LOWERCASE | 20 | 0 |
+| IMPLICIT_STRUCT_CREATION | 264 | 155 |
+| IMPLICIT_SCOPE | 162 | 101 |
+| UNUSED_PRIVATE_METHOD | 58 | 51 |
+| SQL_SELECT_STAR | 3 | 3 |
+| GLOBAL_VAR | 3 | 5 |
+
+AVOID_USING_CREATEOBJECT (486) is unchanged, by decision. GLOBAL_VAR gains
+three real references CFLint's scanner misses and loses one finding that an
+`@CFLintIgnore` now covers (see its entry).
+
+## AVOID_USING_CREATEOBJECT: keep clif's wider rule
+
+**Decision:** unchanged. clif keeps flagging every `createObject(...)` call it
+finds, in tags (`<cfset>`, `<cfreturn>`, `<cfif>`) and script, in any
+expression position, and the one-argument shorthand.
+
+**CFLint:** flags only `createObject("component", ...)` written as a statement
+inside `<cfscript>`. On the reviewed codebase that is 486 findings clif
+reports and CFLint does not, all of them tag forms.
+
+**Why:** the wider rule is the more useful one. A `createObject` in a
+`<cfset>` is the same call as one in `<cfscript>`, and CFLint's narrowness
+there comes from how its scanner walks the code, not from a judgement that
+those calls are fine. A project that wants CFLint's count can turn the rule
+off in `linting.rules`.
+
+## Experimental rules run only when named in linting.rules
+
+**Rules:** `NEVER_USE_QUERY_IN_CFM`, `FILE_SHOULD_START_WITH_LOWERCASE`
+(`Rule.Experimental`, `rules_tags.go`).
+
+**Decision:** an Experimental rule runs only when `.clif.json`'s
+`linting.rules` turns it on by name (`"on"`, `"true"`, `"enabled"` or a
+severity). A `.cflintrc` `includes` entry or `linting.includes` does not.
+
+**CFLint:** these two are in CFLint's "Experimental" rule group. CFLint
+1.5.17 reports neither: checked with the rule listed in a `.cflintrc`
+`includes`, in a `-configfile`, and with `-rulegroups Experimental`, on a
+file named `Page.cfm` holding a `<cfquery>`. A project linted by CFLint in
+CI never sees them; clif reported 487.
+
+**Why name-only:** an includes list is usually a copy of the CI's list, so
+honouring it would keep reporting what CI never does. Naming the rule in
+`linting.rules` is a deliberate act, so it is the switch.
+
+**Test:** `TestExperimentalRulesRunOnlyWhenNamedInLintingRules`.
+
+## IMPLICIT_STRUCT_CREATION: what counts as initializing a variable
+
+**Decision:** three more things initialize a name before a dotted or indexed
+assignment to it (`x.y = ...`, `x[k] = ...`), so that assignment is not
+reported (`rules_implicit_struct.go`):
+
+1. **A `variables.x = ...` or `this.x = ...` in any method of the
+   component**, not only in the pseudo-constructor
+   (`collectComponentInitVars`). `init()` setting `variables.cache = {}`
+   initializes `cache` for every other method. The order methods run in is
+   not checked: a method called before `init()` would be missed, which is
+   the price of judging each file on its own, and CFLint does not check it
+   either. On the reviewed codebase this was 85 findings.
+2. **A method copying its arguments into the variables scope**,
+   `variables[key] = arguments[key]` (the same loop variable on both sides)
+   or `structAppend(variables, arguments)`. Each of that method's arguments
+   counts as initialized component-wide (23 findings). The pattern is matched
+   narrowly on purpose: a copy from anything else, or under another key, is
+   not trusted.
+3. **A dotted `<cfparam>`.** `<cfparam name="cfg.mode" default="x">` creates
+   `cfg` when it is missing, so it initializes `cfg` (`recordParamRoot`).
+   Output-binding attributes (`<cfquery name="a.b">`) still do not: they
+   write into a struct that must already exist.
+
+**Tests:** `TestImplicitStructSeesAnotherMethodsInit`,
+`TestImplicitStructSeesArgumentsCopiedIntoVariables`,
+`TestImplicitStructSeesADottedCFParam`.
+
+## IMPLICIT_SCOPE: four readings fixed, three left as they are
+
+**Fixed** (`rules_scope.go`):
+
+1. **A template function reads a page variable set later.** In a `.cfm`, a
+   read inside a function counts as established by a page write anywhere in
+   the template, not only above it: the function runs when it is called,
+   not where it is written (10 findings). Reads outside functions still need
+   the write first.
+2. **`<cfparam name="VARIABLES.x">`** sets `x` for an unscoped read
+   (`#x#`); the variables scope prefix used to be dropped as a scope, so
+   nothing was recorded (5).
+3. **`DOES NOT CONTAIN`** is an operator: `does` and `contain` join the
+   operator words beside `contains` (2). The cost is that a variable really
+   named `does` or `contain` is never reported.
+4. **`case x: { ... }`** opens a block, not a struct literal, so the
+   assignments in it are writes (1). A `case` or `default` key inside a
+   struct literal (`{default: {c = 1}}`) is still a struct
+   (`isCaseLabelColon`).
+
+**Left as they are:**
+
+- **Loop-carried reads** (60): a read inside a loop before the line that
+  first sets the variable, e.g. `PageNo` set at the bottom of a paging loop.
+  CFLint reports these too, and the first pass really does read an unset
+  variable unless something before the loop sets it.
+
+## IMPLICIT_SCOPE: names set by other templates in the same scope
+
+**Decision:** in a `.cfm`, a name is established by any template that runs
+in the same variables scope (`rules_scope_workspace.go`):
+
+1. **A custom tag setting `caller.x`** (`caller.x = ...`, `caller["x"] =
+   ...`, or a tag binding `caller.x`), from the tag call on. The tag's
+   template is found as go-to-definition finds it: `cf_`, `cfmodule`,
+   `cfimport` prefixes and configured tag paths.
+2. **A template this one includes**, from the include on, two levels of
+   includes deep, its own custom tags included.
+3. **A template that includes this one**, up to three levels up. Where in
+   the includer the name is set is not checked (the includer may set it
+   after the include); a name it never sets is still reported.
+
+**CFLint:** judges each file alone, so it reports all three. On the reviewed
+codebase they were 43 findings (26 custom tag, 15 includer, 2 include), and
+all 43 go.
+
+**Needs the workspace.** The editor's resolver has the include graph from
+indexing; `clif lint` and `clif check` now record every CFML file's include
+list under the scan roots before linting (`indexIncludes`). With the
+templates the rule then reads, a lint of 6,800 files went from about 5.5s to
+about 6.7s. Without a resolver (a single file linted alone) the rule reports
+as before.
+
+**Test:** `TestImplicitScopeSeesWorkspaceWrites`.
+
+**Tests:** `TestImplicitScopeLetsATemplateFunctionReadALaterPageVariable`,
+`TestImplicitScopeSeesACFParamInTheVariablesScope`,
+`TestImplicitScopeReadsDoesNotContainAsAnOperator`,
+`TestImplicitScopeSeesACaseBlock`.
+
+## SQL_SELECT_STAR: wider than CFLint, TOP and DISTINCT included
+
+**Decision:** report `SELECT *`, `SELECT DISTINCT *` and `SELECT TOP n *`
+(`sqlSelectStarRe`). First made the other way (match CFLint, drop the last
+two) and reversed the same day: they are select-stars alike, and dropping
+them lost a real one on the reviewed codebase (`SELECT top 1 * FROM
+paraddress`).
+
+**CFLint:** 1.5.17 reports only `SELECT *` with nothing between (checked on
+one file holding all three). clif therefore reports more than a
+CFLint-based CI does: 3 findings on the reviewed codebase.
+
+**Known noise:** of those 3, two read every column on purpose or harmlessly:
+`exists (select top 1 * ...)`, and an outer `SELECT TOP 10 * FROM (SELECT
+...)` over a derived table that picks its own columns. They are reported;
+suppress with `@CFLintIgnore SQL_SELECT_STAR` where that is the intent.
+
+**Test:** `TestSelectStarCatchesTopAndDistinct`.
+
+## GLOBAL_VAR: a tag function's first reference, wherever it is
+
+**Decision:** in a tag function, read every place an expression is evaluated,
+in source order: script blocks, `<cfset>`/`<cfif>`/`<cfelseif>`/`<cfreturn>`,
+`#expr#` in any other CF tag's attributes, and `#expr#` in `<cfoutput>` text
+(`globalVarTagPieces`). The rule reports a scope once per function, so which
+reference comes first decides the line.
+
+**Why:** that is where CFLint reports it. clif read only the first two, so a
+function whose first `REQUEST.` sat in a `<cfqueryparam value="#...#">` was
+reported at a later `<cfset>`, below the `@CFLintIgnore` written above the
+query, and a function using a global only in an attribute or in output was
+missed.
+
+**Matched, and not matched:**
+
+- **`<cfargument>` attributes are not read.** CFLint does not report a
+  `default="#REQUEST.user.username#"`, so clif does not either. Reading them
+  added 23 findings on the reviewed codebase that CI never reports.
+- **A `#...#` holding double quotes inside a double-quoted attribute is
+  read.** CFLint 1.5.17 misses `CGI` in
+  `value="#listFindNoCase("off,on",CGI.HTTPS)#"` but reports it with single
+  quotes inside, so its miss is its parser's, not the rule's. The code is
+  valid CFML and the reference is real, so clif reports it (1 finding on the
+  reviewed codebase that CI does not).
+- **A `#...#` inside an HTML attribute in `<cfoutput>` is read.** CFLint
+  1.5.17 reports `<cfoutput>#REQUEST.u#</cfoutput>` but not
+  `<cfoutput><a href='#REQUEST.u#'>`. ColdFusion evaluates both, so clif
+  reports both (2 findings on the reviewed codebase that CI does not). Like
+  the quoting case, this follows the keep-it-wider choice made for
+  AVOID_USING_CREATEOBJECT: where CFLint misses a real reference because of
+  how it scans, clif does not copy the miss.
+
+**Test:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`, whose lines
+are CFLint's for the same file.
+
+## UNUSED_PRIVATE_METHOD: overrides and mixins are used
+
+**Decision:** a private method is not reported when (`rules_workspace.go`):
+
+1. **An ancestor declares the same name.** The subclass's version overrides a
+   hook the ancestor calls (`<cfreturn hook()>` in the base), and the call
+   dispatches to it. Looked up through the extends chain with the workspace
+   resolver, so a lint run without one (no workspace) still reports it.
+2. **A template the component includes names it.** A mixin's code runs as
+   the component's, so `<cfinclude template="svc-extra.cfm">` calling
+   `helper()` uses it. Only the component's direct includes are read.
+
+**CFLint:** judges each file alone, so it reports both. clif departs from it
+here on purpose: these were 7 findings on the reviewed codebase, all wrong,
+and their fix (making the method public) would be the wrong change.
+
+**Left as they are:** private methods that other components call (11 on the
+reviewed codebase, such as API controllers' `callFunction`). The call cannot
+work at runtime unless something unusual is going on, so the finding points
+at a real question, even if "unused" is the wrong word for it.
+
+**Test:** `TestUnusedPrivateMethodSeesOverridesAndMixins`.
+
+## IMPLICIT_SCOPE and NO_DEFAULT_INSIDE_SWITCH use CFLint's messages
+
+**Decision:** both rules now say what CFLint 1.5.17 says, word for word:
+"Variable x referenced maybe implicit scope." and "Not having a Default
+statement defined for a switch could pose potential issues." clif had its own
+wording ("Variable x is not explicitly scoped.", "Switch statement has no
+default case.").
+
+**Why:** a baseline matches a finding by file, rule and message
+(`report/suppressions.go`), so a baseline CFLint wrote never matched clif's
+findings for these rules, and a report reads differently depending on the
+engine. The cost runs the other way once: a baseline or known-issues report
+clif wrote before this change holds the old wording and must be regenerated.
+
+**Test:** `TestMessagesMatchCFLint`.
+
+## NO_DEFAULT_INSIDE_SWITCH: the line stays on the switch
+
+**Decision:** unchanged. clif reports the `switch` (or `<cfswitch>`) line.
+
+**CFLint:** reports the same line for `<cfswitch>` and for a `switch` in a
+script component, but for a `switch` inside a `<cfscript>` block it reports
+the line after the `switch` keyword, whatever is there: the first `case`, the
+`{`, or a blank line. That is an off-by-one in how CFLint maps lines in a
+`<cfscript>` block (its other rules there report the right line), so clif
+does not copy it. An `@CFLintIgnore` for this rule inside `<cfscript>` may
+therefore need to sit one line differently for the two engines.
+
+## MISSING_VAR: a function writing a page variable is reported
+
+**Decision:** keep reporting it. When a function in a `.cfm` assigns a name
+the template also sets at page level (`tempColspan = args.colspan;` in a UDF
+of a report page), clif reports MISSING_VAR; CFLint 1.5.17 does not. The
+function silently writes the page's variable, which is what the rule exists
+to catch; where that is intended, `variables.tempColspan` says so.

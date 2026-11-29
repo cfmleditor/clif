@@ -57,7 +57,7 @@ var cfmlKeywords = map[string]bool{
 	"param": true, "lock": true, "transaction": true, "savecontent": true, "abort": true,
 	"exit": true, "and": true, "or": true, "not": true, "xor": true, "imp": true, "eqv": true,
 	"eq": true, "neq": true, "lt": true, "lte": true, "le": true, "gt": true, "gte": true, "ge": true,
-	"is": true, "contains": true, "mod": true, "required": true, "public": true, "private": true,
+	"is": true, "contains": true, "does": true, "contain": true, "mod": true, "required": true, "public": true, "private": true,
 	"package": true, "remote": true, "static": true, "final": true, "abstract": true,
 	"any": true, "string": true, "numeric": true, "boolean": true, "struct": true,
 	"array": true, "query": true, "void": true, "date": true, "binary": true, "xml": true,
@@ -266,6 +266,13 @@ func recordOutputVarName(raw string, offset int, a *funcScopeAnalysis) {
 			a.localAssign[after] = true
 		}
 
+		// `<cfparam name="VARIABLES.x">` sets x, which the page then reads
+		// unscoped (`#x#`). The variables scope was skipped as a scope.
+		if prefix == "variables" && after != "" {
+			root, _, _ := strings.Cut(after, ".")
+			a.bareWrites = append(a.bareWrites, identUse{name: val[len(prefix)+1 : len(prefix)+1+len(root)], offset: offset})
+		}
+
 		if !cfmlScopes[prefix] && !cfmlKeywords[prefix] {
 			a.bareWrites = append(a.bareWrites, identUse{name: val[:len(prefix)], offset: offset})
 		}
@@ -467,6 +474,10 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 			tagStmtName = ""
 
 			kind := classifyScriptLBrace(prev, pendingClosureBrace)
+			if kind == braceStruct && prev.Kind == parser.TokColon && isCaseLabelColon(toks, i-1, braceKinds) {
+				kind = braceBlock
+			}
+
 			if kind == braceClosure {
 				pendingClosureBrace = false
 				closureDepth++
@@ -538,6 +549,35 @@ func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, pre
 	recordScriptIdent(toks, idx, baseOffset, prev2, prev, cur, next, inStructLit, inClosure, topParen, *tagStmtName, a)
 
 	return false
+}
+
+// isCaseLabelColon reports whether toks[colon] ends a `case x:` or
+// `default:` label, so a `{` after it opens a block, not a struct literal
+// (`case "1": { a = 2; break; }`): the statement it ends starts with case or
+// default, after a `;`, a `}` or a block's `{`. A struct key named case or
+// default (`{default: {}}`) follows a struct literal's `{` and is not one.
+func isCaseLabelColon(toks []parser.Token, colon int, braceKinds []braceKind) bool {
+	j := colon - 1
+	for j >= 0 {
+		k := toks[j].Kind
+		if k == parser.TokSemicolon || k == parser.TokRBrace || k == parser.TokLBrace || k == parser.TokColon {
+			break
+		}
+
+		j--
+	}
+
+	if j >= 0 && toks[j].Kind == parser.TokLBrace && len(braceKinds) > 0 && braceKinds[len(braceKinds)-1] == braceStruct {
+		return false
+	}
+
+	if j >= 0 && toks[j].Kind == parser.TokColon && !isCaseLabelColon(toks, j, braceKinds) {
+		return false
+	}
+
+	first := tokAt(toks, j+1)
+
+	return first.Kind == parser.TokIdent && (strings.EqualFold(first.Value, "case") || strings.EqualFold(first.Value, "default"))
 }
 
 func classifyScriptLBrace(prev parser.Token, pendingClosureBrace bool) braceKind {
@@ -1259,7 +1299,7 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 
 			reported[low] = true
 
-			msg := fmt.Sprintf("Variable %s is not explicitly scoped.", u.name)
+			msg := fmt.Sprintf("Variable %s referenced maybe implicit scope.", u.name)
 			out = append(out, issueInFunc(fc, u.offset, msg, u.name, a.funcName))
 		}
 	}
@@ -1267,10 +1307,10 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 	return out
 }
 
-// checkCFMImplicitScope matches ImplicitScopeChecker's file-wide mode for .cfm
-// templates: scans script blocks, expression tags, and #...# interpolations in
-// the template and flags single-identifier reads never established in the file.
-func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][2]int) []report.Issue {
+// analyzeCFMScope reads a template's writes and unscoped reads: the tags
+// binding a name, its script blocks, its expression tags and its `#expr#`
+// interpolations, as ImplicitScopeChecker's file-wide mode does.
+func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 	src := fc.Text()
 	a := &funcScopeAnalysis{
 		params:      make(map[string]bool),
@@ -1338,7 +1378,25 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 	slices.SortStableFunc(a.implicitReads, func(x, y identUse) int { return cmp.Compare(x.offset, y.offset) })
 
+	return a
+}
+
+// checkCFMImplicitScope matches ImplicitScopeChecker's file-wide mode for .cfm
+// templates: scans script blocks, expression tags, and #...# interpolations in
+// the template and flags single-identifier reads never established in the file.
+// With a workspace resolver it also counts the names a custom tag the template
+// calls sets in its caller, the names a template it includes sets (from the
+// include on), and the names a template including this one sets.
+func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][2]int) []report.Issue {
+	a := analyzeCFMScope(fc)
+
+	recordCallerWrites(fc, a)
+	recordIncludedWrites(fc, a)
+
+	fromIncluders := includerWrites(fc)
+
 	firstWrite := firstWriteOffsets(a.bareWrites)
+	bodies := fc.functionBodies()
 
 	var out []report.Issue
 
@@ -1346,11 +1404,14 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 	for _, u := range a.implicitReads {
 		low := strings.ToLower(u.name)
-		if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || offsetInAnyRange(u.offset, qSpans) {
+		if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || fromIncluders[low] || offsetInAnyRange(u.offset, qSpans) {
 			continue
 		}
 
-		if wOff, ok := firstWrite[low]; ok && wOff <= u.offset {
+		// A function runs when it is called, not where it is written, so a
+		// read in a template's function is established by a page write
+		// anywhere in the template, after the function as well as before.
+		if wOff, ok := firstWrite[low]; ok && (wOff <= u.offset || bodies.inBody(u.offset)) {
 			continue
 		}
 
@@ -1360,7 +1421,8 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 		reported[low] = true
 
-		msg := fmt.Sprintf("Variable %s is not explicitly scoped.", u.name)
+		// CFLint's message, word for word.
+		msg := fmt.Sprintf("Variable %s referenced maybe implicit scope.", u.name)
 		out = append(out, fc.IssueAt(u.offset, msg, u.name))
 	}
 

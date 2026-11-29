@@ -23,7 +23,9 @@ func runNativeRule(t *testing.T, filename, code, src string) []string {
 		t.Fatal(err)
 	}
 
+	// Named in linting.rules too, which an Experimental rule needs to run.
 	runner := NewNativeRunner(DefaultRegistry, "", "test")
+	runner.SetRuleOverrides(map[string]string{code: "on"})
 
 	run, err := runner.Lint(context.Background(), []string{file})
 	if err != nil {

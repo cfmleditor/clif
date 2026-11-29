@@ -438,3 +438,25 @@ func (r *Resolver) templatesNamed(name string) []string {
 
 	return slices.Clone(found)
 }
+
+// IncludersOf lists the files that include file directly, as the index's
+// include lists name them (nil when nothing indexed includes it). A template
+// runs in its includer's variables scope, so the lint rules ask it which
+// names a template may read without setting.
+func (r *Resolver) IncludersOf(file string) []string {
+	g := r.includes()
+	if g == nil {
+		return nil
+	}
+
+	keys := g.rev[pathKey(file)]
+	out := make([]string, 0, len(keys))
+
+	for _, k := range keys {
+		if p := g.paths[k]; p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+
+	return out
+}
