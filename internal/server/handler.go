@@ -754,12 +754,13 @@ const liveLintDebounce = 250 * time.Millisecond
 // the native lint engine is active. Subprocess engines (cflint/hybrid) remain
 // save-only to avoid spawning JVMs on every keystroke.
 func (s *Server) scheduleLiveLint(docURI uri.URI) {
+	// Under the lock: reloadLintConfig rewrites these settings.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if engine, ok := config.NormalizeLintEngine(s.LintEngine); !s.Linting || !ok || engine != config.LintEngineNative {
 		return
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	if s.linter == nil || s.conn == nil {
 		return

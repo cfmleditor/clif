@@ -50,6 +50,15 @@ func (s *Server) configureSession(editorCfg *config.JSON) {
 		return
 	}
 
+	if fileCfg != nil {
+		s.lintConfigPath = filepath.Clean(path)
+	}
+
+	if editorCfg != nil && editorCfg.Linting != nil {
+		l := *editorCfg.Linting
+		s.editorLinting = &l
+	}
+
 	// Relative paths are meaningless once the two sides are merged, since they
 	// no longer share a base directory — resolve each against its own before
 	// combining. ResolvePaths passes absolute values through untouched.

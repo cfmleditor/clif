@@ -126,6 +126,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 	var indexed, removed, skipped, appChanged, mappingChanged, openChanged int
 
 	discoveryChanged := false
+	lintConfigChanged := false
 
 	reload := map[string]bool{}
 
@@ -135,6 +136,10 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 			reload[cleaned] = true
 
 			continue
+		}
+
+		if s.lintConfigPath != "" && filepath.Clean(path) == s.lintConfigPath {
+			lintConfigChanged = true
 		}
 
 		// A file discovery read changes what the session resolves with, whether
@@ -180,6 +185,10 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 
 	for file := range reload {
 		s.loadKnownIssuesFile(context.Background(), file)
+	}
+
+	if lintConfigChanged {
+		s.reloadLintConfig(context.Background())
 	}
 
 	if indexed == 0 && removed == 0 && mappingChanged == 0 && openChanged == 0 && !discoveryChanged {
