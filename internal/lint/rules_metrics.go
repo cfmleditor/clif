@@ -20,6 +20,21 @@ func registerMetricsAndStructRules(reg *Registry) {
 		Check:           checkExcessiveFunctions,
 	})
 	reg.Register(Rule{
+		Code:            "EXCESSIVE_ARGUMENTS",
+		DefaultSeverity: "WARNING",
+		Check:           checkExcessiveArguments,
+	})
+	reg.Register(Rule{
+		Code:            "EXCESSIVE_COMPONENT_LENGTH",
+		DefaultSeverity: "WARNING",
+		Check:           checkExcessiveComponentLength,
+	})
+	reg.Register(Rule{
+		Code:            "EXCESSIVE_FUNCTION_LENGTH",
+		DefaultSeverity: "WARNING",
+		Check:           checkExcessiveFunctionLength,
+	})
+	reg.Register(Rule{
 		Code:            "FUNCTION_TOO_COMPLEX",
 		DefaultSeverity: "WARNING",
 		Check:           checkFunctionTooComplex,
@@ -91,6 +106,72 @@ func checkExcessiveFunctions(fc *FileContext) []cflint.Issue {
 	}
 
 	return nil
+}
+
+func checkExcessiveArguments(fc *FileContext) []cflint.Issue {
+	maxArgs := rcIntParam(fc, "TooManyArgumentsChecker.maximum", 10)
+	src := fc.Text()
+	spans := fc.ParseResult().FunctionSpans()
+
+	var out []cflint.Issue
+
+	for i := range spans {
+		sp := &spans[i]
+		count := 0
+
+		if sp.Params >= 0 {
+			if pText := sp.ParamsText(src); pText != "" {
+				a := &unusedFuncAnalysis{localSeen: map[string]bool{}, used: map[string]bool{}, paramNames: map[string]bool{}}
+				collectUnusedScriptParams(pText, sp.Params+1, a)
+				count = len(a.params)
+			}
+		} else {
+			for _, tag := range parser.CFTags(sp.BodyText(src), "cfargument") {
+				if !tag.Close {
+					count++
+				}
+			}
+		}
+
+		if count > maxArgs {
+			out = append(out, issueInFunc(fc, sp.Start, fmt.Sprintf("Function %s has too many arguments (%d). Should be less than %d.", sp.Name, count, maxArgs), sp.Name, sp.Name))
+		}
+	}
+
+	return out
+}
+
+func checkExcessiveComponentLength(fc *FileContext) []cflint.Issue {
+	maxLines := rcIntParam(fc, "ComponentLengthChecker.maximum", 500)
+	lines := strings.Count(fc.Text(), "\n") + 1
+
+	if lines > maxLines {
+		return []cflint.Issue{fc.IssueAt(0, fmt.Sprintf("Component is too long (%d lines). Should be less than %d lines.", lines, maxLines), "")}
+	}
+
+	return nil
+}
+
+func checkExcessiveFunctionLength(fc *FileContext) []cflint.Issue {
+	maxLines := rcIntParam(fc, "FunctionLengthChecker.maximum", 100)
+	src := fc.Text()
+	spans := fc.ParseResult().FunctionSpans()
+
+	var out []cflint.Issue
+
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Start < 0 || sp.End <= sp.Start {
+			continue
+		}
+
+		lines := strings.Count(src[sp.Start:sp.End], "\n") + 1
+		if lines > maxLines {
+			out = append(out, issueInFunc(fc, sp.Start, fmt.Sprintf("Function %s is too long (%d lines). Should be less than %d lines.", sp.Name, lines, maxLines), sp.Name, sp.Name))
+		}
+	}
+
+	return out
 }
 
 func checkFunctionTooComplex(fc *FileContext) []cflint.Issue {

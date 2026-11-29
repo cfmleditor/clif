@@ -1047,6 +1047,9 @@ func isAssignLHS(toks []parser.Token, idx int) bool {
 			}
 		case parser.TokEquals:
 			return isStandaloneEquals(toks[j-1], toks[j], tokAt(toks, j+1))
+		case parser.TokAmpersand, parser.TokPlus, parser.TokMinus, parser.TokStar, parser.TokSlash, parser.TokPercent:
+			// Compound assignment (`&=`, `+=`, `-=`, `*=`, `/=`, `%=`).
+			return j+1 < len(toks) && toks[j+1].Kind == parser.TokEquals && toks[j+1].Offset == toks[j].Offset+1
 		default:
 			return false
 		}
