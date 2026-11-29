@@ -75,3 +75,40 @@ reported (`rules_implicit_struct.go`):
 **Tests:** `TestImplicitStructSeesAnotherMethodsInit`,
 `TestImplicitStructSeesArgumentsCopiedIntoVariables`,
 `TestImplicitStructSeesADottedCFParam`.
+
+## IMPLICIT_SCOPE: four readings fixed, three left as they are
+
+**Fixed** (`rules_scope.go`):
+
+1. **A template function reads a page variable set later.** In a `.cfm`, a
+   read inside a function counts as established by a page write anywhere in
+   the template, not only above it: the function runs when it is called,
+   not where it is written (10 findings). Reads outside functions still need
+   the write first.
+2. **`<cfparam name="VARIABLES.x">`** sets `x` for an unscoped read
+   (`#x#`); the variables scope prefix used to be dropped as a scope, so
+   nothing was recorded (5).
+3. **`DOES NOT CONTAIN`** is an operator: `does` and `contain` join the
+   operator words beside `contains` (2). The cost is that a variable really
+   named `does` or `contain` is never reported.
+4. **`case x: { ... }`** opens a block, not a struct literal, so the
+   assignments in it are writes (1). A `case` or `default` key inside a
+   struct literal (`{default: {c = 1}}`) is still a struct
+   (`isCaseLabelColon`).
+
+**Left as they are:**
+
+- **Loop-carried reads** (60): a read inside a loop before the line that
+  first sets the variable, e.g. `PageNo` set at the bottom of a paging loop.
+  CFLint reports these too, and the first pass really does read an unset
+  variable unless something before the loop sets it.
+- **A custom tag setting `caller.x`** (26) and **a variable set by the
+  template that includes this one** (15). Both need the workspace: the
+  custom tag's template, or every template that includes this one. They are
+  real false positives and could be done later, through the resolver the
+  rules already get.
+
+**Tests:** `TestImplicitScopeLetsATemplateFunctionReadALaterPageVariable`,
+`TestImplicitScopeSeesACFParamInTheVariablesScope`,
+`TestImplicitScopeReadsDoesNotContainAsAnOperator`,
+`TestImplicitScopeSeesACaseBlock`.
