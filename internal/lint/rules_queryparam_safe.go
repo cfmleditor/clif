@@ -1,0 +1,538 @@
+package lint
+
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
+)
+
+// safeVarAnalyzer decides whether a variable interpolated into SQL can only
+// hold a value the code wrote itself, so CFQUERYPARAM_REQ and QUERYPARAM_REQ
+// need not ask for a <cfqueryparam>. A variable qualifies when every write to
+// it in its scope is safe:
+//
+//   - a string literal with no interpolation, a number, true or false, chr(n);
+//   - a concatenation (&) or arithmetic (+ - * / %) of those and of other
+//     variables that qualify (judged together, so `delim = delim & ","` does);
+//   - ++, --, or an arithmetic compound assignment (+=, -=, *=, /=), whose
+//     result is a number or an error, never text;
+//   - the index of a <cfloop from= to=>, which is always a number.
+//
+// Anything else rules it out: a function parameter, a loop over a list, array,
+// query or collection, any other tag attribute naming it (cfparam, cfquery
+// name, returnvariable, ...), for-in, a member or index write (x.y = , x[1] =),
+// setVariable, or an assignment the analysis cannot read. The analysis is
+// flow-insensitive: it looks at every write in the scope, not just the ones
+// before the query.
+//
+// The scope is the enclosing function for a local variable (var-declared,
+// local.-scoped, or any write under localmode="modern"). A variables-scope
+// name is judged across the whole file, and only in a .cfc that includes no
+// other template, since a template including this one, or included by it,
+// can write the same variables scope unseen.
+type safeVarAnalyzer struct {
+	fc     *FileContext
+	result map[safeVarKey]bool
+}
+
+type safeVarKey struct {
+	fn   int // function span index, or -1 for the whole file
+	name string
+}
+
+func newSafeVarAnalyzer(fc *FileContext) *safeVarAnalyzer {
+	return &safeVarAnalyzer{fc: fc, result: make(map[safeVarKey]bool)}
+}
+
+var safeVarExprRe = regexp.MustCompile(`(?i)^(?:(local|variables)\s*\.\s*)?([a-z_][a-z0-9_]*)$`)
+
+// safe reports whether the interpolated expression expr, at file offset off,
+// is a variable that can only hold values the code wrote itself.
+func (a *safeVarAnalyzer) safe(expr string, off int) bool {
+	m := safeVarExprRe.FindStringSubmatch(strings.TrimSpace(expr))
+	if m == nil {
+		return false
+	}
+
+	prefix, name := strings.ToLower(m[1]), strings.ToLower(m[2])
+
+	fn := a.enclosingFunction(off)
+
+	var (
+		scopeStart, scopeEnd int
+		key                  safeVarKey
+	)
+
+	src := a.fc.Text()
+
+	if fn >= 0 && prefix != "variables" && a.isLocal(fn, name, prefix) {
+		span := a.fc.ParseResult().FunctionSpans()[fn]
+		scopeStart, scopeEnd = span.Body, span.BodyEnd
+		key = safeVarKey{fn: fn, name: name}
+	} else {
+		if prefix == "local" || !a.variablesScopeClosed() {
+			return false
+		}
+
+		if fn >= 0 && prefix == "" && a.fc.functionScopes()[fn].params[name] {
+			// A bare name that is a parameter reads the argument.
+			return false
+		}
+
+		scopeStart, scopeEnd = 0, len(src)
+		key = safeVarKey{fn: -1, name: name}
+	}
+
+	if v, ok := a.result[key]; ok {
+		return v
+	}
+
+	sc := &safeVarScope{text: src[scopeStart:scopeEnd], local: key.fn >= 0}
+	v := sc.safeName(name, map[string]bool{})
+	a.result[key] = v
+
+	return v
+}
+
+// enclosingFunction returns the index of the innermost function whose body
+// holds off, or -1.
+func (a *safeVarAnalyzer) enclosingFunction(off int) int {
+	best, bestLen := -1, 0
+
+	spans := a.fc.ParseResult().FunctionSpans()
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Body < 0 || off < sp.Body || off >= sp.BodyEnd {
+			continue
+		}
+
+		if l := sp.BodyEnd - sp.Body; best < 0 || l < bestLen {
+			best, bestLen = i, l
+		}
+	}
+
+	return best
+}
+
+// isLocal reports whether name, read with prefix in function fn, is the
+// function's local variable.
+func (a *safeVarAnalyzer) isLocal(fn int, name, prefix string) bool {
+	fs := a.fc.functionScopes()[fn]
+	if prefix == "" && fs.params[name] {
+		return false
+	}
+
+	if prefix == "local" {
+		return true
+	}
+
+	if _, ok := fs.vars[name]; ok {
+		return true
+	}
+
+	return fs.localAssign[name] || fs.localModeModern
+}
+
+// variablesScopeClosed reports whether this file's variables scope can be
+// judged from the file alone: a component that includes no template.
+func (a *safeVarAnalyzer) variablesScopeClosed() bool {
+	if !strings.EqualFold(filepath.Ext(a.fc.Path), ".cfc") {
+		return false
+	}
+
+	src := a.fc.Text()
+
+	return parser.IndexFold(src, "cfinclude") < 0 && !scriptIncludeRe.MatchString(src)
+}
+
+var scriptIncludeRe = regexp.MustCompile(`(?i)(?:^|[;{}\s])include\s*["'(]`)
+
+// safeVarScope judges the writes to variables within one scope's text.
+type safeVarScope struct {
+	text  string
+	local bool
+
+	sqlOnce bool
+	sql     [][2]int // <cfquery> bodies: SQL text, where nothing is written
+}
+
+// inSQLText reports whether pos is in a <cfquery> body's SQL text, outside
+// any tag in it.
+func (s *safeVarScope) inSQLText(pos int) bool {
+	if !s.sqlOnce {
+		s.sqlOnce = true
+		open := -1
+
+		for _, tag := range parser.CFTags(s.text, "cfquery") {
+			if !tag.Close {
+				open = tag.End
+
+				continue
+			}
+
+			if open >= 0 && tag.Start > open {
+				s.sql = append(s.sql, [2]int{open, tag.Start})
+			}
+
+			open = -1
+		}
+	}
+
+	for _, r := range s.sql {
+		if pos >= r[0] && pos < r[1] {
+			return !inCFTag(s.text, pos)
+		}
+	}
+
+	return false
+}
+
+// inCFTag reports whether pos is inside a CFML tag's angle brackets.
+func inCFTag(t string, pos int) bool {
+	lt := strings.LastIndexByte(t[:pos], '<')
+	if lt < 0 || lt < strings.LastIndexByte(t[:pos], '>') {
+		return false
+	}
+
+	rest := t[lt+1:]
+
+	return lex.HasPrefixFold(rest, "cf") || lex.HasPrefixFold(rest, "/cf")
+}
+
+// safeName reports whether every write to name in the scope is safe,
+// assuming the names in assumed are (the greatest fixpoint, so a variable
+// built from itself, `d = d & ","`, qualifies when nothing else rules it out).
+func (s *safeVarScope) safeName(name string, assumed map[string]bool) bool {
+	if assumed[name] {
+		return true
+	}
+
+	assumed[name] = true
+
+	re, err := regexp.Compile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
+	if err != nil {
+		return false
+	}
+
+	writes := 0
+
+	for _, loc := range re.FindAllStringIndex(s.text, -1) {
+		if s.inSQLText(loc[0]) {
+			continue
+		}
+
+		kind, rhs := s.classifyOccurrence(loc[0], loc[1])
+
+		switch kind {
+		case occRead:
+			continue
+		case occSafeWrite:
+			writes++
+		case occUnsafeWrite:
+			return false
+		case occAssign:
+			writes++
+
+			if !s.safeExpr(rhs, assumed, 0) {
+				return false
+			}
+		}
+	}
+
+	return writes > 0
+}
+
+type occKind int
+
+const (
+	occRead occKind = iota
+	occSafeWrite
+	occUnsafeWrite
+	occAssign // a write whose value is the returned expression
+)
+
+var (
+	attrBeforeRe     = regexp.MustCompile(`(?i)([a-z_][a-z0-9_]*)\s*=\s*$`)
+	setVariableRe    = regexp.MustCompile(`(?i)setvariable\s*\(\s*$`)
+	memberWriteRe    = regexp.MustCompile(`^(?:\s*\.\s*[A-Za-z_]\w*|\s*\[[^\]]*\])+\s*(?:[&+\-*/]?=)(?:[^=]|$)`)
+	forInAfterRe     = regexp.MustCompile(`(?i)^\s+in\b`)
+	cfloopFromAttrRe = regexp.MustCompile(`(?i)\bfrom\s*=`)
+)
+
+// classifyOccurrence classifies the occurrence of a name at text[start:end].
+func (s *safeVarScope) classifyOccurrence(start, end int) (occKind, string) {
+	t := s.text
+	before := strings.TrimRight(t[:start], " \t")
+
+	// Qualified by something: local./variables./arguments. write the
+	// variable (or shadow it); any other qualifier is another struct's key.
+	if strings.HasSuffix(before, ".") {
+		q := strings.TrimRight(before[:len(before)-1], " \t")
+		word := trailingWord(q)
+
+		switch strings.ToLower(word) {
+		case "local", "variables", "arguments":
+		default:
+			return occRead, ""
+		}
+	}
+
+	// Inside quotes: a tag attribute or a string naming the variable.
+	if start > 0 && (t[start-1] == '"' || t[start-1] == '\'') && end < len(t) && t[end] == t[start-1] {
+		lead := t[:start-1]
+
+		if setVariableRe.MatchString(lead) {
+			return occUnsafeWrite, ""
+		}
+
+		am := attrBeforeRe.FindStringSubmatch(lead)
+		if am == nil {
+			return occRead, ""
+		}
+
+		attr := strings.ToLower(am[1])
+		if attr == "index" {
+			if tag, ok := enclosingCFLoopTag(t, start); ok && cfloopFromAttrRe.MatchString(tag) {
+				return occSafeWrite, ""
+			}
+		}
+
+		// Any other attribute naming it may bind it (cfparam name,
+		// cfquery name, returnvariable, a list loop's index, ...).
+		return occUnsafeWrite, ""
+	}
+
+	after := t[end:]
+
+	if memberWriteRe.MatchString(after) {
+		return occUnsafeWrite, ""
+	}
+
+	if forInAfterRe.MatchString(after) {
+		return occUnsafeWrite, ""
+	}
+
+	rest := strings.TrimLeft(after, " \t\r\n")
+	inTag := inCFTag(t, start)
+
+	switch {
+	case strings.HasPrefix(rest, "++"), strings.HasPrefix(rest, "--"):
+		return occSafeWrite, ""
+	case strings.HasPrefix(rest, "+="), strings.HasPrefix(rest, "-="),
+		strings.HasPrefix(rest, "*="), strings.HasPrefix(rest, "/="):
+		return occSafeWrite, ""
+	case strings.HasPrefix(rest, "&="):
+		return occAssign, rhsAt(rest[2:], inTag)
+	case strings.HasPrefix(rest, "=="):
+		return occRead, ""
+	case strings.HasPrefix(rest, "="):
+		return occAssign, rhsAt(rest[1:], inTag)
+	}
+
+	return occRead, ""
+}
+
+func trailingWord(s string) string {
+	i := len(s)
+	for i > 0 && isIdentChar(s[i-1]) {
+		i--
+	}
+
+	return s[i:]
+}
+
+// enclosingCFLoopTag returns the text of the <cfloop ...> tag holding pos.
+func enclosingCFLoopTag(t string, pos int) (string, bool) {
+	lt := strings.LastIndexByte(t[:pos], '<')
+	if lt < 0 || !lex.HasPrefixFold(t[lt:], "<cfloop") {
+		return "", false
+	}
+
+	end := skipTag(t, lt)
+	if end <= pos {
+		return "", false
+	}
+
+	return t[lt:end], true
+}
+
+// rhsAt returns the assigned expression starting at s: up to a top-level
+// `;`, `,`, a `)`/`]`/`}` closing an enclosing group, a line end that no
+// operator continues, or, inTag, the tag's closing `>`. Outside a tag a `>`
+// is a comparison operator, left in the expression for safeExpr to reject.
+func rhsAt(s string, inTag bool) string {
+	depth := 0
+
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+
+		switch c {
+		case '"', '\'':
+			j := skipQuoted(s, i)
+			if j < 0 {
+				return s // unbalanced: let the caller reject it
+			}
+
+			i = j - 1
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return s[:i]
+			}
+
+			depth--
+		case ';', ',':
+			if depth == 0 {
+				return s[:i]
+			}
+		case '>':
+			if inTag && depth == 0 {
+				return strings.TrimSuffix(strings.TrimRight(s[:i], " \t"), "/")
+			}
+		case '\n':
+			if depth == 0 && !continuesOnNextLine(s[:i], s[i+1:]) {
+				return s[:i]
+			}
+		}
+	}
+
+	return s
+}
+
+func continuesOnNextLine(head, tail string) bool {
+	h := strings.TrimRight(head, " \t\r")
+	if h == "" {
+		return true
+	}
+
+	if strings.ContainsRune("&+-*/(,", rune(h[len(h)-1])) {
+		return true
+	}
+
+	n := strings.TrimLeft(tail, " \t\r\n")
+
+	return n != "" && strings.ContainsRune("&+-*/.?:", rune(n[0]))
+}
+
+// skipQuoted returns the index just past the string literal opened at s[i],
+// or -1 when it does not close.
+func skipQuoted(s string, i int) int {
+	q := s[i]
+
+	for j := i + 1; j < len(s); j++ {
+		if s[j] != q {
+			continue
+		}
+
+		if j+1 < len(s) && s[j+1] == q {
+			j++
+
+			continue
+		}
+
+		return j + 1
+	}
+
+	return -1
+}
+
+var (
+	numLiteralRe = regexp.MustCompile(`^\d+(?:\.\d+)?$`)
+	chrCallRe    = regexp.MustCompile(`(?i)^chr\s*\(\s*\d+\s*\)$`)
+	operandVarRe = regexp.MustCompile(`(?i)^(?:(local|variables)\s*\.\s*)?([a-z_][a-z0-9_]*)$`)
+)
+
+// safeExpr reports whether expr evaluates to a value built only from
+// literals and safe variables.
+func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+
+	operands, ok := splitOperands(strings.TrimSpace(expr))
+	if !ok || len(operands) == 0 {
+		return false
+	}
+
+	for i, op := range operands {
+		op = strings.TrimSpace(op)
+
+		switch {
+		case op == "" && i == 0:
+			// Unary minus or plus.
+		case op == "":
+			return false
+		case len(op) >= 2 && (op[0] == '"' || op[0] == '\'') && skipQuoted(op, 0) == len(op):
+			if strings.Contains(strings.ReplaceAll(op, "##", ""), "#") {
+				return false
+			}
+		case numLiteralRe.MatchString(op), strings.EqualFold(op, "true"), strings.EqualFold(op, "false"):
+		case chrCallRe.MatchString(op):
+		case op[0] == '(' && op[len(op)-1] == ')':
+			if !s.safeExpr(op[1:len(op)-1], assumed, depth+1) {
+				return false
+			}
+		default:
+			m := operandVarRe.FindStringSubmatch(op)
+			if m == nil {
+				return false
+			}
+
+			// A local scope judges its own variables; a variables.-qualified
+			// operand there is another variable it cannot see all of.
+			if s.local && strings.EqualFold(m[1], "variables") {
+				return false
+			}
+
+			if !s.safeName(strings.ToLower(m[2]), assumed) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// splitOperands splits expr at top-level & + - * / % operators. ok is false
+// when quotes or brackets do not balance.
+func splitOperands(expr string) ([]string, bool) {
+	var (
+		out   []string
+		depth int
+		last  int
+	)
+
+	for i := 0; i < len(expr); i++ {
+		switch c := expr[i]; c {
+		case '"', '\'':
+			j := skipQuoted(expr, i)
+			if j < 0 {
+				return nil, false
+			}
+
+			i = j - 1
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+			if depth < 0 {
+				return nil, false
+			}
+		case '&', '+', '-', '*', '/', '%':
+			if depth == 0 {
+				out = append(out, expr[last:i])
+				last = i + 1
+			}
+		}
+	}
+
+	if depth != 0 {
+		return nil, false
+	}
+
+	return append(out, expr[last:]), true
+}

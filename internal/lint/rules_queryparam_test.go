@@ -98,3 +98,208 @@ func TestCFQueryParamApostropheAfterHash(t *testing.T) {
 		t.Errorf("flagged expressions: got %q, want %q", got, want)
 	}
 }
+
+// cfqueryParamExprsIn is cfqueryParamExprs for a file of the given name,
+// so a test can tell a component from a template.
+func cfqueryParamExprsIn(t *testing.T, filename, src string) []string {
+	t.Helper()
+
+	dir := t.TempDir()
+	rc := `{"inheritParent": false, "includes": [{"code": "CFQUERYPARAM_REQ"}]}`
+
+	if err := os.WriteFile(filepath.Join(dir, ".cflintrc"), []byte(rc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(dir, filename)
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := NewNativeRunner(DefaultRegistry, "", "test").Lint(context.Background(), []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out []string
+
+	for i := range run.Issues {
+		_, after, _ := strings.Cut(run.Issues[i].Message, "variable '")
+		out = append(out, strings.TrimSuffix(after, "'."))
+	}
+
+	return out
+}
+
+// A variable the code only ever assigns literals, or a numeric loop counter,
+// cannot carry input into the SQL, so it needs no <cfqueryparam>.
+func TestCFQueryParamExemptsConstantsAndNumericLoopIndexes(t *testing.T) {
+	t.Parallel()
+
+	src := strings.Join([]string{
+		`<cfcomponent>`,
+		`<cffunction name="find">`,
+		`  <cfargument name="ids" type="string">`,
+		`  <cfset var delim = "">`,
+		`  <cfset var sep = ", ">`,
+		`  <cfset var nl = chr(13) & chr(10)>`,
+		`  <cfset var joiner = " AND " & sep>`,
+		`  <cfset var i = 0>`,
+		`  <cfquery name="q">`,
+		`    SELECT a.id FROM t a WHERE 1 = 1`,
+		`    <cfloop from="1" to="#listLen(arguments.ids)#" index="i">`,
+		`      #delim# a.col#i# = <cfqueryparam value="#listGetAt(arguments.ids, i)#">`,
+		`      <cfset delim = delim & " OR ">`,
+		`    </cfloop>`,
+		`    #sep##nl##joiner#`,
+		`  </cfquery>`,
+		`</cffunction>`,
+		`<cfscript>`,
+		`  function g() {`,
+		`    var parts = "";`,
+		`    for (var n = 1; n <= 3; n++) {`,
+		`      parts &= ",";`,
+		`    }`,
+		`    queryExecute("SELECT * FROM t#n# WHERE x IN (1#parts#2)");`,
+		`  }`,
+		`</cfscript>`,
+		`</cfcomponent>`,
+	}, "\n")
+
+	if got := cfqueryParamExprsIn(t, "repo.cfc", src); len(got) != 0 {
+		t.Errorf("flagged %q, want nothing", got)
+	}
+}
+
+// Each of these writes can put something other than a literal or a number
+// into the variable, so it stays flagged.
+func TestCFQueryParamDoesNotExemptUnsafeWrites(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"assigned input":      `<cfset var v = ",">` + "\n" + `<cfset v = url.x>`,
+		"concatenated input":  `<cfset var v = ",">` + "\n" + `<cfset v = v & form.y>`,
+		"interpolated string": `<cfset var v = "a#url.x#">`,
+		"function result":     `<cfset var v = trim(url.x)>`,
+		"list loop index":     `<cfset var v = 0>` + "\n" + `<cfloop list="#url.ids#" index="v"></cfloop>`,
+		"cfparam":             `<cfparam name="v" default=",">`,
+		"member write":        `<cfset var v = ",">` + "\n" + `<cfset v.key = url.x>`,
+		"setVariable":         `<cfset var v = ",">` + "\n" + `<cfset setVariable("v", url.x)>`,
+		"for-in":              `<cfset var v = ",">` + "\n" + `<cfscript>for (v in url) {}</cfscript>`,
+		"ternary":             `<cfscript>var v = 1 > 0 ? url.x : ",";</cfscript>`,
+		"continued line":      "<cfscript>var v = \",\"\n  & url.x;</cfscript>",
+		"never assigned":      ``,
+	}
+
+	for name, writes := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			src := strings.Join([]string{
+				`<cfcomponent>`,
+				`<cffunction name="f">`,
+				writes,
+				`<cfquery name="q">SELECT 1 FROM t WHERE c = #v#</cfquery>`,
+				`</cffunction>`,
+				`</cfcomponent>`,
+			}, "\n")
+
+			if got := cfqueryParamExprsIn(t, "repo.cfc", src); !slices.Equal(got, []string{"v"}) {
+				t.Errorf("flagged %q, want [v]", got)
+			}
+		})
+	}
+}
+
+// A parameter is the caller's value, whatever the function assigns to it.
+func TestCFQueryParamDoesNotExemptParameters(t *testing.T) {
+	t.Parallel()
+
+	src := "component {\n\tfunction f(string v = \",\") {\n\t\tv = \",\";\n\t\tqueryExecute(\"SELECT 1 FROM t WHERE c = #v#\");\n\t}\n}\n"
+
+	dir := t.TempDir()
+	rc := `{"inheritParent": false, "includes": [{"code": "QUERYPARAM_REQ"}]}`
+
+	if err := os.WriteFile(filepath.Join(dir, ".cflintrc"), []byte(rc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(dir, "repo.cfc")
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := NewNativeRunner(DefaultRegistry, "", "test").Lint(context.Background(), []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(run.Issues) != 1 {
+		t.Errorf("got %d issues, want 1 (the parameter v)", len(run.Issues))
+	}
+}
+
+// A variables-scope name is judged across the whole component, so a write
+// in another function counts; and not at all in a template, or a component
+// that includes one, since writes elsewhere are unseen.
+func TestCFQueryParamVariablesScope(t *testing.T) {
+	t.Parallel()
+
+	component := func(other string) string {
+		return strings.Join([]string{
+			`<cfcomponent>`,
+			`<cfset variables.prefix = "app_">`,
+			`<cffunction name="f">`,
+			`<cfquery name="q">SELECT 1 FROM #variables.prefix#t</cfquery>`,
+			`</cffunction>`,
+			`<cffunction name="g">` + other + `</cffunction>`,
+			`</cfcomponent>`,
+		}, "\n")
+	}
+
+	if got := cfqueryParamExprsIn(t, "repo.cfc", component(`<cfset variables.prefix = "x_">`)); len(got) != 0 {
+		t.Errorf("literal writes only: flagged %q, want nothing", got)
+	}
+
+	if got := cfqueryParamExprsIn(t, "repo.cfc", component(`<cfset variables.prefix = url.p>`)); len(got) != 1 {
+		t.Errorf("input written in another function: flagged %q, want [variables.prefix]", got)
+	}
+
+	if got := cfqueryParamExprsIn(t, "repo.cfc", component(`<cfinclude template="x.cfm">`)); len(got) != 1 {
+		t.Errorf("component including a template: flagged %q, want [variables.prefix]", got)
+	}
+
+	tmpl := `<cfset prefix = "app_">` + "\n" + `<cfquery name="q">SELECT 1 FROM #prefix#t</cfquery>`
+	if got := cfqueryParamExprsIn(t, "page.cfm", tmpl); len(got) != 1 {
+		t.Errorf("template: flagged %q, want [prefix]", got)
+	}
+}
+
+// QueryParamChecker.inferSafeVariables "false" restores CFLint's behaviour.
+func TestCFQueryParamInferSafeVariablesOff(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	rc := `{"inheritParent": false, "includes": [{"code": "CFQUERYPARAM_REQ"}],
+		"parameters": {"QueryParamChecker.inferSafeVariables": "false"}}`
+
+	if err := os.WriteFile(filepath.Join(dir, ".cflintrc"), []byte(rc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(dir, "repo.cfc")
+	src := "<cfcomponent><cffunction name=\"f\"><cfset var d = \",\">\n<cfquery name=\"q\">SELECT 1#d#2</cfquery></cffunction></cfcomponent>"
+
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := NewNativeRunner(DefaultRegistry, "", "test").Lint(context.Background(), []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(run.Issues) != 1 {
+		t.Errorf("got %d issues, want 1 with inference off", len(run.Issues))
+	}
+}

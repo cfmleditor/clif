@@ -30,6 +30,10 @@ func registerQueryParamRules(reg *Registry) {
 type queryParamMatcher struct {
 	allowVarRe  *regexp.Regexp
 	allowLineTm string
+	// safeVars, when set, exempts a variable the code only ever assigns
+	// literals or loop counters (see safeVarAnalyzer). nil when
+	// QueryParamChecker.inferSafeVariables is "false".
+	safeVars *safeVarAnalyzer
 }
 
 // compiledAllowVarCache caches compiled QueryParamChecker.allowVariableExpression
@@ -49,8 +53,13 @@ func compileCachedRegexp(pat string) *regexp.Regexp {
 	return re
 }
 
-func newQueryParamMatcher(rc *RCConfig) queryParamMatcher {
+func newQueryParamMatcher(fc *FileContext) queryParamMatcher {
 	var m queryParamMatcher
+
+	rc := fc.RC
+	if !strings.EqualFold(strings.TrimSpace(rc.ParamString("QueryParamChecker.inferSafeVariables")), "false") {
+		m.safeVars = newSafeVarAnalyzer(fc)
+	}
 
 	if rc == nil {
 		return m
@@ -86,7 +95,7 @@ func checkCFQueryParamReq(fc *FileContext) []cflint.Issue {
 		return nil
 	}
 
-	matcher := newQueryParamMatcher(fc.RC)
+	matcher := newQueryParamMatcher(fc)
 	lines := fc.Lines()
 
 	var out []cflint.Issue
@@ -166,7 +175,7 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 				lineText = lines[lineNum-1]
 			}
 
-			if expr != "" && !matcher.allowed(expr, lineText) {
+			if expr != "" && !matcher.allowed(expr, lineText) && (matcher.safeVars == nil || !matcher.safeVars.safe(expr, off)) {
 				msg := fmt.Sprintf("<cfquery> should use <cfqueryparam> for variable '%s'.", expr)
 				out = append(out, fc.IssueAt(off, msg, expr))
 			}
@@ -307,7 +316,7 @@ func checkQueryParamReq(fc *FileContext) []cflint.Issue {
 		return nil
 	}
 
-	matcher := newQueryParamMatcher(fc.RC)
+	matcher := newQueryParamMatcher(fc)
 	lines := fc.Lines()
 
 	var out []cflint.Issue

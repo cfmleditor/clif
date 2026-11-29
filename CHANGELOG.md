@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`CFQUERYPARAM_REQ` and `QUERYPARAM_REQ` no longer flag variables that can only hold values the code wrote.** A plain variable (bare, `local.` or `variables.`) is exempt when every write to it in its scope is a string literal with no interpolation, a number, `chr(n)`, a concatenation or arithmetic of those and of other such variables, `++`/`--`/`+=`-style arithmetic, or the index of a `<cfloop from= to=>`. A parameter, a list/array/query loop, any other tag attribute binding it (`cfparam`, `returnvariable`, ...), for-in, a member write or `setVariable` rules it out. Function-local variables are judged within their function; variables-scope names across the whole file, and only in a `.cfc` that includes no template. Set `QueryParamChecker.inferSafeVariables` to `"false"` for CFLint's behaviour.
+
+### Fixed
+
+- **`CFQUERYPARAM_REQ` split `#helper(value="#x#")#` into three findings.** A `#` inside a string literal no longer ends the interpolation, and an interpolation may span lines.
+- **The hybrid engine's CFLint fallback ignored `.clif.json` linting overrides.** With `linting.includes` set and no `.cflintrc`, CFLint ran every rule and its findings were merged unfiltered; the fallback decision and merge now use the same effective config as the native rules.
+
 ## [0.8.0]
 
 ### Added
