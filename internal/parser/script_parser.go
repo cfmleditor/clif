@@ -1082,7 +1082,8 @@ func operatorWordIsName(tok, next Token) bool {
 
 	var buf foldScratch
 	switch string(buf.lowerFold(tok.Value)) {
-	case "and", "or", "not", "eq", "neq", "lt", "gt", "lte", "gte", "mod", "default":
+	case "and", "or", "not", "eq", "neq", "lt", "gt", "lte", "gte", "le", "ge", "mod", "default",
+		"xor", "eqv", "imp", "is", "contains", "contain", "than":
 		return true
 	}
 
@@ -1099,7 +1100,7 @@ func startsPropertyDecl(next Token) bool {
 
 	var buf foldScratch
 	switch string(buf.lowerFold(next.Value)) {
-	case "in", "and", "or", "not", "eq", "neq", "lt", "gt", "lte", "gte", "mod", "is", "contains", "xor", "eqv", "imp":
+	case "in", "and", "or", "not", "eq", "neq", "lt", "gt", "lte", "gte", "le", "ge", "mod", "is", "contains", "xor", "eqv", "imp":
 		return false
 	}
 
@@ -1122,7 +1123,8 @@ func isKeyword(s string) bool {
 	case "var", "local", "if", "else", "elseif", "for", "while", "do", "switch", "case",
 		"try", "catch", "finally", "return", "break", "continue", "function",
 		"component", "interface", "new", "throw", "import", "true", "false",
-		"and", "or", "not", "eq", "neq", "lt", "gt", "lte", "gte", "mod",
+		"and", "or", "not", "eq", "neq", "lt", "gt", "lte", "gte", "le", "ge", "mod",
+		"xor", "eqv", "imp", "is", "contains", "contain", "than",
 		"in", "default", "null":
 		return true
 	}
