@@ -361,4 +361,16 @@ func TestRuleParityClosureAndTagFixes(t *testing.T) {
 	if got := runNativeRule(t, "svc.cfc", "ARG_VAR_MIXED", argVarMixedVarsSrc); len(got) != 0 {
 		t.Errorf("ARG_VAR_MIXED on variables.<argName> = %v, want 0", got)
 	}
+
+	// Banned tag inside a <cfset> quoted string literal must not trigger AVOID_USING_CFINCLUDE_TAG.
+	quotedTagSrc := "<cfcomponent output=\"false\">\n\t<cffunction name=\"f\" output=\"false\">\n\t\t<cfset var s = '<cfinclude template=\"a.cfm\" />' />\n\t</cffunction>\n</cfcomponent>\n"
+	if got := runNativeRule(t, "svc.cfc", "AVOID_USING_CFINCLUDE_TAG", quotedTagSrc); len(got) != 0 {
+		t.Errorf("AVOID_USING_CFINCLUDE_TAG on quoted string = %v, want 0", got)
+	}
+
+	// <cfldap name="..."> binds its output query variable for IMPLICIT_SCOPE.
+	cfldapSrc := "<cfldap action=\"query\" name=\"ldapRes\" server=\"localhost\" start=\"dc=example\">\n<cfif structKeyExists(ldapRes, \"recordCount\")></cfif>\n"
+	if got := runNativeRule(t, "auth.cfm", "IMPLICIT_SCOPE", cfldapSrc); len(got) != 0 {
+		t.Errorf("IMPLICIT_SCOPE on <cfldap name> = %v, want 0", got)
+	}
 }

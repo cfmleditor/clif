@@ -97,12 +97,20 @@ func checkBannedTag(fc *FileContext, tagName string) []cflint.Issue {
 	var out []cflint.Issue
 
 	if parser.IndexFold(src, "<"+tagName) >= 0 {
-		for _, tag := range parser.CFTags(src, tagName) {
-			if tag.Close {
+		for _, r := range fc.Regions() {
+			if r.Kind == parser.RegionScript || parser.IndexFold(r.Text, "<"+tagName) < 0 {
 				continue
 			}
 
-			out = append(out, fc.IssueAt(tag.Start, msg, tagName))
+			// Include expression tags so CFTags skips past their quoted string literals
+			// (e.g. `<cfset s = '<cfinclude template="a.cfm" />' />`).
+			for _, tag := range parser.CFTags(r.Text, tagName, "cfset", "cfif", "cfelseif", "cfreturn") {
+				if tag.Close || !strings.EqualFold(tag.Name, tagName) {
+					continue
+				}
+
+				out = append(out, fc.IssueAt(r.Offset+tag.Start, msg, tagName))
+			}
 		}
 	}
 
