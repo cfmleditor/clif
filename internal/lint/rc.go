@@ -251,3 +251,50 @@ func (c *RCConfig) FileExcluded(filePath string) bool {
 
 	return false
 }
+
+// ApplyRuleOverrides returns a shallow-cloned RCConfig with .clif.json
+// `linting.rules` overrides applied on top. Values of "off"/"false" disable
+// the rule; "on"/"true" enable it with its default severity; any other value
+// enables the rule with that uppercased severity.
+func (c *RCConfig) ApplyRuleOverrides(overrides map[string]string) *RCConfig {
+	if len(overrides) == 0 {
+		return c
+	}
+
+	out := &RCConfig{
+		HasIncludes: c != nil && c.HasIncludes,
+		Includes:    make(map[string]string),
+		Excludes:    make(map[string]bool),
+		Parameters:  make(map[string]any),
+	}
+
+	if c != nil {
+		maps.Copy(out.Includes, c.Includes)
+		maps.Copy(out.Excludes, c.Excludes)
+		maps.Copy(out.Parameters, c.Parameters)
+		out.ExcludeFiles = c.ExcludeFiles
+	}
+
+	for rawCode, rawVal := range overrides {
+		code := strings.ToUpper(strings.TrimSpace(rawCode))
+		val := strings.ToLower(strings.TrimSpace(rawVal))
+
+		if code == "" || val == "" {
+			continue
+		}
+
+		switch val {
+		case "off", "false", "disabled", "none":
+			out.Excludes[code] = true
+			delete(out.Includes, code)
+		case "on", "true", "enabled":
+			delete(out.Excludes, code)
+			out.Includes[code] = ""
+		default:
+			delete(out.Excludes, code)
+			out.Includes[code] = strings.ToUpper(val)
+		}
+	}
+
+	return out
+}

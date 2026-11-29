@@ -26,6 +26,23 @@ func AttachResolver(eng Engine, r *resolve.Resolver) {
 	}
 }
 
+// AttachRuleOverrides applies per-rule overrides (from .clif.json linting.rules)
+// to eng when eng supports them (NativeRunner or HybridRunner).
+func AttachRuleOverrides(eng Engine, overrides map[string]string) {
+	if len(overrides) == 0 {
+		return
+	}
+
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetRuleOverrides(overrides)
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetRuleOverrides(overrides)
+		}
+	}
+}
+
 // NewEngine constructs the requested lint Engine ("native", "hybrid", or
 // "cflint"). Empty engineName defaults to "native"; any other name is an
 // error, so a misspelt linting.engine never quietly runs the CFLint subprocess.

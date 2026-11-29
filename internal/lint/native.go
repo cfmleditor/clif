@@ -20,11 +20,12 @@ import (
 // NativeRunner executes native pure-Go lint rules from a Registry, honoring
 // per-directory .cflintrc configs, inline suppressions, and minSeverity.
 type NativeRunner struct {
-	registry    *Registry
-	minSeverity string
-	minRank     int
-	version     string
-	resolver    *resolve.Resolver
+	registry      *Registry
+	minSeverity   string
+	minRank       int
+	version       string
+	resolver      *resolve.Resolver
+	ruleOverrides map[string]string
 }
 
 // SetResolver attaches an optional workspace Resolver so cross-file workspace
@@ -32,6 +33,12 @@ type NativeRunner struct {
 // MISSING_INTERFACE_METHOD) can resolve component and interface targets.
 func (n *NativeRunner) SetResolver(r *resolve.Resolver) {
 	n.resolver = r
+}
+
+// SetRuleOverrides configures per-rule overrides (from .clif.json linting.rules)
+// layered on top of each directory's .cflintrc.
+func (n *NativeRunner) SetRuleOverrides(overrides map[string]string) {
+	n.ruleOverrides = overrides
 }
 
 // NewNativeRunner constructs a NativeRunner using reg (or DefaultRegistry when
@@ -244,6 +251,8 @@ func (n *NativeRunner) ScanFiles(ctx context.Context, files []string) (map[strin
 }
 
 func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) []cflint.RunIssue {
+	rc = rc.ApplyRuleOverrides(n.ruleOverrides)
+
 	fc := &FileContext{
 		Path:     filePath,
 		Content:  content,
