@@ -921,6 +921,38 @@ func ResolveFromCallMatch(expr string, resolvers []Resolver) (string, bool, int)
 	return "", false, -1
 }
 
+// ResolveCallHop matches a chained call's own expression, `name( args )`,
+// against resolvers, accepting only one whose prefix the call itself starts
+// with: a factory call a rule describes, such as getBean( "content" ).
+//
+// ResolveFromCallMatch looks for a prefix anywhere in the expression, which
+// for a hop reaches into its arguments: in
+// createObject("java", "Config").builder().setPriority(createObject("java", "Config$Priority").valueOf("HIGH"))
+// the javaStubsPath rule matched the createObject inside setPriority's
+// argument, and the variable assigned the chain was typed as the priority
+// rather than the builder setPriority returns.
+func ResolveCallHop(expr string, resolvers []Resolver) string {
+	expr = strings.TrimSpace(expr)
+
+	for i := range resolvers {
+		r := &resolvers[i]
+		if r.Prefix == "" || findPrefixPos(expr, r.Prefix, true) != 0 {
+			continue
+		}
+
+		sub := expr
+		if len(sub) > 200 {
+			sub = sub[:200]
+		}
+
+		if resolved := matchResolverWithCache(sub, r); resolved != "" {
+			return resolved
+		}
+	}
+
+	return ""
+}
+
 // Describe renders a resolver as its config fields, for trace output that has to identify
 // which entry of componentResolvers fired.
 func (r *Resolver) Describe() string {

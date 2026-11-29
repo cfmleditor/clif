@@ -467,7 +467,7 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 			// A factory call the configured bean rules name: the
 			// container's getBean( "content" ), whose construction the
 			// policy spells.
-			if comp, _, _ := parser.ResolveFromCallMatch(expression, r.Resolvers); comp != "" {
+			if comp := parser.ResolveCallHop(expression, r.Resolvers); comp != "" {
 				return comp
 			}
 
@@ -494,7 +494,7 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 		if callHop {
 			// A factory call the configured bean rules name: the container's
 			// getBean( "x" ), whose construction the policy spells.
-			if comp, _, _ := parser.ResolveFromCallMatch(expression, r.Resolvers); comp != "" {
+			if comp := parser.ResolveCallHop(expression, r.Resolvers); comp != "" {
 				return comp
 			}
 

@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- **A chained call whose argument held a `createObject` typed the chain by that argument.** In `b = createObject("java", "Config").builder().setPriority(createObject("java", "Config$Priority").valueOf("HIGH"))`, `b` was typed as the priority rather than the builder `setPriority` returns, and every builder method called on it was reported unresolved. A hop's own call is now matched against `componentResolvers` only from its start (a factory call such as `getBean("x")`), not anywhere in its arguments.
 - **An editor started from a rebuilt or upgraded clif joined the old daemon.** A daemon outlives the editor that started it while another is connected, and every later editor proxied into it, running the old build's code and its reading of the config. The daemon's socket now names the build as well as the project, so a new binary starts its own daemon while the old one serves its existing editors until they close; sockets left by daemons that died are removed, and `clif mcp` joins whichever build's daemon is running.
 - **Editing `linting.*` in `.clif.json` needed a server restart.** When the session's config file changes, its linting block is read again and, if it differs, the linter is rebuilt and open documents are linted again (or their lint diagnostics cleared). The rest of the config still applies at startup.
 - **`CFQUERYPARAM_REQ` split `#helper(value="#x#")#` into three findings.** A `#` inside a string literal no longer ends the interpolation, and an interpolation may span lines.
