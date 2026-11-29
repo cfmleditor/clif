@@ -161,3 +161,29 @@ func TestRuleOverridesFromClifConfig(t *testing.T) {
 		t.Fatalf("got %+v, want 1 UNUSED_PRIVATE_METHOD(ERROR)", run.Issues)
 	}
 }
+
+func TestImplicitStructCreation(t *testing.T) {
+	t.Parallel()
+
+	// 1. .cfm template assigning properties onto uninitialized `args` -> flagged once.
+	cfmBad := "<cfset args.foo = 'a'>\n<cfset args.bar = 'b'>\n<cfset ok = {}>\n<cfset ok.baz = 'c'>\n<cfset session.auth.user = 'u'>\n"
+	if got := runNativeRule(t, "action.cfm", "IMPLICIT_STRUCT_CREATION", cfmBad); len(got) != 1 {
+		t.Errorf("IMPLICIT_STRUCT_CREATION on .cfm = %v, want 1 (args only)", got)
+	}
+
+	// 2. .cfc function: uninitialized `local.cfg.timeout = 30` flagged; initialized `var opts = {}` and param `data` not flagged.
+	cfcSrc := `component output="false" {
+	public void function run(required struct data) {
+		arguments.data.id = 1;
+		data.name = "ok";
+		var opts = {};
+		opts.flag = true;
+		local.cfg.timeout = 30;
+		local.cfg.retries = 3;
+	}
+}
+`
+	if got := runNativeRule(t, "Svc.cfc", "IMPLICIT_STRUCT_CREATION", cfcSrc); len(got) != 1 {
+		t.Errorf("IMPLICIT_STRUCT_CREATION on .cfc = %v, want 1 (cfg only)", got)
+	}
+}
