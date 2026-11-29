@@ -392,6 +392,20 @@ schedule, and keep a SARIF file for the CI server or a code-quality tool
 (GitHub code scanning, or SonarQube's `sonar.sarifReportPaths`). The exit
 status fails the stage.
 
+For SonarQube 10.3 or later, `--format sonar` writes its generic external
+issue format instead, which says what each rule affects: `CFQUERYPARAM_REQ`
+arrives as a security issue, `MISSING_VAR` as reliability, naming rules as
+maintainability. Run it from the scanner's project base directory, since the
+paths are relative to it, and make sure the scanner indexes `.cfc`/`.cfm`
+files (`sonar.sources`, `sonar.inclusions`): issues on files it does not
+index are dropped. Exit status 1 means findings; leave failing to the
+quality gate.
+
+```sh
+clif lint --format sonar --out clif-sonar.json . || [ $? -eq 1 ]
+sonar-scanner -Dsonar.externalIssuesReportPaths=clif-sonar.json
+```
+
 ```sh
 clif cflint --changed origin/main --strict --format sarif --out cflint.sarif   # each build
 clif cflint --strict --format sarif --out cflint.sarif .                       # nightly
@@ -1461,7 +1475,9 @@ clif cflint --format json src/                         # CFLint's own -json sche
   `json` is CFLint's `-json` report: each issue exactly as CFLint wrote it,
   under `issues`, with `counts` recomputed over the whole run. `sarif` is
   SARIF 2.1.0 with CFLint's codes as rule ids, for CI servers and code-quality
-  tools. `--out <file>` writes any of them to a file.
+  tools. `sonar` is SonarQube's generic external issue format (10.3+), each
+  rule marked security, reliability or maintainability. `--out <file>` writes
+  any of them to a file.
 - **Severity.** `--min-severity <level>` reports, and fails on, CFLint levels
   at or above it, overriding `linting.minSeverity`. `--strict` reports and
   fails on every level.

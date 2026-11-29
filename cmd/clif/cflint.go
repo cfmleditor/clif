@@ -53,6 +53,9 @@ Output:
                       totals per rule and per severity over the whole run
                       sarif: SARIF 2.1.0, rule ids being lint rule codes, paths
                       relative to the repository or the config's directory
+                      sonar: SonarQube's generic external issue format (10.3+),
+                      for sonar.externalIssuesReportPaths: each rule marked as
+                      security, reliability or maintainability; paths as sarif
   --out <file>        write to this file instead of stdout. A report is written
                       with paths relative to the file's directory, which must
                       hold every path linted
@@ -104,7 +107,7 @@ const (
 )
 
 // cflintFormats are the --format values.
-var cflintFormats = []string{"report", "text", "json", "sarif"}
+var cflintFormats = []string{"report", "text", "json", "sarif", "sonar"}
 
 // cflintFailf reports an error that makes the run untrustworthy and exits with
 // exitCFLintError.
@@ -610,6 +613,8 @@ func writeCFLintFormat(fl *cflintFlags, run *cflint.Run, root string, logf func(
 		err = cflint.WriteJSON(&b, run)
 	case "sarif":
 		err = cflint.WriteSARIF(&b, run, root)
+	case "sonar":
+		err = cflint.WriteSonar(&b, run, root)
 	}
 
 	if err != nil {
