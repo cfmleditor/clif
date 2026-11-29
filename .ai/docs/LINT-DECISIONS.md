@@ -11,7 +11,7 @@ were either false positives or rules its CFLint-based CI never reports.
 
 Each entry gives the rule, what was decided, why, and the test that holds it.
 
-After the changes below, the same codebase reports 880 findings (from 1,502):
+After the changes below, the same codebase reports 883 findings (from 1,502):
 
 | Rule | Before | After |
 |---|---|---|
@@ -20,7 +20,7 @@ After the changes below, the same codebase reports 880 findings (from 1,502):
 | IMPLICIT_STRUCT_CREATION | 264 | 155 |
 | IMPLICIT_SCOPE | 162 | 144 |
 | UNUSED_PRIVATE_METHOD | 58 | 51 |
-| SQL_SELECT_STAR | 3 | 0 |
+| SQL_SELECT_STAR | 3 | 3 |
 | GLOBAL_VAR | 3 | 5 |
 
 AVOID_USING_CREATEOBJECT (486) is unchanged, by decision. GLOBAL_VAR gains
@@ -129,20 +129,24 @@ reported (`rules_implicit_struct.go`):
 `TestImplicitScopeReadsDoesNotContainAsAnOperator`,
 `TestImplicitScopeSeesACaseBlock`.
 
-## SQL_SELECT_STAR: CFLint's `SELECT *` only
+## SQL_SELECT_STAR: wider than CFLint, TOP and DISTINCT included
 
-**Decision:** match CFLint. Only `SELECT *` with nothing between is reported;
-`SELECT TOP 10 *` and `SELECT DISTINCT *` are not (`sqlSelectStarRe`).
+**Decision:** report `SELECT *`, `SELECT DISTINCT *` and `SELECT TOP n *`
+(`sqlSelectStarRe`). First made the other way (match CFLint, drop the last
+two) and reversed the same day: they are select-stars alike, and dropping
+them lost a real one on the reviewed codebase (`SELECT top 1 * FROM
+paraddress`).
 
-**CFLint:** 1.5.17 reports neither form (checked on one file holding all
-three). clif matched both, 3 findings on the reviewed codebase.
+**CFLint:** 1.5.17 reports only `SELECT *` with nothing between (checked on
+one file holding all three). clif therefore reports more than a
+CFLint-based CI does: 3 findings on the reviewed codebase.
 
-**Cost:** these are real select-stars, and clif no longer reports them; one of
-the three on the reviewed codebase was worth fixing. The choice keeps clif's
-count equal to CI's; widening it again is a deliberate decision for this
-file, not a parity bug.
+**Known noise:** of those 3, two read every column on purpose or harmlessly:
+`exists (select top 1 * ...)`, and an outer `SELECT TOP 10 * FROM (SELECT
+...)` over a derived table that picks its own columns. They are reported;
+suppress with `@CFLintIgnore SQL_SELECT_STAR` where that is the intent.
 
-**Test:** `TestSelectStarMatchesCFLint`.
+**Test:** `TestSelectStarCatchesTopAndDistinct`.
 
 ## GLOBAL_VAR: a tag function's first reference, wherever it is
 

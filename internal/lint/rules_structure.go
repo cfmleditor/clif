@@ -644,11 +644,10 @@ func isStandaloneEquals(prev, tok, next parser.Token) bool {
 	return true
 }
 
-// sqlSelectStarRe matches what CFLint's SQL_SELECT_STAR matches: `SELECT *`
-// with nothing between. CFLint 1.5.17 reports neither `SELECT TOP 10 *` nor
-// `SELECT DISTINCT *`, and a project linted by CFLint in CI never sees them,
-// so neither is matched here (.ai/docs/LINT-DECISIONS.md).
-var sqlSelectStarRe = regexp.MustCompile(`(?i)\bselect\s+\*`)
+// sqlSelectStarRe matches `SELECT *`, and `SELECT DISTINCT *` and
+// `SELECT TOP n *` as well. CFLint 1.5.17 reports only the first; clif reports
+// all three on purpose, being select-stars alike (.ai/docs/LINT-DECISIONS.md).
+var sqlSelectStarRe = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`)
 
 func checkSQLSelectStar(fc *FileContext) []report.Issue {
 	src := fc.Text()
