@@ -202,6 +202,13 @@ the *formatter*, not the parser.
   receiver and no chain is indistinguishable from a bare call to a function named
   g. 26,014 hops over the corpus. `super::m()` is `super.m()`, not a static call
   on a component named super.
+  **A property between the hops joins the chain** (`walkBareCallHops`):
+  `assertEquals( x, f(a).context.g() )` records `g` with Chain
+  `[$call:f(a), $property:context]`, as the assignment walk always did. The
+  walk stopped at the property, so in an argument list, a statement, a
+  `return` or a `<cfset>`/`<cfif>` expression the next loop met `.g()` alone
+  and recorded a bare `g`. An index on a property ends the walk, leaving the
+  hop after the `]` to `$any` (`TestAPropertyAfterABareCallKeepsTheChain`).
 - **A call is on the line its name is written on**, whatever chain it ends. Eleven
   places stamped a call with the line the chain *began* on instead — every hop
   after a bare call, a scope's first call (in a function and at the top level),
