@@ -164,6 +164,9 @@ func (c *Config) LintMinSeverity() string { return c.Resolved().LintMinSeverity 
 // LintEngine returns the configured lint backend ("cflint", "native", "hybrid", or "").
 func (c *Config) LintEngine() string { return c.Resolved().LintEngine }
 
+// LintRules returns per-rule overrides configured under linting.rules in .clif.json.
+func (c *Config) LintRules() map[string]string { return c.Resolved().LintRules }
+
 // References returns whether textDocument/references is enabled in config.
 func (c *Config) References() bool { return c.Resolved().References }
 

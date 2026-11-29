@@ -14,9 +14,11 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lint"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -274,12 +276,18 @@ func cmdCFLint(args []string) {
 	minSeverity := ""
 	engineName := ""
 
-	var knownIssues []config.KnownIssues
+	var (
+		knownIssues []config.KnownIssues
+		lintRules   map[string]string
+		mappings    map[string]string
+	)
 
 	if cfg, _ := daemon.FindConfig(dir); cfg != nil {
 		configDir = filepath.Dir(cfg.Path)
 		minSeverity = cfg.LintMinSeverity()
 		engineName = cfg.LintEngine()
+		lintRules = cfg.LintRules()
+		mappings = cfg.Resolved().Mappings
 		knownIssues = cfg.KnownIssues()
 		scanRoots = cflint.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
 
@@ -322,6 +330,13 @@ func cmdCFLint(args []string) {
 	}
 
 	runner := buildLintEngine(engineName, minSeverity)
+	lint.AttachRuleOverrides(runner, lintRules)
+	lint.AttachResolver(runner, &resolve.Resolver{
+		FS:               vfs.OS{},
+		Index:            index.New(),
+		WorkspaceFolders: scanRoots,
+		Mappings:         mappings,
+	})
 
 	logf("Running lint (%s) over %d files...\n", engineName, len(sel.files))
 

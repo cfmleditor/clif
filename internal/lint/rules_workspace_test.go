@@ -121,3 +121,43 @@ func TestPhase5WorkspaceExtendsAndImplementsRules(t *testing.T) {
 		t.Errorf("MissingMethod got %+v, want 1 MISSING_INTERFACE_METHOD(requiredMethod)", run.Issues)
 	}
 }
+
+func TestRuleOverridesFromClifConfig(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	src := `component output="false" {
+	private void function deadHelper() {}
+	public void function run() {
+		writeDump("x");
+	}
+}
+`
+	p := filepath.Join(dir, "Svc.cfc")
+
+	if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// .cflintrc only enables AVOID_USING_WRITEDUMP.
+	rcPath := filepath.Join(dir, ".cflintrc")
+	if err := os.WriteFile(rcPath, []byte(`{"inheritParent":false,"includes":[{"code":"AVOID_USING_WRITEDUMP"}]}`), 0o600); err != nil {
+		t.Fatalf("write rc: %v", err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "override-test")
+	// Disable AVOID_USING_WRITEDUMP and enable UNUSED_PRIVATE_METHOD at ERROR severity.
+	runner.SetRuleOverrides(map[string]string{
+		"AVOID_USING_WRITEDUMP": "off",
+		"UNUSED_PRIVATE_METHOD": "error",
+	})
+
+	run, err := runner.Lint(context.Background(), []string{p})
+	if err != nil {
+		t.Fatalf("Lint: %v", err)
+	}
+
+	if len(run.Issues) != 1 || run.Issues[0].ID != "UNUSED_PRIVATE_METHOD" || run.Issues[0].Severity != "ERROR" {
+		t.Fatalf("got %+v, want 1 UNUSED_PRIVATE_METHOD(ERROR)", run.Issues)
+	}
+}

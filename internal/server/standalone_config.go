@@ -130,6 +130,7 @@ type optionalBlockState struct {
 	Linting                  bool
 	LintMinSeverity          string
 	LintEngine               string
+	LintRules                map[string]string
 	References               bool
 	TagSnippets              bool
 	FunctionSnippets         bool
@@ -147,6 +148,7 @@ func (s *Server) optionalBlocks() optionalBlockState {
 		Linting:                  s.Linting,
 		LintMinSeverity:          s.LintMinSeverity,
 		LintEngine:               s.LintEngine,
+		LintRules:                s.LintRules,
 		References:               s.References,
 		TagSnippets:              s.TagSnippets,
 		FunctionSnippets:         s.FunctionSnippets,
@@ -182,6 +184,7 @@ func (s *Server) restoreUnmentionedBlocks(merged *config.JSON, prev *optionalBlo
 		s.Linting = prev.Linting
 		s.LintMinSeverity = prev.LintMinSeverity
 		s.LintEngine = prev.LintEngine
+		s.LintRules = prev.LintRules
 	}
 
 	if merged.References == nil {
@@ -373,6 +376,7 @@ func (s *Server) applyConfig(r *config.Resolved) {
 	s.Linting = r.Linting
 	s.LintMinSeverity = r.LintMinSeverity
 	s.LintEngine = r.LintEngine
+	s.LintRules = r.LintRules
 	s.References = r.References
 	s.TagSnippets = r.TagSnippets
 	s.FunctionSnippets = r.FunctionSnippets

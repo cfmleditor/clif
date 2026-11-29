@@ -486,6 +486,11 @@ type Linting struct {
 	// Engine selects the lint backend: "native" (default, pure-Go in-process),
 	// "hybrid" (native rules with CFLint fallback), or "cflint" (legacy subprocess).
 	Engine string `json:"engine"`
+
+	// Rules overrides individual native lint rules on top of .cflintrc:
+	// map of rule code -> "off" / "false" (disable), "on" / "true" (enable with
+	// default severity), or a severity ("error", "warning", "info", etc.).
+	Rules map[string]string `json:"rules,omitempty"`
 }
 
 // References holds textDocument/references configuration.
@@ -849,6 +854,7 @@ type Resolved struct {
 	Linting                  bool
 	LintMinSeverity          string
 	LintEngine               string
+	LintRules                map[string]string
 	References               bool
 	TagSnippets              bool
 	FunctionSnippets         bool
@@ -953,6 +959,11 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 		r.Linting = BoolDefault(cfg.Linting.Enabled, false)
 		r.LintMinSeverity = cfg.Linting.MinSeverity
 		r.LintEngine = strings.ToLower(strings.TrimSpace(cfg.Linting.Engine))
+
+		if len(cfg.Linting.Rules) > 0 {
+			r.LintRules = make(map[string]string, len(cfg.Linting.Rules))
+			maps.Copy(r.LintRules, cfg.Linting.Rules)
+		}
 	}
 
 	if cfg.References != nil {
@@ -1244,6 +1255,13 @@ func mergeLinting(base, over *Linting) *Linting {
 
 	if over.Engine != "" {
 		out.Engine = over.Engine
+	}
+
+	if len(base.Rules) > 0 || len(over.Rules) > 0 {
+		merged := make(map[string]string, len(base.Rules)+len(over.Rules))
+		maps.Copy(merged, base.Rules)
+		maps.Copy(merged, over.Rules)
+		out.Rules = merged
 	}
 
 	return &out
