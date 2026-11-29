@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -41,7 +42,9 @@ func TestShadowedIncludes(t *testing.T) {
 		write("same/e.cfc", ""),
 	}
 
-	got := ShadowedIncludes(files, []string{"missing_var", "OUTPUT_ATTR"})
+	cfg := filepath.Join(root, ".cfmleditor.json")
+
+	got := ShadowedIncludes(files, []string{"missing_var", "OUTPUT_ATTR"}, cfg)
 	if len(got) != 1 {
 		t.Fatalf("got %d shadows (%+v), want 1 (narrow/.cflintrc)", len(got), got)
 	}
@@ -50,7 +53,15 @@ func TestShadowedIncludes(t *testing.T) {
 		t.Errorf("got %+v", got[0])
 	}
 
-	if ShadowedIncludes(files, nil) != nil {
+	if msg := got[0].String(); !strings.Contains(msg, "linting.includes in "+cfg+" replaces the includes in "+narrow) {
+		t.Errorf("message does not name the config file and the .cflintrc: %s", msg)
+	}
+
+	if msg := (IncludesShadow{CFLintRC: narrow, Added: []string{"X"}}).String(); !strings.Contains(msg, "from the editor's settings") {
+		t.Errorf("with no config file the message should say where the list came from: %s", msg)
+	}
+
+	if ShadowedIncludes(files, nil, cfg) != nil {
 		t.Error("with no linting.includes nothing is replaced, so nothing should be reported")
 	}
 }

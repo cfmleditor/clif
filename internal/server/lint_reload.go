@@ -118,7 +118,7 @@ func (s *Server) warnIncludesShadow(ctx context.Context, filePath string) {
 
 	s.mu.Lock()
 
-	includes := s.LintIncludes
+	includes, configFile := s.LintIncludes, s.lintConfigPath
 	if len(includes) == 0 || s.shadowChecked[dir] {
 		s.mu.Unlock()
 
@@ -133,7 +133,7 @@ func (s *Server) warnIncludesShadow(ctx context.Context, filePath string) {
 	s.shadowChecked[dir] = true
 	s.mu.Unlock()
 
-	for _, sh := range lint.ShadowedIncludes([]string{filePath}, includes) {
+	for _, sh := range lint.ShadowedIncludes([]string{filePath}, includes, configFile) {
 		s.mu.Lock()
 		first := len(s.shadowWarned) == 0
 		seen := s.shadowWarned[sh.CFLintRC]

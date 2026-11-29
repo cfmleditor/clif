@@ -15,6 +15,7 @@ import (
 // the two differ, clif and CFLint report different rules for the same files and
 // nothing says why: clif's results simply stop matching the build's.
 type IncludesShadow struct {
+	Config   string   // the clif config file whose linting.includes applies; "" when the editor sent it
 	CFLintRC string   // the nearest .cflintrc listing includes
 	Added    []string // rules clif runs there that the .cflintrc leaves out
 	Dropped  []string // rules the .cflintrc runs that clif leaves out
@@ -32,8 +33,13 @@ func (s IncludesShadow) String() string {
 		parts = append(parts, fmt.Sprintf("drops %d rule(s) it lists (%s)", len(s.Dropped), abbreviate(s.Dropped)))
 	}
 
-	return fmt.Sprintf(".clif.json linting.includes replaces the includes in %s: it %s. CFLint, which reads only .cflintrc, reports differently; "+
-		"remove linting.includes to lint by each .cflintrc, or make the lists match", s.CFLintRC, strings.Join(parts, " and "))
+	source := "linting.includes from the editor's settings"
+	if s.Config != "" {
+		source = "linting.includes in " + s.Config
+	}
+
+	return fmt.Sprintf("%s replaces the includes in %s: it %s. CFLint, which reads only .cflintrc, reports differently; "+
+		"remove linting.includes to lint by each .cflintrc, or make the lists match", source, s.CFLintRC, strings.Join(parts, " and "))
 }
 
 func abbreviate(codes []string) string {
@@ -46,11 +52,12 @@ func abbreviate(codes []string) string {
 }
 
 // ShadowedIncludes reports each .cflintrc governing files whose includes list
-// differs from includes (a .clif.json linting.includes), once per .cflintrc,
+// differs from includes (the linting.includes of configFile, a .clif.json or
+// its legacy name; "" when the editor sent it), once per .cflintrc,
 // sorted by path. It reports nothing when includes is empty, since then each
 // .cflintrc's own list applies. A .cflintrc that cannot be read is skipped:
 // linting reports that error itself.
-func ShadowedIncludes(files, includes []string) []IncludesShadow {
+func ShadowedIncludes(files, includes []string, configFile string) []*IncludesShadow {
 	want := codeSet(includes)
 	if len(want) == 0 {
 		return nil
@@ -59,7 +66,7 @@ func ShadowedIncludes(files, includes []string) []IncludesShadow {
 	seenDir := make(map[string]bool)
 	seenRC := make(map[string]bool)
 
-	var out []IncludesShadow
+	var out []*IncludesShadow
 
 	for _, f := range files {
 		abs, err := filepath.Abs(f)
@@ -89,13 +96,13 @@ func ShadowedIncludes(files, includes []string) []IncludesShadow {
 			}
 		}
 
-		sh := IncludesShadow{CFLintRC: rc.IncludesFrom, Added: missingFrom(want, have), Dropped: missingFrom(have, want)}
+		sh := &IncludesShadow{Config: configFile, CFLintRC: rc.IncludesFrom, Added: missingFrom(want, have), Dropped: missingFrom(have, want)}
 		if len(sh.Added) > 0 || len(sh.Dropped) > 0 {
 			out = append(out, sh)
 		}
 	}
 
-	slices.SortFunc(out, func(a, b IncludesShadow) int { return strings.Compare(a.CFLintRC, b.CFLintRC) })
+	slices.SortFunc(out, func(a, b *IncludesShadow) int { return strings.Compare(a.CFLintRC, b.CFLintRC) })
 
 	return out
 }

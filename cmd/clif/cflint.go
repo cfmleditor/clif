@@ -278,9 +278,11 @@ func cmdCFLint(args []string) {
 		knownIssues   []config.KnownIssues
 		lintOverrides lint.ConfigOverrides
 		resolved      *config.Resolved
+		configPath    string
 	)
 
 	if cfg, _ := daemon.FindConfig(dir); cfg != nil {
+		configPath = cfg.Path
 		configDir = filepath.Dir(cfg.Path)
 		minSeverity = cfg.LintMinSeverity()
 		engineName = cfg.LintEngine()
@@ -331,7 +333,7 @@ func cmdCFLint(args []string) {
 	lint.AttachConfigOverrides(runner, lintOverrides)
 	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
 
-	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes) {
+	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes, configPath) {
 		logf("warning: %s\n", sh)
 	}
 
