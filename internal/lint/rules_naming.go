@@ -781,7 +781,19 @@ func scanScriptVarNameSites(text string, baseOffset int, spans []parser.Function
 			continue
 		}
 
-		// 5. Bare read of an uppercase-starting identifier inside a function (e.g. `LocalData` in sample1_228.cfc)
+		// 5. Bare read of an identifier with a `$` in its name inside a function
+		// (TestBox's `$assert.isEqual( ... )`): CFLint checks it where it is read,
+		// and no name with a `$` passes the rules, so the read is the only place a
+		// variable a base class declares is seen.
+		if prevKind != parser.TokDot && strings.Contains(tok.Value, "$") &&
+			(i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen) &&
+			offsetInsideAnySpan(baseOffset+tok.Offset, spans) {
+			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset})
+
+			continue
+		}
+
+		// 6. Bare read of an uppercase-starting identifier inside a function (e.g. `LocalData` in sample1_228.cfc)
 		if prevKind != parser.TokDot && !cfmlKeywords[low] && !cfmlScopes[low] &&
 			tok.Value[0] >= 'A' && tok.Value[0] <= 'Z' && !isAllCapsName(tok.Value) &&
 			(i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen) &&

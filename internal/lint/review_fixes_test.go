@@ -1,0 +1,144 @@
+package lint
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cfmleditor/clif/internal/lint/report"
+)
+
+// runNativeRuleIssues is runNativeRule with the whole issues, for a test that
+// looks at a message, a variable or a line.
+func runNativeRuleIssues(t *testing.T, filename, code, src string) []report.RunIssue {
+	t.Helper()
+
+	dir := t.TempDir()
+	rc := `{"inheritParent": false, "includes": [{"code": "` + code + `"}]}`
+
+	if err := os.WriteFile(filepath.Join(dir, ".cflintrc"), []byte(rc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(dir, filename)
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := NewNativeRunner(DefaultRegistry, "", "test").Lint(context.Background(), []string{file})
+	if err != nil {
+		t.Fatalf("Lint(%s): %v", code, err)
+	}
+
+	return run.Issues
+}
+
+// TestAGlobalLiteralIsCountedOutsideFunctionsOnly: CFLint counts a literal
+// inside a function as local (per function) and one outside every function as
+// global. The global rule counted the whole file, function bodies included, so
+// a literal repeated in a function was reported twice, once by each rule
+// (TestBox: 814 global findings against CFLint's 48).
+func TestAGlobalLiteralIsCountedOutsideFunctionsOnly(t *testing.T) {
+	src := "component {\n" +
+		"\tfunction a() { x = \"md5\"; y = \"md5\"; z = \"md5\"; w = \"md5\"; }\n" +
+		"\tfunction b() { x = \"md5\"; }\n" +
+		"}\n"
+
+	if got := runNativeRuleIssues(t, "svc.cfc", "GLOBAL_LITERAL_VALUE_USED_TOO_OFTEN", src); len(got) != 0 {
+		t.Errorf("literals inside functions were counted as global: %d findings", len(got))
+	}
+
+	outside := "<cfset a = \"md5\">\n<cfset b = \"md5\">\n<cfset c = \"md5\">\n<cfset d = \"md5\">\n"
+	if got := runNativeRuleIssues(t, "page.cfm", "GLOBAL_LITERAL_VALUE_USED_TOO_OFTEN", outside); len(got) != 1 {
+		t.Errorf("a literal repeated four times outside functions: %d global findings, want 1", len(got))
+	}
+}
+
+// TestALocalLiteralSaysTheSameFile: the local rule printed the global rule's
+// message ("one or more files"); CFLint's local message names the same file.
+func TestALocalLiteralSaysTheSameFile(t *testing.T) {
+	src := "component {\n\tfunction a() { x = \"md5\"; y = \"md5\"; z = \"md5\"; w = \"md5\"; }\n}\n"
+
+	got := runNativeRuleIssues(t, "svc.cfc", "LOCAL_LITERAL_VALUE_USED_TOO_OFTEN", src)
+	if len(got) != 1 {
+		t.Fatalf("got %d local findings, want 1", len(got))
+	}
+
+	if msg := got[0].Message; !strings.Contains(msg, "in the same file") || strings.Contains(msg, "one or more files") {
+		t.Errorf("local literal message = %q, want CFLint's \"in the same file\"", msg)
+	}
+}
+
+// TestAScriptTagStatementIsNoMissingSemicolon: a script-syntax tag statement
+// (`thread`, `application`, `lock`, ...) may open on a line of its own with its
+// attributes on the next; that is not a statement missing its semicolon.
+func TestAScriptTagStatementIsNoMissingSemicolon(t *testing.T) {
+	for _, tag := range []string{"thread", "application", "lock", "transaction", "savecontent"} {
+		src := "component {\n\tfunction run() {\n\t\t" + tag + "\n\t\t\tname = \"x\" {\n\t\t}\n\t}\n}\n"
+		if got := runNativeRuleIssues(t, "svc.cfc", "MISSING_SEMI", src); len(got) != 0 {
+			t.Errorf("%s opening a script tag statement: %d MISSING_SEMI findings, want none", tag, len(got))
+		}
+	}
+
+	// The rule itself still fires on what it is meant for.
+	if got := runNativeRuleIssues(t, "svc.cfc", "MISSING_SEMI", "component {\n\tfunction run() {\n\t\tname_1\n\t\tother = 1;\n\t}\n}\n"); len(got) != 1 {
+		t.Errorf("a bare identifier statement: %d MISSING_SEMI findings, want 1", len(got))
+	}
+}
+
+// TestADollarNameIsCheckedWhereItIsRead: CFLint checks a variable read with an
+// invalid character in its name (TestBox's `$assert.isEqual( ... )`), and the
+// native rule checked only reads starting with an uppercase letter.
+func TestADollarNameIsCheckedWhereItIsRead(t *testing.T) {
+	src := "component {\n\tfunction run() {\n\t\t$assert.isEqual( 1, 1 );\n\t}\n}\n"
+
+	got := runNativeRuleIssues(t, "svc.cfc", "VAR_INVALID_NAME", src)
+	if len(got) != 1 || got[0].Locations[0].Variable != "$assert" {
+		t.Errorf("a read of $assert: %+v, want one VAR_INVALID_NAME for $assert", got)
+	}
+}
+
+// TestCompareRunsPairsAFindingAtAnotherLine: CFLint and the native engine can
+// place one finding on different lines (an argument's line, or its function's),
+// and matching by line alone counted that as two disagreements, a third of the
+// differences --compare reported on TestBox. A finding left unmatched on each
+// side with the same file, rule and variable is the same finding.
+func TestCompareRunsPairsAFindingAtAnotherLine(t *testing.T) {
+	withVar := func(file string, line int, rule, variable string) report.RunIssue {
+		ri := makeRunIssue(file, line, 1, rule, "INFO", "")
+		ri.Locations[0].Variable = variable
+
+		return ri
+	}
+
+	native := &report.Run{Issues: []report.RunIssue{
+		withVar("a.cfc", 55, "ARG_HINT_MISSING_SCRIPT", "buildID"),
+		withVar("a.cfc", 70, "ARG_HINT_MISSING_SCRIPT", "same"),
+		withVar("a.cfc", 90, "ARG_HINT_MISSING_SCRIPT", "other"),
+	}}
+	cflintRun := &report.Run{Issues: []report.RunIssue{
+		withVar("a.cfc", 53, "ARG_HINT_MISSING_SCRIPT", "buildid"),
+		withVar("a.cfc", 70, "ARG_HINT_MISSING_SCRIPT", "same"),
+		withVar("a.cfc", 91, "ARG_HINT_MISSING_SCRIPT", "different"),
+	}}
+
+	cmp := CompareRuns(native, cflintRun)
+
+	if cmp.Matched != 1 {
+		t.Errorf("Matched = %d, want 1 (line 70)", cmp.Matched)
+	}
+
+	if cmp.MatchedOtherLine != 1 {
+		t.Errorf("MatchedOtherLine = %d, want 1 (buildID at 55 and 53)", cmp.MatchedOtherLine)
+	}
+
+	if len(cmp.OnlyNative) != 1 || len(cmp.OnlyCFLint) != 1 {
+		t.Errorf("only-native %d, only-cflint %d, want 1 each (other at 90, different at 91)", len(cmp.OnlyNative), len(cmp.OnlyCFLint))
+	}
+
+	if out := FormatComparison(&cmp, 0, 0, 0); !strings.Contains(out, "1 matched at another line") {
+		t.Errorf("the summary does not count the finding matched at another line:\n%s", out)
+	}
+}

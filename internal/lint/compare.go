@@ -25,9 +25,15 @@ type FindingKey struct {
 // Comparison summarizes the rule-by-rule parity between a native run and a
 // CFLint baseline run.
 type Comparison struct {
-	Matched    int
-	OnlyNative []report.RunIssue
-	OnlyCFLint []report.RunIssue
+	Matched int
+	// MatchedOtherLine counts findings the two engines agree on but place on
+	// different lines: same file, rule and variable, left over once the exact
+	// matches are taken. CFLint reports some rules at a function's line and the
+	// native engine at the argument's, which matching by line alone counted as
+	// a finding missed on each side.
+	MatchedOtherLine int
+	OnlyNative       []report.RunIssue
+	OnlyCFLint       []report.RunIssue
 }
 
 // CompareRuns diffs native and cflintRun by (file, line, rule) counts so
@@ -93,7 +99,66 @@ func CompareRuns(native, cflintRun *report.Run) Comparison {
 		}
 	}
 
+	pairAtOtherLines(&cmp)
+
 	return cmp
+}
+
+// placeKey is a finding without its line: file, rule and variable, the
+// variable compared without case, as CFML names are.
+type placeKey struct {
+	File, Rule, Variable string
+}
+
+func placeOf(iss *report.RunIssue) placeKey {
+	k := keyOf(iss)
+
+	return placeKey{File: k.File, Rule: k.Rule, Variable: strings.ToLower(firstLoc(iss.Issue).Variable)}
+}
+
+// pairAtOtherLines takes the findings left on both sides that differ only in
+// their line out of OnlyNative and OnlyCFLint, and counts them as
+// MatchedOtherLine. A finding with no variable is left as it is: without one
+// two findings of a rule in a file cannot be told apart from two different
+// ones.
+func pairAtOtherLines(cmp *Comparison) {
+	waiting := make(map[placeKey]int)
+
+	for i := range cmp.OnlyCFLint {
+		if k := placeOf(&cmp.OnlyCFLint[i]); k.Variable != "" {
+			waiting[k]++
+		}
+	}
+
+	paired := make(map[placeKey]int)
+	native := cmp.OnlyNative[:0:0]
+
+	for i := range cmp.OnlyNative {
+		k := placeOf(&cmp.OnlyNative[i])
+		if k.Variable != "" && waiting[k] > 0 {
+			waiting[k]--
+			paired[k]++
+			cmp.MatchedOtherLine++
+
+			continue
+		}
+
+		native = append(native, cmp.OnlyNative[i])
+	}
+
+	cflint := cmp.OnlyCFLint[:0:0]
+
+	for i := range cmp.OnlyCFLint {
+		if k := placeOf(&cmp.OnlyCFLint[i]); paired[k] > 0 {
+			paired[k]--
+
+			continue
+		}
+
+		cflint = append(cflint, cmp.OnlyCFLint[i])
+	}
+
+	cmp.OnlyNative, cmp.OnlyCFLint = native, cflint
 }
 
 func keyOf(iss *report.RunIssue) FindingKey {
@@ -117,7 +182,7 @@ func FormatComparison(cmp *Comparison, nativeDur, cflintDur time.Duration, showS
 	}
 
 	fmt.Fprintf(&b, "Timing: native %s vs cflint %s%s\n", nativeDur.Round(time.Millisecond), cflintDur.Round(time.Millisecond), speedup)
-	fmt.Fprintf(&b, "Totals: %d matched, %d only-native, %d only-cflint\n\n", cmp.Matched, len(cmp.OnlyNative), len(cmp.OnlyCFLint))
+	fmt.Fprintf(&b, "Totals: %d matched, %d matched at another line, %d only-native, %d only-cflint\n\n", cmp.Matched, cmp.MatchedOtherLine, len(cmp.OnlyNative), len(cmp.OnlyCFLint))
 
 	type counts struct{ onlyNative, onlyCFLint int }
 

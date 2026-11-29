@@ -99,7 +99,7 @@ type Server struct {
 	// re-reads and re-merges when that file changes.
 	lintConfigPath string
 	editorLinting  *config.Linting
-	lintCancels    map[uri.URI]context.CancelFunc
+	lintCancels    map[uri.URI]*lintScan
 	lintTimers     map[uri.URI]*time.Timer
 	// shadowChecked holds the directories whose .cflintrc was compared with
 	// linting.includes, and shadowWarned the .cflintrc files reported, so
@@ -157,7 +157,7 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		Features:                 feat,
 		documents:                make(map[uri.URI]string),
 		index:                    idx,
-		lintCancels:              make(map[uri.URI]context.CancelFunc),
+		lintCancels:              make(map[uri.URI]*lintScan),
 		lintTimers:               make(map[uri.URI]*time.Timer),
 		compCache:                cache.New(),
 		funcRanges:               make(map[uri.URI][]cache.FuncRange),
