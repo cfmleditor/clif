@@ -608,7 +608,6 @@ type varNameSite struct {
 // sites checked by VariableNameChecker.
 func collectVarNameSites(fc *FileContext) []varNameSite {
 	src := fc.Text()
-	spans := fc.ParseResult().FunctionSpans()
 
 	var sites []varNameSite
 
@@ -642,7 +641,7 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 
 	// 2. Script regions & `<cfset>` / `<cfif>` / `<cfreturn>` expressions.
 	scan := func(text string, baseOffset int) {
-		sites = append(sites, scanScriptVarNameSites(text, baseOffset, spans)...)
+		sites = append(sites, scanScriptVarNameSites(text, baseOffset, fc.functionBodies())...)
 	}
 
 	for _, r := range fc.Regions() {
@@ -698,7 +697,7 @@ func extractHashRootIdents(s string) []string {
 	return out
 }
 
-func scanScriptVarNameSites(text string, baseOffset int, spans []parser.FunctionSpan) []varNameSite {
+func scanScriptVarNameSites(text string, baseOffset int, bodies *spanIndex) []varNameSite {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -777,7 +776,7 @@ func scanScriptVarNameSites(text string, baseOffset int, spans []parser.Function
 
 		// 4. Bare assignment `name = ...` (outside functions -> ignoreAllCaps, e.g. `VARIABLE = 10` in component body)
 		if prevKind != parser.TokDot && isDirectAssignLHS(toks, i) && !cfmlKeywords[low] && !cfmlScopes[low] {
-			inFn := offsetInsideAnySpan(baseOffset+tok.Offset, spans)
+			inFn := bodies.inBody(baseOffset + tok.Offset)
 			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset, ignoreAllCaps: !inFn})
 
 			continue
@@ -789,7 +788,7 @@ func scanScriptVarNameSites(text string, baseOffset int, spans []parser.Function
 		// variable a base class declares is seen.
 		if prevKind != parser.TokDot && strings.Contains(tok.Value, "$") &&
 			(i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen) &&
-			offsetInsideAnySpan(baseOffset+tok.Offset, spans) {
+			bodies.inBody(baseOffset+tok.Offset) {
 			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset})
 
 			continue
@@ -799,7 +798,7 @@ func scanScriptVarNameSites(text string, baseOffset int, spans []parser.Function
 		if prevKind != parser.TokDot && !cfmlKeywords[low] && !cfmlScopes[low] &&
 			tok.Value[0] >= 'A' && tok.Value[0] <= 'Z' && !isAllCapsName(tok.Value) &&
 			(i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen) &&
-			offsetInsideAnySpan(baseOffset+tok.Offset, spans) {
+			bodies.inBody(baseOffset+tok.Offset) {
 			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset})
 		}
 	}

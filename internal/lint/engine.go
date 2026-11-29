@@ -129,6 +129,9 @@ type FileContext struct {
 	parseOnce sync.Once
 	parsed    *parser.ParseResult
 
+	bodiesOnce sync.Once
+	bodies     *spanIndex
+
 	scopesOnce sync.Once
 	scopes     []*funcScopeAnalysis
 
@@ -215,6 +218,16 @@ func (fc *FileContext) ParseResult() *parser.ParseResult {
 	})
 
 	return fc.parsed
+}
+
+// functionBodies indexes the file's function spans once, for rules that ask
+// whether an offset is inside a function's body.
+func (fc *FileContext) functionBodies() *spanIndex {
+	fc.bodiesOnce.Do(func() {
+		fc.bodies = newSpanIndex(fc.ParseResult().FunctionSpans())
+	})
+
+	return fc.bodies
 }
 
 // Text returns Content as a string, cached once per file.

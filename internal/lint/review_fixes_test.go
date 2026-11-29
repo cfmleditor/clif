@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 )
 
 // runNativeRuleIssues is runNativeRule with the whole issues, for a test that
@@ -210,5 +212,49 @@ func TestAnInterfaceMethodsReturnTypeIsRead(t *testing.T) {
 
 	if got := runNativeRule(t, "I.cfc", "FUNCTION_TYPE_ANY", "interface {\n\tany function authenticate( required username );\n}\n"); len(got) != 1 {
 		t.Errorf("an interface method typed any: %d FUNCTION_TYPE_ANY findings, want 1", len(got))
+	}
+}
+
+// TestAnUntypedArgumentNamesItsFunction: CFLint names the function an
+// ARG_TYPE_MISSING finding is in, as the native engine's other argument rules
+// do; this one left it empty, in the JSON and SARIF reports.
+func TestAnUntypedArgumentNamesItsFunction(t *testing.T) {
+	for name, src := range map[string]string{
+		"script": "component {\n\tfunction run( event ) { return arguments.event; }\n}\n",
+		"tag":    "<cfcomponent>\n<cffunction name=\"run\">\n<cfargument name=\"event\">\n<cfreturn arguments.event>\n</cffunction>\n</cfcomponent>\n",
+	} {
+		got := runNativeRuleIssues(t, "svc.cfc", "ARG_TYPE_MISSING", src)
+		if len(got) != 1 {
+			t.Errorf("%s: %d findings, want 1", name, len(got))
+
+			continue
+		}
+
+		if fn := got[0].Locations[0].Function; fn != "run" {
+			t.Errorf("%s: the finding names function %q, want run", name, fn)
+		}
+	}
+}
+
+// TestCodeAfterANestedFunctionIsInsideTheOuterOne: whether an offset is in a
+// function body walked back from the last function starting before it and
+// stopped at the first that had ended, so code after a named function nested
+// in another's body was taken for code outside every function. The literal,
+// naming and global-scope rules all ask this.
+func TestCodeAfterANestedFunctionIsInsideTheOuterOne(t *testing.T) {
+	src := "component {\n\tfunction outer() {\n\t\tfunction inner() { return 1; }\n\t\tvar after = \"x\";\n\t\treturn after;\n\t}\n\tvar top = \"y\";\n}\n"
+
+	idx := newSpanIndex(parser.Parse(cfpath.ToURI("/w/S.cfc"), src).FunctionSpans())
+
+	if !idx.inBody(strings.Index(src, `"x"`)) {
+		t.Error("code after a nested function is taken for code outside every function")
+	}
+
+	if idx.inBody(strings.Index(src, `"y"`)) {
+		t.Error("code after every function is taken for code inside one")
+	}
+
+	if !idx.inBody(strings.Index(src, "return 1")) {
+		t.Error("the nested function's own body is not inside a function")
 	}
 }

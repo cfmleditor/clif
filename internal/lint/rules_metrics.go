@@ -315,8 +315,7 @@ func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 
 	// A literal inside a function is the local rule's, counted per function:
 	// counted here too, every repeat in a function was reported twice.
-	spans := fc.ParseResult().FunctionSpans()
-	inFunction := func(offset int) bool { return offsetInsideAnySpan(offset, spans) }
+	inFunction := fc.functionBodies().inBody
 
 	var out []report.Issue
 
