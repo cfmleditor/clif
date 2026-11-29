@@ -256,7 +256,7 @@ func (s *Server) indexRoot(root string) {
 // is what the process keeps resident afterwards: macOS counts memory handed
 // back as resident until the system needs it, so the peak is what a user sees
 // for the rest of the session. Collecting at 50% growth rather than 100% took
-// tassweb's peak from ~154MB to ~130MB, for ~6% more indexing time.
+// acmeweb's peak from ~154MB to ~130MB, for ~6% more indexing time.
 const indexingGCPercent = 50
 
 // indexingGCState counts the scans running, so that the GOGC the first one

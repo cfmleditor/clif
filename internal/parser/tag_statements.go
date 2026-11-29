@@ -246,7 +246,7 @@ func (p *tagParser) parseCFObject(tag string, line int) {
 // parseCFInvoke handles <cfinvoke component="…" method="m" returnvariable="v">,
 // which is the assignment `v = <component>.m()`: v holds what m returns, not
 // an instance of the component. It used to be recorded as the component, so
-// kernel2's getSandBox — `var result = getService("sandbox")`, then a
+// servicehub's getSandBox — `var result = getService("sandbox")`, then a
 // cfinvoke of `get#name#` on it into result — was typed as the sandbox
 // service, and 333 calls on what it really returns were reported against it.
 //
@@ -713,7 +713,7 @@ func (p *tagParser) checkSetRHSStr(rhs, varName string, line int) {
 // currentCaller is the function the walk is inside, or "".
 // callsOnResolvedReceiver lists the calls rhs makes on a receiver that comp
 // already describes, outermost last. A regex resolver is unanchored at its
-// end, so tassweb's `subsObj\.([a-zA-Z]+)` claims
+// end, so acmeweb's `subsObj\.([a-zA-Z]+)` claims
 // `variables.subsObj.subsLib.startCFC(x)` on its first two segments: the
 // value is what startCFC returns, and recording comp alone typed it as
 // subsLib. Each call peeled off while the receiver keeps comp is a hop to

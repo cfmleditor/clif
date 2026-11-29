@@ -118,7 +118,7 @@ func TestJavaStubResolver_Empty(t *testing.T) {
 }
 
 func TestJavaStubResolver_ResolvesCreateObjectJava(t *testing.T) {
-	r := JavaStubResolver("tassweb.packages.tass.javastubs")
+	r := JavaStubResolver("acmeweb.packages.acme.javastubs")
 
 	if r.Prefix != "createObject" {
 		t.Errorf("expected Prefix %q, got %q", "createObject", r.Prefix)
@@ -134,8 +134,8 @@ func TestJavaStubResolver_ResolvesCreateObjectJava(t *testing.T) {
 	}
 
 	got := strings.ReplaceAll(r.Resolve, "$1", captures[0])
-	if got != "tassweb.packages.tass.javastubs.java.security.Signature" {
-		t.Errorf("expected resolved path %q, got %q", "tassweb.packages.tass.javastubs.java.security.Signature", got)
+	if got != "acmeweb.packages.acme.javastubs.java.security.Signature" {
+		t.Errorf("expected resolved path %q, got %q", "acmeweb.packages.acme.javastubs.java.security.Signature", got)
 	}
 }
 
@@ -147,7 +147,7 @@ func TestResolve_JavaStubsPathAppendsSynthesizedResolver(t *testing.T) {
 		ComponentResolvers: []Resolver{
 			{Match: "getService(\"$1\")", Resolve: "services.$1", Prefix: "getService"},
 		},
-		JavaStubsPath: "tassweb.packages.tass.javastubs",
+		JavaStubsPath: "acmeweb.packages.acme.javastubs",
 	}
 
 	r := Resolve(cfg, "/proj")

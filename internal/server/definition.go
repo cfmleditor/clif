@@ -50,7 +50,7 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 
 	// Routes are checked before the word under the cursor, because a route is a
 	// dotted string that WordAtPosition reads as a fragment: the cursor inside
-	// "tassweb.admin.changelogsgridview.read" yields one segment, which then
+	// "acmeweb.admin.auditloggrid.read" yields one segment, which then
 	// resolves as an unrelated component path or not at all. The whole attribute
 	// value is the thing being pointed at.
 	if v, ok := s.routeStage(content, line, char, dt); ok {

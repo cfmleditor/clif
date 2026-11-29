@@ -64,7 +64,7 @@ function shadowed(){
 }
 
 // TestLeafSubclassesIsCachedButNotShared: the leaves of a base are memoised,
-// since every unanswered bare call in the base asks for them (tassweb's scan
+// since every unanswered bare call in the base asks for them (acmeweb's scan
 // took twice as long without it). A caller narrowing the list in place must
 // not narrow what the next caller gets, and a subclass indexed later is seen.
 func TestLeafSubclassesIsCachedButNotShared(t *testing.T) {

@@ -49,7 +49,7 @@ type callerIndex struct {
 	mu sync.Mutex
 	// byName is each name's files, as positions in paths. Every file is
 	// listed under every name it calls, so storing each path's 16-byte
-	// header per name held 38MB at a tassweb scan's peak, against 19MB as
+	// header per name held 38MB at an acmeweb scan's peak, against 19MB as
 	// numbers.
 	byName map[string][]uint32
 	paths  []string
@@ -354,7 +354,7 @@ func (r *Resolver) callerFiles(name string) []string {
 
 // buildCallerIndexOnce builds the caller index unless another worker has, or
 // is: without the lock every worker that asked before the first build finished
-// read and scanned every file itself, and the code map's scan of tassweb spent
+// read and scanned every file itself, and the code map's scan of acmeweb spent
 // 95s of CPU (58% of the build) building the same index over and over.
 func (r *Resolver) buildCallerIndexOnce() *callerIndex {
 	r.callerBuild.Lock()
@@ -1287,7 +1287,7 @@ func (r *Resolver) callerOmitsArgument(call *parser.CallSite, pr *parser.ParseRe
 
 // fileTokens is pr's tokens, read once and shared by everything that walks a
 // whole file's tokens: caller inference and the closure, loop and guard
-// spans, which each tokenized the file again (half of a tassweb scan's
+// spans, which each tokenized the file again (half of an acmeweb scan's
 // allocation). It shares only lexical work, never inferred types.
 func (r *Resolver) fileTokens(pr *parser.ParseResult) []parser.Token {
 	// The text's one entry (rawTokens), shared with every other whole-file
@@ -1335,7 +1335,7 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 	// The parses handed over but not yet read are bounded: buffered for every
 	// file, the workers ran ahead of the loop and each scan worker inferring an
 	// argument held every candidate's parse at once, about a third of the live
-	// heap at a tassweb code map's peak. A worker waits for the loop to read, or
+	// heap at an acmeweb code map's peak. A worker waits for the loop to read, or
 	// gives up when it stops.
 	out := make(chan parsedFile, prefetchWorkers)
 	work := make(chan string)

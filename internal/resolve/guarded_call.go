@@ -206,7 +206,7 @@ func lineOffset(content string, n int) (int, bool) {
 // lineStarts remembers the line table of the texts lineOffset was asked about
 // most recently. lineOffset counted newlines from the top on every call, and
 // it is asked once or more per call site a file holds, so a file was walked
-// again for each: 0.7s of tassweb's code map. A text is recognised by its
+// again for each: 0.7s of acmeweb's code map. A text is recognised by its
 // bytes, which for the same file's content is a pointer comparison.
 var lineStarts = &textCache[parser.LineTable]{size: func(s parser.LineTable) int { return 4 * len(s) }}
 

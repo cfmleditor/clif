@@ -50,12 +50,12 @@ instantiations, inheritance and includes between them.
                    unresolved accept the same calls)
   --entry <glob>   also treat files matching this as entry points, for code a
                    runner invokes by a constructed name (repeatable), e.g.
-                   --entry '../prs' --entry 'tasks/*'
+                   --entry '../migrations' --entry 'tasks/*'
   --utility <glob> mark files as infrastructure rather than application code
                    (repeatable, and added to any in .clif.json). They
                    stay in the map and every ranking says so; the html report
                    can then set them aside on request.
-                   e.g. --utility 'packages/tass/core/context.cfc'
+                   e.g. --utility 'packages/acme/core/context.cfc'
   --hide-utility   open the html report with utility code switched off (the
                    toggle is still there; nothing is removed from the page)
   --one-config     read every file under the scan root's own .clif.json,
@@ -318,7 +318,7 @@ func buildGraph(f *graphFlags) (*codemap.Map, error) {
 	// One metadata and content cache for the whole run, shared by every
 	// resolver: NewBatchResolver wraps the file system it is given, so handing
 	// each config's resolver the bare one gave each a cache of its own, and a
-	// map of tassweb's eleven configs re-read and re-stat'ed the same files once
+	// map of acmeweb's eleven configs re-read and re-stat'ed the same files once
 	// per config (27% of its CPU in system calls).
 	fsys := vfs.CacheMetadata(vfs.OS{})
 

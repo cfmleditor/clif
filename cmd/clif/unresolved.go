@@ -555,7 +555,7 @@ func nativeEngineFlag(value string) string {
 //
 // Files under the config the scan's resolver was built from (cfg) are read under
 // that resolver, not a second one built from the same file: on a workspace with
-// one config, tassweb, the copy cost 1.4s and 400MB for identical findings.
+// one config, acmeweb, the copy cost 1.4s and 400MB for identical findings.
 func perFileResolver(cfg *daemon.Config) func(base *resolve.Resolver, file string) *resolve.Resolver {
 	var (
 		mu   sync.Mutex

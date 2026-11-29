@@ -123,9 +123,9 @@ func (s *Server) handleExport(kind string) (any, error) {
 // The CFLint report scans only the folders open in the editor (cflint.ScanRoots,
 // as the cflint CLI does with its arguments), and refuses a report file whose
 // directory holds more than that, which rewriting would empty of everything
-// else's entries. It used to lint every workspace folder: a tassweb window,
+// else's entries. It used to lint every workspace folder: an acmeweb window,
 // whose config lists all twelve sibling repos for resolution, linted all
-// twelve and kept only tassweb's findings.
+// twelve and kept only acmeweb's findings.
 //
 // writeRoots is where a report may be written, after symlinks: the folders open
 // in the editor and the config's own directory. Not the configured

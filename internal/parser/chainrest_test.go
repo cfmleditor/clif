@@ -194,7 +194,7 @@ func TestTagCallDoesNotReadAnUnwalkedChainRef(t *testing.T) {
 // receiver; and when tryExtendChain matched a resolver on `first(...).ext()`,
 // ext was never recorded and the hop after it came back as a bare call.
 func TestAssignedChainKeepsItsReceiverAndHops(t *testing.T) {
-	resolvers := []Resolver{{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.tass.${1:lower}", Prefix: "get"}}
+	resolvers := []Resolver{{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.acme.${1:lower}", Prefix: "get"}}
 	content := `component {
 	function work() {
 		VARIABLES.x = REQUEST.kernel.getSandBox("f").getEntityObj().getSelected(a, b);

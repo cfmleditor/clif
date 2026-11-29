@@ -32,7 +32,7 @@ func (r *Resolver) defaultedArgumentComponent(name string, pr *parser.ParseResul
 	// Asked for every call on an untyped argument, so each function's
 	// guarded arguments are found once, for all of its arguments: going
 	// through the body per call site tokenised it again each time, which was
-	// a fifth of a tassweb scan's CPU and 9GB of its allocation. The answer
+	// a fifth of an acmeweb scan's CPU and 9GB of its allocation. The answer
 	// resolves paths, so it is this resolver's, for this index generation.
 	answers, _ := pr.Memo("defaulted\x00"+r.memoScope()+"\x00"+strconv.Itoa(int(fd.Line))+"\x00"+strings.ToLower(fd.Name), func() any {
 		return r.defaultedArguments(fd, pr)

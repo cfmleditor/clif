@@ -217,7 +217,7 @@ pairs that have none.
 **Framework routes (`internal/route`) are how routed code stops looking dead.** A
 dispatcher's target is named nowhere in the source, so every routed controller
 method reads as uncalled. The convention lives in the `routes` config block, not
-in Go — `TestFw1Convention` resolves FW/1 with the same machinery as TASS, and is
+in Go — `TestFw1Convention` resolves FW/1 with the same machinery as Acme, and is
 there to stop the grammar quietly becoming one framework's rules.
 
 Three things carry their reasons, each with a test:
@@ -246,7 +246,7 @@ hand-written rule per start point and is safe only because each candidate is sti
 checked against the component's real methods.
 
 `clif routes --unresolved` groups what did not resolve by leading
-segments. On tassweb: 82% of 2,741 occurrences resolve, and 257 of the 292
+segments. On acmeweb: 82% of 2,741 occurrences resolve, and 257 of the 292
 unresolved distinct routes share their first two segments with routes that *do* —
 so the controller is found and the method name is what the route does not spell.
 `dialog`-segment routes are 46% of the remainder.
@@ -266,8 +266,8 @@ mixes every config's content hash into the cache fingerprint via `ConfigExtra`,
 since the resolver chain decides what an edge points at. `--one-config` opts out.
 
 **`Options.EntryGlobs` marks code a runner invokes by a constructed name.** No
-static analysis can see `createObject("component", "prs" & version)`, so those
-files look unreferenced and are not. On one workspace `../prs` alone was 10,639 of
+static analysis can see `createObject("component", "migrations" & version)`, so those
+files look unreferenced and are not. On one workspace `../migrations` alone was 10,639 of
 11,374 apparently-unreferenced functions — 2,600 release scripts, correctly
 unreferenced and entirely wrong to read as dead code. A bare directory name matches
 everything beneath it, because `path.Match` has no `**`. Private methods are never
@@ -282,7 +282,7 @@ workspace come from file-level callers. `TestTopLevelPageCodeIsACaller` pins it.
 `FilterUnder` keeps a node outside the prefix when an edge crosses into it
 (`Node.Boundary`). `Filter` — keeping only edges with *both* ends inside — drops
 every caller from elsewhere, which is what you scoped the map down to find: on
-`packages/tass/core` that was 472 edges against 7,999. A scoped map with no callers
+`packages/acme/core` that was 472 edges against 7,999. A scoped map with no callers
 reads as a broken tool rather than a narrow view.
 
 **The builtin check runs *after* resolution, not before.** About sixty names in one

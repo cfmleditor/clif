@@ -182,10 +182,10 @@ func (pr *ParseResult) discardPrimitiveReturnComponents() {
 // a concrete component type.
 //
 // `struct` admits a component instance, because to the engine a component is
-// a struct, so it keeps the inference as `any` does. tassweb leans on that
-// throughout: kernel2's GetPageTools, GetLockBroker and getController all
+// a struct, so it keeps the inference as `any` does. acmeweb leans on that
+// throughout: servicehub's GetToolkit, GetLockManager and getController all
 // declare struct and hand back components, and treating struct as primitive
-// left every caller of getTASSWebUser() holding nothing.
+// left every caller of getAcmeWebUser() holding nothing.
 func (pr *ParseResult) componentReturnFor(f *FunctionDef, comp string) string {
 	if strings.EqualFold(f.ReturnType, "struct") {
 		if pr.replaceExpressions(comp) == "$any" {

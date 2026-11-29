@@ -53,8 +53,8 @@ func TestResolverSetMatchesArrayOrder(t *testing.T) {
 				{Prefix: "getDirectContent", Match: "getDirectContent()", Resolve: "pdf.passthrough"},
 				{Prefix: "get", Match: "get$1()", Resolve: "packages.${1:lower}"},
 			},
-			expr: "getPageTools()",
-			want: "packages.pagetools",
+			expr: "getToolkit()",
+			want: "packages.toolkit",
 		},
 		{
 			// A pipe-delimited prefix registers the resolver under one bucket

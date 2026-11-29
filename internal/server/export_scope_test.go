@@ -10,28 +10,28 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 )
 
-// TestExportCFLintLintsTheFoldersOpen lays out a workspace like ~/tassdev: a
-// root config listing the repos, and a tassweb config listing its siblings for
-// resolution. exportCFLint linted every workspace folder, so a tassweb window
-// linted prs too and kept only tassweb's findings.
+// TestExportCFLintLintsTheFoldersOpen lays out a workspace like ~/acmedev: a
+// root config listing the repos, and an acmeweb config listing its siblings for
+// resolution. exportCFLint linted every workspace folder, so an acmeweb window
+// linted migrations too and kept only acmeweb's findings.
 func TestExportCFLintLintsTheFoldersOpen(t *testing.T) {
 	ws, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	tassweb := filepath.Join(ws, "tassweb")
-	prs := filepath.Join(ws, "prs")
+	acmeweb := filepath.Join(ws, "acmeweb")
+	migrations := filepath.Join(ws, "migrations")
 
-	for _, d := range []string{tassweb, prs} {
+	for _, d := range []string{acmeweb, migrations} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	write(t, filepath.Join(ws, ".cfmleditor.json"), `{"workspaceName":"tass","workspacePaths":["tassweb","prs"]}`)
-	write(t, filepath.Join(tassweb, ".cfmleditor.json"), `{"workspaceName":"tass","workspacePaths":["../prs","../tassweb"]}`)
-	write(t, filepath.Join(prs, "a.cfm"), "")
+	write(t, filepath.Join(ws, ".cfmleditor.json"), `{"workspaceName":"acme","workspacePaths":["acmeweb","migrations"]}`)
+	write(t, filepath.Join(acmeweb, ".cfmleditor.json"), `{"workspaceName":"acme","workspacePaths":["../migrations","../acmeweb"]}`)
+	write(t, filepath.Join(migrations, "a.cfm"), "")
 
 	session := func(open string, folders ...string) *Server {
 		srv := newTestServer()
@@ -42,34 +42,34 @@ func TestExportCFLintLintsTheFoldersOpen(t *testing.T) {
 	}
 
 	t.Run("a project whose config lists its siblings", func(t *testing.T) {
-		srv := session(tassweb, prs, tassweb)
+		srv := session(acmeweb, migrations, acmeweb)
 
 		roots, targets, _, err := srv.exportScope(config.GenerateCFLint)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if want := []string{tassweb}; !slices.Equal(roots, want) {
+		if want := []string{acmeweb}; !slices.Equal(roots, want) {
 			t.Errorf("linted %v, want %v", roots, want)
 		}
 
-		if want := []string{filepath.Join(tassweb, ".clif-lint.txt")}; !slices.Equal(targets, want) {
+		if want := []string{filepath.Join(acmeweb, ".clif-lint.txt")}; !slices.Equal(targets, want) {
 			t.Errorf("writes %v, want %v", targets, want)
 		}
 
 		// The unresolved report still reads every folder: resolution needs them.
-		if roots, _, _, _ := srv.exportScope(config.GenerateUnresolved); !slices.Equal(roots, []string{prs, tassweb}) {
+		if roots, _, _, _ := srv.exportScope(config.GenerateUnresolved); !slices.Equal(roots, []string{migrations, acmeweb}) {
 			t.Errorf("unresolved scans %v, want every workspace folder", roots)
 		}
 	})
 
 	t.Run("the workspace root", func(t *testing.T) {
-		roots, targets, _, err := session(ws, tassweb, prs).exportScope(config.GenerateLint)
+		roots, targets, _, err := session(ws, acmeweb, migrations).exportScope(config.GenerateLint)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if want := []string{tassweb, prs}; !slices.Equal(roots, want) {
+		if want := []string{acmeweb, migrations}; !slices.Equal(roots, want) {
 			t.Errorf("linted %v, want %v", roots, want)
 		}
 
@@ -79,9 +79,9 @@ func TestExportCFLintLintsTheFoldersOpen(t *testing.T) {
 	})
 
 	t.Run("a project with no config of its own", func(t *testing.T) {
-		// prs is governed by the workspace config, whose report covers tassweb
-		// too: rewriting it from a prs lint would delete tassweb's entries.
-		_, _, _, err := session(prs, tassweb, prs).exportScope(config.GenerateLint)
+		// migrations is governed by the workspace config, whose report covers acmeweb
+		// too: rewriting it from a migrations lint would delete acmeweb's entries.
+		_, _, _, err := session(migrations, acmeweb, migrations).exportScope(config.GenerateLint)
 		if err == nil || !strings.Contains(err.Error(), filepath.Join(ws, ".clif-lint.txt")) {
 			t.Errorf("err = %v, want a refusal naming the workspace report", err)
 		}

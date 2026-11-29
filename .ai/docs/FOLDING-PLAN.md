@@ -298,6 +298,6 @@ change with it. That is a change to what every user sees, so it is left for its
 own decision.
 
 **Done 2026-11-03.** After #338, `BenchmarkCorpusStructure` folds the 47-project
-corpus plus tassweb at 273 MB/s (763ms for 21,620 files, against 1,000ms
+corpus plus acmeweb at 273 MB/s (763ms for 21,620 files, against 1,000ms
 before; see PERFORMANCE-CORPUS-FOLLOWUPS.md §0), and `config.foldingDefault` is
 `true`. `{"features": {"folding": false}}` restores indentation folding.

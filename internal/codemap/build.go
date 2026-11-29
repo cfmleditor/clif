@@ -114,8 +114,8 @@ type Options struct {
 	// exactly this kind — correctly unreferenced, and wrong to read as dead code.
 	//
 	// Patterns are matched with path.Match against the node's slash-separated path
-	// relative to Root, and against each path segment prefix, so "prs/*" and
-	// "../prs/*" both work the way a reader expects.
+	// relative to Root, and against each path segment prefix, so "migrations/*" and
+	// "../migrations/*" both work the way a reader expects.
 	EntryGlobs []string
 
 	// UtilityGlobs marks files as infrastructure rather than application code —
@@ -1005,8 +1005,8 @@ func relPath(root, file string) string {
 // MatchesEntryGlob reports whether rel is named by one of the patterns.
 //
 // Each pattern is tried against the whole path and against every leading portion
-// of it, so "../prs" marks everything beneath it without the caller having to
-// write "../prs/**" — path.Match has no "**", and requiring a trailing "/*" per
+// of it, so "../migrations" marks everything beneath it without the caller having to
+// write "../migrations/**" — path.Match has no "**", and requiring a trailing "/*" per
 // directory level is a footgun rather than a feature.
 func MatchesEntryGlob(globs []string, rel string) bool {
 	if len(globs) == 0 {
@@ -1018,7 +1018,7 @@ func MatchesEntryGlob(globs []string, rel string) bool {
 			return true
 		}
 
-		// Directory prefix: "../prs" matches "../prs/a/b.cfc".
+		// Directory prefix: "../migrations" matches "../migrations/a/b.cfc".
 		if strings.HasPrefix(rel, strings.TrimSuffix(g, "/")+"/") {
 			return true
 		}

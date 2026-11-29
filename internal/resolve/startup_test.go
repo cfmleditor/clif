@@ -13,7 +13,7 @@ import (
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
-// startupWorkspace is tassweb's shape in miniature: an Application.cfc that
+// startupWorkspace is acmeweb's shape in miniature: an Application.cfc that
 // includes a startup template, which creates the kernel in REQUEST scope and
 // asks it for the context; a second template the first includes; and the
 // components they name. Pages under the application read REQUEST.context
@@ -138,7 +138,7 @@ REQUEST.context.help();
 
 // TestConfiguredStartupFilesReachEveryFile is the startupFiles key: a template
 // named there sets up shared scopes for every file in the workspace, those
-// under no Application.cfc included — which in tassweb is the 692 calls the
+// under no Application.cfc included — which in acmeweb is the 692 calls the
 // Application.cfc's includes could not reach.
 func TestConfiguredStartupFilesReachEveryFile(t *testing.T) {
 	app := startupWorkspace(t)
@@ -179,8 +179,8 @@ func TestAStartupFileMayBeATemplatePath(t *testing.T) {
 	}
 }
 
-// TestAMultiLineStartupAssignmentWithCallsInItsArguments is tassweb's
-// REQUEST.tassui: one assignment written a named argument per line, one of
+// TestAMultiLineStartupAssignmentWithCallsInItsArguments is acmeweb's
+// REQUEST.acmeui: one assignment written a named argument per line, one of
 // them a call of its own, whose method declares a component return type but
 // builds the result through a runtime createObject path. Three things used to
 // stop it: the scan read one line at a time and so never saw the closing `>`,
@@ -268,7 +268,7 @@ REQUEST.sc
 	}
 }
 
-// TestAStartupCallOnAReceiverOutranksABroadResolver is tassweb's
+// TestAStartupCallOnAReceiverOutranksABroadResolver is acmeweb's
 // REQUEST.context: a catch-all `get$1()` resolver matches the tail of
 // `REQUEST.kernel.getContext()` and names a component that does not exist,
 // when the kernel says what getContext returns. The receiver's answer wins.

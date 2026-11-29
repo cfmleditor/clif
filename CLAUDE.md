@@ -60,7 +60,7 @@ make clean          # remove target/
 go test ./internal/parser/... -run TestParseFunctionDefs_MixedTagAndCFScript
 go test -v ./internal/formatter/ -run TestFormatOutput
 
-# Benchmarks live in internal/parser/{benchmark,tassweb_bench}_test.go
+# Benchmarks live in internal/parser/{benchmark,workspace_bench}_test.go
 go test ./internal/parser/ -bench . -run '^$'
 ```
 
@@ -420,12 +420,12 @@ unresolved-call error but doesn't match anything literal in `.clif.json` or on d
 almost always a `componentResolver` firing on a substring you didn't expect (see "Known resolver
 false-positive" in [`resolvers.md`](.ai/docs/guide/resolvers.md)) — `explain` shows the exact resolver and match in one call instead of a
 multi-file manual trace. Example: a `VARIABLES._content.createTemplate(...)` call reported "not
-found in tassweb.packages.tass.directcontent" — a path absent from config entirely — because two
+found in acmeweb.packages.acme.directcontent" — a path absent from config entirely — because two
 lines earlier, `VARIABLES._content = VARIABLES._document.getDirectContent()` had its RHS matched
 by the generic catch-all resolver `{"match": "get$1()", "resolve":
-"tassweb.packages.tass.${1:lower}", "prefix": "get"}` (intended for `getPageTools()`-style
+"acmeweb.packages.acme.${1:lower}", "prefix": "get"}` (intended for `getToolkit()`-style
 factory methods): `indexFold` found the `"get"` prefix inside `"getDirectContent"`, matched the
-whole call, and produced `tassweb.packages.tass.directcontent` — even though it's a genuine
+whole call, and produced `acmeweb.packages.acme.directcontent` — even though it's a genuine
 iText/PdfWriter passthrough getter. `explain` surfaces this as a single `resolved "..." to "..."
 via componentResolver matching the variable name` step.
 

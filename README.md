@@ -199,7 +199,7 @@ Set `CLIF_NO_SUPERVISOR=1` in the environment the editor starts the server with 
 
 `unresolved` reports every call the server cannot resolve to a definition. It takes files or directories and walks directories itself, so there is no glob to pass. It skips dot-directories such as `.git` and `.claude/worktrees`. It reads the `.clif.json` governing the first path it is given.
 
-The whole workspace is always *indexed* (every folder in `workspacePaths`), because resolving a call reads every other component. The *report* holds only what you name: a directory or file argument narrows it, so `unresolved packages/tass/core` lists calls in that directory alone.
+The whole workspace is always *indexed* (every folder in `workspacePaths`), because resolving a call reads every other component. The *report* holds only what you name: a directory or file argument narrows it, so `unresolved packages/acme/core` lists calls in that directory alone.
 
 When `workspacePaths` is omitted, the requested directories also supply the resolver's workspace roots. A config containing only presets or mappings keeps that default. A file target uses its parent directory for lookup while indexing and reporting only that file. `explain --root`, dependency scans and code maps use the same default; explicit `workspacePaths` retain priority. To inspect a vendor package that the normal directory walk skips, name it explicitly, for example `unresolved myapp myapp/vendor/wheels`.
 
@@ -530,7 +530,7 @@ needs a CLI on a PATH:
 ```jsonc
 // workspace/executeCommand — every field optional
 { "level": "call", "format": "html", "out": "reports/map.html",
-  "under": "packages/tass", "live": true, "open": true }
+  "under": "packages/acme", "live": true, "open": true }
 ```
 
 Defaults are `level: function`, `format: html`, output `.clif/codemap.html`,
@@ -577,12 +577,12 @@ from go-to-definition, and a document link on each resolvable route.
   // a trailing segment that says how a target is shown, not what it is
   "suffixes": ["iframe"],
 
-  "aliases": { "ui.web": ["tassweb", "kiosk", "parentportal"] },
+  "aliases": { "ui.web": ["acmeweb", "portal", "memberportal"] },
   // prefer a mapped path over one relative to the workspace root
   "controllers": [
-    { "component": "tassweb.packages.tass.${1}-${2}", "method": "${3+:search}" },
-    { "component": "tassweb.packages.tass.${2}",      "method": "${3+:search}" },
-    { "component": "tassweb.packages.tass.${1}",      "method": "${2+:search}" }
+    { "component": "acmeweb.packages.acme.${1}-${2}", "method": "${3+:search}" },
+    { "component": "acmeweb.packages.acme.${2}",      "method": "${3+:search}" },
+    { "component": "acmeweb.packages.acme.${1}",      "method": "${2+:search}" }
   ],
   "views": [
     { "longestDir": true, "ext": [".cfm"] },
@@ -612,8 +612,8 @@ suffix joins without the dots (`dialog.custom.roll` → `dialogCustomRoll`),
 A rule that reaches past the end of a route declines it rather than matching a
 truncated path.
 
-**Write a controller template through a `mappings` entry** — `tassweb.packages.tass.${1}`
-rather than `packages.tass.${1}` — when one exists. A route names a component
+**Write a controller template through a `mappings` entry** — `acmeweb.packages.acme.${1}`
+rather than `packages.acme.${1}` — when one exists. A route names a component
 globally, so it is resolved against one base directory for the whole workspace
 rather than against the directory of the file it was written in; both spellings
 work when that base is the application itself, and only the mapped one keeps
@@ -631,8 +631,8 @@ enormous numbers of routes, so without the method check it would shadow every
 rule below it.
 
 **`suffixes` strips a trailing segment that says how a target is presented rather
-than what it is.** TASS writes `kiosk.lms.lms_grades.iframe` for the route
-`kiosk.lms.lms_grades` loaded inside an iframe container. The route is tried as
+than what it is.** Acme writes `portal.lms.lms_grades.iframe` for the route
+`portal.lms.lms_grades` loaded inside an iframe container. The route is tried as
 written first, so a suffix that is also a genuine trailing segment somewhere keeps
 resolving as it did; suffixes are stripped before aliases are applied, so an alias
 does not have to be written once per presentation.
@@ -644,7 +644,7 @@ the edge as a guess, and go-to-definition offers the choice.
 
 A `path` template controls its own separators: a literal `/` between directories,
 and whatever join the segment reference asks for inside a name. So
-`"webroot/${2}/${3+}"` resolves `tassweb.assessment.dialog.objectivegroup.setup`
+`"webroot/${2}/${3+}"` resolves `acmeweb.assessment.dialog.objectivegroup.setup`
 to `webroot/assessment/dialog.objectivegroup.setup.cfm` — a directory called
 `assessment` holding a dotted file name, not a directory called `dialog`.
 
@@ -694,8 +694,8 @@ counting it, and the HTML report gains a toggle:
 
 ```jsonc
 "codemap": {
-  "entry":   ["../prs"],                          // a runner invokes these
-  "utility": ["packages/tass/core/context.cfc"],  // infrastructure
+  "entry":   ["../migrations"],                   // a runner invokes these
+  "utility": ["packages/acme/core/context.cfc"],  // infrastructure
   "hideUtility": true                             // report opens with it off
 }
 ```
@@ -746,7 +746,7 @@ folders. On one workspace 10,639 of 11,374 apparently-unreferenced functions wer
 release scripts of exactly that kind:
 
 ```sh
-clif graph --entry '../prs' --entry 'tasks/*' .
+clif graph --entry '../migrations' --entry 'tasks/*' .
 ```
 
 A bare directory name matches everything beneath it. Private methods are never
@@ -774,7 +774,7 @@ SELECT id, in_degree FROM nodes ORDER BY in_degree DESC LIMIT 20;
 
 -- functions nothing reaches, in one package
 SELECT id, file, line FROM nodes
-WHERE kind = 'function' AND reachable = 0 AND file LIKE 'packages/tass/%';
+WHERE kind = 'function' AND reachable = 0 AND file LIKE 'packages/acme/%';
 ```
 
 ### MCP server
@@ -863,7 +863,7 @@ Recognized standard project layouts can supply missing root and library mappings
 
 Mappings let you resolve component dot-paths that use a virtual root. For example, with `"models": "./src/models"`, the dot-path `models.User` resolves to `./src/models/User.cfc`.
 
-A workspace folder also stands for a mapping of its own name, so a root that is just a folder's name needs no entry. With `"workspacePaths": ["../tassweb"]`, the dot-path `tassweb.packages.core.Kernel` resolves to `../tassweb/packages/core/Kernel.cfc`, and the include `/tassweb/includes/header.cfm` to the matching file. This is tried last, after every mapping, every `Application.cfc` mapping and every relative lookup, so it never changes a path those already resolve. Mappings are still what you need for any root that is not a workspace folder's name: a virtual root such as `models` above, a directory outside `workspacePaths`, or a name that should point somewhere other than the folder it matches. An explicit mapping for a folder's own name is harmless; it wins, and says the same thing.
+A workspace folder also stands for a mapping of its own name, so a root that is just a folder's name needs no entry. With `"workspacePaths": ["../acmeweb"]`, the dot-path `acmeweb.packages.core.Kernel` resolves to `../acmeweb/packages/core/Kernel.cfc`, and the include `/acmeweb/includes/header.cfm` to the matching file. This is tried last, after every mapping, every `Application.cfc` mapping and every relative lookup, so it never changes a path those already resolve. Mappings are still what you need for any root that is not a workspace folder's name: a virtual root such as `models` above, a directory outside `workspacePaths`, or a name that should point somewhere other than the folder it matches. An explicit mapping for a folder's own name is harmless; it wins, and says the same thing.
 
 ### Custom tags
 
@@ -968,7 +968,7 @@ A `REQUEST`, `SESSION`, `APPLICATION` or `SERVER` variable is usually set up in 
 - **In `startupFiles`**, for code under no `Application.cfc`, or for a template no `Application.cfc` includes. An entry here applies to every file in the workspace:
 
   ```json
-  "startupFiles": ["/tassweb/packages/tass/core/bootstrap.cfm"]
+  "startupFiles": ["/acmeweb/packages/acme/core/bootstrap.cfm"]
   ```
 
   An entry is a file path, relative to the config or absolute, or a template path starting with `/`, resolved as a `cfinclude` of it would be: through `mappings`, the workspace folders and a folder named by its first segment.
@@ -1053,7 +1053,7 @@ Component resolvers teach the LSP how to resolve custom factory patterns to spec
   },
   {
     "match": "_parent",
-    "resolve": "packages.tass.core.kernel2",
+    "resolve": "packages.acme.core.servicehub",
     "prefix": "_parent"
   }
 ]
@@ -1103,16 +1103,16 @@ means a resolver can claim an expression that merely contains its prefix:
 - `{"prefix": "document", "match": "document", "resolve": "app.document"}` also fires on the
   unrelated variable `domobject_document`.
 - A deliberately broad catch-all such as
-  `{"prefix": "get", "match": "get$1()", "resolve": "packages.tass.${1:lower}"}`, written for a
+  `{"prefix": "get", "match": "get$1()", "resolve": "packages.acme.${1:lower}"}`, written for a
   family of bare factory calls, also fires on the `getDirectContent()` at the end of
-  `VARIABLES._document.getDirectContent()` — resolving it to `packages.tass.directcontent`.
+  `VARIABLES._document.getDirectContent()` — resolving it to `packages.acme.directcontent`.
 
 In both cases the shortened expression matches the pattern exactly, so the wrong component is
 produced confidently rather than the resolver simply declining.
 
 Setting `"anchored": true` requires the prefix at position 0, so the resolver only claims
 expressions that genuinely start with it. Both examples above stop firing, while
-`getPageTools()` — the bare factory call the catch-all was written for — still resolves.
+`getToolkit()` — the bare factory call the catch-all was written for — still resolves.
 Anchoring also makes the order of pipe-delimited alternatives irrelevant, since every
 alternative that matches matches at the same position.
 

@@ -16,7 +16,7 @@ func TestFormattingIsStableDespiteTrailingWhitespace(t *testing.T) {
 			// firstBodyChildIsArg saw the trailing spaces, not the cfargument.
 			"trailing spaces after a cffunction tag",
 			"<cfcomponent>\n\t<cffunction name=\"init\" returntype=\"struct\">    \n" +
-				"\t\t<cfargument name=\"prs\" type=\"struct\" required=\"yes\">\n\t\t<cfset x = 1>\n" +
+				"\t\t<cfargument name=\"migrations\" type=\"struct\" required=\"yes\">\n\t\t<cfset x = 1>\n" +
 				"\t</cffunction>\n</cfcomponent>",
 		},
 		{

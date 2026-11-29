@@ -322,10 +322,10 @@ func TestEntryGlobMatching(t *testing.T) {
 		path  string
 		want  bool
 	}{
-		{[]string{"../prs"}, "../prs/prs0100009.cfc", true},
-		{[]string{"../prs"}, "../prs/deep/nested/x.cfc", true},
-		{[]string{"../prs"}, "../prsother/x.cfc", false},
-		{[]string{"../prs/"}, "../prs/x.cfc", true},
+		{[]string{"../migrations"}, "../migrations/migration0100009.cfc", true},
+		{[]string{"../migrations"}, "../migrations/deep/nested/x.cfc", true},
+		{[]string{"../migrations"}, "../migrationsother/x.cfc", false},
+		{[]string{"../migrations/"}, "../migrations/x.cfc", true},
 		{[]string{"tasks/*"}, "tasks/nightly.cfc", true},
 		{[]string{"tasks/*"}, "tasks/sub/nightly.cfc", true},
 		{[]string{"tasks/*"}, "other/nightly.cfc", false},

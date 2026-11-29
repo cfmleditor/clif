@@ -113,7 +113,7 @@ call: counts it, sets it aside as a built-in, or reports it. The line is
 
   e.g. clif explain directcontent.cfc 104
        clif explain directcontent.cfc 104 createTemplate
-       clif explain --root ../tassweb/webroot directcontent.cfc 104
+       clif explain --root ../acmeweb/webroot directcontent.cfc 104
 `
 
 // positional returns a as a path or other plain argument, or exits naming it

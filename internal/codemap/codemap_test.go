@@ -284,7 +284,7 @@ func TestNoEdgeDangles(t *testing.T) {
 // the 107,683 call sites, more than every function-level caller combined. An
 // implementation that only recorded calls made inside a function declaration would
 // silently discard the larger half of the graph, and a page-only application like
-// a Kiosk would come out almost empty.
+// a Portal would come out almost empty.
 func TestTopLevelPageCodeIsACaller(t *testing.T) {
 	m := buildTestMap(t)
 

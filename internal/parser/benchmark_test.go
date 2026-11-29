@@ -290,7 +290,7 @@ func TestParsePerformance(t *testing.T) {
 func BenchmarkResolverSetResolve(b *testing.B) {
 	resolvers := []Resolver{
 		{Prefix: "getDirectContent", Match: "getDirectContent()", Resolve: "pdf.passthrough"},
-		{Prefix: "get", Match: "get$1()", Resolve: "packages.tass.${1:lower}"},
+		{Prefix: "get", Match: "get$1()", Resolve: "packages.acme.${1:lower}"},
 		{Prefix: "kernel", Match: `kernel\.get([A-Za-z0-9_]+)\(\)`, Resolve: "packages.$1"},
 	}
 

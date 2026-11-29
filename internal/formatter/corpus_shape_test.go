@@ -65,7 +65,7 @@ func TestMalformedShapeAcceptsHealthyOutput(t *testing.T) {
 }
 
 // TestMalformedShapeSkipsRawTextBodies is the pair of shapes that accused 16
-// healthy tassweb files: a <script> body is written as the author laid it out,
+// healthy acmeweb files: a <script> body is written as the author laid it out,
 // so a `}}` closing a nested object literal, or an Allman brace in column one,
 // is JavaScript style rather than a formatter defect. The second comes from a
 // <script> inside <cfsavecontent>, whose body is written verbatim — so the

@@ -366,8 +366,8 @@ func (s *Server) componentReferences(component string) []protocol.Location {
 	// Unlike a call site, a component ref is not always written where it is
 	// recorded. The parser records the variables a reference flows into, and a
 	// componentResolver can establish one from an expression that never spells
-	// the resolved path — `svc = getPageTools()` is a ref to
-	// packages.tass.pagetools, and "pagetools" appears nowhere on the line. So
+	// the resolved path — `svc = getToolkit()` is a ref to
+	// packages.acme.toolkit, and "toolkit" appears nowhere on the line. So
 	// the receiving variable is the fallback anchor: it is on the line in every
 	// one of these shapes, which keeps resolver-established references (the
 	// majority, in a resolver-configured project) out of the bin while still

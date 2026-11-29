@@ -43,33 +43,33 @@ func (f fake) lookups() Lookups {
 	}
 }
 
-// tassConfig is the convention measured against a real workspace: three
+// acmeConfig is the convention measured against a real workspace: three
 // controller rules and a longest-directory view rule.
-func tassConfig() Config {
+func acmeConfig() Config {
 	return Config{
 		Attributes: []string{"data-view", "data-read"},
-		Aliases:    map[string][]string{"ui.web": {"tassweb", "kiosk", "parentportal"}},
+		Aliases:    map[string][]string{"ui.web": {"acmeweb", "portal", "memberportal"}},
 		Controllers: []ControllerRule{
-			{Component: "packages.tass.${1}-${2}", Method: "${3+:concat}"},
-			{Component: "packages.tass.${2}", Method: "${3+:concat}"},
-			{Component: "packages.tass.${1}", Method: "${2+:concat}"},
+			{Component: "packages.acme.${1}-${2}", Method: "${3+:concat}"},
+			{Component: "packages.acme.${2}", Method: "${3+:concat}"},
+			{Component: "packages.acme.${1}", Method: "${2+:concat}"},
 		},
 		Views: []ViewRule{{LongestDir: true, Ext: []string{".cfm"}}},
 	}
 }
 
-func TestTassConvention(t *testing.T) {
+func TestAcmeConvention(t *testing.T) {
 	w := fake{
 		components: map[string][]string{
-			"packages.tass.kiosk-customrollcall": {"dialogCustomRoll"},
-			"packages.tass.tassweb":              {"adminChangeLogsGridViewRead"},
-			"packages.tass.assessment":           {"dialogObjectiveGroupSetup"},
-			"packages.tass.kiosk-calendar":       {"feedURLRead"},
+			"packages.acme.portal-customrollcall": {"dialogCustomRoll"},
+			"packages.acme.acmeweb":               {"adminAuditLogGridRead"},
+			"packages.acme.assessment":            {"dialogObjectiveGroupSetup"},
+			"packages.acme.portal-calendar":       {"feedURLRead"},
 		},
 		dirs:  map[string]bool{"ui": true, "ui/web": true, "ui/web/general": true},
 		files: map[string]bool{"ui/web/general/popup.lookup.filter.cfm": true},
 	}
-	r := &Resolver{Config: tassConfig(), Lookups: w.lookups()}
+	r := &Resolver{Config: acmeConfig(), Lookups: w.lookups()}
 
 	cases := []struct {
 		route  string
@@ -77,11 +77,11 @@ func TestTassConvention(t *testing.T) {
 		expect string
 	}{
 		// Product-module controller: two segments make the file name.
-		{"kiosk.customrollcall.dialog.custom.roll", KindController, "dialogcustomroll"},
+		{"portal.customrollcall.dialog.custom.roll", KindController, "dialogcustomroll"},
 		// Product prefix dropped: the controller is the second segment.
-		{"tassweb.assessment.dialog.objectivegroup.setup", KindController, "dialogobjectivegroupsetup"},
+		{"acmeweb.assessment.dialog.objectivegroup.setup", KindController, "dialogobjectivegroupsetup"},
 		// Plain controller: everything after the first segment is the method.
-		{"tassweb.admin.changelogsgridview.read", KindController, "adminchangelogsgridviewread"},
+		{"acmeweb.admin.auditloggrid.read", KindController, "adminauditloggridread"},
 		// Longest existing directory, remainder is a dotted file name.
 		{"ui.web.general.popup.lookup.filter", KindView, "ui/web/general/popup.lookup.filter.cfm"},
 	}
@@ -118,10 +118,10 @@ func TestTassConvention(t *testing.T) {
 // presented as a fact.
 func TestAliasReachesEveryProduct(t *testing.T) {
 	w := fake{components: map[string][]string{
-		"packages.tass.kiosk-calendar":   {"feedURLRead"},
-		"packages.tass.tassweb-calendar": {"feedURLRead"},
+		"packages.acme.portal-calendar":  {"feedURLRead"},
+		"packages.acme.acmeweb-calendar": {"feedURLRead"},
 	}}
-	r := &Resolver{Config: tassConfig(), Lookups: w.lookups()}
+	r := &Resolver{Config: acmeConfig(), Lookups: w.lookups()}
 
 	got := r.Resolve("ui.web.calendar.feedurl.read")
 	if len(got) != 2 {
@@ -137,7 +137,7 @@ func TestAliasReachesEveryProduct(t *testing.T) {
 		}
 	}
 
-	for _, want := range []string{"packages.tass.tassweb-calendar", "packages.tass.kiosk-calendar"} {
+	for _, want := range []string{"packages.acme.acmeweb-calendar", "packages.acme.portal-calendar"} {
 		if !seen[want] {
 			t.Errorf("%s missing from %v", want, seen)
 		}
@@ -146,22 +146,22 @@ func TestAliasReachesEveryProduct(t *testing.T) {
 
 // TestMethodMustExist is the check that makes rule order safe. A component
 // template built from the first segment matches an enormous number of routes —
-// every "tassweb.*" route resolves tassweb.cfc — so a rule that claimed a route
+// every "acmeweb.*" route resolves acmeweb.cfc — so a rule that claimed a route
 // without finding the method would shadow every rule below it.
 func TestMethodMustExist(t *testing.T) {
 	w := fake{components: map[string][]string{
-		"packages.tass.tassweb":    {}, // exists, declares nothing
-		"packages.tass.assessment": {"dialogThing"},
+		"packages.acme.acmeweb":    {}, // exists, declares nothing
+		"packages.acme.assessment": {"dialogThing"},
 	}}
-	r := &Resolver{Config: tassConfig(), Lookups: w.lookups()}
+	r := &Resolver{Config: acmeConfig(), Lookups: w.lookups()}
 
-	got := r.Resolve("tassweb.assessment.dialog.thing")
+	got := r.Resolve("acmeweb.assessment.dialog.thing")
 	if len(got) != 1 {
 		t.Fatalf("want exactly the assessment controller, got %+v", got)
 	}
 
-	if got[0].Component != "packages.tass.assessment" {
-		t.Errorf("resolved to %q; the empty tassweb controller shadowed the real rule", got[0].Component)
+	if got[0].Component != "packages.acme.assessment" {
+		t.Errorf("resolved to %q; the empty acmeweb controller shadowed the real rule", got[0].Component)
 	}
 }
 
@@ -203,7 +203,7 @@ func TestLongestDirectoryWins(t *testing.T) {
 			"ui/web.general.popup.lookup.filter.cfm": true, // a decoy at a shallower split
 		},
 	}
-	r := &Resolver{Config: tassConfig(), Lookups: w.lookups()}
+	r := &Resolver{Config: acmeConfig(), Lookups: w.lookups()}
 
 	got := r.Resolve("ui.web.general.popup.lookup.filter")
 	if len(got) == 0 {
@@ -242,7 +242,7 @@ func TestViewPathTemplateKeepsDottedNames(t *testing.T) {
 	}}
 	r := &Resolver{Config: cfg, Lookups: w.lookups()}
 
-	got := r.Resolve("tassweb.assessment.dialog.objectivegroup.setup")
+	got := r.Resolve("acmeweb.assessment.dialog.objectivegroup.setup")
 	if len(got) != 1 {
 		t.Fatalf("resolved to %+v", got)
 	}
@@ -270,14 +270,14 @@ func TestLongerAliasWins(t *testing.T) {
 	cfg := Config{
 		Attributes: []string{"data-view"},
 		Aliases: map[string][]string{
-			"ui.web":             {"tassweb"},
+			"ui.web":             {"acmeweb"},
 			"ui.web.extracurric": {"extracurricular"},
 		},
 		Controllers: []ControllerRule{{Component: "c.${1}", Method: "${2+:search}"}},
 	}
 	w := fake{components: map[string][]string{
 		"c.extracurricular": {"dialogExtracurricularActivityCloneRead"},
-		"c.tassweb":         {},
+		"c.acmeweb":         {},
 	}}
 	r := &Resolver{Config: cfg, Lookups: w.lookups()}
 
@@ -292,8 +292,8 @@ func TestLongerAliasWins(t *testing.T) {
 }
 
 // TestSuffixIsStrippedNotResolved. A trailing segment can say how a target is
-// presented rather than what it is: TASS writes "kiosk.lms.lms_grades.iframe" for
-// the route kiosk.lms.lms_grades loaded inside an iframe container. Treating the
+// presented rather than what it is: Acme writes "portal.lms.lms_grades.iframe" for
+// the route portal.lms.lms_grades loaded inside an iframe container. Treating the
 // suffix as part of the route leaves it resolving to nothing.
 func TestSuffixIsStrippedNotResolved(t *testing.T) {
 	cfg := Config{
@@ -302,17 +302,17 @@ func TestSuffixIsStrippedNotResolved(t *testing.T) {
 		Views:      []ViewRule{{LongestDir: true, Ext: []string{".cfm"}}},
 	}
 	w := fake{
-		dirs:  map[string]bool{"kiosk": true, "kiosk/lms": true},
-		files: map[string]bool{"kiosk/lms/lms_grades.cfm": true},
+		dirs:  map[string]bool{"portal": true, "portal/lms": true},
+		files: map[string]bool{"portal/lms/lms_grades.cfm": true},
 	}
 	r := &Resolver{Config: cfg, Lookups: w.lookups()}
 
-	got := r.Resolve("kiosk.lms.lms_grades.iframe")
+	got := r.Resolve("portal.lms.lms_grades.iframe")
 	if len(got) != 1 {
 		t.Fatalf("resolved to %+v", got)
 	}
 
-	if got[0].Path != "/w/kiosk/lms/lms_grades.cfm" {
+	if got[0].Path != "/w/portal/lms/lms_grades.cfm" {
 		t.Errorf("path = %q", got[0].Path)
 	}
 
@@ -322,7 +322,7 @@ func TestSuffixIsStrippedNotResolved(t *testing.T) {
 		Attributes: cfg.Attributes, Views: cfg.Views,
 	}, Lookups: w.lookups()}
 
-	if got := plain.Resolve("kiosk.lms.lms_grades.iframe"); len(got) != 0 {
+	if got := plain.Resolve("portal.lms.lms_grades.iframe"); len(got) != 0 {
 		t.Errorf("resolved without the suffix configured: %+v", got)
 	}
 }
@@ -358,10 +358,10 @@ func TestSuffixStripsBeforeAliasing(t *testing.T) {
 	cfg := Config{
 		Attributes:  []string{"data-view"},
 		Suffixes:    []string{"iframe"},
-		Aliases:     map[string][]string{"ui.web": {"kiosk"}},
+		Aliases:     map[string][]string{"ui.web": {"portal"}},
 		Controllers: []ControllerRule{{Component: "c.${1}-${2}", Method: "${3+:concat}"}},
 	}
-	w := fake{components: map[string][]string{"c.kiosk-lms": {"grades"}}}
+	w := fake{components: map[string][]string{"c.portal-lms": {"grades"}}}
 	r := &Resolver{Config: cfg, Lookups: w.lookups()}
 
 	got := r.Resolve("ui.web.lms.grades.iframe")
@@ -369,7 +369,7 @@ func TestSuffixStripsBeforeAliasing(t *testing.T) {
 		t.Fatalf("resolved to %+v", got)
 	}
 
-	if got[0].Component != "c.kiosk-lms" || got[0].Method != "grades" {
+	if got[0].Component != "c.portal-lms" || got[0].Method != "grades" {
 		t.Errorf("target = %+v", got[0])
 	}
 }

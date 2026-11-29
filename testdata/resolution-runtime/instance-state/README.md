@@ -1,7 +1,7 @@
 # Private instance state probe
 
 Executed on ColdFusion Server 2025,0,10,331899 using the existing local image
-tassjenkins_coldfusion_compile:latest, image ID
+ci_coldfusion_compile:latest, image ID
 sha256:47cad7a08017d960a62369558e33e720df5b5edd9a4a840fe28b87bb505a761f.
 The disposable container had network disabled and this directory mounted
 read-only at /app. The /bin/sh entrypoint started

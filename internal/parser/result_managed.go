@@ -135,7 +135,7 @@ func memoFuncLookup(lookup func(component, funcName string) string) func(compone
 // aliasComponent is what `varName = baseVar` copies: what baseVar holds at
 // the assignment, read from the function's refs and then the component's, as
 // a receiver is. It waits for the member pass, so a member is answered too:
-// tassweb's itext.cfc builds its helpers into `temp` in init() and keeps them
+// acmeweb's itext.cfc builds its helpers into `temp` in init() and keeps them
 // with `VARIABLES._itextUtils = temp.itextUtils`, and every method calling
 // one returned an untyped value.
 func (pr *ParseResult) aliasComponent(c *pendingCall, globals []ComponentRef) string {

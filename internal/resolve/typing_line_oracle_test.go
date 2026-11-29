@@ -284,7 +284,7 @@ func localAssignmentAt(content, name string, start, header int) (string, int, bo
 	start = max(start, 0)
 
 	// The lines before header, walked backwards in place: copying them out,
-	// often from the top of the file, was a tenth of what a tassweb scan
+	// often from the top of the file, was a tenth of what an acmeweb scan
 	// allocated.
 	region, end := content, strings.Count(content, "\n")+1
 	if at, ok := lineOffset(content, header); ok {

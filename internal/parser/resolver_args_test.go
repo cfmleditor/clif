@@ -8,19 +8,19 @@ import (
 
 func TestResolverMatchWithArgs(t *testing.T) {
 	resolvers := []parser.Resolver{
-		{Match: "_objInit.getWebService", Resolve: "tassweb.packages.tass.customobjects.webservice", Prefix: "_objInit.getWebService"},
-		{Match: "document", Resolve: "tassreporting.packages.reporting.itext", Prefix: "document"},
+		{Match: "_sqlHelper.getRemoteService", Resolve: "acmeweb.packages.acme.customobjects.webservice", Prefix: "_sqlHelper.getRemoteService"},
+		{Match: "document", Resolve: "acmereporting.packages.reporting.itext", Prefix: "document"},
 	}
 
 	tests := []struct {
 		expr string
 		want string
 	}{
-		{"_objInit.getWebService(name=\"Foo\")", "tassweb.packages.tass.customobjects.webservice"},
-		{"_objInit.getWebService()", "tassweb.packages.tass.customobjects.webservice"},
+		{"_sqlHelper.getRemoteService(name=\"Foo\")", "acmeweb.packages.acme.customobjects.webservice"},
+		{"_sqlHelper.getRemoteService()", "acmeweb.packages.acme.customobjects.webservice"},
 		{"createDocument(writer=foo)", ""}, // should NOT match "document" resolver
-		{"document", "tassreporting.packages.reporting.itext"},
-		{"document()", "tassreporting.packages.reporting.itext"},
+		{"document", "acmereporting.packages.reporting.itext"},
+		{"document()", "acmereporting.packages.reporting.itext"},
 	}
 
 	for _, tt := range tests {

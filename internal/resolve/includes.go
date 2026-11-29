@@ -38,7 +38,7 @@ type includeGraph struct {
 }
 
 // pathKey is the spelling a file is compared under: cleaned and lowercased,
-// because CFML paths are case-insensitive wherever a TASS-style workspace runs.
+// because CFML paths are case-insensitive wherever an Acme-style workspace runs.
 func pathKey(p string) string {
 	return strings.ToLower(filepath.Clean(p))
 }

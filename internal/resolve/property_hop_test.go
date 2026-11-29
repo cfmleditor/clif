@@ -33,7 +33,7 @@ func TestLineOfContent(t *testing.T) {
 }
 
 // A struct a factory fills at run time is typed by a resolver matched against
-// the property read: tassweb's getSubServices() holds one component per
+// the property read: acmeweb's getSubServices() holds one component per
 // subservice, created from a list, so nothing in the source types
 // getSubServices().lookuptables. The call is then checked, not waved through.
 func TestAPropertyHopIsTypedByAResolver(t *testing.T) {

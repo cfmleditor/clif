@@ -13,7 +13,7 @@ import (
 // resolver actually resolves through the parser's own regex/simple-match
 // heuristics and $1 substitution, not just via a raw regexp.MatchString check.
 func TestTagParser_JavaStubResolver_ResolvesCreateObjectJava(t *testing.T) {
-	cr := JavaStubResolver("tassweb.packages.tass.javastubs")
+	cr := JavaStubResolver("acmeweb.packages.acme.javastubs")
 	resolvers := []parser.Resolver{cr.Parser()}
 
 	content := `<cfcomponent>
@@ -32,7 +32,7 @@ func TestTagParser_JavaStubResolver_ResolvesCreateObjectJava(t *testing.T) {
 		}
 	}
 
-	want := "tassweb.packages.tass.javastubs.java.security.Signature"
+	want := "acmeweb.packages.acme.javastubs.java.security.Signature"
 	if found != want {
 		t.Errorf("expected jss -> %s, got %q", want, found)
 	}

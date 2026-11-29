@@ -655,7 +655,7 @@ type ResolverSet struct {
 
 // resolverMemo is split into shards by expression, each with its own lock:
 // every parse worker of a batch run shares the memo, a miss takes the write
-// lock, and one lock for all of it was the most contended in a tassweb scan,
+// lock, and one lock for all of it was the most contended in an acmeweb scan,
 // four seconds of workers waiting. A set built for one parse shares its memo
 // with no other parse and gets a single shard (newPrivateResolverSet): 64
 // would be 8KB per parse for nothing.
@@ -810,7 +810,7 @@ func buildResolverSet(resolvers []Resolver, shards int) *ResolverSet {
 
 // splitPrefix splits a `prefix` field on `|` into its alternatives, allowing a single
 // resolver to share one match/resolve pair across multiple fast-check prefixes
-// (e.g. "getPageTools|getLockBroker") instead of requiring a separate resolver entry
+// (e.g. "getToolkit|getLockManager") instead of requiring a separate resolver entry
 // per prefix. A prefix with no `|` returns a single-element slice unchanged.
 func splitPrefix(prefix string) []string {
 	if !strings.Contains(prefix, "|") {
@@ -1160,7 +1160,7 @@ func isASCII(s string) bool {
 }
 
 // letterFrequency orders the letters most common first, as measured over the
-// 28,000 .cfc and .cfm files of the corpus and tassweb: code is not English,
+// 28,000 .cfc and .cfm files of the corpus and acmeweb: code is not English,
 // and t, r and s are commoner, h and w rarer. The order only picks which byte
 // of a needle to look for, so a poor pick costs speed, never a result.
 const letterFrequency = "etrasncioludfmpgybhvqxwkjz"
@@ -1207,8 +1207,8 @@ func indexByteFrom(s string, c byte, i int) int {
 // substitutePlaceholder replaces $N and its case-folded ${N:lower}/${N:upper} variants in
 // result with captured. The case-folded forms let a resolver normalize a captured call-site
 // value — typically written in whatever case the caller used — to match a lowercase (or
-// uppercase) file/package naming convention, e.g. `resolve: "packages.tass.${1:lower}"` for
-// `match: "get$1()"` turns `getPageTools()` into `packages.tass.pagetools`.
+// uppercase) file/package naming convention, e.g. `resolve: "packages.acme.${1:lower}"` for
+// `match: "get$1()"` turns `getToolkit()` into `packages.acme.toolkit`.
 func substitutePlaceholder(result string, n int, captured string) string {
 	result = strings.ReplaceAll(result, fmt.Sprintf("${%d:lower}", n), strings.ToLower(captured))
 	result = strings.ReplaceAll(result, fmt.Sprintf("${%d:upper}", n), strings.ToUpper(captured))

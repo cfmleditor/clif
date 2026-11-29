@@ -112,7 +112,7 @@ func TestAParseWithoutCallsStillFindsEveryTag(t *testing.T) {
 // come from a second, ungated walk of the region, which paired the `#` in two
 // HTML attributes (a "(" between them made it a span) and skipped the <cfset>
 // between them, so
-// completion and go-to-definition did not know the name; tassweb's
+// completion and go-to-definition did not know the name; acmeweb's
 // main.credit.apply.cfm lost `delim` that way. The second walk was also 10ms
 // of every edit outside a function on a 58,000-line component.
 func TestScopedVarsComeFromTheParsesOwnWalk(t *testing.T) {

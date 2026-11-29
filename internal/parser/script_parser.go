@@ -1000,7 +1000,7 @@ func (p *scriptParser) tryConfiguredResolvers(callExpr string) string {
 	}
 
 	// No match — try bare name for exact-match resolvers (e.g. "getFile" matches getFile(...))
-	// Only use exact match to avoid substring conflicts (e.g. "_objInit" matching "objInit")
+	// Only use exact match to avoid substring conflicts (e.g. "_sqlHelper" matching "sqlHelper")
 	for i := range p.resolvers {
 		r := &p.resolvers[i]
 		if r.Prefix != "" && prefixEqualFold(callExpr, r.Prefix) {
