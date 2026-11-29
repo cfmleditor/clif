@@ -3686,6 +3686,10 @@ func builtinEntries() []Entry {
 		}},
 		{Name: "getClassPath", Description: "returns an array containing the Java classpath of the current environment.", Syntax: "getClassPath()", Member: "", Script: "", Returns: "array", Type: "function"},
 		{Name: "getClientVariablesList", Description: "Finds the client variables to which a page has write access.\nComma-delimited list of non-read-only client variables", Syntax: "getClientVariablesList()", Member: "", Script: "", Returns: "string", Type: "function"},
+		{Name: "GetCloudService", Description: "Returns a handle to a cloud service (Amazon S3, Azure Blob, SQS, SNS, DynamoDB and others) configured by a credential and a service configuration, each given as a struct or as the alias of one defined in the ColdFusion Administrator. Adobe ColdFusion 2021 and later.", Syntax: "GetCloudService( any cloudCred, any cloudConfig )", Member: "", Script: "", Returns: "any", Type: "function", Params: []Param{
+			{Name: "cloudCred", Description: "The credential alias defined in the Administrator, or a struct of the vendor's credential keys", Type: "any", Required: true},
+			{Name: "cloudConfig", Description: "The service configuration alias defined in the Administrator, or a struct with the service name and its options", Type: "any", Required: true},
+		}},
 		{Name: "GetComponentMetaData", Description: "Gets metadata (such as the functions and implemented interfaces of a component) for a CFC or Interface.", Syntax: "GetComponentMetaData( object pathOrCFC )", Member: "", Script: "", Returns: "struct", Type: "function", Params: []Param{
 			{Name: "pathOrCFC", Description: "path to a component or component itself", Type: "object", Required: true},
 		}},

@@ -312,6 +312,7 @@ function getbuiltinfunction	lucee
 function getcanonicalpath	lucee
 function getclasspath	lucee
 function getclientvariableslist	lucee
+function getcloudservice	retained
 function getcomponentmetadata	lucee
 function getcomponentstaticscope	lucee
 function getcontextinfo	lucee
