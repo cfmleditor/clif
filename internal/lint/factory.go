@@ -6,7 +6,25 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/resolve"
 )
+
+// AttachResolver attaches a workspace Resolver to eng when eng supports
+// cross-file workspace lint rules (NativeRunner or HybridRunner).
+func AttachResolver(eng Engine, r *resolve.Resolver) {
+	if r == nil {
+		return
+	}
+
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetResolver(r)
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetResolver(r)
+		}
+	}
+}
 
 // NewEngine constructs the requested lint Engine ("native", "hybrid", or
 // "cflint"). Empty engineName defaults to "native"; any other name is an

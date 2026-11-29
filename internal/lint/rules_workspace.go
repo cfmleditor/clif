@@ -1,0 +1,500 @@
+package lint
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
+)
+
+func init() {
+	registerWorkspaceRules(DefaultRegistry)
+}
+
+func registerWorkspaceRules(reg *Registry) {
+	reg.Register(Rule{
+		Code:            "UNUSED_PRIVATE_METHOD",
+		DefaultSeverity: "INFO",
+		Check:           checkUnusedPrivateMethod,
+	})
+	reg.Register(Rule{
+		Code:            "INVALID_EXTENDS_TARGET",
+		DefaultSeverity: "ERROR",
+		Check:           checkInvalidExtendsTarget,
+	})
+	reg.Register(Rule{
+		Code:            "INVALID_IMPLEMENTS_TARGET",
+		DefaultSeverity: "ERROR",
+		Check:           checkInvalidImplementsTarget,
+	})
+	reg.Register(Rule{
+		Code:            "MISSING_INTERFACE_METHOD",
+		DefaultSeverity: "ERROR",
+		Check:           checkMissingInterfaceMethod,
+	})
+}
+
+var specialPrivateMethods = map[string]bool{
+	"init":               true,
+	"onmissingmethod":    true,
+	"onapplicationstart": true,
+	"onapplicationend":   true,
+	"onsessionstart":     true,
+	"onsessionend":       true,
+	"onrequeststart":     true,
+	"onrequest":          true,
+	"onrequestend":       true,
+	"oncfcRequest":       true,
+	"oncfcrequest":       true,
+	"onerror":            true,
+	"onmissingtemplate":  true,
+}
+
+// checkUnusedPrivateMethod flags `private` methods in a .cfc that are never
+// referenced anywhere in the same component (neither called nor passed by name).
+func checkUnusedPrivateMethod(fc *FileContext) []cflint.Issue {
+	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
+		return nil
+	}
+
+	src := fc.Text()
+	spans := fc.ParseResult().FunctionSpans()
+
+	type privMethod struct {
+		name      string
+		low       string
+		start     int
+		declStart int
+		declEnd   int
+	}
+
+	var privates []privMethod
+
+	privateSet := map[string]bool{}
+
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Name == "" || sp.Start < 0 {
+			continue
+		}
+
+		low := strings.ToLower(sp.Name)
+		if specialPrivateMethods[low] {
+			continue
+		}
+
+		if !isPrivateFunctionSpan(src, sp) {
+			continue
+		}
+
+		declEnd := sp.Body
+		if declEnd <= sp.Start {
+			declEnd = sp.Start + len(sp.Name)
+		}
+
+		privates = append(privates, privMethod{
+			name:      sp.Name,
+			low:       low,
+			start:     sp.Start,
+			declStart: sp.Start,
+			declEnd:   declEnd,
+		})
+		privateSet[low] = true
+	}
+
+	if len(privates) == 0 {
+		return nil
+	}
+
+	// Collect every identifier occurrence across the file outside private method headers.
+	referenced := collectPrivateMethodRefs(fc, privateSet, privates)
+
+	var out []cflint.Issue
+
+	for _, pm := range privates {
+		if referenced[pm.low] {
+			continue
+		}
+
+		out = append(out, issueInFunc(fc, pm.start, fmt.Sprintf("Private method %s is never used in this component.", pm.name), pm.name, pm.name))
+	}
+
+	return out
+}
+
+func isPrivateFunctionSpan(src string, sp *parser.FunctionSpan) bool {
+	if strings.EqualFold(sp.Access, "private") {
+		return true
+	}
+
+	if sp.Start < 0 || sp.Body <= sp.Start {
+		return false
+	}
+
+	header := src[sp.Start:sp.Body]
+	if sp.Params < 0 {
+		for _, tag := range parser.CFTags(header, "cffunction") {
+			if !tag.Close {
+				acc, ok := tag.Attr("access")
+
+				return ok && strings.EqualFold(strings.TrimSpace(acc), "private")
+			}
+		}
+
+		return false
+	}
+
+	sc := parser.NewSourceScanner(header)
+	for {
+		tok := sc.NextSkipComments()
+		if tok.Kind == parser.TokEOF {
+			return false
+		}
+
+		if tok.Kind == parser.TokIdent {
+			low := strings.ToLower(tok.Value)
+			if low == "function" {
+				return false
+			}
+
+			if low == "private" {
+				return true
+			}
+		}
+	}
+}
+
+type declHeaderRange struct {
+	low   string
+	start int
+	end   int
+}
+
+func collectPrivateMethodRefs[T interface {
+	~struct {
+		name      string
+		low       string
+		start     int
+		declStart int
+		declEnd   int
+	}
+}](fc *FileContext, targets map[string]bool, privates []T) map[string]bool {
+	headers := make([]declHeaderRange, len(privates))
+	for i := range privates {
+		p := struct {
+			name      string
+			low       string
+			start     int
+			declStart int
+			declEnd   int
+		}(privates[i])
+		headers[i] = declHeaderRange{low: p.low, start: p.declStart, end: p.declEnd}
+	}
+
+	inOwnHeader := func(low string, absOff int) bool {
+		for _, h := range headers {
+			if h.low == low && absOff >= h.start && absOff < h.end {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	used := map[string]bool{}
+	src := fc.Text()
+
+	scanScript := func(text string, baseOffset int) {
+		sc := parser.NewSourceScanner(text)
+
+		for {
+			tok := sc.NextSkipComments()
+			if tok.Kind == parser.TokEOF {
+				break
+			}
+
+			if tok.Kind == parser.TokString {
+				scanHashForTargets(unquoteCFMLString(tok.Value), targets, used)
+
+				continue
+			}
+
+			if tok.Kind != parser.TokIdent {
+				continue
+			}
+
+			low := strings.ToLower(tok.Value)
+			if !targets[low] {
+				continue
+			}
+
+			if !inOwnHeader(low, baseOffset+tok.Offset) {
+				used[low] = true
+			}
+		}
+	}
+
+	for _, r := range fc.Regions() {
+		if r.Kind == parser.RegionScript {
+			scanScript(r.Text, r.Offset)
+		} else {
+			scanHashForTargets(r.Text, targets, used)
+		}
+	}
+
+	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn", "cfinvoke") {
+		if tag.Close {
+			continue
+		}
+
+		if strings.EqualFold(tag.Name, "cfinvoke") {
+			if m, ok := tag.Attr("method"); ok {
+				low := strings.ToLower(strings.TrimSpace(m))
+				if targets[low] {
+					used[low] = true
+				}
+			}
+
+			continue
+		}
+
+		body := tag.Text()
+		if len(body) <= len(tag.Name)+2 {
+			continue
+		}
+
+		innerStart := len(tag.Name) + 1
+		scanScript(body[innerStart:len(body)-1], tag.Start+innerStart)
+	}
+
+	return used
+}
+
+func scanHashForTargets(text string, targets, used map[string]bool) {
+	for i := 0; i < len(text); {
+		open := strings.IndexByte(text[i:], '#')
+		if open < 0 {
+			return
+		}
+
+		open += i
+		if open+1 < len(text) && text[open+1] == '#' {
+			i = open + 2
+
+			continue
+		}
+
+		closeRel := strings.IndexByte(text[open+1:], '#')
+		if closeRel < 0 {
+			return
+		}
+
+		expr := text[open+1 : open+1+closeRel]
+		i = open + 1 + closeRel + 1
+
+		sc := parser.NewSourceScanner(expr)
+		for {
+			tok := sc.NextSkipComments()
+			if tok.Kind == parser.TokEOF {
+				break
+			}
+
+			if tok.Kind == parser.TokIdent {
+				low := strings.ToLower(tok.Value)
+				if targets[low] {
+					used[low] = true
+				}
+			}
+		}
+	}
+}
+
+func isBuiltinBaseComponent(target string) bool {
+	low := strings.ToLower(strings.TrimSpace(target))
+
+	return low == "" ||
+		strings.Contains(low, "#") ||
+		strings.HasPrefix(low, "web-inf.") ||
+		strings.HasPrefix(low, "lucee.") ||
+		strings.HasPrefix(low, "coldfusion.") ||
+		strings.HasPrefix(low, "cfide.")
+}
+
+func componentHeaderAttrOffset(src, attr string) int {
+	if off := parser.IndexFold(src, attr); off >= 0 {
+		return off
+	}
+
+	return 0
+}
+
+// checkInvalidExtendsTarget flags `extends="..."` targets that cannot be
+// resolved in the workspace index/mappings.
+func checkInvalidExtendsTarget(fc *FileContext) []cflint.Issue {
+	if fc.Resolver == nil || !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
+		return nil
+	}
+
+	pr := fc.ParseResult()
+	ext := strings.TrimSpace(pr.Extends)
+
+	if isBuiltinBaseComponent(ext) {
+		return nil
+	}
+
+	if fc.Resolver.ComponentPath(ext, filepath.Dir(fc.Path)) != "" {
+		return nil
+	}
+
+	off := componentHeaderAttrOffset(fc.Text(), "extends")
+
+	return []cflint.Issue{fc.IssueAt(off, fmt.Sprintf("Extended component %q could not be resolved.", ext), ext)}
+}
+
+// checkInvalidImplementsTarget flags `implements="..."` interface targets that
+// cannot be resolved in the workspace index/mappings.
+func checkInvalidImplementsTarget(fc *FileContext) []cflint.Issue {
+	if fc.Resolver == nil || !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
+		return nil
+	}
+
+	pr := fc.ParseResult()
+	if len(pr.Implements) == 0 {
+		return nil
+	}
+
+	baseDir := filepath.Dir(fc.Path)
+	off := componentHeaderAttrOffset(fc.Text(), "implements")
+
+	var out []cflint.Issue
+
+	for _, raw := range pr.Implements {
+		iface := strings.TrimSpace(raw)
+		if isBuiltinBaseComponent(iface) {
+			continue
+		}
+
+		if fc.Resolver.ComponentPath(iface, baseDir) == "" {
+			out = append(out, fc.IssueAt(off, fmt.Sprintf("Implemented interface %q could not be resolved.", iface), iface))
+		}
+	}
+
+	return out
+}
+
+// checkMissingInterfaceMethod flags methods declared on an implemented
+// interface (or its parent interfaces) that are not implemented by the
+// component or its extends chain.
+func checkMissingInterfaceMethod(fc *FileContext) []cflint.Issue {
+	if fc.Resolver == nil || !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
+		return nil
+	}
+
+	pr := fc.ParseResult()
+	if len(pr.Implements) == 0 || isInterfaceFile(fc.Text()) {
+		return nil
+	}
+
+	// Build local implemented method set (including synthesized accessors in pr.Funcs).
+	implemented := map[string]bool{}
+
+	for i := range pr.Funcs {
+		low := strings.ToLower(pr.Funcs[i].Name)
+		implemented[low] = true
+
+		if low == "onmissingmethod" {
+			return nil
+		}
+	}
+
+	baseDir := filepath.Dir(fc.Path)
+	off := componentHeaderAttrOffset(fc.Text(), "implements")
+
+	var missing []string
+
+	seenMissing := map[string]bool{}
+
+	for _, raw := range pr.Implements {
+		iface := strings.TrimSpace(raw)
+		if isBuiltinBaseComponent(iface) {
+			continue
+		}
+
+		ifacePath := fc.Resolver.ComponentPath(iface, baseDir)
+		if ifacePath == "" {
+			continue
+		}
+
+		for _, req := range collectInterfaceMethods(fc, ifacePath) {
+			low := strings.ToLower(req)
+			if implemented[low] || seenMissing[low] {
+				continue
+			}
+
+			if pr.Extends != "" && fc.Resolver.ResolveFunc(pr.Extends, req, baseDir) != nil {
+				continue
+			}
+
+			seenMissing[low] = true
+
+			missing = append(missing, req)
+		}
+	}
+
+	slices.Sort(missing)
+
+	out := make([]cflint.Issue, 0, len(missing))
+	for _, m := range missing {
+		out = append(out, fc.IssueAt(off, fmt.Sprintf("Component is missing required interface method %s().", m), m))
+	}
+
+	return out
+}
+
+func isInterfaceFile(src string) bool {
+	if parser.IndexFold(src, "<cfinterface") >= 0 {
+		return true
+	}
+
+	sc := parser.NewSourceScanner(src)
+	tok := sc.NextSkipComments()
+
+	return tok.Kind == parser.TokIdent && strings.EqualFold(tok.Value, "interface")
+}
+
+func collectInterfaceMethods(fc *FileContext, ifacePath string) []string {
+	visited := map[string]bool{}
+
+	var methods []string
+
+	var walk func(path string)
+
+	walk = func(path string) {
+		clean := filepath.Clean(path)
+		if visited[clean] {
+			return
+		}
+
+		visited[clean] = true
+
+		for _, fn := range fc.Resolver.EnsureIndexed(clean) {
+			if fn.Name != "" {
+				methods = append(methods, fn.Name)
+			}
+		}
+
+		if ext, ok := fc.Resolver.Index.ExtendsForFile(cfpath.ToURI(clean)); ok && ext != "" {
+			if parent := fc.Resolver.ComponentPath(ext, filepath.Dir(clean)); parent != "" {
+				walk(parent)
+			}
+		}
+	}
+
+	walk(ifacePath)
+
+	return methods
+}

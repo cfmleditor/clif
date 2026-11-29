@@ -259,6 +259,8 @@ func (s *Server) initLinter() {
 
 	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
+	lint.AttachResolver(runner, s.resolver)
+
 	s.mu.Lock()
 	s.linter = runner
 	s.mu.Unlock()

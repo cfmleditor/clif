@@ -12,6 +12,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 )
@@ -23,6 +24,14 @@ type NativeRunner struct {
 	minSeverity string
 	minRank     int
 	version     string
+	resolver    *resolve.Resolver
+}
+
+// SetResolver attaches an optional workspace Resolver so cross-file workspace
+// lint rules (INVALID_EXTENDS_TARGET, INVALID_IMPLEMENTS_TARGET,
+// MISSING_INTERFACE_METHOD) can resolve component and interface targets.
+func (n *NativeRunner) SetResolver(r *resolve.Resolver) {
+	n.resolver = r
 }
 
 // NewNativeRunner constructs a NativeRunner using reg (or DefaultRegistry when
@@ -236,9 +245,10 @@ func (n *NativeRunner) ScanFiles(ctx context.Context, files []string) (map[strin
 
 func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) []cflint.RunIssue {
 	fc := &FileContext{
-		Path:    filePath,
-		Content: content,
-		RC:      rc,
+		Path:     filePath,
+		Content:  content,
+		RC:       rc,
+		Resolver: n.resolver,
 	}
 	defer fc.Close()
 

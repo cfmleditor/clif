@@ -1,0 +1,123 @@
+package lint
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/cfmleditor/clif/internal/index"
+	"github.com/cfmleditor/clif/internal/resolve"
+	"github.com/cfmleditor/clif/internal/vfs"
+)
+
+func TestPhase5UnusedPrivateMethod(t *testing.T) {
+	t.Parallel()
+
+	src := `component output="false" {
+	public numeric function run() {
+		return usedHelper(1);
+	}
+
+	private numeric function usedHelper(required numeric x) {
+		return arguments.x + 1;
+	}
+
+	private void function deadHelper() {
+	}
+}
+`
+
+	got := runNativeRule(t, "Service.cfc", "UNUSED_PRIVATE_METHOD", src)
+	if len(got) != 1 {
+		t.Fatalf("UNUSED_PRIVATE_METHOD got %d findings, want 1: %+v", len(got), got)
+	}
+}
+
+func TestPhase5WorkspaceExtendsAndImplementsRules(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+
+		return p
+	}
+
+	write("BaseService.cfc", `component {
+	public void function inheritedMethod() {}
+}`)
+	write("IService.cfc", `interface {
+	public void function requiredMethod();
+	public void function inheritedMethod();
+}`)
+	goodPath := write("GoodService.cfc", `component extends="BaseService" implements="IService" {
+	public void function requiredMethod() {}
+}`)
+	badExtendsPath := write("BadExtends.cfc", `component extends="MissingBase" {
+}`)
+	badImplPath := write("BadImpl.cfc", `component implements="MissingInterface" {
+}`)
+	missingMethodPath := write("MissingMethod.cfc", `component implements="IService" {
+	public void function inheritedMethod() {}
+}`)
+	write(".cflintrc", `{"inheritParent":false,"includes":[
+		{"code":"INVALID_EXTENDS_TARGET"},
+		{"code":"INVALID_IMPLEMENTS_TARGET"},
+		{"code":"MISSING_INTERFACE_METHOD"}
+	]}`)
+
+	idx := index.New()
+	r := &resolve.Resolver{
+		FS:               vfs.OS{},
+		Index:            idx,
+		WorkspaceFolders: []string{dir},
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "phase5-test")
+	runner.SetResolver(r)
+
+	// 1. Valid extends + implements (with inheritedMethod satisfied by BaseService) -> 0 findings.
+	run, err := runner.Lint(context.Background(), []string{goodPath})
+	if err != nil {
+		t.Fatalf("Lint(good): %v", err)
+	}
+
+	if len(run.Issues) != 0 {
+		t.Errorf("GoodService got %d issues, want 0: %+v", len(run.Issues), run.Issues)
+	}
+
+	// 2. Invalid extends -> INVALID_EXTENDS_TARGET.
+	run, err = runner.Lint(context.Background(), []string{badExtendsPath})
+	if err != nil {
+		t.Fatalf("Lint(badExtends): %v", err)
+	}
+
+	if len(run.Issues) != 1 || run.Issues[0].ID != "INVALID_EXTENDS_TARGET" {
+		t.Errorf("BadExtends got %+v, want 1 INVALID_EXTENDS_TARGET", run.Issues)
+	}
+
+	// 3. Invalid implements -> INVALID_IMPLEMENTS_TARGET.
+	run, err = runner.Lint(context.Background(), []string{badImplPath})
+	if err != nil {
+		t.Fatalf("Lint(badImpl): %v", err)
+	}
+
+	if len(run.Issues) != 1 || run.Issues[0].ID != "INVALID_IMPLEMENTS_TARGET" {
+		t.Errorf("BadImpl got %+v, want 1 INVALID_IMPLEMENTS_TARGET", run.Issues)
+	}
+
+	// 4. Missing interface method -> MISSING_INTERFACE_METHOD for requiredMethod.
+	run, err = runner.Lint(context.Background(), []string{missingMethodPath})
+	if err != nil {
+		t.Fatalf("Lint(missingMethod): %v", err)
+	}
+
+	if len(run.Issues) != 1 || run.Issues[0].ID != "MISSING_INTERFACE_METHOD" || run.Issues[0].Locations[0].Variable != "requiredMethod" {
+		t.Errorf("MissingMethod got %+v, want 1 MISSING_INTERFACE_METHOD(requiredMethod)", run.Issues)
+	}
+}
