@@ -11,6 +11,7 @@ import (
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -156,6 +157,9 @@ func (s *Server) doResolveUserFunc(qualifier, funcName string, docURI uri.URI, l
 		comp = pr.Extends
 	case strings.HasPrefix(qualifier, "~?"):
 		comp = s.cfResolverSet().Resolve(qualifier[2:])
+		if comp == "" {
+			comp = s.callResultComponent(docURI, funcName, line)
+		}
 	case strings.HasPrefix(qualifier, "~"):
 		comp = qualifier[1:]
 	default:
@@ -186,6 +190,43 @@ func (s *Server) doResolveUserFunc(qualifier, funcName string, docURI uri.URI, l
 	baseDir := filepath.Dir(currentPath)
 
 	return s.getResolver().ResolveFunc(comp, funcName, baseDir)
+}
+
+// callResultComponent is the component funcName is called on at line when
+// that receiver is another call's result, `a.m( args ).funcName( … )`,
+// worked out the way `clif unresolved` and `clif explain` work it out: the
+// call site, from a fresh parse of the document, through ResolveCallTarget.
+//
+// Go-to-definition and hover used to ask only the componentResolvers what
+// `m( args )` returns, so where no rule matched — a factory called with a
+// named argument, `getService( service = "x" )`, against a rule written for
+// `getService( "x" )`, or a method whose declared return type names the
+// component — they answered nothing for a call the batch scan reported as
+// resolved. The parse costs what the explain code action's does, and only on
+// this fallback; resolveUserFunc keeps the last answer.
+func (s *Server) callResultComponent(docURI uri.URI, funcName string, line uint32) string {
+	content, ok := s.getDocument(docURI)
+	if !ok {
+		return ""
+	}
+
+	pr := s.parseForCalls(docURI, content)
+	baseDir := filepath.Dir(cfpath.FromURI(string(docURI)))
+
+	calls := resolve.CallsOnLine(pr, int(line), funcName)
+	for i := range calls {
+		call := &calls[i]
+		if !strings.EqualFold(call.FuncName, funcName) {
+			continue
+		}
+
+		target, reason := s.getResolver().ResolveCallTarget(call, pr, baseDir)
+		if reason == "" && target.Component != "" && !strings.HasPrefix(target.Component, "$") {
+			return target.Component
+		}
+	}
+
+	return ""
 }
 
 func (s *Server) componentOfAt(docURI uri.URI, variable string, line uint32) string {
