@@ -13,9 +13,9 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/codemap/mcp"
+	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
-	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lint"
 	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
@@ -237,7 +237,7 @@ func newMCPLinter(root string) mcp.Linter {
 
 			var (
 				lintOverrides lint.ConfigOverrides
-				mappings      map[string]string
+				resolved      *config.Resolved
 			)
 
 			wsRoots := []string{root}
@@ -251,7 +251,7 @@ func newMCPLinter(root string) mcp.Linter {
 				minSeverity = cfg.LintMinSeverity()
 				engineName = cfg.LintEngine()
 				lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
-				mappings = cfg.Resolved().Mappings
+				resolved = cfg.Resolved()
 				wsRoots = cflint.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
 			}
 
@@ -261,12 +261,7 @@ func newMCPLinter(root string) mcp.Linter {
 			}
 
 			lint.AttachConfigOverrides(r, lintOverrides)
-			lint.AttachResolver(r, &resolve.Resolver{
-				FS:               vfs.OS{},
-				Index:            index.New(),
-				WorkspaceFolders: wsRoots,
-				Mappings:         mappings,
-			})
+			lint.AttachResolver(r, lint.WorkspaceResolver(resolved, wsRoots))
 
 			runner = r
 		}

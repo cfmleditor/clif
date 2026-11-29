@@ -34,6 +34,9 @@ type queryParamMatcher struct {
 	// literals or loop counters (see safeVarAnalyzer). nil when
 	// QueryParamChecker.inferSafeVariables is "false".
 	safeVars *safeVarAnalyzer
+	// trusted holds QueryParamChecker.trustedFunctions: calls whose result
+	// may be interpolated into SQL (see trustedCalls).
+	trusted *trustedCalls
 }
 
 // compiledAllowVarCache caches compiled QueryParamChecker.allowVariableExpression
@@ -61,6 +64,8 @@ func newQueryParamMatcher(fc *FileContext) queryParamMatcher {
 		m.safeVars = newSafeVarAnalyzer(fc)
 	}
 
+	m.trusted = newTrustedCalls(fc, rc.ParamList("QueryParamChecker.trustedFunctions"))
+
 	if rc == nil {
 		return m
 	}
@@ -87,6 +92,16 @@ func (m *queryParamMatcher) allowed(expr, lineText string) bool {
 	}
 
 	return false
+}
+
+// exempt reports whether the analysis, rather than a regex parameter, shows
+// expr at file offset off needs no <cfqueryparam>.
+func (m *queryParamMatcher) exempt(expr string, off int) bool {
+	if m.safeVars != nil && m.safeVars.safe(expr, off) {
+		return true
+	}
+
+	return m.trusted != nil && m.trusted.trusted(expr, off)
 }
 
 func checkCFQueryParamReq(fc *FileContext) []cflint.Issue {
@@ -175,7 +190,7 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 				lineText = lines[lineNum-1]
 			}
 
-			if expr != "" && !matcher.allowed(expr, lineText) && (matcher.safeVars == nil || !matcher.safeVars.safe(expr, off)) {
+			if expr != "" && !matcher.allowed(expr, lineText) && !matcher.exempt(expr, off) {
 				msg := fmt.Sprintf("<cfquery> should use <cfqueryparam> for variable '%s'.", expr)
 				out = append(out, fc.IssueAt(off, msg, expr))
 			}

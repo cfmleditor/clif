@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -234,6 +235,33 @@ func (c *RCConfig) ParamString(key string) string {
 	s, _ := v.(string)
 
 	return s
+}
+
+// ParamList returns a list parameter: a JSON array of strings, or a string
+// of entries separated by commas or whitespace. nil when absent.
+func (c *RCConfig) ParamList(key string) []string {
+	if c == nil {
+		return nil
+	}
+
+	switch v := c.Parameters[key].(type) {
+	case string:
+		return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	case []any:
+		out := make([]string, 0, len(v))
+
+		for _, e := range v {
+			if s, ok := e.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+
+		return out
+	case []string:
+		return v
+	}
+
+	return nil
 }
 
 // FileExcluded reports whether filePath matches any excludeFiles pattern.

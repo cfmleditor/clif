@@ -6,7 +6,9 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/resolve"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // AttachResolver attaches a workspace Resolver to eng when eng supports
@@ -72,6 +74,21 @@ func ConfigOverridesFromResolved(r *config.Resolved) ConfigOverrides {
 		Parameters:   r.LintParameters,
 		ExcludeFiles: r.LintExcludeFiles,
 	}
+}
+
+// WorkspaceResolver is the resolver the command-line lint entrypoints give
+// the native rules: built from the whole resolved config (componentResolvers,
+// frameworks, beans, ...) as `clif explain` and `clif unresolved` build theirs,
+// so a rule asking what a variable holds gets the answer those commands give.
+// With no config it knows only the workspace folders.
+func WorkspaceResolver(r *config.Resolved, folders []string) *resolve.Resolver {
+	if r == nil {
+		return &resolve.Resolver{FS: vfs.OS{}, Index: index.New(), WorkspaceFolders: folders}
+	}
+
+	s := resolve.SettingsFromConfig(r, folders)
+
+	return resolve.NewBatchResolver(vfs.OS{}, index.New(), &s)
 }
 
 // NewEngine constructs the requested lint Engine ("native", "hybrid", or
