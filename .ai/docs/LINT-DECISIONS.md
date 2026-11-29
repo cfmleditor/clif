@@ -206,3 +206,39 @@ work at runtime unless something unusual is going on, so the finding points
 at a real question, even if "unused" is the wrong word for it.
 
 **Test:** `TestUnusedPrivateMethodSeesOverridesAndMixins`.
+
+## IMPLICIT_SCOPE and NO_DEFAULT_INSIDE_SWITCH use CFLint's messages
+
+**Decision:** both rules now say what CFLint 1.5.17 says, word for word:
+"Variable x referenced maybe implicit scope." and "Not having a Default
+statement defined for a switch could pose potential issues." clif had its own
+wording ("Variable x is not explicitly scoped.", "Switch statement has no
+default case.").
+
+**Why:** a baseline matches a finding by file, rule and message
+(`report/suppressions.go`), so a baseline CFLint wrote never matched clif's
+findings for these rules, and a report reads differently depending on the
+engine. The cost runs the other way once: a baseline or known-issues report
+clif wrote before this change holds the old wording and must be regenerated.
+
+**Test:** `TestMessagesMatchCFLint`.
+
+## NO_DEFAULT_INSIDE_SWITCH: the line stays on the switch
+
+**Decision:** unchanged. clif reports the `switch` (or `<cfswitch>`) line.
+
+**CFLint:** reports the same line for `<cfswitch>` and for a `switch` in a
+script component, but for a `switch` inside a `<cfscript>` block it reports
+the line after the `switch` keyword, whatever is there: the first `case`, the
+`{`, or a blank line. That is an off-by-one in how CFLint maps lines in a
+`<cfscript>` block (its other rules there report the right line), so clif
+does not copy it. An `@CFLintIgnore` for this rule inside `<cfscript>` may
+therefore need to sit one line differently for the two engines.
+
+## MISSING_VAR: a function writing a page variable is reported
+
+**Decision:** keep reporting it. When a function in a `.cfm` assigns a name
+the template also sets at page level (`tempColspan = args.colspan;` in a UDF
+of a report page), clif reports MISSING_VAR; CFLint 1.5.17 does not. The
+function silently writes the page's variable, which is what the rule exists
+to catch; where that is intended, `variables.tempColspan` says so.

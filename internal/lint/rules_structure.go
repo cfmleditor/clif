@@ -379,6 +379,10 @@ func checkFunctionAccessRemote(fc *FileContext) []report.Issue {
 	return out
 }
 
+// noDefaultInsideSwitchMsg is CFLint's message for NO_DEFAULT_INSIDE_SWITCH,
+// word for word, so a report or baseline reads the same from either engine.
+const noDefaultInsideSwitchMsg = "Not having a Default statement defined for a switch could pose potential issues."
+
 func checkNoDefaultInsideSwitch(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
@@ -403,7 +407,7 @@ func checkNoDefaultInsideSwitch(fc *FileContext) []report.Issue {
 					stack = stack[:len(stack)-1]
 
 					if !top.hasDefault {
-						out = append(out, fc.IssueAt(top.offset, "Switch statement has no default case.", "cfswitch"))
+						out = append(out, fc.IssueAt(top.offset, noDefaultInsideSwitchMsg, "cfswitch"))
 					}
 				}
 			case "cfdefaultcase":
@@ -491,7 +495,7 @@ func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []re
 		}
 
 		if !hasDefault {
-			out = append(out, fc.IssueAt(baseOffset+cur.Offset, "Switch statement has no default case.", "switch"))
+			out = append(out, fc.IssueAt(baseOffset+cur.Offset, noDefaultInsideSwitchMsg, "switch"))
 		}
 	}
 

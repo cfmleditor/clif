@@ -1299,7 +1299,7 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 
 			reported[low] = true
 
-			msg := fmt.Sprintf("Variable %s is not explicitly scoped.", u.name)
+			msg := fmt.Sprintf("Variable %s referenced maybe implicit scope.", u.name)
 			out = append(out, issueInFunc(fc, u.offset, msg, u.name, a.funcName))
 		}
 	}
@@ -1404,7 +1404,8 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 		reported[low] = true
 
-		msg := fmt.Sprintf("Variable %s is not explicitly scoped.", u.name)
+		// CFLint's message, word for word.
+		msg := fmt.Sprintf("Variable %s referenced maybe implicit scope.", u.name)
 		out = append(out, fc.IssueAt(u.offset, msg, u.name))
 	}
 
