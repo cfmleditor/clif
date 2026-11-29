@@ -123,3 +123,19 @@ func TestCFQueryParamTrustedNeedsResolverForMethods(t *testing.T) {
 		t.Errorf("flagged %q, want every helper call and not dateFormat", got)
 	}
 }
+
+// A variable assigned a trusted call is as safe as the call.
+func TestCFQueryParamVariableAssignedTrustedCall(t *testing.T) {
+	t.Parallel()
+
+	body := strings.Join([]string{
+		`    <cfset var op = helper.clause("x", 1)>`,
+		`    <cfset var bad = other.clause("x", arguments.x)>`,
+		`    AND a #op# b AND c = #bad#`,
+	}, "\n")
+
+	got := trustedQueryExprs(t, `"lib.SqlHelper.clause"`, body, true)
+	if !slices.Equal(got, []string{"bad"}) {
+		t.Errorf("flagged %q, want [bad]", got)
+	}
+}

@@ -36,6 +36,21 @@ import (
 type safeVarAnalyzer struct {
 	fc     *FileContext
 	result map[safeVarKey]bool
+
+	// trusted, when set, reports whether a call (at a file offset) is a
+	// QueryParamChecker.trustedFunctions call; a variable assigned one is safe.
+	trusted func(expr string, off int) bool
+
+	loopsOnce bool
+	loops     []cfloopSpan
+}
+
+// cfloopSpan is one <cfloop>...</cfloop> in the file: the index it binds, if
+// any, whether it counts (from=), and its body's bounds.
+type cfloopSpan struct {
+	index              string
+	numeric            bool
+	bodyStart, bodyEnd int
 }
 
 type safeVarKey struct {
@@ -58,6 +73,10 @@ func (a *safeVarAnalyzer) safe(expr string, off int) bool {
 	}
 
 	prefix, name := strings.ToLower(m[1]), strings.ToLower(m[2])
+
+	if prefix == "" && a.inNumericLoop(name, off) {
+		return true
+	}
 
 	fn := a.enclosingFunction(off)
 
@@ -90,11 +109,82 @@ func (a *safeVarAnalyzer) safe(expr string, off int) bool {
 		return v
 	}
 
-	sc := &safeVarScope{text: src[scopeStart:scopeEnd], local: key.fn >= 0}
+	sc := &safeVarScope{text: src[scopeStart:scopeEnd], local: key.fn >= 0, base: scopeStart, trusted: a.trusted}
 	v := sc.safeName(name, map[string]bool{})
 	a.result[key] = v
 
 	return v
+}
+
+// inNumericLoop reports whether a read of name at off is the counter of the
+// innermost <cfloop> around it that binds name, a from=/to= loop whose body
+// writes name only safely. Whatever else the function does with the name
+// (a list loop elsewhere reusing `i`, say), here it holds a number.
+func (a *safeVarAnalyzer) inNumericLoop(name string, off int) bool {
+	var inner *cfloopSpan
+
+	loops := a.cfloops()
+	for i := range loops {
+		lp := &loops[i]
+		if lp.index != name || off < lp.bodyStart || off >= lp.bodyEnd {
+			continue
+		}
+
+		if inner == nil || lp.bodyEnd-lp.bodyStart < inner.bodyEnd-inner.bodyStart {
+			inner = lp
+		}
+	}
+
+	if inner == nil || !inner.numeric {
+		return false
+	}
+
+	src := a.fc.Text()
+	sc := &safeVarScope{text: src[inner.bodyStart:inner.bodyEnd], local: true, base: inner.bodyStart, trusted: a.trusted}
+	ok, _ := sc.writesSafe(name, map[string]bool{name: true})
+
+	return ok
+}
+
+// cfloops lists the file's <cfloop> blocks, pairing each opening tag with its
+// closing one.
+func (a *safeVarAnalyzer) cfloops() []cfloopSpan {
+	if a.loopsOnce {
+		return a.loops
+	}
+
+	a.loopsOnce = true
+
+	var stack []cfloopSpan
+
+	for _, tag := range parser.CFTags(a.fc.Text(), "cfloop") {
+		if !tag.Close {
+			if strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>") {
+				continue
+			}
+
+			idx, _ := tag.Attr("index")
+			_, from := tag.Attr("from")
+			stack = append(stack, cfloopSpan{
+				index:     strings.ToLower(strings.TrimSpace(idx)),
+				numeric:   from,
+				bodyStart: tag.End,
+			})
+
+			continue
+		}
+
+		if len(stack) == 0 {
+			continue
+		}
+
+		lp := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		lp.bodyEnd = tag.Start
+		a.loops = append(a.loops, lp)
+	}
+
+	return a.loops
 }
 
 // enclosingFunction returns the index of the innermost function whose body
@@ -154,6 +244,9 @@ var scriptIncludeRe = regexp.MustCompile(`(?i)(?:^|[;{}\s])include\s*["'(]`)
 type safeVarScope struct {
 	text  string
 	local bool
+	// base is text's offset in the file; trusted is safeVarAnalyzer.trusted.
+	base    int
+	trusted func(expr string, off int) bool
 
 	sqlOnce bool
 	sql     [][2]int // <cfquery> bodies: SQL text, where nothing is written
@@ -212,12 +305,18 @@ func (s *safeVarScope) safeName(name string, assumed map[string]bool) bool {
 
 	assumed[name] = true
 
+	ok, writes := s.writesSafe(name, assumed)
+
+	return ok && writes > 0
+}
+
+// writesSafe reports whether every write to name in the scope is safe, given
+// assumed, and how many writes there are.
+func (s *safeVarScope) writesSafe(name string, assumed map[string]bool) (ok bool, writes int) {
 	re, err := regexp.Compile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
 	if err != nil {
-		return false
+		return false, 0
 	}
-
-	writes := 0
 
 	for _, loc := range re.FindAllStringIndex(s.text, -1) {
 		if s.inSQLText(loc[0]) {
@@ -232,17 +331,17 @@ func (s *safeVarScope) safeName(name string, assumed map[string]bool) bool {
 		case occSafeWrite:
 			writes++
 		case occUnsafeWrite:
-			return false
+			return false, writes
 		case occAssign:
 			writes++
 
-			if !s.safeExpr(rhs, assumed, 0) {
-				return false
+			if !s.safeExpr(rhs, assumed, 0, loc[0]) {
+				return false, writes
 			}
 		}
 	}
 
-	return writes > 0
+	return true, writes
 }
 
 type occKind int
@@ -448,7 +547,10 @@ var (
 
 // safeExpr reports whether expr evaluates to a value built only from
 // literals and safe variables.
-func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth int) bool {
+//
+// at is where the assignment is, relative to the scope, so a trusted call in
+// it is typed at that line.
+func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth, at int) bool {
 	if depth > 8 {
 		return false
 	}
@@ -473,12 +575,16 @@ func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth int)
 		case numLiteralRe.MatchString(op), strings.EqualFold(op, "true"), strings.EqualFold(op, "false"):
 		case chrCallRe.MatchString(op):
 		case op[0] == '(' && op[len(op)-1] == ')':
-			if !s.safeExpr(op[1:len(op)-1], assumed, depth+1) {
+			if !s.safeExpr(op[1:len(op)-1], assumed, depth+1, at) {
 				return false
 			}
 		default:
 			m := operandVarRe.FindStringSubmatch(op)
 			if m == nil {
+				if s.trusted != nil && s.trusted(op, s.base+at) {
+					continue
+				}
+
 				return false
 			}
 

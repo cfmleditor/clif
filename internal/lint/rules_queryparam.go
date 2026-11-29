@@ -60,11 +60,14 @@ func newQueryParamMatcher(fc *FileContext) queryParamMatcher {
 	var m queryParamMatcher
 
 	rc := fc.RC
+	m.trusted = newTrustedCalls(fc, rc.ParamList("QueryParamChecker.trustedFunctions"))
+
 	if !strings.EqualFold(strings.TrimSpace(rc.ParamString("QueryParamChecker.inferSafeVariables")), "false") {
 		m.safeVars = newSafeVarAnalyzer(fc)
+		if m.trusted != nil {
+			m.safeVars.trusted = m.trusted.trusted
+		}
 	}
-
-	m.trusted = newTrustedCalls(fc, rc.ParamList("QueryParamChecker.trustedFunctions"))
 
 	if rc == nil {
 		return m

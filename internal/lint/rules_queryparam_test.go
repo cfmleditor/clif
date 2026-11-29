@@ -303,3 +303,38 @@ func TestCFQueryParamInferSafeVariablesOff(t *testing.T) {
 		t.Errorf("got %d issues, want 1 with inference off", len(run.Issues))
 	}
 }
+
+// A counter read inside its own from/to loop is a number, even when the
+// function reuses the name for a list loop elsewhere; inside the list loop,
+// or after the loop, it is not judged by the counting loop.
+func TestCFQueryParamLoopCounterJudgedByEnclosingLoop(t *testing.T) {
+	t.Parallel()
+
+	src := strings.Join([]string{
+		`<cfcomponent>`,
+		`<cffunction name="f">`,
+		`  <cfargument name="ids">`,
+		`  <cfset var i = 0>`,
+		`  <cfloop list="#arguments.ids#" index="i"></cfloop>`,
+		`  <cfquery name="q">`,
+		`    SELECT 1 FROM t WHERE 1 = 1`,
+		`    <cfloop from="1" to="3" index="i">`,
+		`      OR c#i# = 1`,
+		`    </cfloop>`,
+		`    <cfloop list="#arguments.ids#" index="i">`,
+		`      OR d = #i#`,
+		`    </cfloop>`,
+		`    <cfloop from="1" to="3" index="i">`,
+		`      <cfset i = url.x>`,
+		`      OR e = #i#`,
+		`    </cfloop>`,
+		`    AND f = #i#`,
+		`  </cfquery>`,
+		`</cffunction>`,
+		`</cfcomponent>`,
+	}, "\n")
+
+	if got := cfqueryParamExprsIn(t, "repo.cfc", src); !slices.Equal(got, []string{"i", "i", "i"}) {
+		t.Errorf("flagged %q, want the list loop's, the reassigned loop's and the read after the loops", got)
+	}
+}
