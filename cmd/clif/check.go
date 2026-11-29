@@ -15,9 +15,11 @@ import (
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lint"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/unresolved"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -493,6 +495,24 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	if err != nil {
 		return fmt.Errorf("linter unavailable: %w", err)
 	}
+
+	var (
+		lintRules map[string]string
+		mappings  map[string]string
+	)
+
+	if env.cfg != nil {
+		lintRules = env.cfg.LintRules()
+		mappings = env.cfg.Resolved().Mappings
+	}
+
+	lint.AttachRuleOverrides(runner, lintRules)
+	lint.AttachResolver(runner, &resolve.Resolver{
+		FS:               vfs.OS{},
+		Index:            index.New(),
+		WorkspaceFolders: scanRoots,
+		Mappings:         mappings,
+	})
 
 	env.logf("lint: linting %d files...\n", len(files))
 
