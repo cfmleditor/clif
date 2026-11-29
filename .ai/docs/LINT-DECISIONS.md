@@ -11,6 +11,22 @@ were either false positives or rules its CFLint-based CI never reports.
 
 Each entry gives the rule, what was decided, why, and the test that holds it.
 
+After the changes below, the same codebase reports 880 findings (from 1,502):
+
+| Rule | Before | After |
+|---|---|---|
+| NEVER_USE_QUERY_IN_CFM | 467 | 0 |
+| FILE_SHOULD_START_WITH_LOWERCASE | 20 | 0 |
+| IMPLICIT_STRUCT_CREATION | 264 | 155 |
+| IMPLICIT_SCOPE | 162 | 144 |
+| UNUSED_PRIVATE_METHOD | 58 | 51 |
+| SQL_SELECT_STAR | 3 | 0 |
+| GLOBAL_VAR | 3 | 5 |
+
+AVOID_USING_CREATEOBJECT (486) is unchanged, by decision. GLOBAL_VAR gains
+three real references CFLint's scanner misses and loses one finding that an
+`@CFLintIgnore` now covers (see its entry).
+
 ## AVOID_USING_CREATEOBJECT: keep clif's wider rule
 
 **Decision:** unchanged. clif keeps flagging every `createObject(...)` call it
@@ -141,6 +157,25 @@ function whose first `REQUEST.` sat in a `<cfqueryparam value="#...#">` was
 reported at a later `<cfset>`, below the `@CFLintIgnore` written above the
 query, and a function using a global only in an attribute or in output was
 missed.
+
+**Matched, and not matched:**
+
+- **`<cfargument>` attributes are not read.** CFLint does not report a
+  `default="#REQUEST.user.username#"`, so clif does not either. Reading them
+  added 23 findings on the reviewed codebase that CI never reports.
+- **A `#...#` holding double quotes inside a double-quoted attribute is
+  read.** CFLint 1.5.17 misses `CGI` in
+  `value="#listFindNoCase("off,on",CGI.HTTPS)#"` but reports it with single
+  quotes inside, so its miss is its parser's, not the rule's. The code is
+  valid CFML and the reference is real, so clif reports it (1 finding on the
+  reviewed codebase that CI does not).
+- **A `#...#` inside an HTML attribute in `<cfoutput>` is read.** CFLint
+  1.5.17 reports `<cfoutput>#REQUEST.u#</cfoutput>` but not
+  `<cfoutput><a href='#REQUEST.u#'>`. ColdFusion evaluates both, so clif
+  reports both (2 findings on the reviewed codebase that CI does not). Like
+  the quoting case, this follows the keep-it-wider choice made for
+  AVOID_USING_CREATEOBJECT: where CFLint misses a real reference because of
+  how it scans, clif does not copy the miss.
 
 **Test:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`, whose lines
 are CFLint's for the same file.

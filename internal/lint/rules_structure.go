@@ -885,8 +885,8 @@ func (x *spanIndex) nameAt(off int) string {
 // globalVarTagPieces returns, in source order, the expressions a tag
 // function's body evaluates: its <cfscript> blocks, the insides of <cfset>,
 // <cfif>, <cfelseif> and <cfreturn>, each `#expr#` in another CF tag's
-// attributes (`<cfqueryparam value="#REQUEST.user.id#">`), and each `#expr#`
-// in a <cfoutput> block's text. Only the first two were read, so a function
+// attributes but <cfargument>'s (`<cfqueryparam value="#REQUEST.user.id#">`),
+// and each `#expr#` in a <cfoutput> block's text. Only the first two were read, so a function
 // whose first global reference sat in an attribute was reported at a later
 // line, below the @CFLintIgnore meant for it, or not at all.
 func globalVarTagPieces(body string) []codePiece {
@@ -918,7 +918,9 @@ func globalVarTagPieces(body string) []codePiece {
 				if outputDepth == 0 {
 					pieces = appendHashExprs(pieces, r.Text[outputFrom:tag.Start], r.Offset+outputFrom)
 				}
-			case tag.Close || tag.Name == "cfscript":
+			case tag.Close || tag.Name == "cfscript" || tag.Name == "cfargument":
+				// CFLint reads no <cfargument> attribute for this rule, so a
+				// `default="#REQUEST.user.id#"` is not reported by either.
 			case exprTags[tag.Name]:
 				if len(txt) > len(tag.Name)+2 {
 					innerStart := len(tag.Name) + 1

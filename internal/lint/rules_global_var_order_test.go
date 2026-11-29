@@ -32,6 +32,7 @@ func TestGlobalVarReportsTheFirstReferenceInATagFunction(t *testing.T) {
 		<cfif SESSION.x EQ 1></cfif>
 	</cffunction>
 	<cffunction name="a4" returntype="void" output="false">
+		<cfargument name="u" required="false" type="string" default="#REQUEST.user.username#">
 		<cflocation url="a.cfm?#CGI.query_string#" addtoken="false">
 	</cffunction>
 </cfcomponent>`
@@ -45,7 +46,7 @@ func TestGlobalVarReportsTheFirstReferenceInATagFunction(t *testing.T) {
 		}
 	}
 
-	if want := []int{5, 18, 22}; !slices.Equal(lines, want) {
+	if want := []int{5, 18, 23}; !slices.Equal(lines, want) {
 		t.Errorf("got lines %v, want %v", lines, want)
 	}
 }
