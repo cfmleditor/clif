@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,29 +62,43 @@ func (r *Resolver) guardCalls(pr *parser.ParseResult, from, to int, names ...str
 // line (0-based) is made only after its containing code checked that the
 // method exists.
 func (r *Resolver) guardedByExistsCheck(pr *parser.ParseResult, variable, funcName string, line int) bool {
+	return r.existsCheckGuarding(pr, variable, funcName, line) != ""
+}
+
+// existsCheckGuarding describes the check that guards the call to funcName on
+// variable at line (0-based), for the explain trace, or is "" when none does:
+// one whose block holds the call, or a negated one whose if leaves the
+// function before the call (exitGuard).
+func (r *Resolver) existsCheckGuarding(pr *parser.ParseResult, variable, funcName string, line int) string {
 	if funcName == "" {
-		return false
+		return ""
 	}
 
 	text, start, ok := guardText(pr, variable, funcName, line)
 	if !ok {
-		return false
+		return ""
 	}
 
 	// Every form of the guard names the method.
 	if !mentions(text, funcName) {
-		return false
+		return ""
 	}
 
 	end := start + len(text)
 
 	for _, m := range existsGuards(pr.Content, r.guardCalls(pr, start, end, existsGuardNames...), variable, funcName) {
-		if guards(text, m[0]-start, m[1]-start) {
-			return true
+		from, to := m[0]-start, m[1]-start
+		at := line - strings.Count(text[from:], "\n") + 1
+
+		switch {
+		case guards(text, from, to):
+			return fmt.Sprintf("inside the block of `%s` (line %d)", text[from:to], at)
+		case exitGuard(text, from, to):
+			return fmt.Sprintf("after `%s` (line %d), whose branch leaves the function when the check fails", text[from:to], at)
 		}
 	}
 
-	return false
+	return ""
 }
 
 // guardText is the code of the function holding line, from its start to the

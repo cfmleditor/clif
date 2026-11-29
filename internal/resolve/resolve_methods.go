@@ -251,8 +251,8 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 	}
 
 	// Nor a method the code checks for before calling it.
-	if r.guardedByExistsCheck(pr, variable, funcName, int(call.Line)) {
-		tr.addf("%q is called only after the code checks %q has it — accepted as dynamic", funcName, variable)
+	if guard := r.existsCheckGuarding(pr, variable, funcName, int(call.Line)); guard != "" {
+		tr.addf("%q is called only after the code checks %q has it, %s — accepted as dynamic", funcName, variable, guard)
 		tr.hit(TargetDynamic, comp, nil)
 
 		return ""
