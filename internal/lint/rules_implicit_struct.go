@@ -1,8 +1,10 @@
 package lint
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
@@ -70,9 +72,20 @@ func checkImplicitStructCreation(fc *FileContext) []report.Issue {
 		if sp.Params >= 0 {
 			out = append(out, scanImplicitStructScript(fc, body, sp.Body, sp.Name, initialized, reported)...)
 		} else {
+			// The <cfscript> blocks and the <cfset> tags, in the order they are
+			// written, so a `<cfset var x = ArrayNew(1)>` initializes x for a
+			// script block after it. Scanning every script block before any
+			// cfset reported `x[i] = ...` in the block as an implicit struct.
+			type piece struct {
+				text string
+				at   int
+			}
+
+			var pieces []piece
+
 			for _, r := range parser.ClassifyRegions(body) {
 				if r.Kind == parser.RegionScript {
-					out = append(out, scanImplicitStructScript(fc, r.Text, sp.Body+r.Offset, sp.Name, initialized, reported)...)
+					pieces = append(pieces, piece{r.Text, r.Offset})
 				}
 			}
 
@@ -87,7 +100,13 @@ func checkImplicitStructCreation(fc *FileContext) []report.Issue {
 				}
 
 				innerStart := len(tag.Name) + 1
-				out = append(out, scanImplicitStructScript(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, sp.Name, initialized, reported)...)
+				pieces = append(pieces, piece{txt[innerStart : len(txt)-1], tag.Start + innerStart})
+			}
+
+			slices.SortStableFunc(pieces, func(a, b piece) int { return cmp.Compare(a.at, b.at) })
+
+			for _, pc := range pieces {
+				out = append(out, scanImplicitStructScript(fc, pc.text, sp.Body+pc.at, sp.Name, initialized, reported)...)
 			}
 		}
 	}
