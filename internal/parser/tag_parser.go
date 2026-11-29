@@ -683,7 +683,7 @@ func (p *tagParser) functionCloseAfter(from int) int {
 		return p.closeAt - from
 	}
 
-	ci := indexCFTag(p.src[from:], "/cffunction")
+	ci := functionClose(p.src[from:])
 	p.closeKnown, p.closeFrom, p.closeAt = true, from, ci
 
 	if ci >= 0 {

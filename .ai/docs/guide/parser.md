@@ -227,6 +227,13 @@ the *formatter*, not the parser.
   the script scanner only when a `<cfscript>` opener precedes the first closer or a second closer follows
   with no opener between, so a string holding `</cfscript>` does not end it. .ai/docs/PARSER-GAPS.md §4.5
   has the six-corpus numbers, the four gaps and the two deliberate differences left.
+  **`functionClose` finds the `</cffunction>` that ends a tag function**, for both places that look
+  (`findTagFuncScopesIdx`, which `FunctionSpans` reads, and the tag walk's `functionCloseAfter`).
+  `<cfif line CONTAINS "</cffunction>">` ended the function on that line, and every local it set
+  above stopped typing the calls below. It walks the body tag by tag, over each CF tag's quoted
+  attributes and a `<cfscript>` body, only when a quote stands before the first close on its line,
+  so an ordinary function costs the one search it always did
+  (`TestAQuotedCloseTagDoesNotEndTheFunction`).
 - **A bracket index is an expression, and `skipBracketIndex` mirrored the *old*
   `skipParens`** — it discarded its group a token at a time. `sorted[ sorted.len() ]`
   and `arr[ f() ]` recorded nothing at all, and `g( arr[ f() ] )` only `g`: the
