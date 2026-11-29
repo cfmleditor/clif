@@ -893,14 +893,16 @@ func (p *tagParser) resolveRHS(rhs, varName string, line int) bool {
 				URI: uriFromString(p.fileURI), Line: conv.Uint32(line),
 			}
 
-			// The rule matched the receiver alone and says noFollow:
-			// `x = name.m()` holds what m returns on a dynamic value, which
-			// nothing says, so x is dynamic too. Typed by the name, x was
-			// given the rule's component, the conventional "nocheck", and
-			// every call on it was reported against a component that does
-			// not exist.
-			if r.NoFollow && len(callsOnName(rhs, funcName)) > 0 {
-				ref.Component = "$any"
+			// The rule matched the receiver alone: `x = name.m()` holds what m
+			// returns, walked from the name's component as any chain is, and
+			// is dynamic when the rule says noFollow, since nothing says what
+			// a dynamic value's method returns. Typed by the name, x had every
+			// method of m's value reported missing from the name's component.
+			if hops := callsOnName(rhs, funcName); len(hops) > 0 {
+				ref.ChainRest = hops
+				if r.NoFollow {
+					ref.Component, ref.ChainRest = "$any", nil
+				}
 			}
 
 			p.addRef(&ref)

@@ -493,6 +493,14 @@ resolver matches, `<cfset x = name.m()>`, is dynamic (`$any`) rather than given 
 component (`"nocheck"`, which names no file): nothing says what a dynamic value's method returns
 (`tagParser.resolveRHS`, `TestAValueMadeByANoFollowReceiverIsDynamic`).
 
+**A rule that matches a name alone types the name, not a call on it.** Without `noFollow`,
+`<cfset x = name.m()>` where only `name` matches holds what `m` returns: the ref is given the
+rule's component with `m` as its `ChainRest`, walked by `applyChainedReturnLookup` like any
+chain, and `$any` when `m`'s return is unknown. It used to take the name's component, so a
+`style = document.loadStylesheet()` was checked as the document. A rule whose match covers the
+call (`document.createTable($1)`) still types `x` itself, being matched against the whole
+right-hand side first (`TestAMethodCallOnARuleTypedReceiverIsTypedByItsReturn`).
+
 ## Triaging "method not found" / "no component ref" lint errors
 
 | Error form | Meaning | Fix |

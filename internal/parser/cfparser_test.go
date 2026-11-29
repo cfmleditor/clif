@@ -2599,13 +2599,24 @@ func TestResolverMatch_PipeDelimitedPrefix_AssignmentCallSite(t *testing.T) {
 // which this check silently skipped even though the resolver would otherwise match, dropping
 // the ComponentRef entirely. tag_parser.go must run the bare-name candidate through
 // matchResolverWithCache so regex-mode (merged) resolvers are recognized too.
+//
+// The rule types document, the receiver; style holds what loadStylesheet
+// returns on it, which the FuncLookup here answers only for reporting.itext.
 func TestResolverMatch_PipeDelimitedPrefix_BareNameFallback(t *testing.T) {
 	resolvers := []Resolver{
 		{Match: `_services\.createDocument\([^)]*\)|^document(?:\(\))?$`, Resolve: "reporting.itext", Prefix: "_services.createDocument|document"},
 	}
 
+	lookup := func(comp, method string) string {
+		if comp == "reporting.itext" && strings.EqualFold(method, "loadStylesheet") {
+			return "reporting.stylesheet"
+		}
+
+		return ""
+	}
+
 	content := `<cfset style = document.loadStylesheet(cssfile="x",properties="y")>`
-	pr := ParseWithOptions(testURI, content, &ParseOptions{Resolvers: resolvers})
+	pr := ParseWithOptions(testURI, content, &ParseOptions{Resolvers: resolvers, FuncLookup: lookup})
 
 	found := ""
 
@@ -2615,8 +2626,8 @@ func TestResolverMatch_PipeDelimitedPrefix_BareNameFallback(t *testing.T) {
 		}
 	}
 
-	if found != "reporting.itext" {
-		t.Errorf("expected style -> reporting.itext, got %q", found)
+	if found != "reporting.stylesheet" {
+		t.Errorf("expected style -> reporting.stylesheet, got %q", found)
 	}
 }
 
@@ -4389,12 +4400,13 @@ func TestArrowFunctionBodyKeepsItsReceiver(t *testing.T) {
 }
 
 // TestNameOnlyResolverDoesNotTypeWhatACallOnItReturns: the tag parser's
-// bare-name fallback types `<cfset style = document.loadStylesheet()>` as
-// document's component, which a project whose one stub answers every call
-// relies on. A NameOnly resolver — a framework preset's `event` — says what
-// the variable holds and nothing about what a call on it returns, so
-// `<cfset e = event.getValue( "x" )>` is not a request context. An alias of
-// the variable itself still is.
+// bare-name fallback types `<cfset style = document.loadStylesheet()>` by
+// what loadStylesheet returns on document's component, dynamic when nothing
+// says (as here, with no FuncLookup), and an index into document as
+// document's component. A NameOnly resolver — a framework preset's `event` —
+// says what the variable holds and nothing about what a call on it returns,
+// so `<cfset e = event.getValue( "x" )>` is not typed at all. An alias of the
+// variable itself still is.
 func TestNameOnlyResolverDoesNotTypeWhatACallOnItReturns(t *testing.T) {
 	content := `<cfset e = event.getValue( "x" )>
 <cfset alias = event>
@@ -4409,7 +4421,7 @@ func TestNameOnlyResolverDoesNotTypeWhatACallOnItReturns(t *testing.T) {
 			got[ref.Variable] = ref.Component
 		}
 
-		want := map[string]string{"e": "fw.Ctx", "alias": "fw.Ctx", "i": "fw.Ctx"}
+		want := map[string]string{"e": "$any", "alias": "fw.Ctx", "i": "fw.Ctx"}
 		if nameOnly {
 			want = map[string]string{"alias": "fw.Ctx"}
 		}
