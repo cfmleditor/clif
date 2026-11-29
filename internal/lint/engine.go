@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/language"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
@@ -23,8 +23,8 @@ import (
 // sources, or a single file for LSP diagnostics. *cflint.Runner satisfies this
 // interface directly.
 type Engine interface {
-	Lint(ctx context.Context, files []string) (*cflint.Run, error)
-	LintContent(ctx context.Context, sources []cflint.Source) (*cflint.Run, error)
+	Lint(ctx context.Context, files []string) (*report.Run, error)
+	LintContent(ctx context.Context, sources []report.Source) (*report.Run, error)
 	Scan(ctx context.Context, filePath string) ([]protocol.Diagnostic, error)
 	ScanFiles(ctx context.Context, files []string) (map[string][]protocol.Diagnostic, error)
 }
@@ -39,7 +39,7 @@ type Rule struct {
 	// Check inspects one file and returns any raw issues found. The runner
 	// applies .cflintrc severity overrides, inline suppressions, and
 	// minSeverity filtering automatically.
-	Check func(fc *FileContext) []cflint.Issue
+	Check func(fc *FileContext) []report.Issue
 }
 
 // Registry holds a set of native lint rules keyed by uppercased rule code.
@@ -273,13 +273,13 @@ func (fc *FileContext) Pos1(offset int) (line, col int) {
 	return l + 1, offset - start + 1
 }
 
-// IssueAt constructs a single-location cflint.Issue at byte offset.
-func (fc *FileContext) IssueAt(offset int, msg, variable string) cflint.Issue {
+// IssueAt constructs a single-location report.Issue at byte offset.
+func (fc *FileContext) IssueAt(offset int, msg, variable string) report.Issue {
 	line, col := fc.Pos1(offset)
 
-	return cflint.Issue{
+	return report.Issue{
 		Message: msg,
-		Locations: []cflint.Location{{
+		Locations: []report.Location{{
 			File:     fc.Path,
 			FileName: filepath.Base(fc.Path),
 			Line:     line,

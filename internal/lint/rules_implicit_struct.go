@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -21,7 +21,7 @@ func init() {
 // (`args.foo = 1`, `args["foo"] = 1`, `local.args.foo = 1`, `variables.args.foo = 1`)
 // on a variable that was never explicitly initialized first (`args = {}`,
 // `var args = {}`, parameter, component property, or tag output binding).
-func checkImplicitStructCreation(fc *FileContext) []cflint.Issue {
+func checkImplicitStructCreation(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	isCFM := strings.EqualFold(filepath.Ext(fc.Path), ".cfm")
 
@@ -33,7 +33,7 @@ func checkImplicitStructCreation(fc *FileContext) []cflint.Issue {
 	compInit := collectComponentInitVars(fc)
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -95,13 +95,13 @@ func checkImplicitStructCreation(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkImplicitStructInCFM(fc *FileContext, src string) []cflint.Issue {
+func checkImplicitStructInCFM(fc *FileContext, src string) []report.Issue {
 	initialized := map[string]bool{}
 	collectTagInitVars(src, initialized)
 
 	reported := map[string]bool{}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -197,7 +197,7 @@ func recordTagInitName(raw string, dst map[string]bool) {
 	}
 }
 
-func scanImplicitStructScript(fc *FileContext, text string, baseOffset int, funcName string, initialized, reported map[string]bool) []cflint.Issue {
+func scanImplicitStructScript(fc *FileContext, text string, baseOffset int, funcName string, initialized, reported map[string]bool) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -211,7 +211,7 @@ func scanImplicitStructScript(fc *FileContext, text string, baseOffset int, func
 		toks = append(toks, tok)
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := 0; i < len(toks); i++ {
 		tok := toks[i]

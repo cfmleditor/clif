@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"encoding/json"
@@ -188,7 +188,8 @@ func sarifLevel(severity string) string {
 // code-quality tools import. Each rule id is CFLint's code, so suppressions,
 // baselines and quality profiles keyed on CFLint codes line up. Paths under
 // root are written relative to it, against the SRCROOT base, so the log reads
-// the same on any checkout of the project.
+// the same on any checkout of the project. The tool driver is clif, whichever
+// engine found the issues, with the run's version.
 func WriteSARIF(w io.Writer, run *Run, root string) error {
 	type message struct {
 		Text string `json:"text"`
@@ -273,9 +274,9 @@ func WriteSARIF(w io.Writer, run *Run, root string) error {
 
 	r := sarifRun{Results: results}
 	r.Tool.Driver = driver{
-		Name:           "CFLint",
+		Name:           "clif",
 		Version:        run.Version,
-		InformationURI: "https://github.com/cfmleditor/CFLint",
+		InformationURI: "https://github.com/cfmleditor/clif",
 		Rules:          ruleIDs,
 	}
 

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -40,8 +40,8 @@ type unusedFuncAnalysis struct {
 	paramNames  map[string]bool
 }
 
-func checkUnusedLocalVariable(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkUnusedLocalVariable(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, a := range fc.unusedAnalyses() {
 		for _, d := range a.locals {
@@ -57,8 +57,8 @@ func checkUnusedLocalVariable(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkUnusedMethodArgument(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkUnusedMethodArgument(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, a := range fc.unusedAnalyses() {
 		if a.usesAllArgs {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -35,7 +35,7 @@ func registerScriptRules(reg *Registry) {
 		reg.Register(Rule{
 			Code:            s.code,
 			DefaultSeverity: s.severity,
-			Check: func(fc *FileContext) []cflint.Issue {
+			Check: func(fc *FileContext) []report.Issue {
 				msg := fmt.Sprintf("Avoid using %s().", s.fnName)
 
 				return findScriptCalls(fc, s.fnName, msg)
@@ -52,13 +52,13 @@ func registerScriptRules(reg *Registry) {
 
 // findScriptCalls scans script regions (and <cfset>/<cfif>/#...# expressions
 // inside tag regions) for bare calls to fnName (not member calls like obj.fnName).
-func findScriptCalls(fc *FileContext, fnName, msg string) []cflint.Issue {
+func findScriptCalls(fc *FileContext, fnName, msg string) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, fnName) < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -90,12 +90,12 @@ func findScriptCalls(fc *FileContext, fnName, msg string) []cflint.Issue {
 	return out
 }
 
-func scanHashExprsForCall(fc *FileContext, text string, baseOffset int, fnName, msg string) []cflint.Issue {
+func scanHashExprsForCall(fc *FileContext, text string, baseOffset int, fnName, msg string) []report.Issue {
 	if parser.IndexFold(text, fnName) < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := 0; i < len(text); {
 		if strings.HasPrefix(text[i:], "<!---") {
@@ -136,7 +136,7 @@ func scanHashExprsForCall(fc *FileContext, text string, baseOffset int, fnName, 
 	return out
 }
 
-func scanScriptTextForCall(fc *FileContext, text string, baseOffset int, fnName, msg string) []cflint.Issue {
+func scanScriptTextForCall(fc *FileContext, text string, baseOffset int, fnName, msg string) []report.Issue {
 	if parser.IndexFold(text, fnName) < 0 {
 		return nil
 	}
@@ -145,7 +145,7 @@ func scanScriptTextForCall(fc *FileContext, text string, baseOffset int, fnName,
 
 	var (
 		prev parser.Token
-		out  []cflint.Issue
+		out  []report.Issue
 	)
 
 	cur := sc.NextSkipComments()
@@ -189,13 +189,13 @@ func scanScriptTextForCall(fc *FileContext, text string, baseOffset int, fnName,
 	return out
 }
 
-func checkScriptAbort(fc *FileContext) []cflint.Issue {
+func checkScriptAbort(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "abort") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript || parser.IndexFold(r.Text, "abort") < 0 {

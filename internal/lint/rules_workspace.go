@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -56,7 +56,7 @@ var specialPrivateMethods = map[string]bool{
 
 // checkUnusedPrivateMethod flags `private` methods in a .cfc that are never
 // referenced anywhere in the same component (neither called nor passed by name).
-func checkUnusedPrivateMethod(fc *FileContext) []cflint.Issue {
+func checkUnusedPrivateMethod(fc *FileContext) []report.Issue {
 	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
 		return nil
 	}
@@ -113,7 +113,7 @@ func checkUnusedPrivateMethod(fc *FileContext) []cflint.Issue {
 	// Collect every identifier occurrence across the file outside private method headers.
 	referenced := collectPrivateMethodRefs(fc, privateSet, privates)
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, pm := range privates {
 		if referenced[pm.low] {
@@ -334,7 +334,7 @@ func componentHeaderAttrOffset(src, attr string) int {
 
 // checkInvalidExtendsTarget flags `extends="..."` targets that cannot be
 // resolved in the workspace index/mappings.
-func checkInvalidExtendsTarget(fc *FileContext) []cflint.Issue {
+func checkInvalidExtendsTarget(fc *FileContext) []report.Issue {
 	if fc.Resolver == nil || !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
 		return nil
 	}
@@ -352,12 +352,12 @@ func checkInvalidExtendsTarget(fc *FileContext) []cflint.Issue {
 
 	off := componentHeaderAttrOffset(fc.Text(), "extends")
 
-	return []cflint.Issue{fc.IssueAt(off, fmt.Sprintf("Extended component %q could not be resolved.", ext), ext)}
+	return []report.Issue{fc.IssueAt(off, fmt.Sprintf("Extended component %q could not be resolved.", ext), ext)}
 }
 
 // checkInvalidImplementsTarget flags `implements="..."` interface targets that
 // cannot be resolved in the workspace index/mappings.
-func checkInvalidImplementsTarget(fc *FileContext) []cflint.Issue {
+func checkInvalidImplementsTarget(fc *FileContext) []report.Issue {
 	if fc.Resolver == nil || !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
 		return nil
 	}
@@ -370,7 +370,7 @@ func checkInvalidImplementsTarget(fc *FileContext) []cflint.Issue {
 	baseDir := filepath.Dir(fc.Path)
 	off := componentHeaderAttrOffset(fc.Text(), "implements")
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, raw := range pr.Implements {
 		iface := strings.TrimSpace(raw)
@@ -389,7 +389,7 @@ func checkInvalidImplementsTarget(fc *FileContext) []cflint.Issue {
 // checkMissingInterfaceMethod flags methods declared on an implemented
 // interface (or its parent interfaces) that are not implemented by the
 // component or its extends chain.
-func checkMissingInterfaceMethod(fc *FileContext) []cflint.Issue {
+func checkMissingInterfaceMethod(fc *FileContext) []report.Issue {
 	if fc.Resolver == nil || !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
 		return nil
 	}
@@ -447,7 +447,7 @@ func checkMissingInterfaceMethod(fc *FileContext) []cflint.Issue {
 
 	slices.Sort(missing)
 
-	out := make([]cflint.Issue, 0, len(missing))
+	out := make([]report.Issue, 0, len(missing))
 	for _, m := range missing {
 		out = append(out, fc.IssueAt(off, fmt.Sprintf("Component is missing required interface method %s().", m), m))
 	}

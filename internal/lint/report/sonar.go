@@ -1,4 +1,4 @@
-package cflint
+package report
 
 import (
 	"encoding/json"
@@ -134,7 +134,7 @@ func WriteSonar(w io.Writer, run *Run, root string) error {
 			rules = append(rules, rule{
 				ID:                 code,
 				Name:               code,
-				Description:        "clif lint rule " + code + " (CFLint's code for it).",
+				Description:        "clif lint rule " + code + ".",
 				EngineID:           sonarEngineID,
 				CleanCodeAttribute: sonarAttribute(code, quality),
 				Impacts:            []impact{{SoftwareQuality: quality, Severity: sev}},

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -62,7 +62,7 @@ func registerMetricsAndStructRules(reg *Registry) {
 	reg.Register(Rule{
 		Code:            "PARSE_NOTHING",
 		DefaultSeverity: "INFO",
-		Check:           func(_ *FileContext) []cflint.Issue { return nil },
+		Check:           func(_ *FileContext) []report.Issue { return nil },
 	})
 }
 
@@ -84,7 +84,7 @@ func rcIntParam(fc *FileContext, key string, fallback int) int {
 	return n
 }
 
-func checkExcessiveFunctions(fc *FileContext) []cflint.Issue {
+func checkExcessiveFunctions(fc *FileContext) []report.Issue {
 	maxFuncs := rcIntParam(fc, "ExcessiveFunctionsChecker.maximum", 10)
 	count := len(fc.ParseResult().FunctionSpans())
 
@@ -102,18 +102,18 @@ func checkExcessiveFunctions(fc *FileContext) []cflint.Issue {
 	}
 
 	if count > maxFuncs {
-		return []cflint.Issue{fc.IssueAt(0, fmt.Sprintf("Component has too many functions (%d). Should be less than %d.", count, maxFuncs), "")}
+		return []report.Issue{fc.IssueAt(0, fmt.Sprintf("Component has too many functions (%d). Should be less than %d.", count, maxFuncs), "")}
 	}
 
 	return nil
 }
 
-func checkExcessiveArguments(fc *FileContext) []cflint.Issue {
+func checkExcessiveArguments(fc *FileContext) []report.Issue {
 	maxArgs := rcIntParam(fc, "TooManyArgumentsChecker.maximum", 10)
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -141,23 +141,23 @@ func checkExcessiveArguments(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkExcessiveComponentLength(fc *FileContext) []cflint.Issue {
+func checkExcessiveComponentLength(fc *FileContext) []report.Issue {
 	maxLines := rcIntParam(fc, "ComponentLengthChecker.maximum", 500)
 	lines := strings.Count(fc.Text(), "\n") + 1
 
 	if lines > maxLines {
-		return []cflint.Issue{fc.IssueAt(0, fmt.Sprintf("Component is too long (%d lines). Should be less than %d lines.", lines, maxLines), "")}
+		return []report.Issue{fc.IssueAt(0, fmt.Sprintf("Component is too long (%d lines). Should be less than %d lines.", lines, maxLines), "")}
 	}
 
 	return nil
 }
 
-func checkExcessiveFunctionLength(fc *FileContext) []cflint.Issue {
+func checkExcessiveFunctionLength(fc *FileContext) []report.Issue {
 	maxLines := rcIntParam(fc, "FunctionLengthChecker.maximum", 100)
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -174,12 +174,12 @@ func checkExcessiveFunctionLength(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkFunctionTooComplex(fc *FileContext) []cflint.Issue {
+func checkFunctionTooComplex(fc *FileContext) []report.Issue {
 	maxComplexity := rcIntParam(fc, "SimpleComplexityChecker.maximum", 10)
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -264,12 +264,12 @@ var defaultIgnoredLiterals = map[string]bool{
 	"textnocase": true,
 }
 
-func checkLocalLiteralUsedTooOften(fc *FileContext) []cflint.Issue {
+func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 	maxOcc := rcIntParam(fc, "LiteralChecker.maxOccurancesOfLocal", 3)
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -308,12 +308,12 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkGlobalLiteralUsedTooOften(fc *FileContext) []cflint.Issue {
+func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 	maxOcc := rcIntParam(fc, "LiteralChecker.maxOccurancesOfGlobal", 3)
 	src := fc.Text()
 	counts := map[string]int{}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -338,10 +338,10 @@ func checkGlobalLiteralUsedTooOften(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, counts map[string]int, funcName string) []cflint.Issue {
+func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, counts map[string]int, funcName string) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for {
 		tok := sc.NextSkipComments()
@@ -377,8 +377,8 @@ func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, coun
 	return out
 }
 
-func checkUnquotedStructKey(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkUnquotedStructKey(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -403,7 +403,7 @@ func checkUnquotedStructKey(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -420,7 +420,7 @@ func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int) []cfli
 	// Track whether each `{` brace level is a struct literal (true) or a code block (false).
 	var braceStack []bool
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range toks {
 		tok := toks[i]
@@ -459,11 +459,11 @@ func isStructLiteralPredecessor(prev parser.Token) bool {
 	}
 }
 
-func checkStructArrayNotation(fc *FileContext) []cflint.Issue {
+func checkStructArrayNotation(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range spans {
 		sp := &spans[i]
@@ -501,7 +501,7 @@ func checkStructArrayNotation(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanStructDotAssign(fc *FileContext, text string, baseOffset int, funcName string) []cflint.Issue {
+func scanStructDotAssign(fc *FileContext, text string, baseOffset int, funcName string) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -515,7 +515,7 @@ func scanStructDotAssign(fc *FileContext, text string, baseOffset int, funcName 
 		toks = append(toks, tok)
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := 2; i < len(toks); i++ {
 		if toks[i].Kind != parser.TokIdent || toks[i-1].Kind != parser.TokDot {

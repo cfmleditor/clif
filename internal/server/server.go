@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/cfmleditor/clif/internal/cache"
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lint"
+	lintreport "github.com/cfmleditor/clif/internal/lint/report"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -252,7 +252,7 @@ func (s *Server) initLinter() {
 		return
 	}
 
-	if _, ok := cflint.MinSeverityRank(s.LintMinSeverity); !ok && s.LintMinSeverity != "" {
+	if _, ok := lintreport.MinSeverityRank(s.LintMinSeverity); !ok && s.LintMinSeverity != "" {
 		s.log.Warn("ignoring unrecognised linting.minSeverity",
 			cflog.String("value", s.LintMinSeverity),
 			cflog.String("expected", "one of FATAL, CRITICAL, ERROR, WARNING, CAUTION, INFO, COSMETIC"))

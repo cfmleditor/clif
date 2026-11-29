@@ -16,6 +16,7 @@ import (
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -245,7 +246,7 @@ func checkCFLintFlags(fl *cflintFlags) {
 	}
 
 	if fl.minSeverity != "" {
-		if _, ok := cflint.MinSeverityRank(fl.minSeverity); !ok {
+		if _, ok := report.MinSeverityRank(fl.minSeverity); !ok {
 			cflintFailf("--min-severity %q is not a lint severity level\n\n%s", fl.minSeverity, cflintUsage)
 		}
 	}
@@ -292,7 +293,7 @@ func cmdCFLint(args []string) {
 		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
 		resolved = cfg.Resolved()
 		knownIssues = cfg.KnownIssues()
-		scanRoots = cflint.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
+		scanRoots = report.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
 
 		logf("Using config: %s\n", cfg.Path)
 	} else if fl.write {
@@ -381,7 +382,7 @@ func cmdCFLint(args []string) {
 // applyCFLintBaseline drops from run the findings the baseline lists, so only
 // new ones are reported and fail the run. The baseline is read before CFLint
 // would have reason to, so a missing one is checked in checkCFLintFlags.
-func applyCFLintBaseline(path string, run *cflint.Run, logf func(string, ...any)) {
+func applyCFLintBaseline(path string, run *report.Run, logf func(string, ...any)) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		cflintFailf("--baseline %s: %v\n", path, err)
@@ -444,7 +445,7 @@ func cflintRoots(fl *cflintFlags) []string {
 // file's staged content under its path.
 type cflintSelection struct {
 	files   []string
-	sources []cflint.Source
+	sources []report.Source
 	// repo is the git repository's root for --staged and --changed, which
 	// SARIF paths are written relative to.
 	repo string
@@ -493,7 +494,7 @@ func selectCFLintFiles(fl *cflintFlags, dir string, roots, scanRoots []string) c
 	}
 
 	for _, p := range paths {
-		if !cfpath.IsCFMLFile(p) || !slices.ContainsFunc(within, func(r string) bool { return cflint.Within(p, r) }) {
+		if !cfpath.IsCFMLFile(p) || !slices.ContainsFunc(within, func(r string) bool { return report.Within(p, r) }) {
 			continue
 		}
 
@@ -505,7 +506,7 @@ func selectCFLintFiles(fl *cflintFlags, dir string, roots, scanRoots []string) c
 				cflintFailf("%v\n", err)
 			}
 
-			sel.sources = append(sel.sources, cflint.Source{Path: p, Content: content})
+			sel.sources = append(sel.sources, report.Source{Path: p, Content: content})
 		}
 	}
 
@@ -558,7 +559,7 @@ func buildLintEngine(engineName, minSeverity string) lint.Engine {
 	return runner
 }
 
-func lintSelection(runner lint.Engine, sel *cflintSelection) (*cflint.Run, error) {
+func lintSelection(runner lint.Engine, sel *cflintSelection) (*report.Run, error) {
 	if sel.sources != nil {
 		return runner.LintContent(context.Background(), sel.sources)
 	}
@@ -568,8 +569,8 @@ func lintSelection(runner lint.Engine, sel *cflintSelection) (*cflint.Run, error
 
 // writeCFLintReports writes the known-issues report: to stdout, or to the
 // files --out or --write name.
-func writeCFLintReports(fl *cflintFlags, run *cflint.Run, engineName string, targets, writeRoots []string, logf func(string, ...any)) {
-	reports, left := cflint.Reports(run.Diagnostics(), targets, version, engineName)
+func writeCFLintReports(fl *cflintFlags, run *report.Run, engineName string, targets, writeRoots []string, logf func(string, ...any)) {
+	reports, left := report.Reports(run.Diagnostics(), targets, version, engineName)
 
 	for _, r := range reports {
 		if !fl.write && fl.out == "" {
@@ -601,20 +602,20 @@ func writeCFLintReports(fl *cflintFlags, run *cflint.Run, engineName string, tar
 
 // writeCFLintFormat writes CFLint's text or JSON report, or SARIF, to stdout
 // or the --out file.
-func writeCFLintFormat(fl *cflintFlags, run *cflint.Run, root string, logf func(string, ...any)) {
+func writeCFLintFormat(fl *cflintFlags, run *report.Run, root string, logf func(string, ...any)) {
 	var b strings.Builder
 
 	var err error
 
 	switch fl.format {
 	case "text":
-		err = cflint.WriteText(&b, run)
+		err = report.WriteText(&b, run)
 	case "json":
-		err = cflint.WriteJSON(&b, run)
+		err = report.WriteJSON(&b, run)
 	case "sarif":
-		err = cflint.WriteSARIF(&b, run, root)
+		err = report.WriteSARIF(&b, run, root)
 	case "sonar":
-		err = cflint.WriteSonar(&b, run, root)
+		err = report.WriteSonar(&b, run, root)
 	}
 
 	if err != nil {
@@ -646,14 +647,14 @@ func cflintTargets(fl *cflintFlags, knownIssues []config.KnownIssues, configDir 
 		}
 
 		for _, r := range scanRoots {
-			if !cflint.Within(r, filepath.Dir(out)) {
+			if !report.Within(r, filepath.Dir(out)) {
 				cflintFailf("--out %s: its directory does not hold %s, so those paths could not be written relative to it\n", fl.out, r)
 			}
 		}
 
 		return []string{out}
 	case fl.write:
-		targets, err := cflint.WriteTargets(config.GenerateTargets(knownIssues, config.GenerateLint, configDir), asked)
+		targets, err := report.WriteTargets(config.GenerateTargets(knownIssues, config.GenerateLint, configDir), asked)
 		if err != nil {
 			cflintFailf("--write: %v. Lint that whole directory, or write this run with --out\n", err)
 		}

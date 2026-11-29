@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 // assertLinearScaling fails when 8x the input takes more than 24x as long
@@ -41,7 +41,7 @@ func runAllNativeRulesOnSource(t *testing.T, name, content string) {
 
 	runner := NewNativeRunner(DefaultRegistry, "", "scaling")
 
-	if _, err := runner.LintContent(context.Background(), []cflint.Source{{Path: name, Content: []byte(content)}}); err != nil {
+	if _, err := runner.LintContent(context.Background(), []report.Source{{Path: name, Content: []byte(content)}}); err != nil {
 		t.Fatalf("LintContent(%s): %v", name, err)
 	}
 }
@@ -125,7 +125,7 @@ func FuzzNativeLint(f *testing.F) {
 		}
 
 		for _, name := range []string{"FuzzTest.cfc", "fuzzTest.cfm"} {
-			if _, err := runner.LintContent(context.Background(), []cflint.Source{{Path: name, Content: []byte(src)}}); err != nil {
+			if _, err := runner.LintContent(context.Background(), []report.Source{{Path: name, Content: []byte(src)}}); err != nil {
 				t.Fatalf("LintContent(%s): %v", name, err)
 			}
 		}

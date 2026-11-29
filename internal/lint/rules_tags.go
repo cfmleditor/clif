@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -42,7 +42,7 @@ func registerTagRules(reg *Registry) {
 		reg.Register(Rule{
 			Code:            s.code,
 			DefaultSeverity: s.severity,
-			Check: func(fc *FileContext) []cflint.Issue {
+			Check: func(fc *FileContext) []report.Issue {
 				return checkBannedTag(fc, s.tag)
 			},
 		})
@@ -80,7 +80,7 @@ func registerTagRules(reg *Registry) {
 	})
 }
 
-func checkBannedTag(fc *FileContext, tagName string) []cflint.Issue {
+func checkBannedTag(fc *FileContext, tagName string) []report.Issue {
 	// AVOID_USING_CFINCLUDE_TAG applies to .cfc components only (.cfm templates
 	// legitimately use <cfinclude> for partials and layouts).
 	if tagName == "cfinclude" && !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
@@ -94,7 +94,7 @@ func checkBannedTag(fc *FileContext, tagName string) []cflint.Issue {
 
 	msg := fmt.Sprintf("Avoid using the %s tag.", tagName)
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	if parser.IndexFold(src, "<"+tagName) >= 0 {
 		for _, r := range fc.Regions() {
@@ -126,13 +126,13 @@ func checkBannedTag(fc *FileContext, tagName string) []cflint.Issue {
 	return out
 }
 
-func checkDebugAttr(fc *FileContext) []cflint.Issue {
+func checkDebugAttr(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "debug") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, tag := range parser.CFTags(src, "cfquery", "cfstoredproc", "cfldap", "cfobjectcache") {
 		if tag.Close {
@@ -150,13 +150,13 @@ func checkDebugAttr(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkCFSettingDebug(fc *FileContext) []cflint.Issue {
+func checkCFSettingDebug(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "<cfsetting") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, tag := range parser.CFTags(src, "cfsetting") {
 		if tag.Close {
@@ -174,13 +174,13 @@ func checkCFSettingDebug(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkAddTokenAttr(fc *FileContext) []cflint.Issue {
+func checkAddTokenAttr(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "<cflocation") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, tag := range parser.CFTags(src, "cflocation") {
 		if tag.Close {
@@ -195,7 +195,7 @@ func checkAddTokenAttr(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkFileStartsLowercase(fc *FileContext) []cflint.Issue {
+func checkFileStartsLowercase(fc *FileContext) []report.Issue {
 	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfm") {
 		return nil
 	}
@@ -206,29 +206,29 @@ func checkFileStartsLowercase(fc *FileContext) []cflint.Issue {
 	}
 
 	if base != "" && base[0] >= 'A' && base[0] <= 'Z' {
-		return []cflint.Issue{fc.IssueAt(0, fmt.Sprintf("File %s should start with a lowercase letter.", base), base)}
+		return []report.Issue{fc.IssueAt(0, fmt.Sprintf("File %s should start with a lowercase letter.", base), base)}
 	}
 
 	return nil
 }
 
-func checkEmptyFile(fc *FileContext) []cflint.Issue {
+func checkEmptyFile(fc *FileContext) []report.Issue {
 	src := strings.TrimPrefix(fc.Text(), "\uFEFF")
 	if strings.TrimSpace(src) == "" {
-		return []cflint.Issue{fc.IssueAt(0, "File is empty.", filepath.Base(fc.Path))}
+		return []report.Issue{fc.IssueAt(0, "File is empty.", filepath.Base(fc.Path))}
 	}
 
 	return nil
 }
 
-func checkQueryInCFM(fc *FileContext) []cflint.Issue {
+func checkQueryInCFM(fc *FileContext) []report.Issue {
 	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfm") {
 		return nil
 	}
 
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	if parser.IndexFold(src, "<cfquery") >= 0 {
 		for _, tag := range parser.CFTags(src, "cfquery") {

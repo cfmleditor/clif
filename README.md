@@ -1474,7 +1474,7 @@ clif cflint --format json src/                         # CFLint's own -json sche
   `text` is CFLint's `-text` report, ending in its `Total issues:N` line.
   `json` is CFLint's `-json` report: each issue exactly as CFLint wrote it,
   under `issues`, with `counts` recomputed over the whole run. `sarif` is
-  SARIF 2.1.0 with CFLint's codes as rule ids, for CI servers and code-quality
+  SARIF 2.1.0 from the tool `clif`, with CFLint's codes as rule ids, for CI servers and code-quality
   tools. `sonar` is SonarQube's generic external issue format (10.3+), each
   rule marked security, reliability or maintainability. `--out <file>` writes
   any of them to a file.

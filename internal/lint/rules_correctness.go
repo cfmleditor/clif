@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -68,13 +68,13 @@ func registerCorrectnessRules(reg *Registry) {
 }
 
 // checkQueryNewDuplicateColumns flags duplicate column names in QueryNew("a,b,A").
-func checkQueryNewDuplicateColumns(fc *FileContext) []cflint.Issue {
+func checkQueryNewDuplicateColumns(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "querynew") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -99,12 +99,12 @@ func checkQueryNewDuplicateColumns(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanQueryNewText(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+func scanQueryNewText(fc *FileContext, text string, baseOffset int) []report.Issue {
 	if parser.IndexFold(text, "querynew") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	sc := parser.NewSourceScanner(text)
 
@@ -134,14 +134,14 @@ func scanQueryNewText(fc *FileContext, text string, baseOffset int) []cflint.Iss
 	return out
 }
 
-func checkQueryNewColumnList(fc *FileContext, offset int, cols string) []cflint.Issue {
+func checkQueryNewColumnList(fc *FileContext, offset int, cols string) []report.Issue {
 	if strings.Contains(cols, "#") {
 		return nil
 	}
 
 	seen := map[string]bool{}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for raw := range strings.SplitSeq(cols, ",") {
 		col := strings.TrimSpace(raw)
@@ -162,8 +162,8 @@ func checkQueryNewColumnList(fc *FileContext, offset int, cols string) []cflint.
 
 // checkFunctionNameCollision flags user-defined functions that collide with
 // built-in CFML function names (e.g. `function abs()`).
-func checkFunctionNameCollision(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkFunctionNameCollision(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	spans := fc.ParseResult().FunctionSpans()
 	for i := range spans {
@@ -183,7 +183,7 @@ func checkFunctionNameCollision(fc *FileContext) []cflint.Issue {
 // checkPackageCaseMismatch flags `new pkg.Comp()` or
 // `createObject("component", "pkg.Comp")` where the dotted path matches the
 // current file's package/component path case-insensitively but not in exact case.
-func checkPackageCaseMismatch(fc *FileContext) []cflint.Issue {
+func checkPackageCaseMismatch(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "new") < 0 && parser.IndexFold(src, "createobject") < 0 {
 		return nil
@@ -200,7 +200,7 @@ func checkPackageCaseMismatch(fc *FileContext) []cflint.Issue {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -225,8 +225,8 @@ func checkPackageCaseMismatch(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanPackageCaseText(fc *FileContext, text string, baseOffset int, fileSegs []string) []cflint.Issue {
-	var out []cflint.Issue
+func scanPackageCaseText(fc *FileContext, text string, baseOffset int, fileSegs []string) []report.Issue {
+	var out []report.Issue
 
 	sc := parser.NewSourceScanner(text)
 
@@ -353,8 +353,8 @@ func matchPackageCase(dotted string, fileSegs []string) (bool, string) {
 
 // checkMissingSemi flags bare identifier/expression statements in script blocks
 // that are missing a trailing semicolon before the next statement.
-func checkMissingSemi(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkMissingSemi(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript {
@@ -367,11 +367,11 @@ func checkMissingSemi(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanMissingSemi(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+func scanMissingSemi(fc *FileContext, text string, baseOffset int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var (
-		out      []cflint.Issue
+		out      []report.Issue
 		lineToks []parser.Token
 		curLine  = -1
 		parenD   = 0
@@ -434,7 +434,7 @@ func scanMissingSemi(fc *FileContext, text string, baseOffset int) []cflint.Issu
 
 // checkMissingDeclaration is registered for .cflintrc compatibility; CFLint's
 // MissingDeclaration fixtures verify that struct/array member writes are not flagged.
-func checkMissingDeclaration(_ *FileContext) []cflint.Issue {
+func checkMissingDeclaration(_ *FileContext) []report.Issue {
 	return nil
 }
 
@@ -448,13 +448,13 @@ func unquoteCFMLString(s string) string {
 
 // checkQueryNewDatatype flags `QueryNew("a,b")` calls that omit the 2nd
 // column-datatype argument.
-func checkQueryNewDatatype(fc *FileContext) []cflint.Issue {
+func checkQueryNewDatatype(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "querynew") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	scan := func(text string, baseOffset int) {
 		if parser.IndexFold(text, "querynew") < 0 {
@@ -538,7 +538,7 @@ func hasSecondCallArg(sc *parser.Scanner) bool {
 
 // checkCFTagPreferredCase flags CFML tags whose case does not match
 // `CFTagCaseChecker.PreferCase` ("lower" by default, or "upper").
-func checkCFTagPreferredCase(fc *FileContext) []cflint.Issue {
+func checkCFTagPreferredCase(fc *FileContext) []report.Issue {
 	prefer := "lower"
 
 	if fc.RC != nil {
@@ -549,7 +549,7 @@ func checkCFTagPreferredCase(fc *FileContext) []cflint.Issue {
 
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, tag := range parser.CFTags(src) {
 		if tag.Close {
@@ -581,13 +581,13 @@ func checkCFTagPreferredCase(fc *FileContext) []cflint.Issue {
 
 // checkExplicitBooleanCheck flags redundant boolean comparisons like
 // `x == true`, `x is false`, `x eq true`, `x != false`.
-func checkExplicitBooleanCheck(fc *FileContext) []cflint.Issue {
+func checkExplicitBooleanCheck(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "true") < 0 && parser.IndexFold(src, "false") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -612,7 +612,7 @@ func checkExplicitBooleanCheck(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanExplicitBooleanText(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+func scanExplicitBooleanText(fc *FileContext, text string, baseOffset int) []report.Issue {
 	if parser.IndexFold(text, "true") < 0 && parser.IndexFold(text, "false") < 0 {
 		return nil
 	}
@@ -630,7 +630,7 @@ func scanExplicitBooleanText(fc *FileContext, text string, baseOffset int) []cfl
 		toks = append(toks, tok)
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := 1; i < len(toks); i++ {
 		if toks[i].Kind != parser.TokIdent {
@@ -677,11 +677,11 @@ func isBooleanComparisonOp(toks []parser.Token, opIdx int) bool {
 
 // checkComplexBooleanCheck flags boolean expressions with more than
 // `ComplexBooleanExpressionChecker.max` (default 5) boolean operators.
-func checkComplexBooleanCheck(fc *FileContext) []cflint.Issue {
+func checkComplexBooleanCheck(fc *FileContext) []report.Issue {
 	maxOps := rcIntParam(fc, "ComplexBooleanExpressionChecker.max", 5)
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
@@ -708,11 +708,11 @@ func checkComplexBooleanCheck(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanComplexBooleanScript(fc *FileContext, text string, baseOffset, maxOps int) []cflint.Issue {
+func scanComplexBooleanScript(fc *FileContext, text string, baseOffset, maxOps int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var (
-		out      []cflint.Issue
+		out      []report.Issue
 		stmtToks []parser.Token
 	)
 
@@ -796,8 +796,8 @@ func countBoolOpsTokens(toks []parser.Token) int {
 }
 
 // checkPointlessCheck flags `if (cond);` empty-body conditional statements.
-func checkPointlessCheck(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkPointlessCheck(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript {

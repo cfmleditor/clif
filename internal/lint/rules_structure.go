@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -64,7 +64,7 @@ func registerStructureRules(reg *Registry) {
 	})
 }
 
-func checkParseError(fc *FileContext) []cflint.Issue {
+func checkParseError(fc *FileContext) []report.Issue {
 	tree := fc.Tree()
 	if tree == nil {
 		return nil
@@ -75,7 +75,7 @@ func checkParseError(fc *FileContext) []cflint.Issue {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	var walk func(n *sitter.Node)
 
@@ -111,13 +111,13 @@ func checkParseError(fc *FileContext) []cflint.Issue {
 
 // checkOutputAttr matches CFLint's OutputParmMissing: flags <cffunction> tags
 // that omit the `output` attribute.
-func checkOutputAttr(fc *FileContext) []cflint.Issue {
+func checkOutputAttr(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "<cffunction") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript || parser.IndexFold(r.Text, "<cffunction") < 0 {
@@ -157,7 +157,7 @@ func insideAnyTag(offset int, tags []parser.CFTag) bool {
 	return false
 }
 
-func checkNestedCFOutput(fc *FileContext) []cflint.Issue {
+func checkNestedCFOutput(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "<cfoutput") < 0 {
 		return nil
@@ -170,7 +170,7 @@ func checkNestedCFOutput(fc *FileContext) []cflint.Issue {
 
 	var (
 		stack []cfoutputFrame
-		out   []cflint.Issue
+		out   []report.Issue
 	)
 
 	anyHasQuery := func() bool {
@@ -210,10 +210,10 @@ func checkNestedCFOutput(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkArgTypeMissing(fc *FileContext) []cflint.Issue {
+func checkArgTypeMissing(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	// Tag form: <cfargument name="x"> without type="...".
 	for _, tag := range parser.CFTags(src, "cfargument") {
@@ -239,10 +239,10 @@ func checkArgTypeMissing(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkScriptArgTypes(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+func checkScriptArgTypes(fc *FileContext, text string, baseOffset int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for cur := sc.NextSkipComments(); cur.Kind != parser.TokEOF; cur = sc.NextSkipComments() {
 		if cur.Kind != parser.TokIdent || !strings.EqualFold(cur.Value, "function") {
@@ -326,10 +326,10 @@ func checkScriptArgTypes(fc *FileContext, text string, baseOffset int) []cflint.
 	return out
 }
 
-func checkFunctionAccessRemote(fc *FileContext) []cflint.Issue {
+func checkFunctionAccessRemote(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for _, tag := range parser.CFTags(src, "cffunction") {
 		if tag.Close {
@@ -376,10 +376,10 @@ func checkFunctionAccessRemote(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkNoDefaultInsideSwitch(fc *FileContext) []cflint.Issue {
+func checkNoDefaultInsideSwitch(fc *FileContext) []report.Issue {
 	src := fc.Text()
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	// Tag form: <cfswitch> ... </cfswitch> without <cfdefaultcase>.
 	if parser.IndexFold(src, "<cfswitch") >= 0 {
@@ -423,7 +423,7 @@ func checkNoDefaultInsideSwitch(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -431,7 +431,7 @@ func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []cf
 		toks = append(toks, t)
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	for i := range toks {
 		cur := toks[i]
@@ -495,8 +495,8 @@ func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []cf
 	return out
 }
 
-func checkCompareInsteadOfAssign(fc *FileContext) []cflint.Issue {
-	var out []cflint.Issue
+func checkCompareInsteadOfAssign(fc *FileContext) []report.Issue {
+	var out []report.Issue
 
 	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript {
@@ -509,7 +509,7 @@ func checkCompareInsteadOfAssign(fc *FileContext) []cflint.Issue {
 	return out
 }
 
-func scanCompareInsteadOfAssign(fc *FileContext, text string, baseOffset int) []cflint.Issue {
+func scanCompareInsteadOfAssign(fc *FileContext, text string, baseOffset int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -517,7 +517,7 @@ func scanCompareInsteadOfAssign(fc *FileContext, text string, baseOffset int) []
 		toks = append(toks, t)
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	// Split into top-level statements separated by `;`, `{`, `}` at paren/bracket depth 0.
 	depth := 0
@@ -643,13 +643,13 @@ func isStandaloneEquals(prev, tok, next parser.Token) bool {
 
 var sqlSelectStarRe = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`)
 
-func checkSQLSelectStar(fc *FileContext) []cflint.Issue {
+func checkSQLSelectStar(fc *FileContext) []report.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "select") < 0 {
 		return nil
 	}
 
-	var out []cflint.Issue
+	var out []report.Issue
 
 	// Tag form: <cfquery> ... </cfquery>
 	if parser.IndexFold(src, "<cfquery") >= 0 {
@@ -712,7 +712,7 @@ var globalScopes = map[string]bool{
 // cross-file StackHandler state leak): flags each global scope referenced
 // inside a component's top-level body or inside each function at most once per
 // scope per function.
-func checkGlobalVar(fc *FileContext) []cflint.Issue {
+func checkGlobalVar(fc *FileContext) []report.Issue {
 	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
 		return nil
 	}
@@ -721,7 +721,7 @@ func checkGlobalVar(fc *FileContext) []cflint.Issue {
 	spans := fc.ParseResult().FunctionSpans()
 
 	var (
-		out         []cflint.Issue
+		out         []report.Issue
 		topReported = map[string]bool{}
 	)
 
@@ -835,12 +835,12 @@ func offsetInsideAnySpan(off int, spans []parser.FunctionSpan) bool {
 	return false
 }
 
-func scanGlobalVarScript(fc *FileContext, text string, baseOffset int, reported map[string]bool) []cflint.Issue {
+func scanGlobalVarScript(fc *FileContext, text string, baseOffset int, reported map[string]bool) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var (
 		prev parser.Token
-		out  []cflint.Issue
+		out  []report.Issue
 	)
 
 	cur := sc.NextSkipComments()

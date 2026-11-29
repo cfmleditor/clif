@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cfmleditor/clif/internal/cflint"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"go.lsp.dev/protocol"
 )
 
@@ -130,19 +130,19 @@ func TestNativeRunnerHonorsRCAndSuppressionsAndSeverity(t *testing.T) {
 	reg.Register(Rule{
 		Code:            "TEST_WARN",
 		DefaultSeverity: "WARNING",
-		Check: func(_ *FileContext) []cflint.Issue {
-			return []cflint.Issue{
-				{Message: "suppressed", Locations: []cflint.Location{{Line: 4, Column: 2, Message: "suppressed"}}},
-				{Message: "kept", Locations: []cflint.Location{{Line: 5, Column: 2, Message: "kept"}}},
+		Check: func(_ *FileContext) []report.Issue {
+			return []report.Issue{
+				{Message: "suppressed", Locations: []report.Location{{Line: 4, Column: 2, Message: "suppressed"}}},
+				{Message: "kept", Locations: []report.Location{{Line: 5, Column: 2, Message: "kept"}}},
 			}
 		},
 	})
 	reg.Register(Rule{
 		Code:            "TEST_INFO",
 		DefaultSeverity: "INFO",
-		Check: func(_ *FileContext) []cflint.Issue {
-			return []cflint.Issue{
-				{Message: "low", Locations: []cflint.Location{{Line: 3, Column: 2, Message: "low"}}},
+		Check: func(_ *FileContext) []report.Issue {
+			return []report.Issue{
+				{Message: "low", Locations: []report.Location{{Line: 3, Column: 2, Message: "low"}}},
 			}
 		},
 	})
@@ -174,19 +174,19 @@ func TestNativeRunnerHonorsRCAndSuppressionsAndSeverity(t *testing.T) {
 
 type fakeFallbackEngine struct {
 	called bool
-	issues []cflint.RunIssue
+	issues []report.RunIssue
 }
 
-func (f *fakeFallbackEngine) Lint(_ context.Context, _ []string) (*cflint.Run, error) {
+func (f *fakeFallbackEngine) Lint(_ context.Context, _ []string) (*report.Run, error) {
 	f.called = true
 
-	return &cflint.Run{TotalFiles: 1, Issues: f.issues}, nil
+	return &report.Run{TotalFiles: 1, Issues: f.issues}, nil
 }
 
-func (f *fakeFallbackEngine) LintContent(_ context.Context, _ []cflint.Source) (*cflint.Run, error) {
+func (f *fakeFallbackEngine) LintContent(_ context.Context, _ []report.Source) (*report.Run, error) {
 	f.called = true
 
-	return &cflint.Run{TotalFiles: 1, Issues: f.issues}, nil
+	return &report.Run{TotalFiles: 1, Issues: f.issues}, nil
 }
 
 func (f *fakeFallbackEngine) Scan(_ context.Context, _ string) ([]protocol.Diagnostic, error) {
@@ -218,8 +218,8 @@ func TestHybridRunnerSkipsFallbackWhenAllRulesAreNative(t *testing.T) {
 	reg.Register(Rule{
 		Code:            "ONLY_NATIVE",
 		DefaultSeverity: "WARNING",
-		Check: func(_ *FileContext) []cflint.Issue {
-			return []cflint.Issue{{Locations: []cflint.Location{{Line: 1, Column: 1, Message: "native"}}}}
+		Check: func(_ *FileContext) []report.Issue {
+			return []report.Issue{{Locations: []report.Location{{Line: 1, Column: 1, Message: "native"}}}}
 		},
 	})
 
@@ -240,12 +240,12 @@ func TestHybridRunnerSkipsFallbackWhenAllRulesAreNative(t *testing.T) {
 	}
 }
 
-func makeRunIssue(file string, line, col int, rule, sev, msg string) cflint.RunIssue {
-	var ri cflint.RunIssue
+func makeRunIssue(file string, line, col int, rule, sev, msg string) report.RunIssue {
+	var ri report.RunIssue
 
 	ri.ID = rule
 	ri.Severity = sev
-	ri.Locations = []cflint.Location{{File: file, Line: line, Column: col, Message: msg}}
+	ri.Locations = []report.Location{{File: file, Line: line, Column: col, Message: msg}}
 
 	return ri
 }
@@ -267,13 +267,13 @@ func TestHybridRunnerMergesAndDeduplicatesFallback(t *testing.T) {
 	reg.Register(Rule{
 		Code:            "NATIVE_RULE",
 		DefaultSeverity: "WARNING",
-		Check: func(_ *FileContext) []cflint.Issue {
-			return []cflint.Issue{{Locations: []cflint.Location{{Line: 1, Column: 1, Message: "from native"}}}}
+		Check: func(_ *FileContext) []report.Issue {
+			return []report.Issue{{Locations: []report.Location{{Line: 1, Column: 1, Message: "from native"}}}}
 		},
 	})
 
 	fb := &fakeFallbackEngine{
-		issues: []cflint.RunIssue{
+		issues: []report.RunIssue{
 			makeRunIssue(file, 1, 1, "NATIVE_RULE", "WARNING", "dup"),
 			makeRunIssue(file, 1, 2, "LEGACY_RULE", "ERROR", "from legacy"),
 		},
@@ -296,11 +296,11 @@ func TestHybridRunnerMergesAndDeduplicatesFallback(t *testing.T) {
 }
 
 func TestCompareRuns(t *testing.T) {
-	native := &cflint.Run{Issues: []cflint.RunIssue{
+	native := &report.Run{Issues: []report.RunIssue{
 		makeRunIssue("a.cfc", 10, 1, "MISSING_VAR", "WARNING", ""),
 		makeRunIssue("a.cfc", 20, 1, "OUTPUT_ATTR", "WARNING", ""),
 	}}
-	legacy := &cflint.Run{Issues: []cflint.RunIssue{
+	legacy := &report.Run{Issues: []report.RunIssue{
 		makeRunIssue("a.cfc", 10, 1, "MISSING_VAR", "WARNING", ""),
 		makeRunIssue("b.cfc", 5, 1, "GLOBAL_VAR", "WARNING", ""),
 	}}
@@ -330,7 +330,7 @@ func TestSuppressionsOnManyCommentsAreLinear(t *testing.T) {
 func TestRunPerFile(t *testing.T) {
 	t.Parallel()
 
-	sources := []cflint.Source{
+	sources := []report.Source{
 		{Path: "/tmp/a.cfm", Content: []byte(`<cfdump var="#x#">`)},
 		{Path: "/tmp/b.cfm", Content: []byte(`<cfdump var="#y#">`)},
 		{Path: "/tmp/c.cfm", Content: []byte(`<cfdump var="#z#">`)},
