@@ -145,7 +145,7 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 // rules' answer for a factory call (the container's getBean( "content" ),
 // whose construction the policy spells), or the expression's own.
 func (r *Resolver) hopCallReturn(fd *parser.FunctionDef, expression, baseDir, comp string) string {
-	if rc, _, _ := parser.ResolveFromCallMatch(expression, r.Resolvers); rc != "" {
+	if rc := parser.ResolveCallHop(expression, r.Resolvers); rc != "" {
 		return rc
 	}
 
