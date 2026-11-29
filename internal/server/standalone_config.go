@@ -50,6 +50,15 @@ func (s *Server) configureSession(editorCfg *config.JSON) {
 		return
 	}
 
+	if fileCfg != nil {
+		s.lintConfigPath = filepath.Clean(path)
+	}
+
+	if editorCfg != nil && editorCfg.Linting != nil {
+		l := *editorCfg.Linting
+		s.editorLinting = &l
+	}
+
 	// Relative paths are meaningless once the two sides are merged, since they
 	// no longer share a base directory — resolve each against its own before
 	// combining. ResolvePaths passes absolute values through untouched.
@@ -130,7 +139,10 @@ type optionalBlockState struct {
 	Linting                  bool
 	LintMinSeverity          string
 	LintEngine               string
+	LintIncludes             []string
 	LintRules                map[string]string
+	LintParameters           map[string]any
+	LintExcludeFiles         []string
 	References               bool
 	TagSnippets              bool
 	FunctionSnippets         bool
@@ -148,7 +160,10 @@ func (s *Server) optionalBlocks() optionalBlockState {
 		Linting:                  s.Linting,
 		LintMinSeverity:          s.LintMinSeverity,
 		LintEngine:               s.LintEngine,
+		LintIncludes:             s.LintIncludes,
 		LintRules:                s.LintRules,
+		LintParameters:           s.LintParameters,
+		LintExcludeFiles:         s.LintExcludeFiles,
 		References:               s.References,
 		TagSnippets:              s.TagSnippets,
 		FunctionSnippets:         s.FunctionSnippets,
@@ -184,7 +199,10 @@ func (s *Server) restoreUnmentionedBlocks(merged *config.JSON, prev *optionalBlo
 		s.Linting = prev.Linting
 		s.LintMinSeverity = prev.LintMinSeverity
 		s.LintEngine = prev.LintEngine
+		s.LintIncludes = prev.LintIncludes
 		s.LintRules = prev.LintRules
+		s.LintParameters = prev.LintParameters
+		s.LintExcludeFiles = prev.LintExcludeFiles
 	}
 
 	if merged.References == nil {
@@ -376,7 +394,10 @@ func (s *Server) applyConfig(r *config.Resolved) {
 	s.Linting = r.Linting
 	s.LintMinSeverity = r.LintMinSeverity
 	s.LintEngine = r.LintEngine
+	s.LintIncludes = r.LintIncludes
 	s.LintRules = r.LintRules
+	s.LintParameters = r.LintParameters
+	s.LintExcludeFiles = r.LintExcludeFiles
 	s.References = r.References
 	s.TagSnippets = r.TagSnippets
 	s.FunctionSnippets = r.FunctionSnippets

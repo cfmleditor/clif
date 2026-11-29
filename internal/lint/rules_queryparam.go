@@ -30,6 +30,13 @@ func registerQueryParamRules(reg *Registry) {
 type queryParamMatcher struct {
 	allowVarRe  *regexp.Regexp
 	allowLineTm string
+	// safeVars, when set, exempts a variable the code only ever assigns
+	// literals or loop counters (see safeVarAnalyzer). nil when
+	// QueryParamChecker.inferSafeVariables is "false".
+	safeVars *safeVarAnalyzer
+	// trusted holds QueryParamChecker.trustedFunctions: calls whose result
+	// may be interpolated into SQL (see trustedCalls).
+	trusted *trustedCalls
 }
 
 // compiledAllowVarCache caches compiled QueryParamChecker.allowVariableExpression
@@ -49,8 +56,18 @@ func compileCachedRegexp(pat string) *regexp.Regexp {
 	return re
 }
 
-func newQueryParamMatcher(rc *RCConfig) queryParamMatcher {
+func newQueryParamMatcher(fc *FileContext) queryParamMatcher {
 	var m queryParamMatcher
+
+	rc := fc.RC
+	m.trusted = newTrustedCalls(fc, rc.ParamList("QueryParamChecker.trustedFunctions"))
+
+	if !strings.EqualFold(strings.TrimSpace(rc.ParamString("QueryParamChecker.inferSafeVariables")), "false") {
+		m.safeVars = newSafeVarAnalyzer(fc)
+		if m.trusted != nil {
+			m.safeVars.trusted = m.trusted.trusted
+		}
+	}
 
 	if rc == nil {
 		return m
@@ -80,13 +97,23 @@ func (m *queryParamMatcher) allowed(expr, lineText string) bool {
 	return false
 }
 
+// exempt reports whether the analysis, rather than a regex parameter, shows
+// expr at file offset off needs no <cfqueryparam>.
+func (m *queryParamMatcher) exempt(expr string, off int) bool {
+	if m.safeVars != nil && (m.safeVars.safe(expr, off) || safeBuiltinValue(expr)) {
+		return true
+	}
+
+	return m.trusted != nil && m.trusted.trusted(expr, off)
+}
+
 func checkCFQueryParamReq(fc *FileContext) []cflint.Issue {
 	src := fc.Text()
 	if parser.IndexFold(src, "<cfquery") < 0 {
 		return nil
 	}
 
-	matcher := newQueryParamMatcher(fc.RC)
+	matcher := newQueryParamMatcher(fc)
 	lines := fc.Lines()
 
 	var out []cflint.Issue
@@ -152,7 +179,7 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 				continue
 			}
 
-			closeIdx := strings.IndexByte(body[i+1:], '#')
+			closeIdx := hashExprEnd(body, i+1) - (i + 1)
 			if closeIdx < 0 {
 				return out
 			}
@@ -166,7 +193,7 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 				lineText = lines[lineNum-1]
 			}
 
-			if expr != "" && !matcher.allowed(expr, lineText) {
+			if expr != "" && !matcher.allowed(expr, lineText) && !matcher.exempt(expr, off) {
 				msg := fmt.Sprintf("<cfquery> should use <cfqueryparam> for variable '%s'.", expr)
 				out = append(out, fc.IssueAt(off, msg, expr))
 			}
@@ -178,6 +205,96 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 	}
 
 	return out
+}
+
+// hashExprEnd returns the index of the '#' closing the `#expr#` whose
+// expression starts at start, or -1 when there is none.
+//
+// A '#' inside one of the expression's string literals does not close it:
+// `#helper(value="#arguments.x#")#` is one expression, not the three
+// fragments `helper(value="`, `arguments.x` and `")` that cutting at each
+// '#' gave. When the quotes never balance (text that is not really an
+// expression), it falls back to the next '#', as before.
+func hashExprEnd(s string, start int) int {
+	if end := scanHashExpr(s, start, 0); end >= 0 {
+		return end
+	}
+
+	if idx := strings.IndexByte(s[start:], '#'); idx >= 0 {
+		return start + idx
+	}
+
+	return -1
+}
+
+// maxHashNesting bounds the `"#..."#..."#"` recursion so pathological input
+// cannot exhaust the stack; real code nests two or three levels at most.
+const maxHashNesting = 16
+
+// scanHashExpr scans a CFML expression from i up to its closing '#', skipping
+// string literals (and the `#expr#` interpolations inside them). It returns
+// that '#”s index, or -1 when the expression does not close cleanly.
+func scanHashExpr(s string, i, depth int) int {
+	if depth > maxHashNesting {
+		return -1
+	}
+
+	for i < len(s) {
+		switch c := s[i]; c {
+		case '#':
+			return i
+		case '"', '\'':
+			end := scanHashString(s, i+1, c, depth)
+			if end < 0 {
+				return -1
+			}
+
+			i = end
+		default:
+			i++
+		}
+	}
+
+	return -1
+}
+
+// scanHashString scans a string literal opened by quote just before i and
+// returns the index after its closing quote, or -1. A doubled quote is an
+// escaped quote, `##` a literal '#', and `#expr#` an interpolation.
+func scanHashString(s string, i int, quote byte, depth int) int {
+	for i < len(s) {
+		switch c := s[i]; c {
+		case quote:
+			if i+1 < len(s) && s[i+1] == quote {
+				i += 2
+
+				continue
+			}
+
+			return i + 1
+		case '#':
+			if i+1 < len(s) && s[i+1] == '#' {
+				i += 2
+
+				continue
+			}
+
+			end := scanHashExpr(s, i+1, depth+1)
+			if end < 0 {
+				return -1
+			}
+
+			i = end + 1
+		case '\n':
+			// A string literal left open to the end of the line is an
+			// apostrophe in SQL text, not a string: give up and fall back.
+			return -1
+		default:
+			i++
+		}
+	}
+
+	return -1
 }
 
 func skipTag(s string, start int) int {
@@ -217,7 +334,7 @@ func checkQueryParamReq(fc *FileContext) []cflint.Issue {
 		return nil
 	}
 
-	matcher := newQueryParamMatcher(fc.RC)
+	matcher := newQueryParamMatcher(fc)
 	lines := fc.Lines()
 
 	var out []cflint.Issue

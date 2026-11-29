@@ -487,10 +487,23 @@ type Linting struct {
 	// "hybrid" (native rules with CFLint fallback), or "cflint" (legacy subprocess).
 	Engine string `json:"engine"`
 
-	// Rules overrides individual native lint rules on top of .cflintrc:
+	// Includes specifies an explicit rule allowlist (replacing .cflintrc includes
+	// when non-empty) so projects can configure linting solely in .clif.json
+	// without maintaining a separate .cflintrc file.
+	Includes []string `json:"includes,omitempty"`
+
+	// Rules overrides individual native lint rules on top of .cflintrc / includes:
 	// map of rule code -> "off" / "false" (disable), "on" / "true" (enable with
 	// default severity), or a severity ("error", "warning", "info", etc.).
 	Rules map[string]string `json:"rules,omitempty"`
+
+	// Parameters supplies rule parameters (e.g. "QueryParamChecker.allowVariableExpression")
+	// merged on top of any .cflintrc parameters so .cflintrc is not required.
+	Parameters map[string]any `json:"parameters,omitempty"`
+
+	// ExcludeFiles lists regular expressions matching file paths to skip during
+	// native linting (appended to any .cflintrc excludeFiles patterns).
+	ExcludeFiles []string `json:"excludeFiles,omitempty"`
 }
 
 // References holds textDocument/references configuration.
@@ -854,7 +867,10 @@ type Resolved struct {
 	Linting                  bool
 	LintMinSeverity          string
 	LintEngine               string
+	LintIncludes             []string
 	LintRules                map[string]string
+	LintParameters           map[string]any
+	LintExcludeFiles         []string
 	References               bool
 	TagSnippets              bool
 	FunctionSnippets         bool
@@ -960,9 +976,22 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 		r.LintMinSeverity = cfg.Linting.MinSeverity
 		r.LintEngine = strings.ToLower(strings.TrimSpace(cfg.Linting.Engine))
 
+		if len(cfg.Linting.Includes) > 0 {
+			r.LintIncludes = slices.Clone(cfg.Linting.Includes)
+		}
+
 		if len(cfg.Linting.Rules) > 0 {
 			r.LintRules = make(map[string]string, len(cfg.Linting.Rules))
 			maps.Copy(r.LintRules, cfg.Linting.Rules)
+		}
+
+		if len(cfg.Linting.Parameters) > 0 {
+			r.LintParameters = make(map[string]any, len(cfg.Linting.Parameters))
+			maps.Copy(r.LintParameters, cfg.Linting.Parameters)
+		}
+
+		if len(cfg.Linting.ExcludeFiles) > 0 {
+			r.LintExcludeFiles = slices.Clone(cfg.Linting.ExcludeFiles)
 		}
 	}
 
@@ -1257,11 +1286,26 @@ func mergeLinting(base, over *Linting) *Linting {
 		out.Engine = over.Engine
 	}
 
+	if len(over.Includes) > 0 {
+		out.Includes = slices.Clone(over.Includes)
+	}
+
 	if len(base.Rules) > 0 || len(over.Rules) > 0 {
 		merged := make(map[string]string, len(base.Rules)+len(over.Rules))
 		maps.Copy(merged, base.Rules)
 		maps.Copy(merged, over.Rules)
 		out.Rules = merged
+	}
+
+	if len(base.Parameters) > 0 || len(over.Parameters) > 0 {
+		merged := make(map[string]any, len(base.Parameters)+len(over.Parameters))
+		maps.Copy(merged, base.Parameters)
+		maps.Copy(merged, over.Parameters)
+		out.Parameters = merged
+	}
+
+	if len(over.ExcludeFiles) > 0 {
+		out.ExcludeFiles = slices.Clone(over.ExcludeFiles)
 	}
 
 	return &out

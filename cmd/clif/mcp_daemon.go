@@ -42,21 +42,33 @@ func connectMCPDaemon(root, explicitSocket string) (*mcpDaemonClient, error) {
 		return nil, fmt.Errorf("resolving root %s: %w", root, err)
 	}
 
-	sockPath := strings.TrimSpace(explicitSocket)
-	if sockPath == "" {
+	candidates := []string{strings.TrimSpace(explicitSocket)}
+	if candidates[0] == "" {
 		cfg, _ := daemon.FindConfig(absRoot)
 		if cfg == nil {
 			return nil, errors.New("no .clif.json found to locate daemon socket; pass --daemon-socket <path>")
 		}
 
-		sockPath = cfg.SocketPath()
+		// The editor's daemon may be another build of clif than this one
+		// (the socket names the build), so join whichever is running.
+		candidates = cfg.RunningSocketPaths()
 	}
 
 	dialer := net.Dialer{Timeout: 2 * time.Second}
 
-	raw, err := dialer.DialContext(context.Background(), "unix", sockPath)
+	var (
+		raw      net.Conn
+		sockPath string
+	)
+
+	for _, sockPath = range candidates {
+		if raw, err = dialer.DialContext(context.Background(), "unix", sockPath); err == nil {
+			break
+		}
+	}
+
 	if err != nil {
-		return nil, fmt.Errorf("connecting to daemon at %s: %w", sockPath, err)
+		return nil, fmt.Errorf("connecting to daemon at %s: %w", candidates[0], err)
 	}
 
 	conn := jsonrpc2.NewConn(jsonrpc2.NewStream(raw))

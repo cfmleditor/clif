@@ -15,11 +15,9 @@ import (
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/daemon"
-	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lint"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/unresolved"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -497,22 +495,26 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	}
 
 	var (
-		lintRules map[string]string
-		mappings  map[string]string
+		lintOverrides lint.ConfigOverrides
+		resolved      *config.Resolved
 	)
 
 	if env.cfg != nil {
-		lintRules = env.cfg.LintRules()
-		mappings = env.cfg.Resolved().Mappings
+		lintOverrides = lint.ConfigOverridesFromResolved(env.cfg.Resolved())
+		resolved = env.cfg.Resolved()
 	}
 
-	lint.AttachRuleOverrides(runner, lintRules)
-	lint.AttachResolver(runner, &resolve.Resolver{
-		FS:               vfs.OS{},
-		Index:            index.New(),
-		WorkspaceFolders: scanRoots,
-		Mappings:         mappings,
-	})
+	lint.AttachConfigOverrides(runner, lintOverrides)
+	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
+
+	configPath := ""
+	if env.cfg != nil {
+		configPath = env.cfg.Path
+	}
+
+	for _, sh := range lint.ShadowedIncludes(files, lintOverrides.Includes, configPath) {
+		env.logf("warning: %s\n", sh)
+	}
 
 	env.logf("lint: linting %d files...\n", len(files))
 

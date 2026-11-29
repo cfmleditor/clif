@@ -14,11 +14,9 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
-	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lint"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -55,6 +53,9 @@ Output:
                       totals per rule and per severity over the whole run
                       sarif: SARIF 2.1.0, rule ids being lint rule codes, paths
                       relative to the repository or the config's directory
+                      sonar: SonarQube's generic external issue format (10.3+),
+                      for sonar.externalIssuesReportPaths: each rule marked as
+                      security, reliability or maintainability; paths as sarif
   --out <file>        write to this file instead of stdout. A report is written
                       with paths relative to the file's directory, which must
                       hold every path linted
@@ -106,7 +107,7 @@ const (
 )
 
 // cflintFormats are the --format values.
-var cflintFormats = []string{"report", "text", "json", "sarif"}
+var cflintFormats = []string{"report", "text", "json", "sarif", "sonar"}
 
 // cflintFailf reports an error that makes the run untrustworthy and exits with
 // exitCFLintError.
@@ -277,17 +278,19 @@ func cmdCFLint(args []string) {
 	engineName := ""
 
 	var (
-		knownIssues []config.KnownIssues
-		lintRules   map[string]string
-		mappings    map[string]string
+		knownIssues   []config.KnownIssues
+		lintOverrides lint.ConfigOverrides
+		resolved      *config.Resolved
+		configPath    string
 	)
 
 	if cfg, _ := daemon.FindConfig(dir); cfg != nil {
+		configPath = cfg.Path
 		configDir = filepath.Dir(cfg.Path)
 		minSeverity = cfg.LintMinSeverity()
 		engineName = cfg.LintEngine()
-		lintRules = cfg.LintRules()
-		mappings = cfg.Resolved().Mappings
+		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
+		resolved = cfg.Resolved()
 		knownIssues = cfg.KnownIssues()
 		scanRoots = cflint.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
 
@@ -330,13 +333,12 @@ func cmdCFLint(args []string) {
 	}
 
 	runner := buildLintEngine(engineName, minSeverity)
-	lint.AttachRuleOverrides(runner, lintRules)
-	lint.AttachResolver(runner, &resolve.Resolver{
-		FS:               vfs.OS{},
-		Index:            index.New(),
-		WorkspaceFolders: scanRoots,
-		Mappings:         mappings,
-	})
+	lint.AttachConfigOverrides(runner, lintOverrides)
+	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
+
+	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes, configPath) {
+		logf("warning: %s\n", sh)
+	}
 
 	logf("Running lint (%s) over %d files...\n", engineName, len(sel.files))
 
@@ -611,6 +613,8 @@ func writeCFLintFormat(fl *cflintFlags, run *cflint.Run, root string, logf func(
 		err = cflint.WriteJSON(&b, run)
 	case "sarif":
 		err = cflint.WriteSARIF(&b, run, root)
+	case "sonar":
+		err = cflint.WriteSonar(&b, run, root)
 	}
 
 	if err != nil {

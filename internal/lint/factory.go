@@ -6,7 +6,9 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/resolve"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // AttachResolver attaches a workspace Resolver to eng when eng supports
@@ -41,6 +43,52 @@ func AttachRuleOverrides(eng Engine, overrides map[string]string) {
 			e.native.SetRuleOverrides(overrides)
 		}
 	}
+}
+
+// AttachConfigOverrides applies .clif.json linting.* overrides (includes, rules,
+// parameters, excludeFiles) to eng when eng supports them.
+func AttachConfigOverrides(eng Engine, overrides ConfigOverrides) {
+	if overrides.Empty() {
+		return
+	}
+
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetConfigOverrides(overrides)
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetConfigOverrides(overrides)
+		}
+	}
+}
+
+// ConfigOverridesFromResolved builds a ConfigOverrides from a resolved .clif.json.
+func ConfigOverridesFromResolved(r *config.Resolved) ConfigOverrides {
+	if r == nil {
+		return ConfigOverrides{}
+	}
+
+	return ConfigOverrides{
+		Includes:     r.LintIncludes,
+		Rules:        r.LintRules,
+		Parameters:   r.LintParameters,
+		ExcludeFiles: r.LintExcludeFiles,
+	}
+}
+
+// WorkspaceResolver is the resolver the command-line lint entrypoints give
+// the native rules: built from the whole resolved config (componentResolvers,
+// frameworks, beans, ...) as `clif explain` and `clif unresolved` build theirs,
+// so a rule asking what a variable holds gets the answer those commands give.
+// With no config it knows only the workspace folders.
+func WorkspaceResolver(r *config.Resolved, folders []string) *resolve.Resolver {
+	if r == nil {
+		return &resolve.Resolver{FS: vfs.OS{}, Index: index.New(), WorkspaceFolders: folders}
+	}
+
+	s := resolve.SettingsFromConfig(r, folders)
+
+	return resolve.NewBatchResolver(vfs.OS{}, index.New(), &s)
 }
 
 // NewEngine constructs the requested lint Engine ("native", "hybrid", or

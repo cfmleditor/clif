@@ -94,24 +94,34 @@ type Server struct {
 	index                 *index.Index
 	resolver              *resolve.Resolver
 	linter                lint.Engine
-	lintCancels           map[uri.URI]context.CancelFunc
-	lintTimers            map[uri.URI]*time.Timer
-	compCache             *cache.Cache
-	funcRanges            map[uri.URI][]cache.FuncRange   // cached function line ranges per file
-	cacheTimers           map[uri.URI]*time.Timer         // debounce timers for completion cache rebuild
-	reindexTimers         map[uri.URI]*time.Timer         // deferred-reparse timers; see scheduleReparse
-	docVersions           map[uri.URI]int32               // the version the client last gave each open document
-	clientDocChanges      bool                            // the client takes versioned document edits
-	lifecycleCache        map[uri.URI]lifecycleCached     // the lifecycle actions of an Application.cfc, by text
-	diagSendMu            sync.Mutex                      // orders a diagnostics store with its publish
-	structure             map[uri.URI]*structureState     // the open documents' structure checks; see scheduleStructureDiagnostics
-	structureStopped      bool                            // the server is going: no more checks are scheduled
-	structureSeq          uint64                          // the last structure check started, over all documents
-	reparsePending        map[uri.URI]bool                // documents whose ParseResult lags their text; see flushReparse
-	docLocks              map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
-	parseResults          map[uri.URI]*parser.ParseResult // cached parse results per file
-	lastResolveKey        string                          // dedup key for hover/definition (uri:line:char)
-	lastResolveDef        *parser.FunctionDef             // cached result
+	// lintConfigPath is the config file that governs this session, and
+	// editorLinting the linting block the editor sent: what reloadLintConfig
+	// re-reads and re-merges when that file changes.
+	lintConfigPath string
+	editorLinting  *config.Linting
+	lintCancels    map[uri.URI]context.CancelFunc
+	lintTimers     map[uri.URI]*time.Timer
+	// shadowChecked holds the directories whose .cflintrc was compared with
+	// linting.includes, and shadowWarned the .cflintrc files reported, so
+	// each is checked and reported once (see warnIncludesShadow).
+	shadowChecked    map[string]bool
+	shadowWarned     map[string]bool
+	compCache        *cache.Cache
+	funcRanges       map[uri.URI][]cache.FuncRange   // cached function line ranges per file
+	cacheTimers      map[uri.URI]*time.Timer         // debounce timers for completion cache rebuild
+	reindexTimers    map[uri.URI]*time.Timer         // deferred-reparse timers; see scheduleReparse
+	docVersions      map[uri.URI]int32               // the version the client last gave each open document
+	clientDocChanges bool                            // the client takes versioned document edits
+	lifecycleCache   map[uri.URI]lifecycleCached     // the lifecycle actions of an Application.cfc, by text
+	diagSendMu       sync.Mutex                      // orders a diagnostics store with its publish
+	structure        map[uri.URI]*structureState     // the open documents' structure checks; see scheduleStructureDiagnostics
+	structureStopped bool                            // the server is going: no more checks are scheduled
+	structureSeq     uint64                          // the last structure check started, over all documents
+	reparsePending   map[uri.URI]bool                // documents whose ParseResult lags their text; see flushReparse
+	docLocks         map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
+	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
+	lastResolveKey   string                          // dedup key for hover/definition (uri:line:char)
+	lastResolveDef   *parser.FunctionDef             // cached result
 }
 
 // NewServer creates a new LSP server. If sharedIndex is non-nil it is used
@@ -260,7 +270,12 @@ func (s *Server) initLinter() {
 	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
 	lint.AttachResolver(runner, s.resolver)
-	lint.AttachRuleOverrides(runner, s.LintRules)
+	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
+		Includes:     s.LintIncludes,
+		Rules:        s.LintRules,
+		Parameters:   s.LintParameters,
+		ExcludeFiles: s.LintExcludeFiles,
+	})
 
 	s.mu.Lock()
 	s.linter = runner

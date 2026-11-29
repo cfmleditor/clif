@@ -167,6 +167,15 @@ func (c *Config) LintEngine() string { return c.Resolved().LintEngine }
 // LintRules returns per-rule overrides configured under linting.rules in .clif.json.
 func (c *Config) LintRules() map[string]string { return c.Resolved().LintRules }
 
+// LintIncludes returns the rule allowlist configured under linting.includes in .clif.json.
+func (c *Config) LintIncludes() []string { return c.Resolved().LintIncludes }
+
+// LintParameters returns rule parameters configured under linting.parameters in .clif.json.
+func (c *Config) LintParameters() map[string]any { return c.Resolved().LintParameters }
+
+// LintExcludeFiles returns file-exclusion regexes configured under linting.excludeFiles in .clif.json.
+func (c *Config) LintExcludeFiles() []string { return c.Resolved().LintExcludeFiles }
+
 // References returns whether textDocument/references is enabled in config.
 func (c *Config) References() bool { return c.Resolved().References }
 

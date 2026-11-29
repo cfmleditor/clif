@@ -20,12 +20,12 @@ import (
 // NativeRunner executes native pure-Go lint rules from a Registry, honoring
 // per-directory .cflintrc configs, inline suppressions, and minSeverity.
 type NativeRunner struct {
-	registry      *Registry
-	minSeverity   string
-	minRank       int
-	version       string
-	resolver      *resolve.Resolver
-	ruleOverrides map[string]string
+	registry        *Registry
+	minSeverity     string
+	minRank         int
+	version         string
+	resolver        *resolve.Resolver
+	configOverrides ConfigOverrides
 }
 
 // SetResolver attaches an optional workspace Resolver so cross-file workspace
@@ -38,7 +38,13 @@ func (n *NativeRunner) SetResolver(r *resolve.Resolver) {
 // SetRuleOverrides configures per-rule overrides (from .clif.json linting.rules)
 // layered on top of each directory's .cflintrc.
 func (n *NativeRunner) SetRuleOverrides(overrides map[string]string) {
-	n.ruleOverrides = overrides
+	n.configOverrides.Rules = overrides
+}
+
+// SetConfigOverrides configures .clif.json linting.* overrides (includes, rules,
+// parameters, excludeFiles) layered on top of (or replacing) .cflintrc.
+func (n *NativeRunner) SetConfigOverrides(overrides ConfigOverrides) {
+	n.configOverrides = overrides
 }
 
 // NewNativeRunner constructs a NativeRunner using reg (or DefaultRegistry when
@@ -110,7 +116,10 @@ func (n *NativeRunner) LintContent(ctx context.Context, sources []cflint.Source)
 		return run, nil
 	}
 
-	rcCache := &rcDirCache{byDir: make(map[string]*RCConfig)}
+	rcCache := &rcDirCache{
+		byDir:     make(map[string]*RCConfig),
+		overrides: n.configOverrides,
+	}
 	rules := n.registry.Rules()
 
 	workers := min(max(runtime.GOMAXPROCS(0), 1), len(sources))
@@ -251,8 +260,6 @@ func (n *NativeRunner) ScanFiles(ctx context.Context, files []string) (map[strin
 }
 
 func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) []cflint.RunIssue {
-	rc = rc.ApplyRuleOverrides(n.ruleOverrides)
-
 	fc := &FileContext{
 		Path:     filePath,
 		Content:  content,
@@ -320,8 +327,9 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 }
 
 type rcDirCache struct {
-	mu    sync.Mutex
-	byDir map[string]*RCConfig
+	mu        sync.Mutex
+	byDir     map[string]*RCConfig
+	overrides ConfigOverrides
 }
 
 func (c *rcDirCache) forFile(filePath string) (*RCConfig, error) {
@@ -341,6 +349,11 @@ func (c *rcDirCache) forFile(filePath string) (*RCConfig, error) {
 	c.mu.Unlock()
 
 	rc, err := LoadRCForDir(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	rc, err = rc.ApplyConfigOverrides(c.overrides)
 	if err != nil {
 		return nil, err
 	}

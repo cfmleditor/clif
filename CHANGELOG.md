@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`clif lint --format sonar`** writes SonarQube's generic external issue format (10.3+, `sonar.externalIssuesReportPaths`): one rule per code, marked as affecting security (`CFQUERYPARAM_REQ`, `QUERYPARAM_REQ`, `AVOID_USING_EVALUATE`, ...), reliability (`MISSING_VAR`, `PARSE_ERROR`, ...) or maintainability, at the highest severity its findings carry; paths relative to the project root.
+- **A warning when `.clif.json` `linting.includes` hides a `.cflintrc`.** A non-empty `linting.includes` replaces each `.cflintrc`'s list for clif, while CFLint goes on reading the `.cflintrc`, so the two can silently report different rules. `clif lint` and `clif check` now print a warning per `.cflintrc` whose list differs (naming the rules clif adds and drops there), and the editor shows the first one and logs the rest.
+- **`CFQUERYPARAM_REQ` and `QUERYPARAM_REQ` no longer flag variables that can only hold values the code wrote.** A plain variable (bare, `local.` or `variables.`) is exempt when every write to it in its scope is a string literal with no interpolation, a number, `chr(n)`, a concatenation or arithmetic of those and of other such variables, `++`/`--`/`+=`-style arithmetic, or the index of a `<cfloop from= to=>`. A parameter, a list/array/query loop, any other tag attribute binding it (`cfparam`, `returnvariable`, ...), for-in, a member write or `setVariable` rules it out. Function-local variables are judged within their function; variables-scope names across the whole file, and only in a `.cfc` that includes no template. A counter read inside its own `<cfloop from= to=>` body counts as a number whatever else the function does with the name, unless that body reassigns it; and a variable assigned a `trustedFunctions` call counts as safe. So does an item of a `<cfloop list=>` over a literal list (or over a variable that is itself safe), and a built-in that can only produce a number or a date (`now()`, `val()`, `len()`, `createODBCDate()`, `q.recordCount`, ...) or a formatter with a literal mask (`dateFormat(d, "yyyy-mm-dd")`). Set `QueryParamChecker.inferSafeVariables` to `"false"` for CFLint's behaviour.
+- **`QueryParamChecker.trustedFunctions` exempts calls to SQL helpers the project trusts.** Entries are `path.to.Component.method`, `path.to.Component.*`, or a bare function name for an unqualified call (`dateFormat`), as a comma-separated string or a JSON array. A qualified call is matched by the component its receiver resolves to through the workspace resolver, not by the variable's name, and only when the whole interpolation is that one call.
+- **`clif lint`, `clif check` and the MCP `lint` tool give the native rules the resolver `clif explain` and `clif unresolved` use**, built from the whole config (`componentResolvers`, frameworks, beans), where they had mappings only.
+
+### Fixed
+
+- **An editor started from a rebuilt or upgraded clif joined the old daemon.** A daemon outlives the editor that started it while another is connected, and every later editor proxied into it, running the old build's code and its reading of the config. The daemon's socket now names the build as well as the project, so a new binary starts its own daemon while the old one serves its existing editors until they close; sockets left by daemons that died are removed, and `clif mcp` joins whichever build's daemon is running.
+- **Editing `linting.*` in `.clif.json` needed a server restart.** When the session's config file changes, its linting block is read again and, if it differs, the linter is rebuilt and open documents are linted again (or their lint diagnostics cleared). The rest of the config still applies at startup.
+- **`CFQUERYPARAM_REQ` split `#helper(value="#x#")#` into three findings.** A `#` inside a string literal no longer ends the interpolation, and an interpolation may span lines.
+- **The hybrid engine's CFLint fallback ignored `.clif.json` linting overrides.** With `linting.includes` set and no `.cflintrc`, CFLint ran every rule and its findings were merged unfiltered; the fallback decision and merge now use the same effective config as the native rules.
+
 ## [0.8.0]
 
 ### Added

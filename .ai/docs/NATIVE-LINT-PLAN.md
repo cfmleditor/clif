@@ -55,6 +55,8 @@ These are the highest-value rules and require careful CFML scope semantics (alre
 | `CFQUERYPARAM_REQ` | Inside `<cfquery>` bodies, find `#...#` interpolations not inside `<cfqueryparam>` or SQL comments. |
 | `QUERYPARAM_REQ` | Inside `queryExecute(...)` / `new Query().setSQL(...)` string arguments, find `#...#` interpolations. |
 | `.cflintrc` parameters | Support `QueryParamChecker.allowVariableExpression` (regex matched against the `#...#` expression) and `QueryParamChecker.allowLineExpression` (regex template with `${variable}` substituted via `regexp.QuoteMeta`, matched against the full source line). Both production patterns are standard RE2-compatible with Go's `regexp` package. |
+| Safe-variable inference (native only) | A plain variable whose every write in its scope is a literal, a number, a concatenation/arithmetic of those and other such variables, or a `<cfloop from= to=>` index is exempt (`safeVarAnalyzer`, `internal/lint/rules_queryparam_safe.go`). Flow-insensitive; local variables judged per function, variables-scope names per `.cfc` with no `cfinclude`. `QueryParamChecker.inferSafeVariables: "false"` turns it off for CFLint parity. |
+| Trusted functions (native only) | `QueryParamChecker.trustedFunctions` (string or array): `path.Component.method`, `path.Component.*`, or a bare name. An interpolation that is exactly one call to a listed method is exempt; the receiver is typed with `Resolver.ComponentOf` over a `Resolver.ParseFile(BatchSpec)` parse, so the CLI entrypoints build their resolver with `lint.WorkspaceResolver` from the full config (`internal/lint/rules_queryparam_trusted.go`). |
 
 ---
 

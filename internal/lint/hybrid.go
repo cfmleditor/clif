@@ -43,6 +43,29 @@ func (h *HybridRunner) Lint(ctx context.Context, files []string) (*cflint.Run, e
 	return h.merge(nativeRun, fbRun), nil
 }
 
+// newRCCache returns a per-run .cflintrc cache carrying the native runner's
+// .clif.json overrides, so the fallback decision and the fallback's findings
+// are judged by the same effective config the native rules run under.
+func (h *HybridRunner) newRCCache() *rcDirCache {
+	return &rcDirCache{byDir: make(map[string]*RCConfig), overrides: h.native.configOverrides}
+}
+
+// fallbackRuleEnabled reports whether a fallback (CFLint) finding for code in
+// filePath survives the effective config. CFLint reads only .cflintrc, so a
+// .clif.json linting.includes/rules/excludeFiles must be applied here.
+func fallbackRuleEnabled(cache *rcDirCache, filePath, code string) bool {
+	if filePath == "" {
+		return true
+	}
+
+	rc, err := cache.forFile(filePath)
+	if err != nil {
+		return true
+	}
+
+	return rc.RuleEnabled(code) && !rc.FileExcluded(filePath)
+}
+
 // LintContent runs native rules over in-memory sources and merges fallback
 // findings when needed.
 func (h *HybridRunner) LintContent(ctx context.Context, sources []cflint.Source) (*cflint.Run, error) {
@@ -85,13 +108,14 @@ func (h *HybridRunner) Scan(ctx context.Context, filePath string) ([]protocol.Di
 	}
 
 	reg := h.native.Registry()
+	cache := h.newRCCache()
 	out := nativeDiags
 
 	for i := range fbDiags {
 		d := fbDiags[i]
 		code, _ := d.Code.(protocol.String)
 
-		if reg.Has(string(code)) {
+		if reg.Has(string(code)) || !fallbackRuleEnabled(cache, filePath, string(code)) {
 			continue
 		}
 
@@ -117,7 +141,7 @@ func (h *HybridRunner) ScanFiles(ctx context.Context, files []string) (map[strin
 // list (all default rules active), fallback is needed until full parity.
 func (h *HybridRunner) needsFallback(files []string) bool {
 	reg := h.native.Registry()
-	cache := &rcDirCache{byDir: make(map[string]*RCConfig)}
+	cache := h.newRCCache()
 
 	for _, f := range files {
 		rc, err := cache.forFile(f)
@@ -148,9 +172,20 @@ func (h *HybridRunner) merge(nativeRun, fbRun *cflint.Run) *cflint.Run {
 		Issues:     append([]cflint.RunIssue(nil), nativeRun.Issues...),
 	}
 
+	cache := h.newRCCache()
+
 	for i := range fbRun.Issues {
 		iss := fbRun.Issues[i]
 		if reg.Has(strings.ToUpper(iss.ID)) {
+			continue
+		}
+
+		var file string
+		if len(iss.Locations) > 0 {
+			file = iss.Locations[0].File
+		}
+
+		if !fallbackRuleEnabled(cache, file, iss.ID) {
 			continue
 		}
 
