@@ -291,7 +291,7 @@ func malformedShape(out []byte, opts *Options) string {
 
 	// A <script> or <style> body is raw text: formatRawTextElement shifts the
 	// block's indent and otherwise writes the author's JavaScript or CSS as it
-	// was, so its brace layout says nothing about the formatter. tassweb had 16
+	// was, so its brace layout says nothing about the formatter. acmeweb had 16
 	// files accused on that alone — `}}` closing a nested object literal, and an
 	// Allman `function f()\n{` at the top of a block. A script-syntax component
 	// has no markup, and a "<script" there is inside a string.

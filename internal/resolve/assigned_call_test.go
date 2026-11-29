@@ -63,7 +63,7 @@ function quickLook( event, rc, prc ){
 // document.createParagraph()` on a receiver only a componentResolver types
 // is typed at lookup, and a method returning a dynamic value makes the
 // variable dynamic, as the parse makes it when it can see the receiver.
-// tassweb's createParagraph returns a string or one of several paragraphs,
+// acmeweb's createParagraph returns a string or one of several paragraphs,
 // and every call on what it returned was "has no component ref".
 func TestAVariableAssignedADynamicReturnIsDynamic(t *testing.T) {
 	dir := t.TempDir()
@@ -103,7 +103,7 @@ func TestAUnionIsDisplayedPerAlternative(t *testing.T) {
 	}
 }
 
-// TestAWrapperReturnsWhatItsHelperReturns: tassweb's itext.createParagraph
+// TestAWrapperReturnsWhatItsHelperReturns: acmeweb's itext.createParagraph
 // returns `result = VARIABLES._itextUtils.createParagraph( … )`, the helper
 // built in init() and copied out of a struct, and the helper returns a
 // string or a paragraph by its arguments. The index's parse cannot look the

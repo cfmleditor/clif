@@ -568,12 +568,12 @@ func (r *Resolver) engineSource(qualified string) string {
 }
 
 // inFolderNamed resolves a dot-path whose first segment names a workspace
-// folder, inside that folder: with ../tassweb among the workspace folders,
-// tassweb.packages.tass.core.kernel2 is <tassweb>/packages/tass/core/kernel2.cfc.
+// folder, inside that folder: with ../acmeweb among the workspace folders,
+// acmeweb.packages.acme.core.servicehub is <acmeweb>/packages/acme/core/servicehub.cfc.
 //
 // That is what a mapping from a folder's name to the folder says, and it was
-// the only kind of mapping tassweb's config held: all three of its mappings,
-// tassweb, tassreporting and tassdoc, named a workspace folder by its own name.
+// the only kind of mapping acmeweb's config held: all three of its mappings,
+// acmeweb, acmereporting and acmedoc, named a workspace folder by its own name.
 // Without them 250,000 of its calls stopped resolving. A workspace folder now
 // implies that mapping, so a project needs one only where the name differs
 // from the folder.

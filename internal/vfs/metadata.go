@@ -23,7 +23,7 @@ import (
 // is remembered as missing, as Stat remembers it: discovery probes the same
 // absent server.json, .cfconfig.json and framework markers in every directory
 // up to the root for each application it looks at, 70,000 failed opens in
-// one tassweb scan. Any other failed read stays live.
+// one acmeweb scan. Any other failed read stays live.
 func CacheMetadata(base FS) FS {
 	if _, ok := base.(*metadataCache); ok {
 		return base
@@ -44,7 +44,7 @@ type metadataCache struct {
 const (
 	contentFileLimit = 2 << 20
 	// defaultContentBudget is the budget unless SetContentBudget gives one.
-	// It holds the whole of tassweb's 141MB of source: at 128MB the files
+	// It holds the whole of acmeweb's 141MB of source: at 128MB the files
 	// read last were opened again by every lookup that wanted them, and the
 	// larger budget took a scan 0.5s of CPU and about 0.1s of wall time less
 	// for 59MB more resident memory.

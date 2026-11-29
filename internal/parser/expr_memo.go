@@ -22,7 +22,7 @@ type exprMemo[T any] struct {
 
 // exprMemoShard is one lock's share of an exprMemo. Every worker of a scan
 // reads every write's right-hand side through these memos, and behind one
-// lock the waiting cost more than the scans they save (tassweb: the
+// lock the waiting cost more than the scans they save (acmeweb: the
 // scheduler's sleeps and wakes rose by a second and a half of CPU).
 type exprMemoShard[T any] struct {
 	mu sync.Mutex

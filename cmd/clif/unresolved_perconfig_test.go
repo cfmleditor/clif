@@ -114,7 +114,7 @@ func TestTheMapAndUnresolvedAgreeOnAMultiConfigWorkspace(t *testing.T) {
 
 // The config the scan's resolver was built from is read under that resolver,
 // not under a second one built from the same file: the copy started with empty
-// caches while the first went unused, which on tassweb, one config, cost 1.4s
+// caches while the first went unused, which on acmeweb, one config, cost 1.4s
 // and 400MB for identical findings. Another config still gets its own.
 func TestUnresolvedReusesItsResolverForItsOwnConfig(t *testing.T) {
 	root := t.TempDir()

@@ -1376,7 +1376,7 @@ construct in 6.1 was re-checked standalone before being written down, and that
 check is what caught `static { }` (fails alone, parses inside `component { }`)
 being a subtler gap than it first appeared.
 
-### 6.5 `<cfimport>`-prefixed custom tags: two tassweb refusals, fixed
+### 6.5 `<cfimport>`-prefixed custom tags: two acmeweb refusals, fixed
 
 **Fixed in tree-sitter-cfml #166**, which this server pins from `b2eee65`. Both
 files now parse and format. The fix is in the scanner, and it keeps these tags'
@@ -1391,14 +1391,14 @@ needed no change:
   instead of nesting, and the next `<cfloop>` still fits.
 
 The CF-tag-node version described below was measured and deferred. 4,148 of
-tassweb's 6,597 files import a prefix, and `tagName` here renders a `cf_tag` as
+acmeweb's 6,597 files import a prefix, and `tagName` here renders a `cf_tag` as
 `<cf` plus its name, so that version would need matching formatter work first.
 Only prefixes from the template's own `<cfimport>` count; one from an including
 file, a `#…#` prefix and CFScript's `import … prefix=…;` are still read as HTML.
 
 The analysis that led there follows, as it was written.
 
-A formatter run over tassweb on 2026-09-25 (6,597 files) refused 9. Seven are
+A formatter run over acmeweb on 2026-09-25 (6,597 files) refused 9. Seven are
 `</cfsetting>`. The other two come from the same shape, a custom tag imported
 with `<cfimport prefix="control" taglib="../controls">` and written
 `<control:name …>`. The grammar has no notion of a cfimport prefix and reads the
@@ -1411,8 +1411,8 @@ corrections are recorded with them.
 
 | Construct | Minimal repro | Control that parses | Seen in |
 |---|---|---|---|
-| A `#…#` attribute holding a string that contains `=` | `<control:b click="#URLEncodedFormat("=x")#">` | the same attribute on `<cf_b>`, on `<cfmodule>`, or on a `<div>` inside `<cfoutput>` | `webroot/academicreports/resultFormats_list.cfm`, line 98 |
-| An unrecognised tag left unclosed, many times, then a paired CF tag | 36 × `<control:hiddenfield>`, then `<cfloop …></cfloop>` | 40 × the same tag written `/>`, 40 × unclosed `<cf_hiddenfield>`, 200 × unclosed `<div>` | `webroot/attendance/bulk_absentee.cfm`, line 2105 |
+| A `#…#` attribute holding a string that contains `=` | `<control:b click="#URLEncodedFormat("=x")#">` | the same attribute on `<cf_b>`, on `<cfmodule>`, or on a `<div>` inside `<cfoutput>` | `webroot/reports/formats_list.cfm`, line 98 |
+| An unrecognised tag left unclosed, many times, then a paired CF tag | 36 × `<control:hiddenfield>`, then `<cfloop …></cfloop>` | 40 × the same tag written `/>`, 40 × unclosed `<cf_hiddenfield>`, 200 × unclosed `<div>` | `webroot/bulk/bulk_entry.cfm`, line 2105 |
 
 **Hash attributes.** The scanner reads `#` as the start of an expression only
 inside `<cfoutput>`, `<cfcomponent>` or `<cffunction>`
@@ -1420,7 +1420,7 @@ inside `<cfoutput>`, `<cfcomponent>` or `<cffunction>`
 first `"` of `URLEncodedFormat("…")` closes the HTML attribute value
 (`quoted_attribute_value`, `common/define-grammar.js:445`), and the rest is
 read as further attributes. That misreading goes unnoticed until the inner
-string holds an `=` with no name before it. In the tassweb file that is
+string holds an `=` with no name before it. In the acmeweb file that is
 `&unit_flg=`. Without an `=` the tag "parses", but as three attributes.
 
 - **Correction.** This is not specific to prefixed tags: a plain `<div>` outside
@@ -1470,7 +1470,7 @@ costing about 12 bytes:
 | `<xh>` | 8 | 90 (720) | 200 (1,600) |
 | `<div>` | 1 | 200 (200) | around 750 |
 
-The tassweb file has 33 open before the `<cfloop>`, which is 825 bytes, over
+The acmeweb file has 33 open before the `<cfloop>`, which is 825 bytes, over
 the budget on their own.
 
 - **Correction.** The first explanation blamed the colon, or every HTML tag. It is

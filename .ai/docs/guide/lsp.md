@@ -253,8 +253,8 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   same result on random input, UTF-16 columns and past-the-end positions included.
 - **An edit outside a function defers its reparse; `lockDoc` pays it.** `ApplyEditResult`
   reparses every signature in the file for an edit outside a function body, and didChange
-  runs on the read goroutine: 95ms per keystroke at component level in tassweb's
-  `kiosk.cfc`. didChange now applies the text, marks the document with `scheduleReparse`,
+  runs on the read goroutine: 95ms per keystroke at component level in acmeweb's
+  `portal.cfc`. didChange now applies the text, marks the document with `scheduleReparse`,
   and returns (0.35 to 3ms there). `lockDoc` runs the owed reparse (`flushReparse`) before
   handing over the lock, so no handler, timer or background job ever reads a lagging
   ParseResult; the first one after a run of typing pays once. didChange itself takes
@@ -410,7 +410,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   `lineMayHoldCall` looks for a name before a `(` on the cursor's line. It was a memoised
   full parse, which missed after every edit, and Zed asks for code actions each time the
   cursor settles, on the read goroutine: 11ms on a 12,000-line component and 87ms on a
-  65,000-line one. Against the parser on tassweb's `kiosk.cfc` and `timesheet/persist.cfc`
+  65,000-line one. Against the parser on acmeweb's `portal.cfc` and `timesheet/persist.cfc`
   the text check misses 5 of about 23,500 call lines, each a call split over lines, and
   the command's own answer is exact regardless. The report text and the selection by line and filter are
   `resolve.WriteExplanation` and `resolve.CallsOnLine`, shared with the CLI, so the two print
@@ -622,7 +622,7 @@ may hold a closure, so a call of a method no struct has is not answered. A struc
 per file, name and index generation. `TestAFieldOnlyEverAnEmptyCollectionIsThatCollection`.
 
 **A struct default is set aside for a method a struct lacks** (`nativeDefaultOverwritten`):
-`StructNew()` and `{}` type a variable as `native.struct`, and tassweb sets
+`StructNew()` and `{}` type a variable as `native.struct`, and acmeweb sets
 `VARIABLES._parent = StructNew()` in every component's pseudo-constructor before
 `init()` replaces it with an argument declared `struct` (CFML lets a component
 through). Taken as the nearest assignment, 7,000 `_parent.getService()` calls were

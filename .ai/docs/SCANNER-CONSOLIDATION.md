@@ -175,7 +175,7 @@ empty entries, as plan step 7 proposed, failed six tests, which show the
 lazy body parse is part of the design:
 
 - **Script functions:** an unscoped assignment inside a function
-  (`svc = _kernel();`) is filed by the full parse at file level, for the
+  (`svc = _services();`) is filed by the full parse at file level, for the
   variables scope it writes. Only the body parse files the copy under the
   function, and `FuncComponentRefs` types the variable within the function
   from that copy.

@@ -40,7 +40,7 @@ const maxDeclareScans = 4
 // name="…") has something other than "(" after the name, so a name only ever
 // called is declared by nothing, and AllVars, a second whole-file parse, is
 // not run to find that out: Declares( "structNew" ) asked it of every file
-// with a collection seeded by structNew(), 750 MB over a tassweb scan.
+// with a collection seeded by structNew(), 750 MB over an acmeweb scan.
 func mayDeclareVariable(content, name string) bool {
 	if name == "" {
 		return true

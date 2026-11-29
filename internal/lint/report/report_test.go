@@ -15,7 +15,7 @@ import (
 func TestReportsSplitByDirectoryAndCarryTheRule(t *testing.T) {
 	root := filepath.FromSlash("/work")
 	top := filepath.Join(root, ".cfmleditor-cflint.txt")
-	web := filepath.Join(root, "tassweb", ".cfmleditor-cflint.txt")
+	web := filepath.Join(root, "acmeweb", ".cfmleditor-cflint.txt")
 
 	issue := func(line uint32, code, msg string) protocol.Diagnostic {
 		return protocol.Diagnostic{
@@ -27,8 +27,8 @@ func TestReportsSplitByDirectoryAndCarryTheRule(t *testing.T) {
 	}
 
 	found := map[string][]protocol.Diagnostic{
-		filepath.Join(root, "tassweb", "a.cfc"): {issue(9, "MISSING_VAR", "x")},
-		filepath.Join(root, "kiosk", "b.cfm"):   {issue(0, "IMPLICIT_SCOPE", "y")},
+		filepath.Join(root, "acmeweb", "a.cfc"): {issue(9, "MISSING_VAR", "x")},
+		filepath.Join(root, "portal", "b.cfm"):  {issue(0, "IMPLICIT_SCOPE", "y")},
 		filepath.FromSlash("/elsewhere/c.cfm"):  {issue(0, "X", "z")},
 	}
 
@@ -41,7 +41,7 @@ func TestReportsSplitByDirectoryAndCarryTheRule(t *testing.T) {
 		r    Report
 		want string
 	}{
-		{reports[0], "kiosk/b.cfm:1:3: [warning IMPLICIT_SCOPE] y\n"},
+		{reports[0], "portal/b.cfm:1:3: [warning IMPLICIT_SCOPE] y\n"},
 		{reports[1], "a.cfc:10:3: [warning MISSING_VAR] x\n"},
 	} {
 		if c.r.Entries != 1 || !strings.HasSuffix(c.r.Content, c.want) {

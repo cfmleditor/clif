@@ -142,7 +142,7 @@ var producerTokenCache = &tokenCache{}
 const maxProducerTokens = 1 << 17
 
 // tokenShards splits tokenCache so a write locks one shard. With one lock its
-// put was the most contended lock in a batch scan, 1.6s of tassweb's workers'
+// put was the most contended lock in a batch scan, 1.6s of acmeweb's workers'
 // time waiting, every miss's write blocking every worker's read.
 const tokenShards = 16
 

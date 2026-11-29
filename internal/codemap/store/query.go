@@ -54,7 +54,7 @@ func scanSymbols(rows *sql.Rows) ([]Symbol, error) {
 // SearchSymbols finds nodes matching the options.
 //
 // A blank query lists by the other filters, which is what makes "every unreachable
-// function under packages/tass" a single call rather than a fetch-everything-then-
+// function under packages/acme" a single call rather than a fetch-everything-then-
 // filter. The text match goes through the FTS5 trigram index when there is a
 // query, and falls back to the plain table when there is not.
 func (s *Store) SearchSymbols(opts *SearchOptions) ([]Symbol, error) {

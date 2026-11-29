@@ -8,13 +8,13 @@ import "testing"
 func TestResolveCarriesExpressionMappings(t *testing.T) {
 	cfg := &JSON{
 		ExpressionMappings: map[string]string{
-			"#VARIABLES._core#": "packages.tass.core.",
+			"#VARIABLES._core#": "packages.acme.core.",
 		},
 	}
 
 	r := Resolve(cfg, "/tmp")
 
-	if got := r.ExpressionMappings["#VARIABLES._core#"]; got != "packages.tass.core." {
+	if got := r.ExpressionMappings["#VARIABLES._core#"]; got != "packages.acme.core." {
 		t.Errorf("expressionMappings did not survive Resolve: got %q", got)
 	}
 }

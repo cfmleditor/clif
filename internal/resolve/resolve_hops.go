@@ -145,7 +145,7 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 // rules' answer for a factory call (the container's getBean( "content" ),
 // whose construction the policy spells), or the expression's own.
 func (r *Resolver) hopCallReturn(fd *parser.FunctionDef, expression, baseDir, comp string) string {
-	if rc, _, _ := parser.ResolveFromCallMatch(expression, r.Resolvers); rc != "" {
+	if rc := parser.ResolveCallHop(expression, r.Resolvers); rc != "" {
 		return rc
 	}
 
@@ -400,7 +400,7 @@ func (r *Resolver) propertyHop(comp, property string, call *parser.CallSite, i i
 
 // propertyHopText is a property hop as a resolver sees it: the call or
 // variable the property is read from, then the property. A struct a factory
-// fills at run time is typed nowhere in the source — tassweb's
+// fills at run time is typed nowhere in the source — acmeweb's
 // getSubServices() is one key per subservice, each a component created from
 // a list — so the property's component can only come from configuration,
 // `{"match": "getSubServices().$1", "resolve": "subservices.${1:lower}.service"}`,

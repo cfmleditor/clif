@@ -101,7 +101,7 @@ func (r *Resolver) abstractOverridesReturn(fd *parser.FunctionDef, depth int, bu
 	// The overrides first: they come from a cached walk of the index, and
 	// most methods have none, while abstractBody makes the method's plan. It
 	// was asked of every method whose return was looked up, and the plans it
-	// made for methods nothing overrides were 160MB of a tassweb scan's heap.
+	// made for methods nothing overrides were 160MB of an acmeweb scan's heap.
 	defs := r.subclassFuncs(fd.URI.Path(), fd.Name)
 	if len(defs) == 0 || !r.abstractBody(fd) {
 		return ""

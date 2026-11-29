@@ -9,7 +9,7 @@ not describe the whole research programme as complete.
 
 The latest validated seven-project checkpoint is **12,210 strict findings**
 and **285 remaining liberal findings**, after the
-[application validation fixes](RESOLUTION-GAPS.md#application-validation-tassweb-and-nine-apps).
+[application validation fixes](RESOLUTION-GAPS.md#application-validation-acmeweb-and-nine-apps).
 The assumption and connection ledgers were last measured at the preceding
 checkpoint (12,348 / 289): **2,024 runtime assumptions**, **1,884 speculative
 receiver connections**, and **5,094 provisional method connections**.
@@ -258,7 +258,7 @@ Go build, vet, full short tests, full short race tests, pinned lint (zero issues
 and git diff --check passed after the final caller-context restriction. Both
 mutation proofs failed behaviorally with their corresponding implementation
 disabled, then the restored Wheels regression suite passed. No PR or CI result
-is claimed. Changes are uncommitted; the unrelated TASS support plan is untouched.
+is claimed. Changes are uncommitted; the unrelated Acme support plan is untouched.
 
 ## Implementation checkpoint 2: ancestry, startup and callbacks
 

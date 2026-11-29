@@ -7,20 +7,20 @@ import (
 )
 
 func TestExpandTemplates(t *testing.T) {
-	segs := []string{"kiosk", "customrollcall", "dialog", "custom", "roll"}
+	segs := []string{"portal", "customrollcall", "dialog", "custom", "roll"}
 
 	cases := []struct {
 		tmpl string
 		want string
 		ok   bool
 	}{
-		{"packages.tass.${1}-${2}", "packages.tass.kiosk-customrollcall", true},
-		{"packages.tass.${1}", "packages.tass.kiosk", true},
+		{"packages.acme.${1}-${2}", "packages.acme.portal-customrollcall", true},
+		{"packages.acme.${1}", "packages.acme.portal", true},
 		{"${3+:concat}", "dialogcustomroll", true},
 		{"${3+}", "dialog.custom.roll", true},
 		{"${3+:slash}", "dialog/custom/roll", true},
 		{"${2-3}", "customrollcall.dialog", true},
-		{"${1:upper}", "KIOSK", true},
+		{"${1:upper}", "PORTAL", true},
 		{"literal", "literal", true},
 
 		// A template that reaches past the route declines, rather than producing a
@@ -44,7 +44,7 @@ func TestExpandTemplates(t *testing.T) {
 // components on different builds of the same code.
 func TestAliasExpansionIsDeterministic(t *testing.T) {
 	c := Config{Aliases: map[string][]string{
-		"ui.web":     {"tassweb", "kiosk", "parentportal"},
+		"ui.web":     {"acmeweb", "portal", "memberportal"},
 		"ui.web.lab": {"labapp"},
 		"a.b":        {"x"},
 		"c":          {"y"},
@@ -76,9 +76,9 @@ func TestAliasExpansionIsDeterministic(t *testing.T) {
 
 func TestPlausible(t *testing.T) {
 	cases := map[string]bool{
-		"tassweb.admin.changelogsgridview.read": true,
-		"ui.web.general.popup.lookup.filter":    true,
-		"kiosk-listings.read":                   true,
+		"acmeweb.admin.auditloggrid.read":    true,
+		"ui.web.general.popup.lookup.filter": true,
+		"portal-listings.read":               true,
 
 		// Not routes, and every one of these appears in the corpus: panel ids, CSS
 		// hooks, and values with a runtime expression in them. Running them through
@@ -119,7 +119,7 @@ func TestSplitIsCaseFolded(t *testing.T) {
 func TestScanFindsAttributesInRealisticMarkup(t *testing.T) {
 	src := `<cfoutput>
 <div data-view="ui.web.general.popup.lookup.filter" class="x">
-  <span data-read = 'tassweb.admin.changelogsgridview.read'></span>
+  <span data-read = 'acmeweb.admin.auditloggrid.read'></span>
   <b x-data-view="should.not.match"></b>
   <i data-viewport="also.not.this"></i>
   <em data-view="#variables.dynamic#"></em>
@@ -135,7 +135,7 @@ func TestScanFindsAttributesInRealisticMarkup(t *testing.T) {
 
 	want := []string{
 		"ui.web.general.popup.lookup.filter",
-		"tassweb.admin.changelogsgridview.read",
+		"acmeweb.admin.auditloggrid.read",
 		"#variables.dynamic#",
 	}
 
@@ -188,11 +188,11 @@ func TestScanCountsLinesAcrossValues(t *testing.T) {
 // an HTML attribute, a URL parameter inside an href, and a JavaScript object key
 // with the name quoted or bare.
 func TestScanFindsAllThreeSyntaxes(t *testing.T) {
-	src := `<a href="index.cfm?do=kiosk.lms.main.learningobjects&page=2">go</a>
+	src := `<a href="index.cfm?do=portal.lms.main.learningobjects&page=2">go</a>
 <div data-process="ui.web.lab.buttons.process"></div>
 <script>
   var a = { view: "ui.web.user.dialog.login" };
-  var b = { "read": 'tassweb.students.student.search' };
+  var b = { "read": 'acmeweb.students.student.search' };
   var c = { preview: "not.a.source" };
   var d = { view: window.somethingElse };
 </script>
@@ -210,10 +210,10 @@ func TestScanFindsAllThreeSyntaxes(t *testing.T) {
 	}
 
 	want := []string{
-		"query:do=kiosk.lms.main.learningobjects",
+		"query:do=portal.lms.main.learningobjects",
 		"attribute:data-process=ui.web.lab.buttons.process",
 		"property:view=ui.web.user.dialog.login",
-		"property:read=tassweb.students.student.search",
+		"property:read=acmeweb.students.student.search",
 	}
 
 	if len(got) != len(want) {
@@ -378,7 +378,7 @@ func TestFunctionNameBoundary(t *testing.T) {
 // studentMainStudent() on one controller and mainStudent() on another — so one
 // rule enumerates the start points instead of one rule per start point.
 func TestSearchModeTriesEveryStartPoint(t *testing.T) {
-	segs := Split("kiosk.student.main.student")
+	segs := Split("portal.student.main.student")
 
 	got := expandAll("${2+:search}", segs)
 	want := []string{"studentmainstudent", "mainstudent", "student"}
@@ -415,10 +415,10 @@ func TestSearchPicksTheMethodThatExists(t *testing.T) {
 	}
 
 	for _, want := range []string{"studentmainstudent", "mainstudent"} {
-		w := fake{components: map[string][]string{"c.kiosk": {want}}}
+		w := fake{components: map[string][]string{"c.portal": {want}}}
 		r := &Resolver{Config: cfg, Lookups: w.lookups()}
 
-		got := r.Resolve("kiosk.student.main.student")
+		got := r.Resolve("portal.student.main.student")
 		if len(got) != 1 || got[0].Method != want {
 			t.Errorf("with only %q defined, resolved to %+v", want, got)
 		}

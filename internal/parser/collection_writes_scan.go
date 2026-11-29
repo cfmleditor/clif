@@ -167,7 +167,7 @@ func mayStartWrite(k TokenKind) bool {
 // to the first ";" or "}" at the start's depth, and CFScript does not need
 // the ";": in a function written without them every assignment scanned on to
 // the function's closing brace, quadratic in its length (most of a reparse
-// of tassweb's largest components in the editor).
+// of acmeweb's largest components in the editor).
 type expressionEnds struct {
 	src     string
 	offsets []int // each token's offset

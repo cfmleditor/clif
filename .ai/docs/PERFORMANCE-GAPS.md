@@ -462,7 +462,7 @@ per key, cached for the scan (reset with the discovery caches):
 Wall time, alternating runs on this machine (10 cores): cfwheels 11.0s → 8.3s,
 MuraCMS 8.2s → 5.0s (v0.5.2: 3.5s each). Output is identical per entry on the
 seven-project corpus in strict and liberal modes (resolved counts included),
-tassweb and the nine validation apps (`target/resolution/pr244-perf/`).
+acmeweb and the nine validation apps (`target/resolution/pr244-perf/`).
 
 That left a gap, read at the time as caller inference for common method
 names. Measured rather than inferred, it was not; see section 10.
@@ -478,29 +478,29 @@ per-file timing found instead:
 | Hotspot | Was | Now |
 |---|---|---|
 | `lookupFunc` | 405,000 lookups on a cfwheels scan, 97% of them repeats, each walking the extends chain and, in a Wheels controller or model, the mixin plan (TestBox's two runners, 3.9s each, were the critical path) | `funcCache`: one answer per path, method and depth for an index generation, kept only where a source cannot change unseen (`IndexTracksFiles`, or a batch scan, `SnapshotScan`) |
-| `computedIncludeHosts` | every file naming a template's directory read and lowercased whole for each template asked about: 111 MB live at tassweb's peak, and most of its scan time | `computedIncludeLines`: each candidate's computed includes found once; a file with none is never read again |
+| `computedIncludeHosts` | every file naming a template's directory read and lowercased whole for each template asked about: 111 MB live at acmeweb's peak, and most of its scan time | `computedIncludeLines`: each candidate's computed includes found once; a file with none is never read again |
 | `inferArgument` | every file mentioning the name parsed before the first is checked: `run` is in 675 files, and the loop stops at the fifth on an `ssh.run()` nothing types | parsed `prefetchWindow` (8) files at a time as the loop reaches them |
-| `receiverTypeGuards` | every file tokenised whole (half of `allTokens`' 4 GB on tassweb) | a file that never names `isInstanceOf` is not tokenised |
-| `localAssignmentAt`, `variablesAssignment`, `nativeReassignedAt` | `strings.Split` of the whole file per lookup (1.6 GB on tassweb) | `sourceLines`: only the lines read, held to the split by `TestSourceLinesMatchSplittingTheFile` |
+| `receiverTypeGuards` | every file tokenised whole (half of `allTokens`' 4 GB on acmeweb) | a file that never names `isInstanceOf` is not tokenised |
+| `localAssignmentAt`, `variablesAssignment`, `nativeReassignedAt` | `strings.Split` of the whole file per lookup (1.6 GB on acmeweb) | `sourceLines`: only the lines read, held to the split by `TestSourceLinesMatchSplittingTheFile` |
 
 | | v0.5.2 | before section 9 | before this | now |
 |---|---|---|---|---|
 | cfwheels | 3.5s | 11.0s | 7.5s, 400 MB | 3.6s, 360 MB |
 | MuraCMS | 3.5s | 8.2s | 4.3s, 310 MB | 3.9s, 285 MB |
-| tassweb | | | 30s, 3.4 GB | 11.6s, 1.4 GB |
+| acmeweb | | | 30s, 3.4 GB | 11.6s, 1.4 GB |
 
-Peak resident memory, `/usr/bin/time -l`, alternating runs. tassweb's live heap
+Peak resident memory, `/usr/bin/time -l`, alternating runs. acmeweb's live heap
 at its peak went from 900 MB to 500 MB; resident is about twice that with the
 collector's headroom. Output is identical per entry on the seven-project
-corpus in both modes (resolved counts and coverage included), tassweb and the
+corpus in both modes (resolved counts and coverage included), acmeweb and the
 nine validation apps (`target/resolution/pr244-perf2/`).
 
-What holds tassweb's peak now: the batch content cache (140 MB, 128 MB
+What holds acmeweb's peak now: the batch content cache (140 MB, 128 MB
 budget; turning it off saves about 150 MB resident and costs 1 to 3s), the
 parses in flight in the scan workers, and `wheelsSource` (55 MB of method maps
 and producer plans per file, which every producer evaluation reads, Wheels or
 not). The largest allocation left is `findClosures` tokenising each file
-whole (1.9 GB over a tassweb scan); it could share one tokenisation per file
+whole (1.9 GB over an acmeweb scan); it could share one tokenisation per file
 with the other span caches, at the cost of holding the tokens.
 
 ## 11. Consolidation, copies and per-view work — implemented
@@ -510,9 +510,9 @@ with the other span caches, at the cost of holding the tokens.
 | DI/1 policies built once by the owning resolver (`diPolicySet`), not once per application view | FW/1 3.2s, 391 MB → 0.9s, 118 MB |
 | `ApplicationConstructor`/`ApplicationMethod`: callers build only what they use, not a whole-file copy per function | 94% of FW/1's peak heap |
 | `vfs.ReadString`: readers share the batch cache's text rather than copying bytes out and converting them | one or two copies of each file per read |
-| `sourceText`, `localAssignmentAt` walking in place: no line slices copied for the lookups above a call | 2.8 GB on tassweb |
-| `wheelsMethods` keeps a flag, not every token since the last brace (a tag file's whole token stream) | 2.5 GB on tassweb |
-| `statementShape` streams the bracket check `nativeReassignedAt` built a token slice for | 1 GB on tassweb |
+| `sourceText`, `localAssignmentAt` walking in place: no line slices copied for the lookups above a call | 2.8 GB on acmeweb |
+| `wheelsMethods` keeps a flag, not every token since the last brace (a tag file's whole token stream) | 2.5 GB on acmeweb |
+| `statementShape` streams the bracket check `nativeReassignedAt` built a token slice for | 1 GB on acmeweb |
 | `fileTokens`: one tokenisation per file shared by caller inference and the loop, closure and guard spans, bounded by `maxHeldTokens` | 4.5 GB → 1.6 GB of `allTokens` |
 | `parseCallers`: caller files handed over as their parses finish (in file order when limits are set) | no wait on one slow parse |
 | `funcScopedRefFor` reads scopes in place; `compiledPattern` caches name-built regexps; `request_fields` searches without lowering files | |
@@ -527,9 +527,9 @@ with the other span caches, at the cost of holding the tokens.
 | Lucee | 10.2s, 203 MB | 1.4s, 204 MB | 1.1s, 186 MB |
 | TestBox | 0.7s, 74 MB | 0.2s, 89 MB | 0.2s, 86 MB |
 | FW/1 | 0.7s, 101 MB | 3.2s, 391 MB | 0.9s, 120 MB |
-| tassweb | 33.7s, 1.6 GB | 28.3s, 3.2 GB | 10.1s, 973 MB |
+| acmeweb | 33.7s, 1.6 GB | 28.3s, 3.2 GB | 10.1s, 973 MB |
 
-Peak resident, median of alternating runs. tassweb allocates 14 GB over a scan, from 26 GB. Output is identical per entry on the seven-project corpus in both modes, tassweb and the nine apps (`target/resolution/pr244-perf5/`).
+Peak resident, median of alternating runs. acmeweb allocates 14 GB over a scan, from 26 GB. Output is identical per entry on the seven-project corpus in both modes, acmeweb and the nine apps (`target/resolution/pr244-perf5/`).
 
 `TestFoldingAnIdentifierDoesNotAllocate` (not run under `-short`) had been failing since bcac43a: `collectionKeys` lowered each name before joining it into a key. `concatLower` builds the key lowercased in one allocation.
 
@@ -542,13 +542,13 @@ is gigabytes; and the shallow parse drops refs and arguments the index keeps.
 
 | Tried | Result |
 |---|---|
-| `Declares` skips the second whole-file parse (AllVars) for a name only ever called (`mayDeclareVariable`), bounded to `maxDeclareScans` names per file | kept: 0.75 GB less on tassweb. Unbounded it cost 3.6s, since the resolver asks many names per file; `TestDeclaresSearchesTheFileABoundedNumberOfTimes` |
-| Every directory listing kept in a batch scan (`NewSnapshotDirCache`), shared across caller views | kept: 0.85 GB less on tassweb |
+| `Declares` skips the second whole-file parse (AllVars) for a name only ever called (`mayDeclareVariable`), bounded to `maxDeclareScans` names per file | kept: 0.75 GB less on acmeweb. Unbounded it cost 3.6s, since the resolver asks many names per file; `TestDeclaresSearchesTheFileABoundedNumberOfTimes` |
+| Every directory listing kept in a batch scan (`NewSnapshotDirCache`), shared across caller views | kept: 0.85 GB less on acmeweb |
 | FuncLookup answers cached across parses | reverted: the questions are almost all unique (a call hop carries its arguments' text) |
 | Member-binding keys built once per write | reverted: no measurable gain |
 | Index parses skip member bindings | reverted: changes Slatwall, where a getter returning a member is typed by them in the index |
 
-tassweb now allocates 12.6 GB over a scan (14.1 GB before this section) and
+acmeweb now allocates 12.6 GB over a scan (14.1 GB before this section) and
 runs in 9.6 to 11.3s. Held memory is not caches: cfwheels' live heap at its
 peak is 130 MB of a 325 MB resident set, the rest the collector's headroom,
 so the remaining lever there is allocation, or GOGC/GOMEMLIMIT for batch
@@ -586,18 +586,18 @@ render: all were quadratic in the file's length.
 
 What stays: `componentResolvers` and DI/1 patterns are the user's own; the
 rest run on a line, an attribute or an expression, or once per file or
-workspace behind a cache. Regular expressions are 3% of a tassweb scan's
-CPU. Output is identical per entry on the seven-project corpus, tassweb
+workspace behind a cache. Regular expressions are 3% of an acmeweb scan's
+CPU. Output is identical per entry on the seven-project corpus, acmeweb
 and the nine apps.
 
-## 14. The language server on tassweb — measured, two fixes
+## 14. The language server on acmeweb — measured, two fixes
 
 `scripts/lsp-latency.py <binary> <workspace> <file>...` drives the server
 over stdio as an editor would: start, wait for indexing, open each file,
 then hover, definition, completion and signature help at 25 calls per file,
 30 keystrokes with a completion after each, and one edit outside a function.
-`CLIF_CPUPROFILE` profiles the run. On the 12-application tassdev workspace
-with tassweb's three largest files (58,000 and 22,000-line components and
+`CLIF_CPUPROFILE` profiles the run. On the 12-application acmedev workspace
+with acmeweb's three largest files (58,000 and 22,000-line components and
 its largest page):
 
 | | before | after |
@@ -627,7 +627,7 @@ that is likely deliberate.
 
 ### 14.1 Long sessions, idle memory and failed directory lookups
 
-A simulated session of 1,500 tassweb files opened, edited and closed holds
+A simulated session of 1,500 acmeweb files opened, edited and closed holds
 latency flat (p90 2-4 ms throughout) and plateaus in memory after about 900
 files: bounded caches filling, not a leak (34 MB live at the end). `ps` RSS
 overstates what a user sees on macOS, where Activity Monitor reports the
@@ -648,7 +648,7 @@ physical footprint (`vmmap -summary`): about 130-165 MB.
 ## 15. An edit outside a function — implemented, and what is left
 
 An edit outside a function makes the editor reparse the whole document (the
-deferred reparse, `flushReparse` → `ApplyFullReplace`). On tassweb, an edit
+deferred reparse, `flushReparse` → `ApplyFullReplace`). On acmeweb, an edit
 then a hover, each build serving its own daemon socket (see the note below):
 
 | | `student/persist.cfc` (58,000 lines, 2.6 MB) | `finance.cfc` (1.1 MB) |
@@ -676,7 +676,7 @@ What did it, in order (PR #247):
   key is built on the stack, and `parseCFFunction` stops its next-function
   search at the close tag and shares the close with `enterFunctionScope`.
 
-**Measuring the editor on tassweb needs a private socket.** tassweb has a
+**Measuring the editor on acmeweb needs a private socket.** acmeweb has a
 config file, so a client started there proxies into any daemon already
 serving the workspace — the editor's own. Set `TMPDIR` and `XDG_RUNTIME_DIR`
 to a scratch directory for the server under test, or both builds measure the
@@ -693,10 +693,10 @@ cross-file return lookups), and hover, locking and re-indexing the rest.
 
 ### 15.2 Options not taken, for a future pass
 
-**Region reparse does not apply to the files that need it.** The large tassweb
+**Region reparse does not apply to the files that need it.** The large acmeweb
 components are each one tag region: `student/persist.cfc`, `finance.cfc` and
 `timesheet/persist.cfc` contain no `<cfscript>` block to split them, and
-`kiosk.cfc`'s 11 regions include one of 1.5 MB. Reusing unchanged regions
+`portal.cfc`'s 11 regions include one of 1.5 MB. Reusing unchanged regions
 would skip nothing there.
 
 **A. Reuse unchanged functions' walk results (estimated 12–14 ms of an
@@ -741,16 +741,16 @@ scans each function's whole body for `<cfargument>`. Arguments come first in
 practice — but 5 of 153,889 corpus functions put one after another tag (all
 in RustCFML's tests of exactly that), so bounding the scan changes results.
 
-**How to check a change on this path.** Unresolved output on tassweb, the
+**How to check a change on this path.** Unresolved output on acmeweb, the
 nine applications and the corpus catches resolution changes, but not every
 change to what a parse records. Compare type facts per file — functions with
 their return types, file and per-function refs, scopes, variables — between
-the old and new parser over the corpus and tassweb (23,280 files, about 30s).
+the old and new parser over the corpus and acmeweb (23,280 files, about 30s).
 That is how the call-extraction and gating differences above were found.
 
-## 16. The batch scan on tassweb after the shared pipeline — measured, three fixes
+## 16. The batch scan on acmeweb after the shared pipeline — measured, three fixes
 
-`clif unresolved` on tassweb (twelve applications, eleven configs; 11,926
+`clif unresolved` on acmeweb (twelve applications, eleven configs; 11,926
 files indexed, 6,698 scanned), same-run medians:
 
 | build | time | peak memory |
@@ -767,7 +767,7 @@ file under its governing config), and two parts of it were waste:
   for every config it met, including the one the scan's resolver came
   from, so every file under it was read by a copy with empty caches.
   `configSet.use` seeds the set with the scan's resolver. Single-config
-  scans (kiosk, parentlounge, studentcafe) went from about 2.5s to 1.5s.
+  scans (portal, memberhub, guesthub) went from about 2.5s to 1.5s.
 - **One config's files indexed after another's.** Each group's pool
   waited on its slowest file; `resolve.IndexFilesUnder` indexes them all
   in one pool, each under its own resolver.
@@ -784,7 +784,7 @@ file under its governing config), and two parts of it were waste:
   side by side before indexing.
 
 Measured and **not** worth doing: keeping each file's text from the index
-pass for the scan. Reading all 19,733 files under tassdev (325 MB) takes
+pass for the scan. Reading all 19,733 files under acmedev (325 MB) takes
 about 0.35s across the cores, and `ReadRegular` is as fast as
 `os.ReadFile`, so the cache would save under 0.2s for about 200 MB. The
 CPU profile's 12% in `open()` is spread across many cores.
@@ -807,13 +807,13 @@ it bisects without noise. Times are medians of builds run alternately.
 | change | what it was | effect |
 |---|---|---|
 | #309 | the collection-returns pass (bcac43a) re-read every script region for escapes, whose answer only vetoes a whole-struct contract | `Parse_ScriptCFC` 571µs → 377µs (89µs on 30 Sep), 2,142 → 1,313 allocations |
-| #310 | `muraObjectArg` ran three whole-template regular expressions per untyped name before asking whether any `dspObject_include` could include the template, in every workspace | Preside 13.9s → 1.8s, ContentBox 1.46 → 0.55s, MasaCMS 3.5 → 1.6s; **tassweb 24s → 5.7s** (10–12s on 30 Sep) |
+| #310 | `muraObjectArg` ran three whole-template regular expressions per untyped name before asking whether any `dspObject_include` could include the template, in every workspace | Preside 13.9s → 1.8s, ContentBox 1.46 → 0.55s, MasaCMS 3.5 → 1.6s; **acmeweb 24s → 5.7s** (10–12s on 30 Sep) |
 | #311 | nothing failed when a parse got six times slower | `TestParseStaysWithinItsAllocationBudget` |
 | #312 | `LoadAppMappingsWithInitial` walked every ancestor of each application, twice, opening the same marker files | Lucee: mapping discovery 1.7s → 0.28s of CPU, system time 2.1s → 0.8s |
 
 Unresolved output is byte-identical before and after each fix.
 
-**Peak memory: measured, not changed.** tassweb peaks at 1.15 GB against
+**Peak memory: measured, not changed.** acmeweb peaks at 1.15 GB against
 0.33 GB on 30 September. The live heap reaches about 575 MB mid-scan (137 MB
 then) and is 50 MB at the end, so it is working state, not a leak. A heap
 profile at the peak (a temporary hook writing `pprof.WriteHeapProfile` on
@@ -837,7 +837,7 @@ member-binding check (`hasMemberBinding`), `<cfreturn>` handling, and a wider
 
 **Recording collection writes during the main parse: deferred.** It is what
 would close most of the remaining 4x on `Parse_ScriptCFC`, where the second
-write scan and the passes reading it are about 60% of the parse. On tassweb
+write scan and the passes reading it are about 60% of the parse. On acmeweb
 those passes are 9% of the scan (`applyMemberBindings` 7.7%, of which the
 write scan is 2.4% and `walkChainRest` cross-file lookups most of the rest).
 The scan would have to reproduce `scanExpressionWritesFrom`'s answers from

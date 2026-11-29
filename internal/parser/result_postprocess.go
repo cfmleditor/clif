@@ -13,8 +13,8 @@ import (
 // applyServiceProperties scans the whole file for "@serviceproperty" annotations and
 // registers a ComponentRef for the annotated variable at the annotation's line, resolved
 // via the per-kind dot-path template in pr.ServicePropertyResolvers (e.g.
-// "service" -> "tassweb.packages.${name}.service" turns "@serviceproperty objGLJournal
-// service|gljournal" into a ref pointing at "tassweb.packages.gljournal.service"). A no-op
+// "service" -> "acmeweb.packages.${name}.service" turns "@serviceproperty objGLJournal
+// service|gljournal" into a ref pointing at "acmeweb.packages.gljournal.service"). A no-op
 // when ServicePropertyResolvers isn't configured, so projects not using the convention pay
 // no parsing cost. Runs after pr.Scopes is finalized so each ref can be routed to the
 // enclosing function's scope, same as any other ref — this is what makes the annotation

@@ -29,7 +29,7 @@ const minDirSegments = 3
 // in order: `<cfinclude template="#…#"`, at its "<", and a script `include
 // "#…#"`, the path a string that begins and ends with an expression. A file
 // with no word include has none, which spares reading the code of most
-// candidate files (finding these was once 14% of a tassweb scan's CPU).
+// candidate files (finding these was once 14% of an acmeweb scan's CPU).
 func computedIncludeOffsets(s string) []int {
 	// Only a file where some include's path opens with a quoted # is read as
 	// code: the word alone is in most CFML files, and reading each one's code
@@ -115,7 +115,7 @@ type computedIncludeFile struct {
 
 // computedIncludesOf is path's computed includes, read once per scan. Most
 // candidates have none and keep nothing; each template used to read and
-// lowercase every one of them, which was a tenth of tassweb's heap at its
+// lowercase every one of them, which was a tenth of acmeweb's heap at its
 // peak.
 func (r *Resolver) computedIncludesOf(path string) computedIncludeFile {
 	o := r.owner()

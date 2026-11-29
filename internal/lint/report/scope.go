@@ -11,10 +11,10 @@ import (
 
 // ScanRoots is what a project lint covers: the directories asked for. The one
 // exception is the config's own directory, which stands for the workspace
-// folders beneath it: ~/tassdev holds far more than the seven repos its config
+// folders beneath it: ~/acmedev holds far more than the seven repos its config
 // lists. A folder outside the config's directory is never linted.
 // workspacePaths exists for resolution, so a project's config lists every
-// sibling repo it calls into (tassweb's names all twelve), and CFLint resolves
+// sibling repo it calls into (acmeweb's names all twelve), and CFLint resolves
 // nothing. Both the cflint CLI and clif.exportCFLint linted every
 // workspace folder, and then rewrote reports for directories nobody asked
 // about or dropped what fell outside the one report they wrote.

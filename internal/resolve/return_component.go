@@ -67,9 +67,9 @@ func (r *Resolver) chainHopReturn(comp, hop, callText string, fd *parser.Functio
 //
 // An inferred `$any` does not outrank a declared component, dotted or a bare
 // word naming one beside the declaring file. It means the body
-// builds its result from a runtime expression (`getCustomObject(type="tassui")`
+// builds its result from a runtime expression (`getCustomObject(type="acmeui")`
 // goes through `createObject("component", "customobjects.#type#")`), while
-// `returntype="pkg.tassui"` is a contract the engine enforces. Any other
+// `returntype="pkg.acmeui"` is a contract the engine enforces. Any other
 // inferred component is kept, since it may be the more specific of the two.
 func (r *Resolver) ReturnComponentOf(fd *parser.FunctionDef) string {
 	if r.Index == nil || fd == nil {
@@ -350,7 +350,7 @@ func (r *Resolver) docReturnComponent(fd *parser.FunctionDef) string {
 //
 // matched it. It looks only where the word is: that expression, run over every
 // component a missing method was checked on, was the largest regular
-// expression left in a tassweb scan. TestDeclaresInterfaceMatchesTheExpression
+// expression left in an acmeweb scan. TestDeclaresInterfaceMatchesTheExpression
 // holds the two together.
 func declaresInterface(content string) bool {
 	for at := 0; ; {
@@ -427,7 +427,7 @@ func (r *Resolver) FuncLookup(baseDir string) func(component, funcName string) s
 	// the directory, the component and the name alone (see funcCache for why
 	// it holds for the whole scan), and the files of one directory ask the
 	// same questions: each parse memoised only its own, which left 2.3s of
-	// tassweb's scan in lookups another file beside it had already made. The
+	// acmeweb's scan in lookups another file beside it had already made. The
 	// cache is the owner's, shared by every caller-context view, and a view
 	// keeps its own application's mappings whatever directory it is asked
 	// from, so the application is part of the key: without it, whichever
@@ -467,7 +467,7 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 			// A factory call the configured bean rules name: the
 			// container's getBean( "content" ), whose construction the
 			// policy spells.
-			if comp, _, _ := parser.ResolveFromCallMatch(expression, r.Resolvers); comp != "" {
+			if comp := parser.ResolveCallHop(expression, r.Resolvers); comp != "" {
 				return comp
 			}
 
@@ -494,7 +494,7 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 		if callHop {
 			// A factory call the configured bean rules name: the container's
 			// getBean( "x" ), whose construction the policy spells.
-			if comp, _, _ := parser.ResolveFromCallMatch(expression, r.Resolvers); comp != "" {
+			if comp := parser.ResolveCallHop(expression, r.Resolvers); comp != "" {
 				return comp
 			}
 

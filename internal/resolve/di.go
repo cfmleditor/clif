@@ -338,7 +338,7 @@ type diSource struct {
 // on the first lookup that needs them. A scan reading files under several
 // configs calls it for each resolver at once: built on first use, every worker
 // that reached a file under the config waited on the one building it, 1.7s of
-// tassweb's workers' time across eleven configs.
+// acmeweb's workers' time across eleven configs.
 func (r *Resolver) PrepareDI() {
 	r.diPolicySet()
 }

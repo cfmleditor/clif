@@ -22,8 +22,8 @@ import (
 // configSet resolves each file against the .clif.json that actually governs
 // it, rather than against one config chosen at the start of the scan.
 //
-// A TASS-shaped workspace is a dozen applications side by side, each with its own
-// config: kiosk declares 52 componentResolvers, tassreporting six, and tassweb its
+// An Acme-shaped workspace is a dozen applications side by side, each with its own
+// config: portal declares 52 componentResolvers, acmereporting six, and acmeweb its
 // own set again. Every one of them lists the others in workspacePaths, so a scan
 // rooted anywhere reads all of them — under whichever single config was found
 // first. The other applications' resolvers then never fire, their calls resolve to
@@ -31,7 +31,7 @@ import (
 // functions in the sibling applications had no caller, which reads as a dead
 // codebase rather than as a scan configured for somebody else's code.
 //
-// Nothing about this is TASS-specific. Any monorepo with per-package settings has
+// Nothing about this is Acme-specific. Any monorepo with per-package settings has
 // the same shape.
 //
 // The index is deliberately shared across every config. Function signatures are a

@@ -10,7 +10,7 @@ import (
 
 // A native default (`StructNew()`, `{}`) that the variable is later replaced
 // from is set aside when the method called is not one the native type has:
-// tassweb sets `VARIABLES._parent = StructNew()` in every component's
+// acmeweb sets `VARIABLES._parent = StructNew()` in every component's
 // pseudo-constructor and init() replaces it with an untyped argument, so the
 // default was the nearest assignment and 7,000 calls on what init() stored
 // were checked against a struct. The componentResolver for `_parent`, the

@@ -57,9 +57,9 @@ type JSON struct {
 	// "service", "controller") to a dot-path template containing "${name}". Recognizes
 	// "<!--- @serviceproperty varName kind|name --->" comments as documenting the real
 	// component type of a generically-typed (e.g. <cfargument type="struct">) dependency.
-	// E.g. {"service": "tassweb.packages.${name}.service"} turns "@serviceproperty
+	// E.g. {"service": "acmeweb.packages.${name}.service"} turns "@serviceproperty
 	// objGLJournal service|gljournal" into a ComponentRef for objGLJournal pointing at
-	// "tassweb.packages.gljournal.service".
+	// "acmeweb.packages.gljournal.service".
 	ServicePropertyResolvers map[string]string `json:"servicePropertyResolvers"`
 
 	// Routes describes a framework's convention for turning a dotted route string
@@ -93,7 +93,7 @@ type JSON struct {
 	// CustomTagPath.
 	CustomTagPaths []CustomTagPath `json:"customTagPaths"`
 	// JavaStubsPath is the dot-path prefix under which java stub CFCs live
-	// (e.g. "tassweb.packages.tass.javastubs"). When set, createObject("java",
+	// (e.g. "acmeweb.packages.acme.javastubs"). When set, createObject("java",
 	// "X") calls are automatically resolved to "<JavaStubsPath>.X" without
 	// needing a hand-written componentResolver for the pattern.
 	JavaStubsPath string       `json:"javaStubsPath"`

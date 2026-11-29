@@ -9,10 +9,10 @@ import (
 )
 
 func TestCFLintLintsOnlyTheDirectoriesGiven(t *testing.T) {
-	ws := filepath.FromSlash("/tassdev")
-	tassweb := filepath.Join(ws, "tassweb")
-	prs := filepath.Join(ws, "prs")
-	kiosk := filepath.Join(ws, "kiosk")
+	ws := filepath.FromSlash("/acmedev")
+	acmeweb := filepath.Join(ws, "acmeweb")
+	migrations := filepath.Join(ws, "migrations")
+	portal := filepath.Join(ws, "portal")
 
 	cases := []struct {
 		name      string
@@ -22,26 +22,26 @@ func TestCFLintLintsOnlyTheDirectoriesGiven(t *testing.T) {
 		want      []string
 	}{
 		{
-			// prs has no config of its own; the workspace's lists every repo.
-			name: "a project under the workspace config", roots: []string{prs},
-			configDir: ws, folders: []string{tassweb, prs, kiosk}, want: []string{prs},
+			// migrations has no config of its own; the workspace's lists every repo.
+			name: "a project under the workspace config", roots: []string{migrations},
+			configDir: ws, folders: []string{acmeweb, migrations, portal}, want: []string{migrations},
 		},
 		{
 			name: "the workspace config's own directory", roots: []string{ws},
-			configDir: ws, folders: []string{tassweb, prs, kiosk}, want: []string{tassweb, prs, kiosk},
+			configDir: ws, folders: []string{acmeweb, migrations, portal}, want: []string{acmeweb, migrations, portal},
 		},
 		{
-			// tassweb's own config lists its siblings for resolution.
-			name: "a project whose config lists its siblings", roots: []string{tassweb},
-			configDir: tassweb, folders: []string{kiosk, prs, tassweb}, want: []string{tassweb},
+			// acmeweb's own config lists its siblings for resolution.
+			name: "a project whose config lists its siblings", roots: []string{acmeweb},
+			configDir: acmeweb, folders: []string{portal, migrations, acmeweb}, want: []string{acmeweb},
 		},
 		{
 			name: "a config listing no folders", roots: []string{ws},
 			configDir: ws, want: []string{ws},
 		},
 		{
-			name: "several directories", roots: []string{prs, kiosk},
-			configDir: ws, folders: []string{tassweb, prs, kiosk}, want: []string{prs, kiosk},
+			name: "several directories", roots: []string{migrations, portal},
+			configDir: ws, folders: []string{acmeweb, migrations, portal}, want: []string{migrations, portal},
 		},
 	}
 
@@ -53,23 +53,23 @@ func TestCFLintLintsOnlyTheDirectoriesGiven(t *testing.T) {
 }
 
 func TestCFLintWriteNeverRewritesAReportFromAPartialScan(t *testing.T) {
-	ws := filepath.FromSlash("/tassdev")
-	prs := filepath.Join(ws, "prs")
+	ws := filepath.FromSlash("/acmedev")
+	migrations := filepath.Join(ws, "migrations")
 	wsReport := filepath.Join(ws, ".cfmleditor-cflint.txt")
-	prsReport := filepath.Join(prs, ".cfmleditor-cflint.txt")
-	kioskReport := filepath.Join(ws, "kiosk", ".cfmleditor-cflint.txt")
+	migrationsReport := filepath.Join(migrations, ".cfmleditor-cflint.txt")
+	portalReport := filepath.Join(ws, "portal", ".cfmleditor-cflint.txt")
 
-	if _, err := WriteTargets([]string{wsReport}, []string{prs}); err == nil ||
+	if _, err := WriteTargets([]string{wsReport}, []string{migrations}); err == nil ||
 		!strings.Contains(err.Error(), wsReport) {
-		t.Errorf("a workspace report from a prs scan: err = %v, want a refusal naming it", err)
+		t.Errorf("a workspace report from a migrations scan: err = %v, want a refusal naming it", err)
 	}
 
-	got, err := WriteTargets([]string{prsReport, kioskReport}, []string{prs})
-	if err != nil || !slices.Equal(got, []string{prsReport}) {
-		t.Errorf("prs and kiosk reports from a prs scan = %v, %v; want only prs's", got, err)
+	got, err := WriteTargets([]string{migrationsReport, portalReport}, []string{migrations})
+	if err != nil || !slices.Equal(got, []string{migrationsReport}) {
+		t.Errorf("migrations and portal reports from a migrations scan = %v, %v; want only migrations'", got, err)
 	}
 
-	if _, err := WriteTargets([]string{kioskReport}, []string{prs}); err == nil {
+	if _, err := WriteTargets([]string{portalReport}, []string{migrations}); err == nil {
 		t.Error("no report under the scan: want an error rather than writing nothing")
 	}
 
@@ -79,8 +79,8 @@ func TestCFLintWriteNeverRewritesAReportFromAPartialScan(t *testing.T) {
 		t.Errorf("the workspace report from a workspace lint = %v, %v; want it written", got, err)
 	}
 
-	got, err = WriteTargets([]string{wsReport, prsReport}, []string{ws})
-	if err != nil || !slices.Equal(got, []string{wsReport, prsReport}) {
+	got, err = WriteTargets([]string{wsReport, migrationsReport}, []string{ws})
+	if err != nil || !slices.Equal(got, []string{wsReport, migrationsReport}) {
 		t.Errorf("a whole-workspace scan = %v, %v; want both reports", got, err)
 	}
 }

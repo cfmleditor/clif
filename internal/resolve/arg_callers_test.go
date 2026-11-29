@@ -573,7 +573,7 @@ func callerIndexFixture(t *testing.T) []string {
 }
 
 // Every worker asking for callers before the index existed built it itself,
-// reading every file: the code map's scan of tassweb spent 58% of its CPU on
+// reading every file: the code map's scan of acmeweb spent 58% of its CPU on
 // that. It is built once however many ask at the same time.
 func TestTheCallerIndexIsBuiltOnce(t *testing.T) {
 	files := callerIndexFixture(t)

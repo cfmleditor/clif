@@ -15,7 +15,7 @@ import (
 // A shared-scope variable — REQUEST.context, SERVER.kernel — is set up once,
 // usually by a template the application's Application.cfc includes, and read
 // everywhere else. The calling file then has no assignment of its own to type
-// it by, and neither has anything it extends. In tassweb, bootstrap.cfm holds
+// it by, and neither has anything it extends. In acmeweb, bootstrap.cfm holds
 // `REQUEST.context = REQUEST.kernel.getContextObject()`, included by each
 // application's Application.cfc; 6,013 calls on REQUEST.context depended on a
 // componentResolver matching the name, and 5,321 of them sit under an
@@ -364,7 +364,7 @@ func (r *Resolver) startupAssigns(baseDir string) []startupAssign {
 // a file is used as it is; one that does not and starts with "/" is a CFML
 // template path, resolved as a cfinclude of it would be — through the
 // mappings, the workspace folders and a folder named by its first segment —
-// so "/tassweb/packages/tass/core/bootstrap.cfm" is written the way every
+// so "/acmeweb/packages/acme/core/bootstrap.cfm" is written the way every
 // Application.cfc that includes the template writes it, and reads the same
 // from any application's config.
 func (r *Resolver) configuredStartupFiles() []string {
@@ -397,8 +397,8 @@ const maxAssignLen = 4096
 
 // sharedAssignments finds `SCOPE.name = rhs` in content, in tag and in script
 // syntax. The right-hand side may span lines: a call with named arguments is
-// written one to a line, and `REQUEST.tassui = REQUEST.kernel.getPageTools()
-// .getTassUI( companyCode = …, … )` is the assignment tassweb's pages depend
+// written one to a line, and `REQUEST.acmeui = REQUEST.kernel.getToolkit()
+// .getAcmeUI( companyCode = …, … )` is the assignment acmeweb's pages depend
 // on. It ends at the tag's `>` or the statement's `;`, outside quotes and
 // parentheses.
 func sharedAssignments(content, dir string) []startupAssign {
@@ -608,8 +608,8 @@ func (r *Resolver) typeOfShared(key string, assigns []startupAssign, visiting ma
 //
 // A call on a receiver (`REQUEST.kernel.getContextObject()`) is walked from
 // the receiver before any resolver is tried on the call: a broad `get$1()`
-// matches the tail of every getter, and tassweb's REQUEST.context was typed
-// as a `tass.contextobject` that does not exist, when kernel2 says what
+// matches the tail of every getter, and acmeweb's REQUEST.context was typed
+// as a `acme.contextobject` that does not exist, when servicehub says what
 // getContextObject returns. The factory resolvers answer what the walk
 // cannot, and a dynamicIfMissing one naming no file types nothing.
 func (r *Resolver) typeOfExpr(rhs, dir string, assigns []startupAssign, visiting map[string]bool) string {
@@ -726,7 +726,7 @@ func (r *Resolver) typeOfChain(rhs, dir string, assigns []startupAssign, visitin
 	}
 
 	// A return type is recorded as written, runtime expressions and all:
-	// kernel2's getContextObject() returns "#VARIABLES._core#context".
+	// servicehub's getContextObject() returns "#VARIABLES._core#context".
 	if comp != "" && comp != "$any" {
 		comp = r.staticPath(comp)
 	}

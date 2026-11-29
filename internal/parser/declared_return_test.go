@@ -98,7 +98,7 @@ func TestGenericReturnStillInfersComponent(t *testing.T) {
 }
 
 // A call made on another receiver is not answered by this file's function of
-// the same name: `temp = fileIO.init(path)` in tassweb's javautils is init on
+// the same name: `temp = fileIO.init(path)` in acmeweb's javautils is init on
 // a java.io.File, and this file's init — `return this`, declared struct —
 // typed it as javautils.
 func TestAQualifiedCallIsNotTheFilesOwnFunction(t *testing.T) {
@@ -124,7 +124,7 @@ func TestAQualifiedCallIsNotTheFilesOwnFunction(t *testing.T) {
 }
 
 // A resolver that describes the receiver of a call does not describe what the
-// call returns: tassweb's `subsObj\.([a-zA-Z]+)` matches the start of
+// call returns: acmeweb's `subsObj\.([a-zA-Z]+)` matches the start of
 // `variables.subsObj.subsLib.startCFC("x")`, and obj is what startCFC
 // returns.
 func TestAResolverForTheReceiverDoesNotTypeTheCall(t *testing.T) {

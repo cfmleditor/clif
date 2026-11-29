@@ -684,7 +684,7 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 	}
 
 	// Matching ImplicitScopeChecker: only single-identifier reads (not dotted
-	// object/member chains like `persist.getThing(...)` or `_objInit.valLeft(...)`)
+	// object/member chains like `persist.getThing(...)` or `_sqlHelper.valLeft(...)`)
 	// and non-query-loop properties are candidates for IMPLICIT_SCOPE.
 	if next.Kind != parser.TokDot && !queryLoopProperties[low] {
 		a.implicitReads = append(a.implicitReads, identUse{name: cur.Value, offset: baseOffset + cur.Offset})

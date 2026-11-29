@@ -14,7 +14,7 @@ import "strings"
 //     declares, and a name like "init" or "getValue" hundreds of times across the
 //     workspace.
 //   - An edge names its endpoints by node position, not by id. Node ids are long
-//     ("packages/tass/core/user.cfc::checkpermslist") and each appears once as a
+//     ("packages/acme/core/user.cfc::checkpermslist") and each appears once as a
 //     node and many times as an endpoint; two small integers replace two long
 //     strings 105,000 times over.
 //   - A node's id is not stored when it can be derived. A function's id is its

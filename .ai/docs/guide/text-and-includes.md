@@ -14,7 +14,7 @@ on) switches it off; it reaches the parser as `ParseOptions.InterpolateAllText`,
 which every call-extracting `ParseOptions` site must pass.
 
 - **The rules were measured against Adobe ColdFusion, not remembered.** One
-  probe template per context in the `tass_coldfusion` container. Evaluated:
+  probe template per context in the `acme_coldfusion` container. Evaluated:
   `<cfoutput>` (HTML attributes and `<script>` in it included), `<cfquery>`,
   `<cfmail>`, `<cffunction output="true|yes">`, and the attributes of every
   `<cf...>`, `<cf_...>`, `<cfmodule>` and cfimport-prefixed tag anywhere. Not
@@ -28,7 +28,7 @@ which every call-extracting `ParseOptions` site must pass.
   `<cf...>` tag and a `<prefix:tag>` whose prefix the file `<cfimport>`s scan
   theirs in `stepOverEvaluatedTag` and are stepped over whole, so the gate never
   sees them. Leaving them in the next text gap is what the ungated walk does, and
-  gating that gap lost them: tassweb has 3,296 `#fn()#` calls in custom-tag
+  gating that gap lost them: acmeweb has 3,296 `#fn()#` calls in custom-tag
   attributes.
 - **Output ranges are file offsets.** A tag region is cut around `<cfscript>`
   blocks and a `<cfoutput>` can open before one and close after it, so
@@ -48,7 +48,7 @@ which every call-extracting `ParseOptions` site must pass.
 - **`Caller` is filled from the line.** A sub-parser for a tag expression or a
   `#...#` span, and a region cut from a function body, name no caller of their
   own; `fillCallers` gives every call without one the function whose scope holds
-  its line. Before it, 514,852 of 895,451 calls in the TASS workspace had none.
+  its line. Before it, 514,852 of 895,451 calls in the Acme workspace had none.
 
 ## cfinclude scope
 

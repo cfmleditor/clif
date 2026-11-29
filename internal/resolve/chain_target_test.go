@@ -13,7 +13,7 @@ import (
 )
 
 // kernelFixture is a component whose getSandBox returns a dynamic value, the
-// shape of kernel2.getSandBox, which builds its component path at runtime.
+// shape of servicehub.getSandBox, which builds its component path at runtime.
 func kernelFixture(t *testing.T) (dir string, r *Resolver) {
 	t.Helper()
 
@@ -77,13 +77,13 @@ func TestMissingComponentIsReportedAsMissing(t *testing.T) {
 		},
 		{
 			name: "invented component",
-			call: parser.CallSite{FuncName: "hasFunction", Component: "packages.tass.injectorcontroller"},
-			want: "component 'packages.tass.injectorcontroller' does not exist",
+			call: parser.CallSite{FuncName: "hasFunction", Component: "packages.acme.injectorcontroller"},
+			want: "component 'packages.acme.injectorcontroller' does not exist",
 		},
 		{
 			name: "invented component mid-chain",
-			call: parser.CallSite{FuncName: "getData", Component: "packages.tass.debuggingservice", Chain: []string{"getDebugger"}},
-			want: "component 'packages.tass.debuggingservice' does not exist (chain hop 'getDebugger'",
+			call: parser.CallSite{FuncName: "getData", Component: "packages.acme.debuggingservice", Chain: []string{"getDebugger"}},
+			want: "component 'packages.acme.debuggingservice' does not exist (chain hop 'getDebugger'",
 		},
 		{
 			name: "one real alternative is enough",
@@ -125,18 +125,18 @@ func TestChainThroughUntypedInitKeepsTheObject(t *testing.T) {
 func TestDynamicIfMissingSilencesOnlyItsOwnGuesses(t *testing.T) {
 	dir := t.TempDir()
 
-	if err := os.MkdirAll(filepath.Join(dir, "packages", "tass"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "packages", "acme"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 
-	tools := filepath.Join(dir, "packages", "tass", "pagetools.cfc")
+	tools := filepath.Join(dir, "packages", "acme", "toolkit.cfc")
 	if err := os.WriteFile(tools, []byte(`<cfcomponent><cffunction name="render"></cffunction></cfcomponent>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	resolvers := []parser.Resolver{
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
-		{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.tass.${1:lower}", Prefix: "get", DynamicIfMissing: true},
+		{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.acme.${1:lower}", Prefix: "get", DynamicIfMissing: true},
 	}
 
 	src := `component {
@@ -145,9 +145,9 @@ func TestDynamicIfMissingSilencesOnlyItsOwnGuesses(t *testing.T) {
 		t.setWidth(1);
 		var s = getService("nope");
 		s.run();
-		var c = createObject("component", "packages.tass.gone");
+		var c = createObject("component", "packages.acme.gone");
 		c.go();
-		var p = obj.getPageTools();
+		var p = obj.getToolkit();
 		p.render();
 		p.missingMethod();
 	}
@@ -160,9 +160,9 @@ func TestDynamicIfMissingSilencesOnlyItsOwnGuesses(t *testing.T) {
 	want := map[string]string{
 		"setWidth":      "", // the catch-all's guess names nothing: dynamic
 		"run":           "component 'packages.nope.service' does not exist",
-		"go":            "component 'packages.tass.gone' does not exist",
+		"go":            "component 'packages.acme.gone' does not exist",
 		"render":        "", // the catch-all got it right
-		"missingMethod": "method 'missingMethod' not found in packages.tass.pagetools",
+		"missingMethod": "method 'missingMethod' not found in packages.acme.toolkit",
 	}
 
 	for _, c := range pr.AllCalls() {

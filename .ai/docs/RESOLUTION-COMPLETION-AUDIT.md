@@ -93,7 +93,7 @@ and the follow-up checkpoints in `RESOLUTION-IMPLEMENTATION-STATUS.md`, against:
   current native batch addresses producers/results/reporting and a separate
   guess flag; runtime/version and collection-loop boundaries remain explicit.
 
-`TASS-SUPPORT-PLAN.md` is a separate project-support plan, not a measured
+`WORKSPACE-SUPPORT-PLAN.md` is a separate project-support plan, not a measured
 seven-corpus closure claim. Its requirements must be evaluated against that
 project and configuration before declaring project support complete.
 

@@ -152,7 +152,7 @@ func TestUnionComponents(t *testing.T) {
 // TestAContainerReplacedAroundAMemberWrite: replacing the container before a
 // member's first write leaves the member typed, and replacing it after the
 // last write ends the member's type there, rather than either untyping the
-// member for the whole function. tassweb's itext.cfc writes `var temp = 0`,
+// member for the whole function. acmeweb's itext.cfc writes `var temp = 0`,
 // builds its helpers into temp, copies them out, and later reuses temp.
 func TestAContainerReplacedAroundAMemberWrite(t *testing.T) {
 	content := `<cfcomponent>

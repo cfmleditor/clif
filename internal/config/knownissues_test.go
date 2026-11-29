@@ -60,12 +60,12 @@ func TestGenerateTargets(t *testing.T) {
 	dir := filepath.FromSlash("/repo")
 	list := ResolveKnownIssues(&KnownIssuesConfig{Files: []KnownIssues{
 		{File: "todo.txt"},
-		{File: "tassweb/.unresolved.txt", Generate: "unresolved"},
-		{File: "kiosk/.unresolved.txt", Generate: "Unresolved"},
+		{File: "acmeweb/.unresolved.txt", Generate: "unresolved"},
+		{File: "portal/.unresolved.txt", Generate: "Unresolved"},
 	}}, dir)
 
 	got := GenerateTargets(list, GenerateUnresolved, dir)
-	if len(got) != 2 || got[0] != filepath.Join(dir, "tassweb", ".unresolved.txt") || got[1] != filepath.Join(dir, "kiosk", ".unresolved.txt") {
+	if len(got) != 2 || got[0] != filepath.Join(dir, "acmeweb", ".unresolved.txt") || got[1] != filepath.Join(dir, "portal", ".unresolved.txt") {
 		t.Errorf("unresolved: %v", got)
 	}
 

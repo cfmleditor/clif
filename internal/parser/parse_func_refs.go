@@ -141,7 +141,7 @@ func isIdentifier(s string) bool {
 }
 
 // isValidVarChain returns true if s looks like a valid CFML variable chain
-// (e.g. "VARIABLES.prs", "obj", "result[1].data"). Rejects strings containing
+// (e.g. "VARIABLES.migrations", "obj", "result[1].data"). Rejects strings containing
 // operators, quotes, hash signs, or whitespace.
 func isValidVarChain(s string) bool {
 	if s == "" {
