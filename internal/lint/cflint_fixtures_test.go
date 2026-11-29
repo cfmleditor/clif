@@ -621,6 +621,20 @@ func TestCFLintJavaPorts(t *testing.T) {
 			rule:      "ARG_VAR_CONFLICT",
 			wantLines: []int{3},
 		},
+		{
+			name:      "ArgMissingName",
+			file:      "test.cfc",
+			src:       "<cfcomponent>\n<cffunction name=\"f\">\n<cfargument type=\"string\" />\n</cffunction>\n</cfcomponent>",
+			rule:      "ARGUMENT_MISSING_NAME",
+			wantLines: []int{3},
+		},
+		{
+			name:      "ArgHintMissingScript",
+			file:      "test.cfc",
+			src:       "component {\n/**\n * @a documented\n */\nfunction foo(required string a, required string b) {}\n}",
+			rule:      "ARG_HINT_MISSING_SCRIPT",
+			wantLines: []int{5},
+		},
 	}
 
 	for _, tc := range cases {
