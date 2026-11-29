@@ -184,7 +184,7 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 	// A component that names no file is a different finding from a method a
 	// real component lacks, and reporting it as the second hid it. It is
 	// almost always a componentResolver producing a path — a broad get$1()
-	// catch-all turning getInjectorController() into tass.injectorcontroller —
+	// catch-all turning getInjectorController() into acme.injectorcontroller —
 	// so saying so points at the config rather than at the code.
 	if !r.componentExists(comp, baseDir) {
 		// Unless a resolver marked dynamicIfMissing produced it: that is a
@@ -332,7 +332,7 @@ func (r *Resolver) declaredReturnType(fd *parser.FunctionDef) string {
 // returnViaComponent finishes what the index's parse could not: fd returns
 // a variable last assigned `x = recv.m()`, recv holding fd.ReturnVia's
 // component, and fd returns what m returns there — "$any" included, as the
-// parse would give it with FuncLookup. tassweb's itext.createParagraph
+// parse would give it with FuncLookup. acmeweb's itext.createParagraph
 // returns `VARIABLES._itextUtils.createParagraph( … )`, whose branches return
 // a string or one of several paragraphs. Depth and budget are carried, so
 // two functions returning each other's calls end rather than recurse.

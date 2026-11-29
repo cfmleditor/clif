@@ -17,7 +17,7 @@ func TestParseKeepsRelativeEntriesOnly(t *testing.T) {
 		"webroot/b.cfm:3:7: TODO tidy this",
 		"/abs/elsewhere.cfc:1: absolute is refused",
 		"C:\\work\\x.cfc:1: a drive is refused",
-		"../kiosk/c.cfm:4: a sibling project is kept",
+		"../portal/c.cfm:4: a sibling project is kept",
 		"not an entry",
 		"packages/a.cfc:0: line zero is not a line",
 	}, "\n")
@@ -27,7 +27,7 @@ func TestParseKeepsRelativeEntriesOnly(t *testing.T) {
 		t.Fatalf("got %d entries, want 3: %+v", len(got), got)
 	}
 
-	if got[2].Path != filepath.Join(filepath.Dir(base), "kiosk", "c.cfm") {
+	if got[2].Path != filepath.Join(filepath.Dir(base), "portal", "c.cfm") {
 		t.Errorf("sibling entry %+v", got[2])
 	}
 

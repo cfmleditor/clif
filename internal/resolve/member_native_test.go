@@ -39,7 +39,7 @@ function a() { instance.tz.getAvailableIDs(); instance.q.recordCount(); instance
 		"instance.q.recordCount":       "",
 		"instance.q.definitelyMissing": "method 'definitelyMissing' not found on builtin querynew",
 		// A struct is the placeholder a component is handed in for, so it
-		// does not type the member (tassweb's cfparam default="#StructNew()#").
+		// does not type the member (acmeweb's cfparam default="#StructNew()#").
 		"instance.placeholder.getDisplayFormat": "variable 'instance.placeholder' has no component ref",
 	})
 

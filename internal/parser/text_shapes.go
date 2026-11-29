@@ -271,7 +271,7 @@ type serviceProperty struct {
 
 // servicePropertyAnnotations are content's @serviceproperty annotations, in
 // order: "@serviceproperty varName kind|name", usually inside a CFML tag
-// comment, e.g. "<!--- @serviceproperty donorObj package|sandbox.tasscom.components.donor --->".
+// comment, e.g. "<!--- @serviceproperty donorObj package|sandbox.acmecom.components.donor --->".
 // The tag is matched with its case.
 //
 // This is a project-specific documentation convention (not standard CFML/CFC syntax) for

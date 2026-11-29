@@ -110,7 +110,7 @@ func (r *Resolver) customTagAttribute(variable string, pr *parser.ParseResult, t
 // customTagSites are the workspace's custom tag calls by tag name, and how
 // many templates answer to each name, read once per scan from the batch file
 // list. One goroutine builds it while the others wait: every scan worker asks
-// at once, and each reading the whole workspace for itself took 5s of tassweb's
+// at once, and each reading the whole workspace for itself took 5s of acmeweb's
 // scan. The files are read in parallel.
 func (r *Resolver) customTagSites() (map[string][]customTagSite, map[string]int) {
 	o := r.owner()

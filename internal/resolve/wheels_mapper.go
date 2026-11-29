@@ -469,7 +469,7 @@ func (r *Resolver) hasSelfDefaultParam(fd *parser.FunctionDef) bool {
 // mentionsSelf reports whether the source spells the string "self" in either
 // quote, read once per source: hasSelfDefaultParam is asked on every return
 // lookup, and searching the whole file each time was over a second of a
-// tassweb scan.
+// acmeweb scan.
 func (s *sourceInfo) mentionsSelf() bool {
 	read := func() bool { return mentions(s.content, `"self"`) || mentions(s.content, `'self'`) }
 	if s.derived == nil {

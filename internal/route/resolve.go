@@ -111,7 +111,7 @@ func (r *Resolver) controller(rule ControllerRule, segs []string) (Target, bool)
 
 	// The method check is not optional. A component template built from the first
 	// segment or two matches far more routes than it should — every route starting
-	// "tassweb." resolves tassweb.cfc — so without it a rule would claim routes it
+	// "acmeweb." resolves acmeweb.cfc — so without it a rule would claim routes it
 	// has no method for and bury the rules below it that do. It is also what makes
 	// :search safe: a start point that names nothing simply does not match.
 	for _, method := range methods {

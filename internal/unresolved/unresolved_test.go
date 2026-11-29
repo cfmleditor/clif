@@ -13,11 +13,11 @@ import (
 )
 
 func TestWriteKnownIssuesIsProjectRelative(t *testing.T) {
-	base := filepath.FromSlash("/work/tassweb")
+	base := filepath.FromSlash("/work/acmeweb")
 	results := []Call{
-		{File: filepath.FromSlash("/work/tassweb/webroot/b.cfm"), Line: 9, Function: "tableCell", Reason: "no qualifier, not in file"},
-		{File: filepath.FromSlash("/work/tassweb/packages/a.cfc"), Line: 1, Variable: "svc", Function: "run", Reason: "method 'run' not found in x"},
-		{File: filepath.FromSlash("/work/kiosk/c.cfm"), Line: 0, Function: "go", Reason: "no qualifier, not in file"},
+		{File: filepath.FromSlash("/work/acmeweb/webroot/b.cfm"), Line: 9, Function: "tableCell", Reason: "no qualifier, not in file"},
+		{File: filepath.FromSlash("/work/acmeweb/packages/a.cfc"), Line: 1, Variable: "svc", Function: "run", Reason: "method 'run' not found in x"},
+		{File: filepath.FromSlash("/work/portal/c.cfm"), Line: 0, Function: "go", Reason: "no qualifier, not in file"},
 	}
 
 	var out bytes.Buffer
@@ -49,7 +49,7 @@ func TestWriteKnownIssuesIsProjectRelative(t *testing.T) {
 	out.Reset()
 	WriteKnownIssues(&out, results, base, true, RegenerateHint, "test")
 
-	if !strings.Contains(out.String(), "\n../kiosk/c.cfm:1: go (no qualifier, not in file)\n") {
+	if !strings.Contains(out.String(), "\n../portal/c.cfm:1: go (no qualifier, not in file)\n") {
 		t.Errorf("--include-workspace did not write the sibling as a ../ path:\n%s", out.String())
 	}
 }
@@ -59,17 +59,17 @@ func TestWriteKnownIssuesIsProjectRelative(t *testing.T) {
 // when directories nest, and a call under none is handed back.
 func TestSplitByTargetGivesEachReportItsOwnDirectory(t *testing.T) {
 	top := filepath.FromSlash("/work/.cfmleditor-unresolved.txt")
-	web := filepath.FromSlash("/work/tassweb/.cfmleditor-unresolved.txt")
+	web := filepath.FromSlash("/work/acmeweb/.cfmleditor-unresolved.txt")
 	calls := []Call{
-		{File: filepath.FromSlash("/work/tassweb/a.cfc")},
-		{File: filepath.FromSlash("/work/kiosk/b.cfm")},
+		{File: filepath.FromSlash("/work/acmeweb/a.cfc")},
+		{File: filepath.FromSlash("/work/portal/b.cfm")},
 		{File: filepath.FromSlash("/elsewhere/c.cfm")},
 	}
 
 	by, rest := SplitByTarget(calls, []string{top, web})
 
 	if len(by[web]) != 1 || by[web][0].File != calls[0].File {
-		t.Errorf("tassweb report: %+v", by[web])
+		t.Errorf("acmeweb report: %+v", by[web])
 	}
 
 	if len(by[top]) != 1 || by[top][0].File != calls[1].File {

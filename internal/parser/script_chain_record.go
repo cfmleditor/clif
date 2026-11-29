@@ -129,7 +129,7 @@ func (p *scriptParser) recordBareCallAndChain(tok Token) (alone string) {
 	// The argument list is already consumed, so this matches callExpr as
 	// built above rather than going through tryResolveCall, which expects to
 	// read the arguments itself from an unconsumed "(". A call with no string
-	// argument is offered as name() — getObjInit().getMailServer() — the same
+	// argument is offered as name() — getSqlHelper().getMailServer() — the same
 	// form tryResolveCall offers an assignment's right-hand side. It is only
 	// asked when a hop follows, since nothing else reads comp.
 	comp := ""

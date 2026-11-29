@@ -275,7 +275,7 @@ func ResolvePathCached(dotPath string, baseDir string, mappings map[string]strin
 	if IsRelativeComponentPath(dotPath) {
 		return resolveRelativeComponentPath(dotPath, baseDir, cache)
 	}
-	// Normalize CF slash-paths (e.g. /tassweb/packages/foo) to dot-paths
+	// Normalize CF slash-paths (e.g. /acmeweb/packages/foo) to dot-paths
 	if strings.Contains(dotPath, "/") {
 		dotPath = strings.TrimPrefix(dotPath, "/")
 		dotPath = strings.ReplaceAll(dotPath, "/", ".")
@@ -370,10 +370,10 @@ func resolveRelativeComponentPath(component, baseDir string, cache *DirCache) st
 // InFolderNamed returns where rel lands when its first segment names one of
 // roots: the rest of rel joined onto each root whose base name is that segment,
 // case-insensitively. rel is a slash path, with or without a leading slash
-// ("/tassweb/includes/x.cfm"). It returns nothing when rel has one segment.
+// ("/acmeweb/includes/x.cfm"). It returns nothing when rel has one segment.
 //
 // It is the path form of the rule behind Resolver's folder-named fallback: a
-// workspace folder called tassweb stands for a mapping of "tassweb" onto
+// workspace folder called acmeweb stands for a mapping of "acmeweb" onto
 // itself, so a project whose mappings only ever named its own folders needs
 // none. Callers try it last, after every configured and relative lookup, so it
 // only answers a path nothing else did.
@@ -511,7 +511,7 @@ func NewDirCache() *DirCache { return &DirCache{} }
 // change while it lasts, which keeps every listing it reads, so a directory a
 // lookup failed in is not listed again. keep's reason for leaving those out
 // is a component written while the cache lives, which a batch scan has not.
-// Re-listing them was 0.85 GB of a tassweb scan's allocation.
+// Re-listing them was 0.85 GB of an acmeweb scan's allocation.
 func NewSnapshotDirCache() *DirCache { return &DirCache{keepAll: true} }
 
 // namesIn returns the entry names in dir and whether they came from the cache.

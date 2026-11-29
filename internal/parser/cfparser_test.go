@@ -547,8 +547,8 @@ func TestParseComponentRefs_ThisAssignmentScript(t *testing.T) {
 }
 
 func TestParseComponentRefs_ThisAssignmentTag(t *testing.T) {
-	refs := ParseComponentRefs(testURI, `<cfcomponent><cfset VARIABLES.prs = this></cfcomponent>`)
-	assertFirstRef(t, refs, "prs", "/test.cfc")
+	refs := ParseComponentRefs(testURI, `<cfcomponent><cfset VARIABLES.migrations = this></cfcomponent>`)
+	assertFirstRef(t, refs, "migrations", "/test.cfc")
 }
 
 func TestParseComponentRefs_CfInvokeReversed(t *testing.T) {
@@ -1222,7 +1222,7 @@ func TestResolverRefs_MultiLineCall(t *testing.T) {
 	<cfset var sessionId = "123" />
 	<cfset var appId = "app" />
 
-	<cfset var user = VARIABLES._kernel.getUser(
+	<cfset var user = VARIABLES._services.getUser(
 				token=authtoken,
 				sessionId=sessionId,
 				isDomain=true,
@@ -1273,20 +1273,20 @@ func TestExpressionMappings_ReplacesHashExpressions(t *testing.T) {
 
 	pr := ParseWithOptions(testURI, content, &ParseOptions{
 		ExpressionMappings: map[string]string{
-			"#VARIABLES._core#": "packages.tass.core.",
+			"#VARIABLES._core#": "packages.acme.core.",
 		},
 	})
 
 	var found bool
 
 	for _, ref := range pr.ComponentRefs {
-		if ref.Variable == "runner" && ref.Component == "packages.tass.core.update.run" {
+		if ref.Variable == "runner" && ref.Component == "packages.acme.core.update.run" {
 			found = true
 		}
 	}
 
 	if !found {
-		t.Errorf("expected runner → packages.tass.core.update.run, got %v", pr.ComponentRefs)
+		t.Errorf("expected runner → packages.acme.core.update.run, got %v", pr.ComponentRefs)
 	}
 }
 
@@ -1401,9 +1401,9 @@ func TestSimpleMatch_FirstSuffix(t *testing.T) {
 		Prefix:  "getController",
 	}}
 
-	comp := ResolveFromCall(`getController("kiosk").getFilterArray(filterType="students")`, resolvers)
-	if comp != "packages.kiosk.controller" {
-		t.Errorf("expected packages.kiosk.controller, got %q", comp)
+	comp := ResolveFromCall(`getController("portal").getFilterArray(filterType="students")`, resolvers)
+	if comp != "packages.portal.controller" {
+		t.Errorf("expected packages.portal.controller, got %q", comp)
 	}
 }
 
@@ -2461,7 +2461,7 @@ func TestResolverMatch_PipeDelimitedPrefix_OverlappingAlternatives(t *testing.T)
 
 // TestResolverMatch_PipeDelimitedPrefix_ThreeAlternatives covers a Prefix with more than two
 // pipe-delimited alternatives (the earlier tests only use two), matching the shape of the real
-// merged config entries this feature was built for (e.g. the tassweb "nocheck" and
+// merged config entries this feature was built for (e.g. the acmeweb "nocheck" and
 // "subservices" groups collapse 4-6 entries into one resolver each).
 func TestResolverMatch_PipeDelimitedPrefix_ThreeAlternatives(t *testing.T) {
 	resolvers := []Resolver{
@@ -2601,7 +2601,7 @@ func TestResolverMatch_PipeDelimitedPrefix_AssignmentCallSite(t *testing.T) {
 // matchResolverWithCache so regex-mode (merged) resolvers are recognized too.
 func TestResolverMatch_PipeDelimitedPrefix_BareNameFallback(t *testing.T) {
 	resolvers := []Resolver{
-		{Match: `_kernel\.createDocument\([^)]*\)|^document(?:\(\))?$`, Resolve: "reporting.itext", Prefix: "_kernel.createDocument|document"},
+		{Match: `_services\.createDocument\([^)]*\)|^document(?:\(\))?$`, Resolve: "reporting.itext", Prefix: "_services.createDocument|document"},
 	}
 
 	content := `<cfset style = document.loadStylesheet(cssfile="x",properties="y")>`
@@ -2624,17 +2624,17 @@ func TestResolverMatch_PipeDelimitedPrefix_BareNameFallback(t *testing.T) {
 // counterpart to TestResolverMatch_PipeDelimitedPrefix_BareNameFallback above: tryResolveCall's
 // own "bare name" fallback (script_parser.go) had the identical r.simple-only bug as
 // tag_parser.go's checkSetRHSStr, just on a different call shape — a bare function call with no
-// dot chain (e.g. "svc = _kernel()") rather than an obj.method() chain. The resolver's Match has
+// dot chain (e.g. "svc = _services()") rather than an obj.method() chain. The resolver's Match has
 // no optional-parens tail, so the earlier "callExpr()" attempt must fail and fall through to the
 // bare-name check for this test to actually exercise that code path.
 func TestResolverMatch_PipeDelimitedPrefix_ScriptBareNameFallback(t *testing.T) {
 	resolvers := []Resolver{
-		{Match: `_kernel\.foo\([^)]*\)|^_kernel$`, Resolve: "core.kernel2", Prefix: "_kernel.foo|_kernel"},
+		{Match: `_services\.foo\([^)]*\)|^_services$`, Resolve: "core.servicehub", Prefix: "_services.foo|_services"},
 	}
 
 	content := `component {
 	function work() {
-		svc = _kernel();
+		svc = _services();
 	}
 }`
 	pr := ParseWithOptions(testURI, content, &ParseOptions{Resolvers: resolvers, ScanAllScopes: true})
@@ -2648,15 +2648,15 @@ func TestResolverMatch_PipeDelimitedPrefix_ScriptBareNameFallback(t *testing.T) 
 		}
 	}
 
-	if found != "core.kernel2" {
-		t.Errorf("expected svc -> core.kernel2, got %q", found)
+	if found != "core.servicehub" {
+		t.Errorf("expected svc -> core.servicehub, got %q", found)
 	}
 }
 
 func TestResolverMatch_VariousPatterns(t *testing.T) {
 	resolvers := []Resolver{
 		{Match: `getService("$1")`, Resolve: "services.$1.service", Prefix: "getService"},
-		{Match: `_parent`, Resolve: "core.kernel2", Prefix: "_parent"},
+		{Match: `_parent`, Resolve: "core.servicehub", Prefix: "_parent"},
 		{Match: `getController("$1")`, Resolve: "controllers.$1", Prefix: "getController"},
 	}
 
@@ -2666,9 +2666,9 @@ func TestResolverMatch_VariousPatterns(t *testing.T) {
 	}{
 		{`getService("user")`, "services.user.service"},
 		{`getService("timetable")`, "services.timetable.service"},
-		{`_parent`, "core.kernel2"},
-		{`getController("kiosk")`, "controllers.kiosk"},
-		{`getController("kiosk").doStuff()`, "controllers.kiosk"},
+		{`_parent`, "core.servicehub"},
+		{`getController("portal")`, "controllers.portal"},
+		{`getController("portal").doStuff()`, "controllers.portal"},
 		{`unknownFunc()`, ""},
 	}
 
@@ -2773,17 +2773,17 @@ func TestResolveFromCall_DiscardedCaptureDottedChain(t *testing.T) {
 // TestResolveFromCall_CaseFoldedPlaceholder covers the ${1:lower}/${1:upper} substitution
 // modifiers, which let a single templated resolver replace a family of per-name resolvers
 // whose target is `packages.<lowercase-of-captured-name>` — the captured value is normally
-// written in call-site case (e.g. `getPageTools()` captures "PageTools"), but CFML package
+// written in call-site case (e.g. `getToolkit()` captures "Toolkit"), but CFML package
 // paths are conventionally lowercase, so a plain $1 substitution would resolve the wrong,
 // wrongly-cased path. Covers both the simple-match ($1 in Match, no backslash) and regex-match
 // (capture group in Match) code paths, since substitutePlaceholder is shared by both.
 func TestResolveFromCall_CaseFoldedPlaceholder(t *testing.T) {
 	simpleResolvers := []Resolver{
-		{Match: "get$1()", Resolve: "tassweb.packages.tass.${1:lower}", Prefix: "get"},
+		{Match: "get$1()", Resolve: "acmeweb.packages.acme.${1:lower}", Prefix: "get"},
 	}
 
 	regexResolvers := []Resolver{
-		{Match: `get([A-Za-z]+)\(\)`, Resolve: "tassweb.packages.tass.${1:lower}", Prefix: "get"},
+		{Match: `get([A-Za-z]+)\(\)`, Resolve: "acmeweb.packages.acme.${1:lower}", Prefix: "get"},
 	}
 
 	upperResolvers := []Resolver{
@@ -2796,9 +2796,9 @@ func TestResolveFromCall_CaseFoldedPlaceholder(t *testing.T) {
 		expr      string
 		expected  string
 	}{
-		{"simple lower", simpleResolvers, "getPageTools()", "tassweb.packages.tass.pagetools"},
-		{"simple lower, already lowercase call", simpleResolvers, "getLockBroker()", "tassweb.packages.tass.lockbroker"},
-		{"regex lower", regexResolvers, "getPageTools()", "tassweb.packages.tass.pagetools"},
+		{"simple lower", simpleResolvers, "getToolkit()", "acmeweb.packages.acme.toolkit"},
+		{"simple lower, already lowercase call", simpleResolvers, "getLockManager()", "acmeweb.packages.acme.lockmanager"},
+		{"regex lower", regexResolvers, "getToolkit()", "acmeweb.packages.acme.toolkit"},
 		{"upper", upperResolvers, "getFoo()", "constants.FOO"},
 	}
 
@@ -3492,7 +3492,7 @@ func TestTagParser_ConcatenatedAssignment_NoSpuriousCall(t *testing.T) {
 
 // TestFuncLookup_ChainedCallOverridesGenericResolver simulates the java stub
 // factory pattern (Signature.getInstance() returning another Signature): a
-// generic catch-all componentResolver (get(\w+)() -> packages.tass.<name>)
+// generic catch-all componentResolver (get(\w+)() -> packages.acme.<name>)
 // would otherwise misfire on jss.getInstance(...) and resolve jssInstance to
 // the wrong component. FuncLookup — modeling the stub's own declared return
 // type via applyChainedReturnLookup — must take priority.
@@ -3518,7 +3518,7 @@ func TestFuncLookup_ChainedCallOverridesGenericResolver(t *testing.T) {
 		{
 			// Generic catch-all getter resolver — the false-positive source.
 			Match:   `get([A-Za-z]+)\(\)`,
-			Resolve: "packages.tass.${1:lower}",
+			Resolve: "packages.acme.${1:lower}",
 			Prefix:  "get",
 		},
 	}
@@ -3689,7 +3689,7 @@ func TestChainedAssignRHS_ResolvedFirstHopKeepsItsArguments(t *testing.T) {
 
 	resolvers := []Resolver{
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
-		{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.tass.${1:lower}", Prefix: "get"},
+		{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.acme.${1:lower}", Prefix: "get"},
 	}
 
 	pr := ParseWithOptions(testURI, content, &ParseOptions{
@@ -3730,19 +3730,19 @@ func TestChainedCall_ResolvedFirstHopOutsideAssignment(t *testing.T) {
 	function work() {
 		getService("a").callA();
 		VARIABLES._parent.getService("b").callB();
-		temp.x = VARIABLES._kernel.getService("c").callC();
+		temp.x = VARIABLES._services.getService("c").callC();
 		result["x"] = _parent.getService("d").callD();
 		if (NOT getService("e").callE()) {}
 		y = compareNoCase(trim(getService("f").callF()), "x");
 		z = getService(service="g").callG();
-		getObjInit().callH();
+		getSqlHelper().callH();
 	}
 }`
 
 	resolvers := []Resolver{
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
-		{Match: `^getObjInit(?:\(\))?$`, Resolve: "packages.h.service", Prefix: "getObjInit"},
-		{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.tass.${1:lower}", Prefix: "get"},
+		{Match: `^getSqlHelper(?:\(\))?$`, Resolve: "packages.h.service", Prefix: "getSqlHelper"},
+		{Match: `get([A-Za-z]+)\(\)`, Resolve: "packages.acme.${1:lower}", Prefix: "get"},
 	}
 
 	pr := ParseWithOptions(testURI, content, &ParseOptions{
@@ -3891,7 +3891,7 @@ func TestBracketIndexedChain_ScopedAssignment(t *testing.T) {
 // for <cfargument> Type/Hint, extended to the function's own return type.
 func TestTagParser_FunctionReturnHintPromotion(t *testing.T) {
 	content := `<cfcomponent>
-<cffunction name="getJavaUtils" access="public" output="false" returntype="struct" hint="tassreporting.packages.reporting.helpers.javautils">
+<cffunction name="getJavaUtils" access="public" output="false" returntype="struct" hint="acmereporting.packages.reporting.helpers.javautils">
 	<cfreturn VARIABLES._javaUtils />
 </cffunction>
 </cfcomponent>`
@@ -3902,7 +3902,7 @@ func TestTagParser_FunctionReturnHintPromotion(t *testing.T) {
 		t.Fatalf("expected 1 func, got %d", len(pr.Funcs))
 	}
 
-	want := "tassreporting.packages.reporting.helpers.javautils"
+	want := "acmereporting.packages.reporting.helpers.javautils"
 	if pr.Funcs[0].ReturnType != want {
 		t.Errorf("expected ReturnType %q, got %q", want, pr.Funcs[0].ReturnType)
 	}
@@ -3942,14 +3942,14 @@ func TestServiceProperty_FileLevel(t *testing.T) {
 	<cfreturn this />
 </cffunction>
 <cffunction name="getDonorAddress">
-	<!--- @serviceproperty donorObj package|sandbox.tasscom.components.donor --->
+	<!--- @serviceproperty donorObj package|sandbox.acmecom.components.donor --->
 	<cfset addrStruct = VARIABLES.donorObj.getAddress()>
 </cffunction>
 </cfcomponent>`
 
 	pr := ParseWithOptions(testURI, content, &ParseOptions{
 		ServicePropertyResolvers: map[string]string{
-			"package": "tassweb.packages.${name}",
+			"package": "acmeweb.packages.${name}",
 		},
 	})
 
@@ -3968,7 +3968,7 @@ func TestServiceProperty_FileLevel(t *testing.T) {
 		t.Fatalf("expected a ComponentRef for donorObj in getDonorAddress, got %+v", refs)
 	}
 
-	want := "tassweb.packages.sandbox.tasscom.components.donor"
+	want := "acmeweb.packages.sandbox.acmecom.components.donor"
 	if found.Component != want {
 		t.Errorf("expected donorObj Component %q, got %q", want, found.Component)
 	}
@@ -3987,7 +3987,7 @@ func TestServiceProperty_UnknownKindIgnored(t *testing.T) {
 
 	pr := ParseWithOptions(testURI, content, &ParseOptions{
 		ServicePropertyResolvers: map[string]string{
-			"package": "tassweb.packages.${name}",
+			"package": "acmeweb.packages.${name}",
 		},
 	})
 
@@ -4044,7 +4044,7 @@ func TestServiceProperty_BracketIndexedReceiver(t *testing.T) {
 
 	pr := ParseWithOptions(testURI, content, &ParseOptions{
 		ServicePropertyResolvers: map[string]string{
-			"package": "tassweb.packages.${name}",
+			"package": "acmeweb.packages.${name}",
 		},
 	})
 
@@ -4063,7 +4063,7 @@ func TestServiceProperty_BracketIndexedReceiver(t *testing.T) {
 		t.Fatalf("expected a ComponentRef for \"data[i]\" (stripped from \"result.data[i]\"), got %+v", refs)
 	}
 
-	want := "tassweb.packages.payroll.bean.employee"
+	want := "acmeweb.packages.payroll.bean.employee"
 	if found.Component != want {
 		t.Errorf("expected Component %q, got %q", want, found.Component)
 	}
@@ -4109,7 +4109,7 @@ func TestServiceProperty_BracketWithInternalDot(t *testing.T) {
 
 	pr := ParseWithOptions(testURI, content, &ParseOptions{
 		ServicePropertyResolvers: map[string]string{
-			"package": "tassweb.packages.${name}",
+			"package": "acmeweb.packages.${name}",
 		},
 	})
 
@@ -4128,7 +4128,7 @@ func TestServiceProperty_BracketWithInternalDot(t *testing.T) {
 		t.Fatalf("expected a ComponentRef for \"linkMap[arguments.startSource]\" (unchanged, no top-level dot), got %+v", refs)
 	}
 
-	want := "tassweb.packages.process.processinterface"
+	want := "acmeweb.packages.process.processinterface"
 	if found.Component != want {
 		t.Errorf("expected Component %q, got %q", want, found.Component)
 	}
@@ -4166,14 +4166,14 @@ func TestResolverMatch_Anchored(t *testing.T) {
 
 	// A broad catch-all matching a getter buried in a longer chain.
 	catchAll := []Resolver{
-		{Match: "get$1()", Resolve: "packages.tass.${1:lower}", Prefix: "get"},
+		{Match: "get$1()", Resolve: "packages.acme.${1:lower}", Prefix: "get"},
 	}
-	if got := ResolveFromCall("VARIABLES._document.getDirectContent()", catchAll); got != "packages.tass.directcontent" {
-		t.Errorf("unanchored catch-all = %q, want packages.tass.directcontent (the documented false positive)", got)
+	if got := ResolveFromCall("VARIABLES._document.getDirectContent()", catchAll); got != "packages.acme.directcontent" {
+		t.Errorf("unanchored catch-all = %q, want packages.acme.directcontent (the documented false positive)", got)
 	}
 
 	catchAllAnchored := []Resolver{
-		{Match: "get$1()", Resolve: "packages.tass.${1:lower}", Prefix: "get", Anchored: true},
+		{Match: "get$1()", Resolve: "packages.acme.${1:lower}", Prefix: "get", Anchored: true},
 	}
 
 	if got := ResolveFromCall("VARIABLES._document.getDirectContent()", catchAllAnchored); got != "" {
@@ -4181,8 +4181,8 @@ func TestResolverMatch_Anchored(t *testing.T) {
 	}
 
 	// The factory calls the catch-all was written for are bare, so they still resolve.
-	if got := ResolveFromCall("getPageTools()", catchAllAnchored); got != "packages.tass.pagetools" {
-		t.Errorf("anchored catch-all on a bare factory call = %q, want packages.tass.pagetools", got)
+	if got := ResolveFromCall("getToolkit()", catchAllAnchored); got != "packages.acme.toolkit" {
+		t.Errorf("anchored catch-all on a bare factory call = %q, want packages.acme.toolkit", got)
 	}
 }
 

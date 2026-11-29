@@ -531,7 +531,7 @@ func (p *tagParser) dispatchCFTag(ch byte, tag string, idx, tagEnd, line int) {
 // nextTagStart steps over a #...# span because markup inside one is an
 // argument, not a tag. That holds only where hashes are evaluated. Outside an
 // output context a hash is a literal character, and taking one as a span's
-// opening hid real tags: a Handlebars "{{#associated_rolls}}" in a kiosk
+// opening hid real tags: a Handlebars "{{#associated_rolls}}" in a portal
 // template paired with a hash far below, the walk stepped over every tag
 // between them, and the <cfif> conditions there lost their calls — which the
 // old reading only recovered by scanning the whole run as one expression.

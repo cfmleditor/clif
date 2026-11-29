@@ -13,10 +13,10 @@ import (
 func TestInitializeAppliesExpressionMappings(t *testing.T) {
 	s := initializeWithConfig(t, `{
 		"mappings": {"models": "./src/models"},
-		"expressionMappings": {"#VARIABLES._core#": "packages.tass.core."}
+		"expressionMappings": {"#VARIABLES._core#": "packages.acme.core."}
 	}`)
 
-	if got := s.ExpressionMappings["#VARIABLES._core#"]; got != "packages.tass.core." {
+	if got := s.ExpressionMappings["#VARIABLES._core#"]; got != "packages.acme.core." {
 		t.Errorf("expressionMappings not applied to the server: got %q", got)
 	}
 }

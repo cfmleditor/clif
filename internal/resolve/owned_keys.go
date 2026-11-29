@@ -437,7 +437,7 @@ func functionSource(source *sourceInfo, name string) string {
 // tagFunctionBodies is the body of each `<cffunction>` in the source by its
 // lowercased name, the first declaration of a name winning, read once per
 // source: functionSource is asked for every owned-key candidate, and reading
-// the whole file for each was 4% of tassweb's scan.
+// the whole file for each was 4% of acmeweb's scan.
 func (s *sourceInfo) tagFunctionBodies() map[string]string {
 	if s.derived == nil {
 		return tagFunctionBodies(s.content, s.functionSpans())

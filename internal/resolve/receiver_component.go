@@ -452,7 +452,7 @@ func funcScopedRef(pr *parser.ParseResult, line uint32, name string, in parser.R
 // so an earlier or later assignment the variable does have is found instead.
 func funcScopedRefFor(pr *parser.ParseResult, line uint32, name string, in parser.RefScope, method string, call *parser.CallSite) *parser.ComponentRef {
 	// Each function's scope, then the file's top level. The scopes are read in
-	// place: copying them to append the top level was 2.7 GB of a tassweb scan.
+	// place: copying them to append the top level was 2.7 GB of an acmeweb scan.
 	for scopeIndex := 0; scopeIndex <= len(pr.Scopes); scopeIndex++ {
 		var scope parser.FuncScope
 		if scopeIndex < len(pr.Scopes) {

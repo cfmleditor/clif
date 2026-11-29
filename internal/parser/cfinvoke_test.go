@@ -16,7 +16,7 @@ func invokeFunction(t *testing.T, pr *ParseResult, name string) *FunctionDef {
 	return nil
 }
 
-// kernel2.getSandBox: result first holds the sandbox service, then what a
+// servicehub.getSandBox: result first holds the sandbox service, then what a
 // computed method of it returns. The function returns the second, which the
 // source cannot name.
 func TestCfInvokeOfAComputedMethodIsDynamic(t *testing.T) {

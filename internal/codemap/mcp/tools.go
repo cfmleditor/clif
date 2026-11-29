@@ -52,7 +52,7 @@ func flag(desc string) map[string]any {
 }
 
 const idHelp = "Node id. A function is \"<file>::<lowercased name>\", e.g. " +
-	"\"packages/tass/core/user.cfc::checkpermslist\". A file is its path relative to the map root. " +
+	"\"packages/acme/core/user.cfc::checkpermslist\". A file is its path relative to the map root. " +
 	"Use search_symbols to find one rather than guessing."
 
 func (s *Server) tools() []tool {

@@ -38,7 +38,7 @@ type lookupCtx struct {
 	// callers lets an untyped argument be typed by what its callers pass,
 	// inside the lookup. It is set only when canResolveCall asks again for
 	// a call nothing else answered: asked for every receiver, inference was
-	// most of a tassweb scan's CPU.
+	// most of an acmeweb scan's CPU.
 	callers bool
 }
 
@@ -346,7 +346,7 @@ func (r *Resolver) assignedShape(variable, rhs string, line, evalLine uint32, ev
 // component, or there is none. With dynamic, a method returning a dynamic
 // value ("$any") makes the answer "$any", as the parse types the same
 // assignment when it can see the receiver: `paragraph =
-// document.createParagraph()` on tassweb's resolver-typed document, whose
+// document.createParagraph()` on acmeweb's resolver-typed document, whose
 // createParagraph returns a string or one of three paragraph kinds.
 func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *parser.ParseResult, baseDir string, ctx lookupCtx, dynamic bool) string {
 	receiver, calls, ok := callChain(rhs)
@@ -794,7 +794,7 @@ func (r *Resolver) variablesAssignment(pr *parser.ParseResult, name, caller stri
 //
 // matched it. It looks only where name is, and what precedes it there: the
 // expression, compiled per name and run over the function above every call,
-// was 4% of a tassweb scan's CPU. TestTextDeclaresLocalMatchesTheExpression holds
+// was 4% of an acmeweb scan's CPU. TestTextDeclaresLocalMatchesTheExpression holds
 // the two together.
 func textDeclaresLocal(text, name string) bool {
 	if name == "" {

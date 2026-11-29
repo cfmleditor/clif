@@ -10,8 +10,8 @@
 // orphaned.
 //
 // The convention is configuration, not code. FW/1 maps "section.item" to
-// controllers/section.cfc's item() and views/section/item.cfm; TASS maps
-// "kiosk.customrollcall.dialog.custom.roll" to packages/tass/kiosk-customrollcall.cfc's
+// controllers/section.cfc's item() and views/section/item.cfm; Acme maps
+// "portal.customrollcall.dialog.custom.roll" to packages/acme/portal-customrollcall.cfc's
 // dialogCustomRoll(). Those are the same shape with different templates, and a
 // third framework will be a third set — so the rules live in .clif.json and
 // this package only knows how to apply them.
@@ -32,7 +32,7 @@ type Config struct {
 	Attributes []string `json:"attributes,omitempty"`
 
 	// QueryParams are URL parameter names that carry a route, e.g. "do" for links
-	// written href="index.cfm?do=kiosk.lms.main.learningobjects". Such a value sits
+	// written href="index.cfm?do=portal.lms.main.learningobjects". Such a value sits
 	// inside the href's own quotes, so it runs to the next URL delimiter rather
 	// than to a quote.
 	QueryParams []string `json:"queryParams,omitempty"`
@@ -55,15 +55,15 @@ type Config struct {
 	// the first URL delimiter rather than rejected for containing one.
 	Functions []string `json:"functions,omitempty"`
 
-	// Aliases rewrite a leading portion of a route before any rule is tried. TASS
+	// Aliases rewrite a leading portion of a route before any rule is tried. Acme
 	// spells "the product this page is being served by" as "ui.web", and a view
 	// shared between products resolves into whichever one is running — so an alias
 	// maps to *several* replacements and every one is a candidate.
 	Aliases map[string][]string `json:"aliases,omitempty"`
 
 	// Suffixes are trailing segments that wrap a route rather than being part of
-	// it. TASS writes "kiosk.lms.lms_grades.iframe" for the route
-	// kiosk.lms.lms_grades loaded inside an iframe container: the suffix says how
+	// it. Acme writes "portal.lms.lms_grades.iframe" for the route
+	// portal.lms.lms_grades loaded inside an iframe container: the suffix says how
 	// the target is presented, not what it is.
 	//
 	// The route is tried as written first, so a suffix that is also a real
@@ -80,7 +80,7 @@ type Config struct {
 
 // ControllerRule maps a route onto a component and a method.
 type ControllerRule struct {
-	// Component is a dot-path template, e.g. "packages.tass.${1}-${2}".
+	// Component is a dot-path template, e.g. "packages.acme.${1}-${2}".
 	Component string `json:"component"`
 
 	// Method is a template for the method name, e.g. "${3+:concat}".
@@ -239,8 +239,8 @@ func tmplRefs(tmpl string) [][]int {
 // expandAll returns every candidate a template produces, most specific first.
 //
 // Only :search yields more than one. A route's segments do not say where the
-// controller's name stops and the method's begins: TASS spells
-// "kiosk.student.main.student" as both studentMainStudent() and mainStudent()
+// controller's name stops and the method's begins: Acme spells
+// "portal.student.main.student" as both studentMainStudent() and mainStudent()
 // depending on the controller, and the difference is not visible in the route.
 // Enumerating start points is how a single rule covers both, instead of one
 // hand-written rule per start point — and because each candidate is still checked

@@ -8,7 +8,7 @@ import (
 )
 
 // Freed memory goes back to the OS slowly on its own, so after a stretch of
-// editing a daemon showed its peaks for long after: over 1,500 tassweb files
+// editing a daemon showed its peaks for long after: over 1,500 acmeweb files
 // opened, edited and closed, resident size rose to 330 MB while the live heap
 // was 34 MB. Once no message has arrived for idleReleaseAfter, the freed
 // memory the runtime still holds is returned in one go, as indexWorkspace does

@@ -54,8 +54,8 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 				// it.
 				//
 				// The consequence is that a controller template should be written
-				// through a mapping ("tassweb.packages.tass.${1}") rather than as a
-				// path relative to the workspace root ("packages.tass.${1}"). Both
+				// through a mapping ("acmeweb.packages.acme.${1}") rather than as a
+				// path relative to the workspace root ("packages.acme.${1}"). Both
 				// work when the root is the application; only the mapped form keeps
 				// working for a route in a sibling application's file.
 				base := ""

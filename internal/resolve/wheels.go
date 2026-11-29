@@ -151,7 +151,7 @@ func wheelsAssociations(src string, parse func() *parser.ParseResult) map[string
 	var definitions map[string]parser.FunctionDef
 
 	// An association is a call of one of these: a file with none is most
-	// files, and reading the calls of each was 4% of a tassweb scan's CPU.
+	// files, and reading the calls of each was 4% of an acmeweb scan's CPU.
 	if parser.IndexFold(src, "hasMany") < 0 && parser.IndexFold(src, "belongsTo") < 0 && parser.IndexFold(src, "hasOne") < 0 {
 		return definitions
 	}

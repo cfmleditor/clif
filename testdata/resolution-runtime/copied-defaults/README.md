@@ -9,7 +9,7 @@ bodies used Host when called through the Host slot. Both extracted local
 references failed to find the default helper. The Provider controls used Provider;
 supplied arguments stayed explicit while the copied body used Host.
 
-Execution used the existing local image tassjenkins_coldfusion_compile:latest,
+Execution used the existing local image ci_coldfusion_compile:latest,
 image ID sha256:47cad7a08017d960a62369558e33e720df5b5edd9a4a840fe28b87bb505a761f.
 The task container had network disabled and this directory mounted read-only
 at /app. Its entrypoint was overridden with /bin/sh; it started

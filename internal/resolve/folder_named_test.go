@@ -10,7 +10,7 @@ import (
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
-// folderWorkspace lays out two workspace folders side by side, as tassweb's
+// folderWorkspace lays out two workspace folders side by side, as acmeweb's
 // config does: app/ holds the components, other/ the code calling them. Their
 // parent is not a workspace folder, so nothing but the folder's name can make
 // app.packages.core.Kernel resolve.
@@ -50,7 +50,7 @@ func writeFile(t *testing.T, path string) {
 	}
 }
 
-// TestAWorkspaceFolderImpliesAMappingOfItsName is tassweb's config without its
+// TestAWorkspaceFolderImpliesAMappingOfItsName is acmeweb's config without its
 // mappings. All three of them named a workspace folder by its own name, and
 // removing them left 250,000 calls unresolved.
 func TestAWorkspaceFolderImpliesAMappingOfItsName(t *testing.T) {

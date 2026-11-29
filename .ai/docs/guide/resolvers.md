@@ -74,17 +74,17 @@ the expression — so this is purely a fast-lookup mechanism, not a change to ma
 
 Gotcha when merging plain bare-word entries this way: `match`'s regex-vs-simple decision
 (`isRegexPattern`) is triggered *only* by a literal backslash in `match` — it has nothing to do
-with `prefix` or with `|` in `match`. A merged pattern like `match: "kernel|_kernel"` has no
+with `prefix` or with `|` in `match`. A merged pattern like `match: "kernel|_services"` has no
 backslash, so it is compared as one literal string (never equal to either bare word), not as
 alternation — silently matching nothing. Give merged bare-word alternatives a real anchor that
-needs escaping, e.g. `"^kernel(?:\\(\\))?$|^_kernel(?:\\(\\))?$"`.
+needs escaping, e.g. `"^kernel(?:\\(\\))?$|^_services(?:\\(\\))?$"`.
 
 **Case-folded placeholders in `resolve`** (`substitutePlaceholder`):
 
 Both simple prefix/suffix and regex matches substitute captures through the same helper, which
 supports `${N:lower}` and `${N:upper}` in addition to plain `$N`. Use `${1:lower}` to fold a
-captured value: `{"match": "get$1()", "resolve": "packages.tass.${1:lower}", "prefix": "get"}`
-turns `getPageTools()`, `getLockBroker()`, etc. into one resolver instead of one entry per name.
+captured value: `{"match": "get$1()", "resolve": "packages.acme.${1:lower}", "prefix": "get"}`
+turns `getToolkit()`, `getLockManager()`, etc. into one resolver instead of one entry per name.
 This only helps when the target path is a mechanical case-fold of the captured text — if the
 target name isn't derived from it at all (e.g. an `itextObj.Foo` family mapping to unrelated
 Java class names), each name still needs its own entry. Since path resolution is itself fully
@@ -394,14 +394,14 @@ substring comes *after* the longer one — or set `anchored`, which makes the or
 since every alternative that matches matches at 0.
 
 **Generic catch-all resolvers are the highest-risk case of this**, because they're deliberately
-broad. `{"match": "get$1()", "resolve": "tassweb.packages.tass.${1:lower}", "prefix": "get"}` is
+broad. `{"match": "get$1()", "resolve": "acmeweb.packages.acme.${1:lower}", "prefix": "get"}` is
 meant to cover a family of factory methods without one entry per name — but unanchored, `prefix:
 "get"` is found inside *any* identifier containing "get", including ordinary getters unrelated
 to the intended family, and including the `getDirectContent()` at the tail of
 `VARIABLES._document.getDirectContent()`. A catch-all this broad will win over a
 correct-but-absent answer (e.g. a generic `returntype="any"` that should fall through to `$any`)
 essentially every time a same-named `getXxx()` exists anywhere in the workspace. Anchoring it
-is usually the right call: the bare factory calls it was written for (`getPageTools()`) start at
+is usually the right call: the bare factory calls it was written for (`getToolkit()`) start at
 position 0, and the chained getters it was never meant to claim do not. Otherwise the options
 are narrowing the `match` regex to an explicit alternation of the real factory names, or
 accepting the false positive and overriding it with a more specific resolver listed earlier.
@@ -412,7 +412,7 @@ be traced to the exact `componentResolvers` entry instead of just "a componentRe
 ## Expression mappings
 
 `expressionMappings` is a flat `map[string]string` of runtime expression → static value
-substitutions (e.g. `"#VARIABLES._core#": "packages.tass.core."`), applied to component-path
+substitutions (e.g. `"#VARIABLES._core#": "packages.acme.core."`), applied to component-path
 strings before resolution. Unlike `componentResolvers`, there is no `match`/regex support — each
 key is matched with a plain `strings.Contains` and replaced with `strings.ReplaceAll`.
 

@@ -34,7 +34,7 @@ func MemberReceiverName(variable string) (string, RefScope, bool) {
 
 // memberValueKept reports whether a value that is not a component path still
 // types a member: a dynamic one, or a native or built-in one. Not a struct:
-// that is the placeholder a component is so often handed in for (tassweb's
+// that is the placeholder a component is so often handed in for (acmeweb's
 // `<cfparam name="attributes.displayFormatObject" type="struct"
 // default="#StructNew()#">`, which callers pass a component through), and a
 // member has no later assignment to set it aside for (nativeDefaultOverwritten).

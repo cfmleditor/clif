@@ -47,7 +47,7 @@ func TestDeclaresShortcutNeverHidesADeclaration(t *testing.T) {
 // Each shortcut answer is a search of the whole file, and the resolver asks
 // Declares of many names in one file: past maxDeclareScans names the file's
 // variables are read once instead, as they were before the shortcut. Without
-// the bound a tassweb scan took 3.6s longer.
+// the bound an acmeweb scan took 3.6s longer.
 func TestDeclaresSearchesTheFileABoundedNumberOfTimes(t *testing.T) {
 	src := "<cfscript>" + strings.Repeat("x = f(); ", 1000) + "</cfscript>"
 	pr := Parse(uri.File("/t.cfm"), src)

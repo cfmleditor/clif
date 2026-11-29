@@ -10,16 +10,21 @@ import (
 	"go.lsp.dev/uri"
 )
 
-func TestBenchTasswebParse(t *testing.T) {
+func TestBenchWorkspaceParse(t *testing.T) {
 	// A timing run over a whole workspace, not a check: under -race it takes
 	// longer than go test's ten-minute limit, which made `make check` fail.
 	if testing.Short() {
 		t.Skip("whole-workspace timing; run without -short")
 	}
 
-	root := os.ExpandEnv("$HOME/tassdev/tassweb")
+	// CLIF_BENCH_WORKSPACE names the directory of CFML to time.
+	root := os.Getenv("CLIF_BENCH_WORKSPACE")
+	if root == "" {
+		t.Skip("set CLIF_BENCH_WORKSPACE to a directory of CFML to time")
+	}
+
 	if _, err := os.Stat(root); err != nil {
-		t.Skip("tassweb not found")
+		t.Skip("CLIF_BENCH_WORKSPACE not found")
 	}
 
 	resolvers := []Resolver{

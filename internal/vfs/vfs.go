@@ -46,7 +46,7 @@ func (OS) ReadFile(path string) ([]byte, error) {
 // ReadFileString is the named file's text, without the copy string(data)
 // makes: ReadRegular returns bytes nothing else holds, and nothing writes to
 // them after this, so they can back the string. That copy was every file's
-// size again on each read of a batch scan (0.4 GB over tassweb).
+// size again on each read of a batch scan (0.4 GB over acmeweb).
 func (OS) ReadFileString(path string) (string, error) {
 	data, err := ReadRegular(path)
 	if len(data) == 0 {

@@ -1437,25 +1437,25 @@ are under `target/resolution/pr244-fresh-review/`.
 Full short tests, vet, and race tests for parser, resolver, server, unresolved,
 and code-map packages pass. These fixes remain local until committed/published.
 
-### Application validation: tassweb and nine apps
+### Application validation: acmeweb and nine apps
 
 The corpus above is mostly frameworks and engines, which describe their own
 classes. Applications were checked separately, each comparing v0.5.2 with this
 branch and listing, per finding, whether v0.5.2 extracted and resolved the same
 call (`unresolved --verbose`). Before these fixes the branch reported 7,105 of
-those regressions on tassweb and 244 across kiosk, parentlounge, studentcafe,
+those regressions on acmeweb and 244 across portal, memberhub, guesthub,
 MuraCMS, ContentBox, Slatwall, cfdocs, coldbox-samples and lucee-docs. Each
 cause has a test that fails without its fix:
 
 | Cause | Fix | Calls |
 |---|---|---:|
-| `VARIABLES._parent = StructNew()` in every tassweb component, replaced in `init()` by a `type="struct"` argument, outranked the `_parent` componentResolver | `nativeDefaultOverwritten`: a struct-typed ref, or a bare `StructNew()`/`{}` last assigned, is passed over for a method a struct lacks | 7,105 |
+| `VARIABLES._parent = StructNew()` in every acmeweb component, replaced in `init()` by a `type="struct"` argument, outranked the `_parent` componentResolver | `nativeDefaultOverwritten`: a struct-typed ref, or a bare `StructNew()`/`{}` last assigned, is passed over for a method a struct lacks | 7,105 |
 | `Name@module` found once per application in a multi-app workspace (coldbox-samples) was ambiguous | `inModuleModels` prefers the copy in the caller's application (`sameApplication`) | 98 |
 | Hibernate Session/ClassMetadata contracts lacked `beginTransaction`, `createCriteria`, `getIdentifierType`, `getPropertyType`, `hasIdentifierProperty`, `getTableName`, Lucee's `getActualSession` | contracts extended, results dynamic except booleans and strings | ~50 |
 | A loop over `pageService.getAll()` from an uninstalled module's model left its variable untyped though calls on the receiver were accepted | `collectionExpressionElement` returns `$any` for a dynamic receiver | 40 |
 | The new Mura preset typed `$`, and `$.event()` declares no return type | zero-argument `event()` is `mura.servletEvent|mura.event`, as `content()` and `siteConfig()` were | 35 |
 
-Left after the PR-244 batch: tassweb 0, the nine apps 22 (Mura 14 chains
+Left after the PR-244 batch: acmeweb 0, the nine apps 22 (Mura 14 chains
 through event methods with no declared return type, the long-standing "no
 component return type" rule; coldbox-samples 7 unexamined; cfdocs 1, a string
 typed in one `<cfif>` branch and read after an `elseif` reassignment that

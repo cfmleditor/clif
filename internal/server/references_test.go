@@ -306,22 +306,22 @@ func TestReferencesToAComponentPath(t *testing.T) {
 // TestComponentEntryAnchorsOnTheVariable is why a component entry whose line
 // does not name the component is anchored rather than dropped. A
 // componentResolver establishes a reference from an expression that never
-// spells the resolved path — `svc = getPageTools()` is a reference to
-// packages.tass.pagetools, and "pagetools" appears nowhere on the line — so
+// spells the resolved path — `svc = getToolkit()` is a reference to
+// packages.acme.toolkit, and "toolkit" appears nowhere on the line — so
 // dropping those would lose most instantiation sites in exactly the
 // resolver-configured projects this server exists for.
 func TestComponentEntryAnchorsOnTheVariable(t *testing.T) {
 	srv := newTestServer()
 	path := filepath.Join(t.TempDir(), "a.cfc")
-	srv.setDocument(cfpath.ToURI(path), "component {\n\tsvc = getPageTools();\n}\n")
+	srv.setDocument(cfpath.ToURI(path), "component {\n\tsvc = getToolkit();\n}\n")
 
-	locs := srv.entryLocations([]refs.Entry{{File: path, Variable: "svc", Line: 1}}, "pagetools", true)
+	locs := srv.entryLocations([]refs.Entry{{File: path, Variable: "svc", Line: 1}}, "toolkit", true)
 
 	if len(locs) != 1 {
 		t.Fatalf("resolver-established reference dropped: %+v", locs)
 	}
 
-	// "\tsvc = getPageTools();" — svc starts at 1.
+	// "\tsvc = getToolkit();" — svc starts at 1.
 	if locs[0].Range.Start.Character != 1 || locs[0].Range.End.Character != 4 {
 		t.Errorf("range = %d-%d, want 1-4 (the receiving variable)",
 			locs[0].Range.Start.Character, locs[0].Range.End.Character)
@@ -337,7 +337,7 @@ func TestComponentEntryWithNothingToAnchorOnIsDropped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.cfc")
 	srv.setDocument(cfpath.ToURI(path), "component {\n\tsomethingElse();\n}\n")
 
-	if locs := srv.entryLocations([]refs.Entry{{File: path, Variable: "svc", Line: 1}}, "pagetools", true); len(locs) != 0 {
+	if locs := srv.entryLocations([]refs.Entry{{File: path, Variable: "svc", Line: 1}}, "toolkit", true); len(locs) != 0 {
 		t.Errorf("entry kept with nothing on the line to anchor it: %+v", locs)
 	}
 }

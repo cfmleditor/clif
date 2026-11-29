@@ -182,7 +182,7 @@ func (r *Resolver) lookupFunc(cfcPath, funcName string, depth int) *parser.Funct
 
 	// funcCache has a lock of its own. Under r.mu, which some sixty caches
 	// share, every miss's write here blocked every reader of all of them, and
-	// it was the most contended lock in a batch scan: 0.8s of tassweb's
+	// it was the most contended lock in a batch scan: 0.8s of acmeweb's
 	// workers' time waiting.
 	r.funcMu.RLock()
 	def, ok := r.funcCache.entries[key]

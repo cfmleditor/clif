@@ -368,7 +368,7 @@ func (r *Resolver) IndexFiles(files []string, visit func(f, content string, incl
 // IndexFilesUnder is IndexFiles with each file indexed by the resolver under
 // returns for it, in one pool. A workspace of several configs indexed one
 // config's files after another's, so every group waited on its slowest file
-// before the next began: on tassweb's eleven configs that was a second of a
+// before the next began: on acmeweb's eleven configs that was a second of a
 // six-second scan. under is called from the workers and must be safe to call
 // concurrently.
 //

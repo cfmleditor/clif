@@ -1,8 +1,8 @@
-# TASS support plan
+# Workspace support plan
 
-What cfmleditor-lsp would need to know about the TASS code base to give accurate lint
-results, safe quick-fixes and useful navigation there. It comes from the TASS-14904 / IMS-76
-lint clean-up across prs, kiosk, parentlounge, studentcafe, tassims and tassweb (October
+What cfmleditor-lsp would need to know about the Acme code base to give accurate lint
+results, safe quick-fixes and useful navigation there. It comes from a
+lint clean-up across migrations, portal, memberhub, guesthub, acmeims and acmeweb (October
 2026), where every fix was made by hand or by one-off scripts. Each item says how it showed
 up, so it can be re-checked against the repositories rather than taken on trust.
 
@@ -13,9 +13,9 @@ the work.
 
 ### 1.1 `cflint --write` writes to the nearest config, not the scanned project
 
-`cfmleditor-lsp cflint --write ~/tassdev/prs` found `~/tassdev/.cfmleditor.json` (prs has no
-config of its own) and replaced `~/tassdev/.cfmleditor-cflint.txt`, the workspace report,
-instead of `prs/.cfmleditor-cflint.txt`. Scanning without `--write` and filtering stdout
+`cfmleditor-lsp cflint --write ~/acmedev/migrations` found `~/acmedev/.cfmleditor.json` (migrations has no
+config of its own) and replaced `~/acmedev/.cfmleditor-cflint.txt`, the workspace report,
+instead of `migrations/.cfmleditor-cflint.txt`. Scanning without `--write` and filtering stdout
 works but loses the report header.
 
 **Build:** an `--out <file>` flag, or a per-project mode that writes
@@ -26,7 +26,7 @@ was used.
 
 CFLint reports an `IMPLICIT_SCOPE` or `MISSING_VAR` name once per run, so a project scan shows
 the first occurrence of a name and hides the rest. Fixing that occurrence exposes the next on
-the following scan. In tassweb this hid five `MISSING_VAR` findings (`dsnInfo`, `i`) and a
+the following scan. In acmeweb this hid five `MISSING_VAR` findings (`dsnInfo`, `i`) and a
 dozen implicit-scope reads until each file was linted on its own. The editor lints on save,
 per file, so developers see more than the committed report says.
 
@@ -38,7 +38,7 @@ so the report matches what the editor shows.
 For a multi-line `<cfquery>`, CFLint's line for `CFQUERYPARAM_REQ` is offset from the line
 holding the `#var#`. The clean-up had to search ±25 lines for the variable text to find it.
 An early script walked back to the nearest tag instead and put 31 ignores above `<cfquery>`
-in prs, silencing whole queries.
+in migrations, silencing whole queries.
 
 **Build:** map each CFLint finding to the expression it names (the message carries the
 variable text) before showing it or offering a fix.
@@ -65,51 +65,51 @@ cflint v0.3.3):
 Each was reproduced on a minimal file:
 
 - **Loop index or query column inside `<cfoutput>`.** `<cfoutput><cfloop index="i" ...>#i#</cfloop></cfoutput>` is flagged on the `<cfoutput>` line. The same loop outside `<cfoutput>` is not flagged. Raised as cfmleditor/CFLint#76.
-- **Literal text joined to `#expr#` inside `<cfoutput>`.** `'<cfoutput>purchasing/#a#&rowid=#b#</cfoutput>'` flags `purchasing` and `rowid`, and `id="<cfoutput>yeargroups-#i#</cfoutput>"` flags `yeargroups`. They look like arithmetic to the parser. Moving the literal text outside `<cfoutput>` clears it, which is the workaround used in kiosk and tassweb.
-- **`<!--->` as a comment opener** (asas `juniorschool/service.cfc`). CFLint treats the commented block as code and reports names inside it.
-- **A named argument called `case`.** `getTypicalParameterSetUp(abbrev="u", label="x", case="l")` is a `PARSE_ERROR` in `subservices/urlmaker/service.cfc`. `argumentCollection={"case"="l"}` parses.
-- **The `ERROR` scope in error templates** (`packages/tass/core/error.cfm`) is reported as an implicit-scope variable.
-- **CR-only line endings.** Several tassims model files (`binaryDAO.cfc`, `contactGateway.cfc` and others) use old Mac line endings, so any line-based tool sees one line.
+- **Literal text joined to `#expr#` inside `<cfoutput>`.** `'<cfoutput>purchasing/#a#&rowid=#b#</cfoutput>'` flags `purchasing` and `rowid`, and `id="<cfoutput>yeargroups-#i#</cfoutput>"` flags `yeargroups`. They look like arithmetic to the parser. Moving the literal text outside `<cfoutput>` clears it, which is the workaround used in portal and acmeweb.
+- **`<!--->` as a comment opener** (in a sibling repository's service component). CFLint treats the commented block as code and reports names inside it.
+- **A named argument called `case`.** `getTypicalParameterSetUp(abbrev="u", label="x", case="l")` is a `PARSE_ERROR`. `argumentCollection={"case"="l"}` parses.
+- **The `ERROR` scope in error templates** (`packages/acme/core/error.cfm`) is reported as an implicit-scope variable.
+- **CR-only line endings.** Several acmeims model files use old Mac line endings, so any line-based tool sees one line.
 
-## 2. How TASS code is structured
+## 2. How Acme code is structured
 
 Knowledge the resolver and scope analysis need. None of it can be inferred from a single file.
 
 ### 2.1 Where page variables live
 
-- **Kiosk views** are included by `index.cfm` at page level (`<cfinclude template="#REQUEST.context.getView('body')#">`), or by `Application.cfc` `renderTemplate()` inside a function with no `var` for the view's variables. Either way, unscoped page variables end up in VARIABLES.
-- **tassweb webroot pages** are requested directly.
-- **The rule:** a template's own variables and loop indexes are VARIABLES, and plain `#i#` is correct. Scope suggestions should not push `VARIABLES.i` onto loop indexes; the TASS team rejected that as noise.
+- **Portal views** are included by `index.cfm` at page level (`<cfinclude template="#REQUEST.context.getView('body')#">`), or by `Application.cfc` `renderTemplate()` inside a function with no `var` for the view's variables. Either way, unscoped page variables end up in VARIABLES.
+- **acmeweb webroot pages** are requested directly.
+- **The rule:** a template's own variables and loop indexes are VARIABLES, and plain `#i#` is correct. Scope suggestions should not push `VARIABLES.i` onto loop indexes; the team rejected that as noise.
 
 ### 2.2 Custom tags set variables on the caller
 
 `cfimport` prefixes in use:
-- `container:` is `tassweb/webroot/containers` and `tassweb/ui/web/containers`.
-- `control:` is `tassweb/ui/web/controls`.
+- `container:` is `acmeweb/webroot/containers` and `acmeweb/ui/web/containers`.
+- `control:` is `acmeweb/ui/web/controls`.
 - `content:` is the page's own directory.
-- `report:` is `tassreporting/containers`.
+- `report:` is `acmereporting/containers`.
 
 Tags return values to the calling page:
 - **`returnvariable`:** for example `<container:lockaction ... returnvariable="recordLocked">`.
-- **Direct `caller.X =` assignments:** `webroot/community/Community.cfm`, used as `<content:community>`, sets about 25 `*Perms` lists on the calling page.
+- **Direct `caller.X =` assignments:** a community page used as a `content:` custom tag sets about 25 `*Perms` lists on the calling page.
 
-**Build:** treat a custom-tag call as defining its `returnvariable` and every `caller.X` its source assigns, from the call onwards. That removes most of the community-page implicit-scope findings.
+**Build:** treat a custom-tag call as defining its `returnvariable` and every `caller.X` its source assigns, from the call onwards. That removes most of the custom-tag implicit-scope findings.
 
 ### 2.3 Query columns from service calls
 
 Many loops run over queries returned by a method rather than a local `<cfquery>`:
-- `REQUEST.kernel.getSandBox("tasscomfactory").getfamilyObj().getFamilyLinkInfo(...)`;
+- `REQUEST.kernel.getSandBox("acmecomfactory").getfamilyObj().getFamilyLinkInfo(...)`;
 - `getkinObj().getKinRecords(...)`;
 - `getmailObj().getMailDefs(cmpy, "mail_num,mail_desc", ...)`;
-- `queryNew("template,templateId,parentId,...")` in `core/debug.cfm`.
+- `queryNew("template,templateId,parentId,...")`.
 
 **Build:** infer a returned query's columns from the callee's `<cfquery>` select list, `QueryNew` column list or a literal column-list argument. Then a bare read inside `<cfloop query>`/`<cfoutput query>` resolves to that query. Fall back to "unknown", not "implicit", when the source is `select *` or dynamic.
 
 ### 2.4 process/* components
 
-- **`init()` pattern:** every `tassweb/process/**/*.cfc` `init()` copies its arguments with `<cfloop list="#structKeyList(arguments)#" index="key"><cfset variables[key] = arguments[key]></cfloop>`, then reads `variables.globals.*`.
+- **`init()` pattern:** every `acmeweb/process/**/*.cfc` `init()` copies its arguments with `<cfloop list="#structKeyList(arguments)#" index="key"><cfset variables[key] = arguments[key]></cfloop>`, then reads `variables.globals.*`.
 - **Company chain:** processes call each other through `variables.linkmap.<cfc>.<method>(cmpy="#variables.cmpy#", ...)`, so a method's `cmpy` argument always equals the process's `variables.cmpy`.
-- **Deliberate shared state:** `all_OK` in `PP1.cfc` is returned, while `m_par_count`/`m_stud_count` in `fupstat.cfc` are read across functions.
+- **Deliberate shared state:** one process's status flag is returned, while another's counters are read across functions.
 
 **Build:** recognise the copy loop so `variables.X` and `arguments.X` are known to be equal after it. That fixes the `ARG_VAR_MIXED` findings it causes without a rewrite.
 
@@ -124,11 +124,11 @@ started) are different values on purpose. `ARG_VAR_MIXED` should not suggest uni
 ### 2.6 SQL fragment builders
 
 These return SQL text, not values. Interpolating them is expected:
-- `_objInit.formatNumericClause`, `formatDateClause`, `formatQuerySearchField`, `formatQuerySearchString`;
-- `REQUEST.kernel.getObjInit().getSelectEncryptedCharData(...)` / `setVarBinaryCharData(...)`;
-- `variables.prs.alterAddLeft()`, `alterAfter()`, `sqlFirst()`;
+- `_sqlHelper.formatNumericClause`, `formatDateClause`, `formatSearchField`, `formatSearchString`;
+- `REQUEST.kernel.getSqlHelper().getSelectEncryptedField(...)` / `setBinaryField(...)`;
+- `variables.migrations.alterAddLeft()`, `alterAfter()`, `sqlFirst()`;
 - `variables.subsObj.schema.supportsRecordID(...)`;
-- the kiosk factory's `formatQuerySearchField`.
+- the portal factory's `formatSearchField`.
 
 `.cflintrc` already lists some of them in `QueryParamChecker.allowVariableExpression`.
 
@@ -137,15 +137,15 @@ These return SQL text, not values. Interpolating them is expected:
 - **fragment:** one of the builders above, or `preserveSingleQuotes` of a locally built clause;
 - **value:** the real findings.
 
-Each class gets its own quick-fix: ignore for the first two, convert to `cfqueryparam` for values. Flag an identifier that comes from request data (`packages/enrolments/persist.cfc` parses `field` from a `whereClause` string), because ignoring it would hide an injection.
+Each class gets its own quick-fix: ignore for the first two, convert to `cfqueryparam` for values. Flag an identifier that comes from request data, because ignoring it would hide an injection.
 
 ### 2.7 JVM method-size limit
 
 Large report and persist functions are close to the JVM 64 KB method / short branch-offset limit:
-- `getReport` in the BGGS and St Margaret's custom report services;
-- `packages/person/persist.cfc`.
+- `getReport` in two custom report services;
+- a large persist component.
 
-Converting interpolations to `cfqueryparam` in `person/persist.cfc` broke compilation and had to be reverted (TASS-14904), and TASS-14914 split two `getReport` functions to compile at all.
+Converting interpolations to `cfqueryparam` in that persist component broke compilation and had to be reverted, and two `getReport` functions were split to compile at all.
 
 **Build:** an approximate per-function size measure, a warning above a threshold, and a note on quick-fixes that add bytecode (`cfqueryparam`, `var` declarations) in functions near it.
 
@@ -164,7 +164,7 @@ The order an unscoped read resolves in is:
 
 A fix may only add the scope the read resolves to today.
 
-- **Query columns:** use the *innermost* loop's query at that line, checked against its columns. Applying one decision to every occurrence in a file put `getCourseSubjects.sub_desc` inside a `subjects` loop (kiosk `TIACourseDetails.cfm`) and `qryCurRels2` inside a `qryCurRels1` loop (tassweb `addperson2.cfm`).
+- **Query columns:** use the *innermost* loop's query at that line, checked against its columns. Applying one decision to every occurrence in a file put `getCourseSubjects.sub_desc` inside a `subjects` loop and `qryCurRels2` inside a `qryCurRels1` loop.
 - **URL before FORM:** a cfparam'd `FORM.x` does not make a bare `x` a FORM read. Use `URL.x` when the URL cfparam defaults from FORM, or keep the precedence explicitly (`structKeyExists(URL,"x") ? URL.x : FORM.x`) when a page is linked with the name in its query string.
 - **Never inside string literals:** that includes a literal nested inside `#...#`. One rewrite turned `getValue('rowid')` into `getValue('VARIABLES.rowid')`.
 - **Rewrite every read in the region, not just the reported one,** so a line never ends up half-scoped, as in `VARIABLES.class NEQ class`.
@@ -178,7 +178,7 @@ Safe when all of these hold for every function in the file that uses the name:
 - there are no `variables.X`, `this.X` or string-keyed references;
 - there is no `cfthread`, `cfinclude` or `evaluate` in the function.
 
-A function that writes a flag, calls a sibling, then reads the flag back is the case to refuse. Declare the name in every qualifying function at once. 72 tassweb locals and 125 prs locals met these rules.
+A function that writes a flag, calls a sibling, then reads the flag back is the case to refuse. Declare the name in every qualifying function at once. 72 acmeweb locals and 125 migrations locals met these rules.
 
 ### 3.3 Separate an argument from a local (`ARG_VAR_MIXED` / `ARG_VAR_CONFLICT`)
 
@@ -190,34 +190,34 @@ A function that writes a flag, calls a sibling, then reads the flag back is the 
 
 ### 3.4 Debug leftovers
 
-- **A dump of a caught error:** `cfdump` of `cfcatch` with `abort` inside `<cfcatch>` should be `<cfrethrow>`. If the catch already has rollback-then-rethrow, delete the leftover rather than add a second rethrow. One replacement left `<cfrethrow><cftransaction action="rollback"/><cfrethrow>` (`process/ap/P34debit.cfc`).
+- **A dump of a caught error:** `cfdump` of `cfcatch` with `abort` inside `<cfcatch>` should be `<cfrethrow>`. If the catch already has rollback-then-rethrow, delete the leftover rather than add a second rethrow. One replacement left `<cfrethrow><cftransaction action="rollback"/><cfrethrow>`.
 - **Debug branches** become `<cfthrow message=... detail=...>`.
 - **Uncalled `dump()` helpers:** delete them. About 20 report action pages define one whose every call is commented out.
-- **A `cfdump`/`cfabort` that guards real logic** must not be removed silently. `webroot/fundraising/event_saveAttendList.cfm` dumps and aborts before the actual save, so removing it would turn saving on.
+- **A `cfdump`/`cfabort` that guards real logic** must not be removed silently. One page dumps and aborts before the actual save, so removing it would turn saving on.
 
 ### 3.5 Output attribute (`OUTPUT_ATTR`)
 
 `output="false"` is safe only when the function and everything it calls write nothing.
-`subservices/process/service.cfc` `runProcess` writes nothing itself but calls process
-`main()` functions that may, and so does `payment_run_create.cfm` `publish` (it calls
-`publishCH`). Build the call graph before suggesting it.
+The process runner writes nothing itself but calls process
+`main()` functions that may, and so does a page's `publish` function (it calls
+a sibling). Build the call graph before suggesting it.
 
 ## 4. Whole-workspace checks
 
-- **Uncalled functions across repos.** The search found `dumpCFQuery`, `subslib.trace`, the six `delete*` service methods that passed an undefined `args`, an unused `osbornediff_rev13.cfc`, and the `setEncryptedCharData` payroll helper in tassims.
-- **Undefined component state.** `customer/persist.cfc` reads `_collectionsPath`, which only the Lucene components set. tassims `datasourceSettings.cfc` reads `_payrollSeed`, which nothing sets. `employeepd/persist.cfc` uses `arrEmpty`, which is never defined.
+- **Uncalled functions across repos.** The search found `dumpCFQuery`, `subslib.trace`, the six `delete*` service methods that passed an undefined `args`, an unused diff component, and an encryption helper in acmeims.
+- **Undefined component state.** A persist component reads a variable only the search components set; another reads one nothing sets; a third uses one that is never defined.
 - **Values echoed into HTML/JS without encoding,** found while scoping:
-  - `?word=` in both spellcheckers;
-  - `URL.msg` in `create_ato_file.cfm`;
-  - `modifiedStudCodeList` in a redirect.
+  - a query-string parameter in two pages;
+  - a `URL` message parameter in one page;
+  - a code list in a redirect.
 
   A taint check from URL/FORM to output would find the rest.
 
 ## 5. Compile checks
 
-`cfcompile.sh` in the `tass_coldfusion` container is the only check that catches syntax and
+`cfcompile.sh` in the `acme_coldfusion` container is the only check that catches syntax and
 bytecode-limit breakage. It needs the workspace layout to be useful:
-- **Layout:** tassweb under `/tassweb`, plus `tassreporting`. Without it, 944 of 6,621 tassweb templates fail; with it, 222.
+- **Layout:** acmeweb under `/acmeweb`, plus `acmereporting`. Without it, 944 of 6,621 acmeweb templates fail; with it, 222.
 - **Before/after comparison:** an identical failure set on both sides is the signal. Per-file attribution has to follow the `<file>...` progress markers, because the summary line belongs to the run.
 
 **Build:** an `lsp` command that compiles changed files against a baseline tree, and reports only differences.

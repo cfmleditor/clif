@@ -44,7 +44,7 @@ var shapeCases = []string{
 	`component extends = 'framework.one' {}`,
 	`component extends="Framework.One"`,
 	`this.mappings[ "/root" ]`, `this.mappings["/root"] x`, `THIS.MAPPINGS['a']`,
-	`<!--- @serviceproperty donorObj package|sandbox.tasscom.donor --->`,
+	`<!--- @serviceproperty donorObj package|sandbox.acmecom.donor --->`,
 	`@serviceproperty result.data[i] service|gljournal @serviceproperty _x k|y`,
 	`createMock(className="a.b.C")`, `createMock( classname : 'x' )`, `myclassName="no"`, `className="#dyn#"`,
 	`</div >`, `<!DOCTYPE html>`, `<!-- c -->`, `<!--- cf --->`, `</1>`,
