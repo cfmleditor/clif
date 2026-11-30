@@ -89,3 +89,11 @@ func TestSonarFormat(t *testing.T) {
 		t.Error("an issue with no line should carry no textRange (the whole file)")
 	}
 }
+
+// A stray control character stops the file parsing, so its rule is filed as
+// reliability, as PARSE_ERROR is, not left to default to maintainability.
+func TestInvalidSourceCharacterIsReliability(t *testing.T) {
+	if got := sonarQuality["INVALID_SOURCE_CHARACTER"]; got != "RELIABILITY" {
+		t.Errorf("INVALID_SOURCE_CHARACTER quality = %q, want RELIABILITY", got)
+	}
+}

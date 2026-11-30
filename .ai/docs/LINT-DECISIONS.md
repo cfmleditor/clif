@@ -284,6 +284,31 @@ genuine single-statement bodies.
 
 **Test:** `TestIfWithoutBraces`.
 
+## INVALID_SOURCE_CHARACTER: clif's own rule
+
+**Decision:** added at the user's request (2026-11-30), in
+`rules_source_chars.go`. Each NUL byte, and each other C0 control character
+but tab, line feed, form feed and carriage return (`lex.IsStrayControl`), in a
+`.cfm` or `.cfc` file is reported at its own line and column, as an ERROR,
+with how to write it as an escape: "NUL byte (U+0000) in source; write it as
+an escape (\u0000 in JavaScript, Chr(0) in CFML)." A line reports at most
+three; the third says how many more the line holds, so a line of pasted
+binary does not report every byte. Sonar files it as RELIABILITY, beside
+PARSE_ERROR.
+
+**Why:** a page held two raw NULs inside JavaScript strings, written by an
+editor where the code meant `\u0000`. The grammar then reported one parse
+error at the enclosing `<script>`, a thousand lines above them, `file` called
+the page "data" and git treated it as binary; it took a bisect to find. ERROR
+because the file stops parsing and tools stop treating it as text.
+
+**CFLint:** has no such rule. Like IF_WITHOUT_BRACES and
+UNSCOPED_REQUEST_VARIABLE it runs where no includes list is set; a project
+with one (a `.cflintrc` or `linting.includes`) turns it on in `linting.rules`.
+It is not Experimental, so an includes list naming it turns it on too.
+
+**Test:** `TestInvalidSourceCharacter`, `TestInvalidSourceCharacterIsReliability`.
+
 ## IMPLICIT_STRUCT_CREATION: ancestors and included templates initialize too
 
 **Decision:** with the workspace resolver, a name is also initialized for a
