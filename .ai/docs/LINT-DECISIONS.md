@@ -283,3 +283,24 @@ On the reviewed codebase it reports 137 findings; a sample of them were all
 genuine single-statement bodies.
 
 **Test:** `TestIfWithoutBraces`.
+
+## IMPLICIT_STRUCT_CREATION: ancestors and included templates initialize too
+
+**Decision:** with the workspace resolver, a name is also initialized for a
+file when (`rules_implicit_struct_workspace.go`):
+
+1. **An ancestor component initializes it** (its pseudo-constructor, a
+   `variables.x = ...` in any of its methods, a `<cfproperty>`), up to five
+   levels of `extends`. A test probe extending a config component whose
+   `init()` creates `VARIABLES._config` may write `VARIABLES._config.dir`.
+2. **A template the file includes sets it**, two levels of includes deep: a
+   mixin including a data template that sets `VARIABLES.snippets = {...}`.
+3. **For a template, a template including it sets it**, as IMPLICIT_SCOPE
+   already reads includers.
+
+The order is not checked: an ancestor's `init()` may run after the child's
+method, an include after the write. CFLint judges each file alone and reports
+all of these. Without a resolver (a file linted alone) the rule reports as
+before.
+
+**Test:** `TestImplicitStructSeesAncestorsAndIncludes`.
