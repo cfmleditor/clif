@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -199,8 +201,9 @@ func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source)
 					continue
 				}
 
-				issues := n.lintOne(src.Path, src.Content, rc, rules)
-				lines := countLines(src.Content)
+				content := normalizeLineBreaks(src.Content)
+				issues := n.lintOne(src.Path, content, rc, rules)
+				lines := countLines(content)
 
 				mu.Lock()
 				run.TotalFiles++
@@ -396,6 +399,25 @@ func (c *rcDirCache) forFile(filePath string) (*RCConfig, error) {
 	c.mu.Unlock()
 
 	return rc, nil
+}
+
+// normalizeLineBreaks makes each bare carriage return in content a line
+// feed (lex.NormalizeLineBreaks), so a file with classic Mac line endings is
+// as many lines to every rule as to CFLint and the editor, not one. Every
+// offset is kept, and a CRLF is left as it is. content itself is returned,
+// uncopied, when it holds no CR.
+func normalizeLineBreaks(content []byte) []byte {
+	for off := 0; ; {
+		i := bytes.IndexByte(content[off:], '\r')
+		if i < 0 {
+			return content // no CR, or only CRLFs: most files, left uncopied
+		}
+
+		off += i + 1
+		if off == len(content) || content[off] != '\n' {
+			return []byte(lex.NormalizeLineBreaks(string(content)))
+		}
+	}
 }
 
 func countLines(content []byte) int {

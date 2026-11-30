@@ -58,7 +58,7 @@ func ancestorInitVars(fc *FileContext, dst, visited map[string]bool, depth int) 
 		return
 	}
 
-	pfc := &FileContext{Path: parent, Content: content, Resolver: fc.Resolver}
+	pfc := &FileContext{Path: parent, Content: normalizeLineBreaks(content), Resolver: fc.Resolver}
 	defer pfc.Close()
 
 	maps.Copy(dst, collectComponentInitVars(pfc))
@@ -96,7 +96,7 @@ func templateInitVars(fc *FileContext, raw, from string, dst, visited map[string
 		return
 	}
 
-	ifc := &FileContext{Path: inc, Content: content, Resolver: fc.Resolver}
+	ifc := &FileContext{Path: inc, Content: normalizeLineBreaks(content), Resolver: fc.Resolver}
 	defer ifc.Close()
 
 	text := ifc.Text()

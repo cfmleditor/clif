@@ -326,6 +326,22 @@ reported, so a clean file pays nothing.
 
 **Test:** `TestParseErrorNamesAStrayControlCharacter`.
 
+## A bare carriage return ends a line
+
+**Decision:** the native engine reads each file with every bare CR made a
+line feed (`normalizeLineBreaks` in `native.go`, over
+`lex.NormalizeLineBreaks`), before any rule, the suppression comments or the
+line count see it, and so do the FileContexts the workspace rules build for an
+included template or an ancestor. Offsets are unchanged; a CRLF stays one
+line break.
+
+**CFLint:** counts lines on CR as well, and the LSP ends a line at `\r`,
+`\n` or `\r\n`. The parser, the server and `clif scan` already read text
+this way; only the lint engine took the raw bytes, so a classic-Mac file was
+one line, every finding on line 1, and the length rules saw one line.
+
+**Test:** `TestABareCarriageReturnEndsALine`, `TestNormalizeLineBreaksLeavesCRLFUncopied`.
+
 ## IMPLICIT_STRUCT_CREATION: ancestors and included templates initialize too
 
 **Decision:** with the workspace resolver, a name is also initialized for a
