@@ -373,3 +373,31 @@ every finding the agents confirmed and fixed still reported.
 Left as it is: a write under the same condition as the read (the page sets x
 under `StructKeyExists(URL,"x")` and reads it under the same test) still
 reports, as the check is not path-sensitive.
+
+### Refinements after the second triage
+
+The triage of two more projects found these, now fixed (TestUnscopedRequestVariable
+covers each, and removing any one fix fails it):
+
+- **A write through the variables scope was not a write.** `<cfset
+  VARIABLES.ttdate = CreateDate(...)>` followed by `#ttdate#` reported ttdate;
+  IMPLICIT_SCOPE escaped it only because it skips any name the file ever
+  writes as `variables.x`. `variables.x =`, `variables["x"] =` and
+  `variables[key] =` (for each literal the page assigns key: `<cfset outerLoop
+  = "prdNo">`) now count as writes where they stand (IMPLICIT_SCOPE too). A
+  write inside a `<cffunction>` does not, as it runs only when called.
+- **A `<cfloop list="#fields#">` over a list held in a variable** writes each
+  name of every literal the page assigns that variable, as a literal list does.
+- **The query-loop exemption was too wide.** Every unscoped read inside a
+  `<cfloop query>`/`<cfoutput query>` was taken for a column. When every
+  `<cfquery>` of that name in the page has a SELECT list clif can read (no
+  `*`, no `#...#`, no CFML tag in it; DISTINCT, TOP and table prefixes
+  allowed), only its columns (alias, or the name without its table) are
+  exempt. A real case: a page looping over `SELECT DISTINCT st.sub_code, ...`
+  read `Trim(stud_code)` inside the loop, which no column supplies, so it was
+  the posted `FORM.stud_code`, and threw once `searchImplicitScopes` was false.
+  This applies to UNSCOPED_REQUEST_VARIABLE only; IMPLICIT_SCOPE keeps CFLint's
+  whole-loop exemption.
+
+On the project triaged, the two rules' findings went from 26 to 6; nine other
+projects saw no change.

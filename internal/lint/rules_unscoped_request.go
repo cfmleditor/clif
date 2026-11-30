@@ -90,11 +90,11 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 	// The first read of each name that no earlier write always precedes.
 	unsafeRead := map[string]identUse{}
 
-	qSpans := queryLoopSpans(src)
+	qLoops := queryLoops(src)
 
 	for _, r := range a.implicitReads {
 		low := strings.ToLower(r.name)
-		if !received[low] || offsetInAnyRange(r.offset, qSpans) {
+		if !received[low] || qLoops.column(r.offset, low) {
 			continue
 		}
 
@@ -656,4 +656,260 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 	out = append(out, scriptBlockSegments(fc)...)
 
 	return out, chains
+}
+
+// queryLoop is the body of a <cfloop query> or <cfoutput query>, and the
+// columns of its query when the template's own <cfquery> names them all.
+type queryLoop struct {
+	span    [2]int
+	columns map[string]bool // nil: not known, so any name may be a column
+}
+
+type queryLoopSet []queryLoop
+
+// column reports whether a read of name at offset may be a column of a query
+// loop around it: inside a loop whose columns are unknown, or one whose query
+// selects name.
+func (qs queryLoopSet) column(offset int, name string) bool {
+	for _, q := range qs {
+		if offset >= q.span[0] && offset < q.span[1] && (q.columns == nil || q.columns[name]) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// queryLoops finds the query loops in src and, for each, the columns of the
+// query it loops over: those of every <cfquery> of that name in src, when
+// each SELECT list can be read (no *, no #...#, no CFML tags).
+func queryLoops(src string) queryLoopSet {
+	if parser.IndexFold(src, "query") < 0 {
+		return nil
+	}
+
+	cols := queryColumnsByName(src)
+
+	type frame struct {
+		openEnd int
+		query   string
+	}
+
+	var (
+		loops, outs []frame
+		out         queryLoopSet
+	)
+
+	for _, tag := range parser.CFTags(src, "cfloop", "cfoutput") {
+		stack := &loops
+		if tag.Name == "cfoutput" {
+			stack = &outs
+		}
+
+		if tag.Close {
+			if n := len(*stack); n > 0 {
+				top := (*stack)[n-1]
+				*stack = (*stack)[:n-1]
+
+				if top.query != "" && tag.Start > top.openEnd {
+					out = append(out, queryLoop{span: [2]int{top.openEnd, tag.Start}, columns: cols[top.query]})
+				}
+			}
+
+			continue
+		}
+
+		if strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>") {
+			continue
+		}
+
+		q, _ := tag.Attr("query")
+		q = strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(q), "#")))
+		*stack = append(*stack, frame{openEnd: tag.End, query: q})
+	}
+
+	return out
+}
+
+var (
+	selectWordRe  = regexp.MustCompile(`(?i)\bselect\b`)
+	fromWordRe    = regexp.MustCompile(`(?i)\bfrom\b`)
+	selectLeadRe  = regexp.MustCompile(`(?i)^\s*(?:distinct\b|all\b|top\s*\(?\s*\d+\s*\)?(?:\s+percent)?(?:\s+with\s+ties)?)\s*`)
+	columnAliasRe = regexp.MustCompile(`^\s*([A-Za-z_]\w*)\s*=[^=]`)
+	columnTailRe  = regexp.MustCompile(`(?:\[([^\]]+)\]|"([^"]+)"|([A-Za-z_]\w*))\s*$`)
+)
+
+// queryColumnsByName maps each <cfquery name> in src to the lowercased
+// columns it selects. A name with any query whose columns cannot be read maps
+// to nil.
+func queryColumnsByName(src string) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	unknown := map[string]bool{}
+
+	var openName string
+
+	openEnd := -1
+
+	for _, tag := range parser.CFTags(src, "cfquery") {
+		if !tag.Close {
+			n, _ := tag.Attr("name")
+			openName, openEnd = strings.ToLower(strings.TrimSpace(n)), tag.End
+
+			continue
+		}
+
+		if openEnd < 0 || openName == "" {
+			continue
+		}
+
+		name := openName
+		cols := selectColumns(src[openEnd:tag.Start])
+		openEnd = -1
+
+		if cols == nil {
+			unknown[name] = true
+
+			continue
+		}
+
+		if out[name] == nil {
+			out[name] = map[string]bool{}
+		}
+
+		for c := range cols {
+			out[name][c] = true
+		}
+	}
+
+	for n := range unknown {
+		delete(out, n)
+	}
+
+	return out
+}
+
+// selectColumns reads the result columns of a query body's first top-level
+// SELECT: each item's alias, or its column name without the table. It returns
+// nil when the list cannot be read.
+func selectColumns(body string) map[string]bool {
+	body = maskCFMLComments(body)
+	if strings.Contains(body, "<cf") || strings.Contains(body, "<CF") {
+		// A <cfif> or <cfqueryparam> may sit in the WHERE clause; only the
+		// SELECT list itself must be plain.
+		body = cutAtFrom(body)
+		if body == "" || strings.Contains(strings.ToLower(body), "<cf") {
+			return nil
+		}
+	}
+
+	loc := firstTopLevel(body, selectWordRe)
+	if loc < 0 {
+		return nil
+	}
+
+	list := cutAtFrom(body[loc+len("select"):])
+	list = selectLeadRe.ReplaceAllString(list, "")
+
+	if strings.ContainsAny(list, "#*") || strings.TrimSpace(list) == "" {
+		return nil
+	}
+
+	out := map[string]bool{}
+
+	for _, item := range splitTopLevel(list) {
+		if m := columnAliasRe.FindStringSubmatch(item); m != nil {
+			out[strings.ToLower(m[1])] = true
+
+			continue
+		}
+
+		if m := columnTailRe.FindStringSubmatch(item); m != nil {
+			out[strings.ToLower(strings.TrimSpace(m[1]+m[2]+m[3]))] = true
+		}
+	}
+
+	return out
+}
+
+// cutAtFrom returns s up to its first top-level FROM (all of s when none).
+func cutAtFrom(s string) string {
+	if i := firstTopLevel(s, fromWordRe); i >= 0 {
+		return s[:i]
+	}
+
+	return s
+}
+
+// firstTopLevel returns the offset of re's first match in s outside
+// parentheses and quotes, or -1.
+func firstTopLevel(s string, re *regexp.Regexp) int {
+	for _, m := range re.FindAllStringIndex(s, -1) {
+		if depthAt(s, m[0]) == 0 {
+			return m[0]
+		}
+	}
+
+	return -1
+}
+
+func depthAt(s string, end int) int {
+	depth := 0
+
+	var quote byte
+
+	for i := range end {
+		c := s[i]
+
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		}
+	}
+
+	if quote != 0 {
+		return -1
+	}
+
+	return depth
+}
+
+// splitTopLevel splits a SELECT list at the commas outside parentheses and
+// quotes.
+func splitTopLevel(list string) []string {
+	var (
+		out   []string
+		quote byte
+	)
+
+	depth, start := 0, 0
+
+	for i := range len(list) {
+		c := list[i]
+
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == ',' && depth == 0:
+			out = append(out, list[start:i])
+			start = i + 1
+		}
+	}
+
+	return append(out, list[start:])
 }

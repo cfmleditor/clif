@@ -70,7 +70,20 @@ func TestUnscopedRequestVariable(t *testing.T) {
 		// A value seeded from the request scope, however guarded, is handled.
 		"seeded.cfm": `<cfif NOT StructKeyExists(VARIABLES,"q")><cfif StructKeyExists(FORM,"q")><cfset q = FORM.q></cfif></cfif><cfoutput>#q#</cfoutput>`,
 		// A query loop's columns are its own, whatever the request sends.
-		"qloop.cfm": `<cfif FORM.sub_code></cfif><cfquery name="q">select 1</cfquery><cfloop query="q"><cfoutput>#sub_code#</cfoutput></cfloop>`,
+		"qloop.cfm": `<cfif FORM.sub_code></cfif><cfquery name="q">select s.sub_code from t s</cfquery><cfloop query="q"><cfoutput>#sub_code#</cfoutput></cfloop>`,
+		// A query whose SELECT list can be read supplies only those columns:
+		// stud_code inside its loop is still the posted value.
+		"qcols.cfm": `<cfif FORM.stud_code OR FORM.sub_code OR FORM.yr></cfif><cfquery name="subs">SELECT DISTINCT st.sub_code, s.year_grp AS yr FROM t st WHERE x = <cfqueryparam value="1"></cfquery><cfoutput query="subs">#sub_code# #yr# #stud_code#</cfoutput>`,
+		// A query it cannot read may hold any column.
+		"qstar.cfm": `<cfif FORM.anyname></cfif><cfquery name="q">select * from t</cfquery><cfoutput query="q">#anyname#</cfoutput>`,
+		// A write through the variables scope sets the name read unscoped.
+		"scopedwrite.cfm": `<cfparam name="URL.ttdate" default=""><cfif URL.x><cfexit></cfif><cfset VARIABLES.ttdate = CreateDate(URL.ttdate)><cfoutput>#ttdate#</cfoutput>`,
+		// So does a computed key the page assigns a literal.
+		"keyed.cfm": `<cfif FORM.prdNo></cfif><cfset outer = "prdNo"><cfloop from="1" to="3" index="oe"><cfset VARIABLES[outer] = oe><cfoutput>#prdNo#</cfoutput></cfloop>`,
+		// And a loop over a list held in a variable the page sets.
+		"listvar.cfm": `<cfif FORM.surname></cfif><cfset fields = "surname,given"><cfloop list="#fields#" index="k"><cfset VARIABLES[k] = ""></cfloop><cfoutput>#surname#</cfoutput>`,
+		// A write inside a function runs only when it is called.
+		"funcwrite.cfm": `<cfif FORM.zed></cfif><cffunction name="f"><cfset VARIABLES.zed = 1></cffunction><cfoutput>#zed#</cfoutput>`,
 		// A CGI variable read unscoped.
 		"ip.cfm": `<cfoutput>#remote_addr#</cfoutput>`,
 		// Nothing sends heading: a page default, safe.
@@ -101,7 +114,7 @@ func TestUnscopedRequestVariable(t *testing.T) {
 
 	slices.Sort(got)
 
-	want := []string{"chain.cfm:title2", "controls.cfm:keep", "edit.cfm:title", "ip.cfm:remote_addr", "notice.cfm:id", "notice.cfm:msg", "postback.cfm:batch_id", "tagattr.cfm:batch"}
+	want := []string{"chain.cfm:title2", "controls.cfm:keep", "edit.cfm:title", "funcwrite.cfm:zed", "ip.cfm:remote_addr", "notice.cfm:id", "notice.cfm:msg", "postback.cfm:batch_id", "qcols.cfm:stud_code", "tagattr.cfm:batch"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

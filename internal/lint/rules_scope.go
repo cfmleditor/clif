@@ -1354,6 +1354,7 @@ func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 	})
 
 	recordListLoopWrites(src, a)
+	recordVariablesWrites(src, a)
 
 	cfoutputDepth := 0
 
@@ -1437,7 +1438,97 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 	return out
 }
 
-var listLoopKeyedWriteRe = regexp.MustCompile(`(?i)\bvariables\s*\[\s*([A-Za-z_]\w*)\s*\]\s*=`)
+var (
+	listLoopKeyedWriteRe = regexp.MustCompile(`(?i)\bvariables\s*\[\s*([A-Za-z_]\w*)\s*\]\s*=`)
+
+	// hashIdentRe is an attribute value naming one variable: `#fields#` or
+	// `#variables.fields#`.
+	hashIdentRe = regexp.MustCompile(`(?i)^#\s*(?:variables\s*\.\s*)?([A-Za-z_]\w*)\s*#$`)
+
+	// variablesWriteRe is a write through the variables scope:
+	// `variables.x =`, `variables["x"] =`, `variables['x'] =` or
+	// `variables[key] =`. The character after `=` is checked by the caller,
+	// so `==` is not a write.
+	variablesWriteRe = regexp.MustCompile(`(?i)(?:^|[^\w.])variables\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*(?:"([A-Za-z_]\w*)"|'([A-Za-z_]\w*)'|([A-Za-z_]\w*))\s*\])\s*=`)
+)
+
+// literalAssignments returns the string literals src assigns to name, page
+// wide: `<cfset name = "a,b">`, `variables.name = 'a';`. A value holding #...#
+// is not a literal and is left out.
+func literalAssignments(src, name string) []string {
+	re, err := regexp.Compile(`(?i)(?:^|[^\w.])(?:variables\s*\.\s*)?` + regexp.QuoteMeta(name) + `\s*=\s*(?:"([^"#]*)"|'([^'#]*)')`)
+	if err != nil {
+		return nil
+	}
+
+	var out []string
+
+	for _, m := range re.FindAllStringSubmatch(maskCFMLComments(src), -1) {
+		out = append(out, m[1]+m[2])
+	}
+
+	return out
+}
+
+// recordVariablesWrites records the names a template writes through the
+// variables scope, where it writes them: `<cfset VARIABLES.x = ...>` sets the
+// x the page then reads unscoped, as `x = ...` does. A computed key counts
+// for each literal the page assigns it (`<cfset key = "x">` ...
+// `VARIABLES[key] = ...`). Writes inside a <cffunction> are left out: they
+// run only when it is called.
+func recordVariablesWrites(src string, a *funcScopeAnalysis) {
+	if parser.IndexFold(src, "variables") < 0 {
+		return
+	}
+
+	masked := maskCFMLComments(src)
+
+	var funcs [][2]int
+
+	var open []int
+
+	for _, tag := range parser.CFTags(src, "cffunction") {
+		switch {
+		case !tag.Close:
+			open = append(open, tag.End)
+		case len(open) > 0:
+			funcs = append(funcs, [2]int{open[len(open)-1], tag.Start})
+			open = open[:len(open)-1]
+		}
+	}
+
+	for _, m := range variablesWriteRe.FindAllStringSubmatchIndex(masked, -1) {
+		if end := m[1]; end < len(masked) && masked[end] == '=' {
+			continue
+		}
+
+		offset := m[1] - 1
+		if offsetInAnyRange(offset, funcs) {
+			continue
+		}
+
+		var names []string
+
+		switch {
+		case m[2] >= 0:
+			names = []string{masked[m[2]:m[3]]}
+		case m[4] >= 0:
+			names = []string{masked[m[4]:m[5]]}
+		case m[6] >= 0:
+			names = []string{masked[m[6]:m[7]]}
+		default:
+			for _, v := range literalAssignments(src, masked[m[8]:m[9]]) {
+				if queryKeyRe.MatchString(strings.TrimSpace(v)) {
+					names = append(names, strings.TrimSpace(v))
+				}
+			}
+		}
+
+		for _, n := range names {
+			a.bareWrites = append(a.bareWrites, identUse{name: n, offset: offset})
+		}
+	}
+}
 
 // recordListLoopWrites records, as writes where the loop starts, the names a
 // <cfloop list="a,b,c" index="i"> over a literal list sets through
@@ -1467,6 +1558,12 @@ func recordListLoopWrites(src string, a *funcScopeAnalysis) {
 
 		list, okList := open.Attr("list")
 		index, okIndex := open.Attr("index")
+
+		// A list held in a variable the page sets from literals
+		// (`<cfset fields = "a,b">` ... list="#fields#") runs over those.
+		if m := hashIdentRe.FindStringSubmatch(strings.TrimSpace(list)); m != nil {
+			list = strings.Join(literalAssignments(src, m[1]), ",")
+		}
 
 		if !okList || !okIndex || strings.Contains(list, "#") || strings.TrimSpace(list) == "" {
 			continue
