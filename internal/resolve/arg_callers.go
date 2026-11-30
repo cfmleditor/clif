@@ -708,6 +708,10 @@ func (r *Resolver) argumentExprIsDynamic(expr []parser.Token, line uint32, calle
 		return comp == "$any"
 	}
 
+	if r.elementArgument(expr, line, caller, pr, dir, next) == "$any" {
+		return true
+	}
+
 	text := strings.ReplaceAll(strings.ReplaceAll(producerText(expr), " . ", "."), " (", "(")
 
 	return r.typeCallExpr(text, line, caller, pr, dir, next, true) == "$any"
@@ -1089,8 +1093,16 @@ func (r *Resolver) argumentExprComponentSource(expr []parser.Token, line uint32,
 		if comp := r.elementOf(text, int(line), start, caller, pr, dir, next.depth, ""); comp != "" && !strings.HasPrefix(comp, "$") {
 			return comp
 		}
+	}
 
-		return ""
+	// An element read passes what that element was written, as a call on it
+	// is made on what it was written (elementHeld).
+	if comp := r.elementArgument(expr, line, caller, pr, dir, next); comp != "" || isExactKeyedRead(text) {
+		if strings.HasPrefix(comp, "$") {
+			return ""
+		}
+
+		return comp
 	}
 
 	return r.typeCallExpr(text, line, caller, pr, dir, next, false)
