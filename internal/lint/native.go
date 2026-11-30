@@ -26,6 +26,35 @@ type NativeRunner struct {
 	version         string
 	resolver        *resolve.Resolver
 	configOverrides ConfigOverrides
+	// auditRules, when set, are the only rules run, whatever the .cflintrc
+	// and linting.* rule lists say (experimental rules included); see
+	// SetAudit.
+	auditRules map[string]bool
+	// noSuppress ignores @CFLintIgnore and `// cflint ignore:` comments.
+	noSuppress bool
+}
+
+// SetAudit makes the runner an audit: when codes names rules, only those run,
+// on every file the run is given whatever its .cflintrc and linting.* rule
+// lists enable (experimental rules included); with noSuppress the code's
+// suppression comments are ignored. With no codes the rule lists apply as
+// usual. `clif lint --rules X
+// --no-suppress` is how a project checks a rule everywhere, findings someone
+// once silenced included, without editing any config.
+func (n *NativeRunner) SetAudit(codes []string, noSuppress bool) {
+	n.noSuppress = noSuppress
+	n.auditRules = nil
+
+	if len(codes) == 0 {
+		return
+	}
+
+	n.auditRules = make(map[string]bool, len(codes))
+	for _, c := range codes {
+		if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
+			n.auditRules[c] = true
+		}
+	}
 }
 
 // SetResolver attaches an optional workspace Resolver so cross-file workspace
@@ -273,7 +302,11 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 	var out []report.RunIssue
 
 	for _, rule := range rules {
-		if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) {
+		if n.auditRules != nil {
+			if !n.auditRules[rule.Code] {
+				continue
+			}
+		} else if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) {
 			continue
 		}
 
@@ -294,7 +327,7 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 
 			for i := range iss.Locations {
 				loc := iss.Locations[i]
-				if suppressions.IsSuppressed(loc.Line, rule.Code) {
+				if !n.noSuppress && suppressions.IsSuppressed(loc.Line, rule.Code) {
 					continue
 				}
 

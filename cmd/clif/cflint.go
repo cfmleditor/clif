@@ -76,6 +76,15 @@ Baseline:
                       found are listed on stderr: regenerate the file to drop
                       them
 
+Audit:
+  --rules <a,b>       run only these native rules, on every file given,
+                      whatever the .cflintrc and linting.* rule lists enable
+                      (experimental rules included); excludeFiles still apply
+  --no-suppress       ignore @CFLintIgnore and // cflint ignore: comments, to
+                      see findings someone silenced. Neither writes a report
+                      (--write) or compares (--compare); both run the native
+                      engine
+
 Severity:
   --min-severity <l>  report, and fail on, lint levels at or above <l>:
                       FATAL, CRITICAL, ERROR, WARNING, CAUTION, INFO, COSMETIC.
@@ -143,6 +152,9 @@ type cflintFlags struct {
 	staged      bool
 	lines       bool
 	compare     bool
+	// rules and noSuppress make the run an audit (lint.AttachAudit).
+	rules      []string
+	noSuppress bool
 }
 
 // regenerating reports whether the run writes a known-issues report, the one
@@ -205,6 +217,14 @@ func parseCFLintFlags(args []string) cflintFlags {
 			fl.changed = value()
 		case "--baseline":
 			fl.baseline = value()
+		case "--rules":
+			for c := range strings.SplitSeq(value(), ",") {
+				if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
+					fl.rules = append(fl.rules, c)
+				}
+			}
+		case "--no-suppress":
+			fl.noSuppress = true
 		default:
 			fl.roots = append(fl.roots, positionalOr(arg, cflintUsage, exitCFLintError))
 		}
@@ -230,6 +250,10 @@ func checkCFLintFlags(fl *cflintFlags) {
 		cflintFailf("--changed-lines needs --staged or --changed <ref>\n\n%s", cflintUsage)
 	case fl.strict && fl.minSeverity != "":
 		cflintFailf("--strict and --min-severity cannot be used together\n\n%s", cflintUsage)
+	case (len(fl.rules) > 0 || fl.noSuppress) && (fl.write || fl.compare):
+		cflintFailf("--rules and --no-suppress audit a run; they cannot write a known-issues report or --compare\n\n%s", cflintUsage)
+	case (len(fl.rules) > 0 || fl.noSuppress) && fl.engine != "" && fl.engine != "native":
+		cflintFailf("--rules and --no-suppress run the native engine; drop --engine %s\n\n%s", fl.engine, cflintUsage)
 	case len(fl.roots) == 0 && !fl.staged && fl.changed == "":
 		fmt.Fprint(os.Stderr, cflintUsage)
 		os.Exit(exitCFLintError)
@@ -333,8 +357,24 @@ func cmdCFLint(args []string) {
 		return
 	}
 
+	audit := len(fl.rules) > 0 || fl.noSuppress
+	if audit {
+		engineName = "native"
+
+		for _, c := range fl.rules {
+			if !lint.DefaultRegistry.Has(c) {
+				cflintFailf("--rules %s: no such native rule\n", c)
+			}
+		}
+	}
+
 	runner := buildLintEngine(engineName, minSeverity)
 	lint.AttachConfigOverrides(runner, lintOverrides)
+
+	if audit {
+		lint.AttachAudit(runner, fl.rules, fl.noSuppress)
+	}
+
 	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
 
 	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes, configPath) {
