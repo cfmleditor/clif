@@ -425,6 +425,25 @@ func ShareCallerIndex(rs []*Resolver) (restore func()) {
 	}
 }
 
+// ShareEmptyCallerIndex gives every resolver one empty caller index, for a
+// batch run that fills it as it indexes (IndexForBatch). A workspace of several
+// configs indexes each file under its own config's resolver, and each resolver
+// started an index of its own: a caller the other config indexed was never
+// seen, so an argument explain typed from it (one resolver, one index) the
+// scan reported as having no component ref. Callers are a property of the
+// files, as ShareCallerIndex says, not of whose rules read them.
+func ShareEmptyCallerIndex(rs []*Resolver) {
+	idx := newCallerIndex()
+
+	for _, r := range rs {
+		o := r.owner()
+
+		o.mu.Lock()
+		o.callerIdx = idx
+		o.mu.Unlock()
+	}
+}
+
 func (r *Resolver) buildCallerIndex() *callerIndex {
 	idx := newCallerIndex()
 

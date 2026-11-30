@@ -147,7 +147,7 @@ func TestCLIResolutionCommandsShareDefaultRoots(t *testing.T) {
 	fsys := vfs.OS{}
 	files := cfpath.CollectCFML(fsys, []string{root})
 	deps := workspaceResolver([]string{root}, files)
-	mcp := newExplainEnv(fsys, root, true, &unresolvedFlags{}).resolver
+	mcp := newExplainEnv(root, true, &unresolvedFlags{}).resolver
 
 	scanRoots, fallback, shared, _ := routeWorkspace(fsys, root, &graphFlags{paths: []string{root, tools}, quiet: true})
 	if !reflect.DeepEqual(scanRoots, []string{root, tools}) {

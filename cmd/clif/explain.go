@@ -83,7 +83,7 @@ func cmdExplain(args []string) {
 		searchDir = abs
 	}
 
-	env := newExplainEnv(fsys, searchDir, false, &fl)
+	env := newExplainEnv(searchDir, false, &fl)
 
 	data, err := fsys.ReadFile(file)
 	if err != nil {
@@ -108,13 +108,19 @@ type explainEnv struct {
 
 // newExplainEnv takes the flags the unresolved report was run with, so a trace
 // can be made under the same ones; the MCP tool passes none.
-func newExplainEnv(fsys vfs.FS, searchDir string, quiet bool, fl *unresolvedFlags) *explainEnv {
+func newExplainEnv(searchDir string, quiet bool, fl *unresolvedFlags) *explainEnv {
+	fsys := vfs.OS{}
+
 	cfg, _ := daemon.FindConfig(searchDir)
 	if cfg != nil && !quiet {
 		fmt.Fprintf(os.Stderr, "Using config: %s\n", cfg.Path)
 	}
 
 	opt := unresolvedOptions(cfg, []string{searchDir}, fl)
+	// Each file under its own nearest config, as the report reads it: with one
+	// config for the whole workspace a trace explained a verdict the report
+	// never gave.
+	opt.ResolverFor = perFileResolver(cfg)
 	files := cfpath.CollectCFML(fsys, opt.WorkspaceFolders)
 
 	if !quiet {
@@ -129,14 +135,21 @@ func newExplainEnv(fsys vfs.FS, searchDir string, quiet bool, fl *unresolvedFlag
 // shared with clif.explainCall, so the server's answer reads exactly as this
 // one does.
 func (e *explainEnv) explain(w io.Writer, file, content string, line int, filter string) bool {
-	pr := unresolved.Parse(e.resolver, file, content)
+	r := e.resolver
+	if e.opt.ResolverFor != nil {
+		if own := e.opt.ResolverFor(r, file); own != nil {
+			r = own
+		}
+	}
+
+	pr := unresolved.Parse(r, file, content)
 
 	matches := resolve.CallsOnLine(pr, line-1, filter)
 	if len(matches) == 0 {
 		return false
 	}
 
-	e.resolver.WriteExplanation(w, file, line-1, matches, pr, filepath.Dir(file))
+	r.WriteExplanation(w, file, line-1, matches, pr, filepath.Dir(file))
 
 	return true
 }

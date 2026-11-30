@@ -322,6 +322,17 @@ func NewResolver(fsys vfs.FS, files []string, opt *Options) *resolve.Resolver {
 
 	wg.Wait()
 
+	// One caller index for every config: a caller under one config passes an
+	// argument to a function under another.
+	if opt.InferArgs {
+		rs := []*resolve.Resolver{resolver}
+		for r := range distinct {
+			rs = append(rs, r)
+		}
+
+		resolve.ShareEmptyCallerIndex(rs)
+	}
+
 	resolve.IndexFilesUnder(files, func(f string) *resolve.Resolver { return under[f] }, nil)
 
 	if opt.InferArgs {
