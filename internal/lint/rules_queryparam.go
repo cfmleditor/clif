@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -300,6 +301,14 @@ func scanHashString(s string, i int, quote byte, depth int) int {
 func skipTag(s string, start int) int {
 	if start >= len(s) || s[start] != '<' {
 		return start
+	}
+
+	// A CF tag's value may hold an expression whose string uses the value's
+	// own quote: value="#ListQualify(x,"'")#".
+	if lex.HasPrefixFold(s[start:], "<cf") {
+		if end := parser.CFTagEnd(s[start:]); end > 0 {
+			return start + end + 1
+		}
 	}
 
 	var quote byte

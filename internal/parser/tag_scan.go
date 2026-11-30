@@ -369,3 +369,83 @@ func holdsCFTag(s string) bool {
 		}
 	}
 }
+
+// hashAwareTagEnd is the '>' ending a CF tag whose quoted values hold #...#
+// expressions with strings of their own, or -1 when the walk cannot read it
+// and the plain scans should decide. In a CF tag a value's `#...#` is an
+// expression, and its strings may hold the value's own quote:
+//
+//	<cfset k = '#Trim(REReplaceNoCase(k,"[""|']+","","ALL"))#'>
+//
+// read quote by quote, the `'` inside `"[""|']+"` closed the value, the
+// value's real closing `'` then opened one that ran to the next tag's quote,
+// and the tag swallowed the lines after it.
+func hashAwareTagEnd(s string) int {
+	for pos := 0; pos < len(s); pos++ {
+		switch s[pos] {
+		case '>':
+			return pos
+		case '"', '\'':
+			j := skipCFQuoted(s, pos)
+			if j < 0 {
+				return -1
+			}
+
+			pos = j
+		case '<':
+			if strings.HasPrefix(s[pos:], "<!---") {
+				return -1
+			}
+		default:
+		}
+	}
+
+	return -1
+}
+
+// skipCFQuoted is the index of the quote closing the CFML string opening at
+// i, stepping over each `#...#` expression in it (and `##`, an escaped hash),
+// or -1 when the string or one of its expressions never closes.
+func skipCFQuoted(s string, i int) int {
+	q := s[i]
+
+	for j := i + 1; j < len(s); j++ {
+		c := s[j]
+
+		if c == '#' {
+			if j+1 < len(s) && s[j+1] == '#' {
+				j++
+
+				continue
+			}
+
+			end := hashExprEnd(s, j, q)
+			if end < 0 {
+				return -1
+			}
+
+			j = end
+
+			continue
+		}
+
+		if c == q {
+			if j+1 < len(s) && s[j+1] == q {
+				j++
+
+				continue
+			}
+
+			return j
+		}
+	}
+
+	return -1
+}
+
+// CFTagEnd is the offset of the '>' closing the CF tag s starts with, reading
+// a quoted value's #...# expressions as expressions (hashAwareTagEnd), or -1
+// when that walk cannot read the tag within hashAwareWindow bytes.
+func CFTagEnd(s string) int {
+	return hashAwareTagEnd(s[:min(len(s), hashAwareWindow)])
+}

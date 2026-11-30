@@ -463,3 +463,24 @@ func TestTheTagEndFastPathAgreesWithTheWalk(t *testing.T) {
 		})
 	}
 }
+
+// A quoted value's #...# expression may hold a string in the value's own
+// quote. Read quote by quote, the `'` in `"[""|']+"` closed the value and the
+// tag ran on through the next line's tags.
+func TestACFTagValueExpressionMayHoldItsOwnQuote(t *testing.T) {
+	src := "<cffunction name=\"p\">\n" +
+		"<cfset k = '#Trim(REReplaceNoCase(k,\"[\"\"|']+\",\"\",\"ALL\"))#'>\n" +
+		"<cfloop list=\"#x#\" index=\"i\">\n" +
+		"<cfset k = '#Trim(REReplaceNoCase(k,\"[\"\"|']+\",\"\",\"ALL\"))#'>\n" +
+		"</cfloop>\n</cffunction>"
+
+	var got []string
+	for _, tg := range CFTags(src) {
+		got = append(got, tg.Name)
+	}
+
+	want := []string{"cffunction", "cfset", "cfloop", "cfset", "cfloop", "cffunction"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v want %v", got, want)
+	}
+}
