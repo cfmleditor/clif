@@ -76,6 +76,10 @@ type funcScopeAnalysis struct {
 	implicitReads   []identUse // single-identifier reads without `.member` (used by IMPLICIT_SCOPE)
 	localOrVarReads []identUse // non-assignment `local.<name>` reads for ARG_VAR_MIXED
 	argScoped       map[string]bool
+	// tagPrefixes are the custom tag prefixes the template imports
+	// (<cfimport prefix="x">) or the config names: ColdFusion evaluates the
+	// #...# in their attributes wherever they stand, as in a <cf...> tag's.
+	tagPrefixes map[string]bool
 }
 
 var queryLoopProperties = map[string]bool{
@@ -1313,6 +1317,7 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 	src := fc.Text()
 	a := &funcScopeAnalysis{
+		tagPrefixes: importedTagPrefixes(fc, src),
 		params:      make(map[string]bool),
 		vars:        make(map[string]int),
 		localAssign: make(map[string]bool),
@@ -1429,6 +1434,28 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 	return out
 }
 
+// importedTagPrefixes are the custom tag prefixes src imports with
+// <cfimport prefix="x">, and those the workspace config names.
+func importedTagPrefixes(fc *FileContext, src string) map[string]bool {
+	out := map[string]bool{}
+
+	for _, tag := range parser.CFTags(src, "cfimport") {
+		if p, ok := tag.Attr("prefix"); ok && strings.TrimSpace(p) != "" && !tag.Close {
+			out[strings.ToLower(strings.TrimSpace(p))] = true
+		}
+	}
+
+	if fc.Resolver != nil {
+		for _, p := range fc.Resolver.CustomTagPrefixes() {
+			if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+				out[p] = true
+			}
+		}
+	}
+
+	return out
+}
+
 // firstWriteOffsets returns the earliest byte offset at which each lowercased
 // variable name is assigned.
 func firstWriteOffsets(writes []identUse) map[string]int {
@@ -1499,7 +1526,7 @@ func scanCFTagForScope(text string, pos, baseOffset int, cfoutputDepth *int, a *
 	}
 
 	if j+2 > len(text) || !strings.EqualFold(text[j:j+2], "cf") {
-		return pos, false
+		return scanCustomTagForScope(text, pos, j, closing, baseOffset, a)
 	}
 
 	nameStart := j
@@ -1533,6 +1560,40 @@ func scanCFTagForScope(text string, pos, baseOffset int, cfoutputDepth *int, a *
 		if strings.ContainsRune(attrText, '#') {
 			scanHashExprsInRange(attrText, baseOffset+j, a)
 		}
+	}
+
+	return end, true
+}
+
+// scanCustomTagForScope reads the #...# in the attributes of a custom tag
+// whose prefix the template imports (<container:form action="#x#">), and
+// reports whether the tag at pos was one. j is just past the '<' (and '/').
+func scanCustomTagForScope(text string, pos, j int, closing bool, baseOffset int, a *funcScopeAnalysis) (int, bool) {
+	if len(a.tagPrefixes) == 0 {
+		return pos, false
+	}
+
+	k := j
+	for k < len(text) && (isIdentChar(text[k]) || (text[k] >= 'A' && text[k] <= 'Z')) {
+		k++
+	}
+
+	if k == j || k >= len(text) || text[k] != ':' || !a.tagPrefixes[strings.ToLower(text[j:k])] {
+		return pos, false
+	}
+
+	end := findTagCloseOffset(text, k)
+	if closing || end <= k {
+		return end, true
+	}
+
+	attrEnd := end
+	if text[end-1] == '>' {
+		attrEnd--
+	}
+
+	if attrText := text[k:attrEnd]; strings.ContainsRune(attrText, '#') {
+		scanHashExprsInRange(attrText, baseOffset+k, a)
 	}
 
 	return end, true

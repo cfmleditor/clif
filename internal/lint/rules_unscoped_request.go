@@ -1,0 +1,549 @@
+package lint
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/resolve"
+)
+
+func init() {
+	DefaultRegistry.Register(Rule{
+		Code:            "UNSCOPED_REQUEST_VARIABLE",
+		DefaultSeverity: "WARNING",
+		Check:           checkUnscopedRequestVariable,
+	})
+}
+
+// checkUnscopedRequestVariable flags, in a .cfm page, a name the page receives
+// in the request (URL, FORM or CGI) but handles unscoped, where Adobe
+// ColdFusion's searchImplicitScopes=false (the default since the 2024
+// updates) changes what happens:
+//
+//   - an unscoped `<cfparam name="x">` (or script `param x`) no longer finds
+//     URL.x or FORM.x, so it sets variables.x to its default and the submitted
+//     value is silently ignored, wherever x is then read;
+//   - an unscoped `isDefined("x")` no longer sees the request value;
+//   - an unscoped read of x with no write of x that always runs before it now
+//     throws, x being undefined.
+//
+// "Receives" needs evidence: the page itself reads URL.x or FORM.x; x is a CGI
+// variable; or, with the workspace resolver, a link or redirect to the page
+// carries x= in its query string, or a form posting to it has a field named x.
+// A write of x counts only when it always runs before the read: one inside an
+// if branch, a loop or a case the read is not also in does not.
+func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
+	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfm") {
+		return nil
+	}
+
+	src := fc.Text()
+	a := analyzeCFMScope(fc)
+	recordCallerWrites(fc, a)
+	recordIncludedWrites(fc, a)
+
+	params := unscopedParams(src)
+	received := requestEvidence(fc, src)
+
+	if len(received) == 0 {
+		return nil
+	}
+
+	segs, chains := blockSegments(fc)
+	paramAt := map[int]bool{}
+
+	for _, p := range params {
+		paramAt[p.offset] = true
+	}
+
+	writes := map[string][]int{}
+
+	for _, w := range a.bareWrites {
+		if !paramAt[w.offset] {
+			low := strings.ToLower(w.name)
+			writes[low] = append(writes[low], w.offset)
+		}
+	}
+
+	// A chain whose every branch writes a name writes it where the chain
+	// ends, repeated so an outer chain sees its inner ones.
+	for range 3 {
+		for low, ws := range writes {
+			for _, c := range chains {
+				if chainWrites(c, ws, segs) && !slices.Contains(ws, c.end) {
+					ws = append(ws, c.end)
+				}
+			}
+
+			writes[low] = ws
+		}
+	}
+
+	// The first read of each name that no earlier write always precedes.
+	unsafeRead := map[string]identUse{}
+
+	for _, r := range a.implicitReads {
+		low := strings.ToLower(r.name)
+		if !received[low] {
+			continue
+		}
+
+		if _, seen := unsafeRead[low]; seen {
+			continue
+		}
+
+		covered := false
+
+		for _, w := range writes[low] {
+			if w < r.offset && segs.dominates(w, r.offset) {
+				covered = true
+
+				break
+			}
+		}
+
+		if !covered {
+			unsafeRead[low] = r
+		}
+	}
+
+	var out []report.Issue
+
+	reported := map[string]bool{}
+
+	for _, p := range params {
+		low := strings.ToLower(p.name)
+		if !received[low] || reported[low] {
+			continue
+		}
+
+		switch p.kind {
+		case "isDefined":
+			reported[low] = true
+
+			out = append(out, fc.IssueAt(p.offset, fmt.Sprintf("isDefined(\"%s\") does not see URL.%s or FORM.%s when searchImplicitScopes is false; name the scope.", p.name, p.name, p.name), p.name))
+		default:
+			if _, unsafe := unsafeRead[low]; !unsafe {
+				continue
+			}
+
+			reported[low] = true
+
+			out = append(out, fc.IssueAt(p.offset, fmt.Sprintf("Unscoped %s %s ignores URL.%s and FORM.%s when searchImplicitScopes is false, and its default is read instead; take the default from the request scope.", p.kind, p.name, p.name, p.name), p.name))
+		}
+	}
+
+	names := make([]string, 0, len(unsafeRead))
+	for n := range unsafeRead {
+		names = append(names, n)
+	}
+
+	sort.Strings(names)
+
+	for _, n := range names {
+		if reported[n] {
+			continue
+		}
+
+		r := unsafeRead[n]
+		out = append(out, fc.IssueAt(r.offset, fmt.Sprintf("Variable %s arrives in the request but is read unscoped; it is undefined when searchImplicitScopes is false. Read it as URL.%s, FORM.%s or CGI.%s.", r.name, r.name, r.name, r.name), r.name))
+	}
+
+	return out
+}
+
+// unscopedSite is an unscoped cfparam, script param or isDefined in a page.
+type unscopedSite struct {
+	kind   string // "cfparam", "param" or "isDefined"
+	name   string // the root name: "x" for "x.y"
+	offset int
+}
+
+var (
+	unscopedDefinedRe = regexp.MustCompile(`(?i)\b(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`)
+	unscopedParamRe   = regexp.MustCompile(`(?i)(?:^|[;{}\s])param\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`)
+)
+
+// unscopedParams finds the unscoped cfparam, param and isDefined sites in src
+// outside comments. A cfparam whose default reads the same name from URL or
+// FORM (`<cfparam name="x" default="#URL.x#">`) already takes the request
+// value and is left out.
+func unscopedParams(src string) []unscopedSite {
+	masked := maskCFMLComments(src)
+
+	var out []unscopedSite
+
+	for _, tag := range parser.CFTags(masked, "cfparam") {
+		if tag.Close {
+			continue
+		}
+
+		name, ok := tag.Attr("name")
+		if !ok || strings.Contains(name, "#") || !unscopedRoot(name) {
+			continue
+		}
+
+		root := rootName(name)
+		if def, ok := tag.Attr("default"); ok && regexp.MustCompile(`(?i)\b(?:url|form)\s*\.\s*`+regexp.QuoteMeta(root)+`\b`).MatchString(def) {
+			continue
+		}
+
+		out = append(out, unscopedSite{"cfparam", root, tag.Start})
+	}
+
+	for _, r := range parser.ClassifyRegions(masked) {
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		for _, m := range unscopedParamRe.FindAllStringSubmatchIndex(r.Text, -1) {
+			name := ""
+			if m[2] >= 0 {
+				name = r.Text[m[2]:m[3]]
+			} else if m[4] >= 0 {
+				name = r.Text[m[4]:m[5]]
+			}
+
+			if name != "" && unscopedRoot(name) {
+				out = append(out, unscopedSite{"param", rootName(name), r.Offset + m[0]})
+			}
+		}
+	}
+
+	for _, m := range unscopedDefinedRe.FindAllStringSubmatchIndex(masked, -1) {
+		if name := masked[m[2]:m[3]]; unscopedRoot(name) {
+			out = append(out, unscopedSite{"isDefined", rootName(name), m[0]})
+		}
+	}
+
+	sort.SliceStable(out, func(i, j int) bool { return out[i].offset < out[j].offset })
+
+	return out
+}
+
+// maskCFMLComments blanks every <!--- ---> comment in s to spaces, keeping
+// line breaks and offsets, so commented-out code is not read.
+func maskCFMLComments(s string) string {
+	i := strings.Index(s, "<!---")
+	if i < 0 {
+		return s
+	}
+
+	b := []byte(s)
+
+	for i >= 0 {
+		end := parser.SkipCFMLComment(s, i)
+		for k := i; k < end; k++ {
+			if b[k] != '\n' && b[k] != '\r' {
+				b[k] = ' '
+			}
+		}
+
+		next := strings.Index(s[end:], "<!---")
+		if next < 0 {
+			break
+		}
+
+		i = end + next
+	}
+
+	return string(b)
+}
+
+func rootName(name string) string {
+	root, _, _ := strings.Cut(strings.TrimSpace(name), ".")
+
+	return root
+}
+
+func unscopedRoot(name string) bool {
+	root := strings.ToLower(rootName(name))
+
+	return root != "" && !cfmlScopes[root] && root != "attributes" && root != "caller" && root != "thistag"
+}
+
+// cgiVariables are the CGI variables a page may read unscoped.
+var cgiVariables = map[string]bool{
+	"remote_addr": true, "remote_host": true, "remote_user": true, "auth_user": true, "auth_type": true,
+	"http_host": true, "http_referer": true, "http_user_agent": true, "http_accept": true,
+	"http_accept_language": true, "http_cookie": true, "http_x_forwarded_for": true, "https": true,
+	"server_name": true, "server_port": true, "server_protocol": true, "server_software": true,
+	"script_name": true, "query_string": true, "path_info": true, "path_translated": true,
+	"request_method": true, "content_type": true, "content_length": true, "cf_template_path": true,
+	"local_addr": true, "local_host": true,
+}
+
+// requestEvidence returns the lowercased names the page at fc receives in the
+// request, by the evidence checkUnscopedRequestVariable describes.
+func requestEvidence(fc *FileContext, src string) map[string]bool {
+	out := map[string]bool{}
+
+	for n := range cgiVariables {
+		if parser.IndexFold(src, n) >= 0 {
+			out[n] = true
+		}
+	}
+
+	for _, m := range selfRequestRe.FindAllStringSubmatch(src, -1) {
+		for _, g := range m[1:] {
+			if g != "" {
+				out[strings.ToLower(g)] = true
+			}
+		}
+	}
+
+	if fc.Resolver != nil {
+		idx := requestParamIndexFor(fc.Resolver, fc.Path)
+		for n := range idx.forPage(filepath.Base(fc.Path)) {
+			out[n] = true
+		}
+	}
+
+	return out
+}
+
+var selfRequestRe = regexp.MustCompile(`(?i)\b(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`)
+
+// requestParamIndex holds, for each page name (lowercased base name), the
+// parameter names workspace links send it and the field names forms post it.
+type requestParamIndex struct {
+	params map[string]map[string]bool
+}
+
+func (x *requestParamIndex) forPage(base string) map[string]bool {
+	if x == nil {
+		return nil
+	}
+
+	return x.params[strings.ToLower(base)]
+}
+
+var (
+	requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
+	pageLinkRe     = regexp.MustCompile(`(?i)([\w\-]+\.cfm)\?([^"'\s<>]*)`)
+	pageFormRe     = regexp.MustCompile(`(?is)<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`)
+	pageFieldRe    = regexp.MustCompile(`(?i)\b(?:name|fieldname|id)\s*=\s*["']([A-Za-z_]\w*)["']`)
+	queryKeyRe     = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+)
+
+type requestIndexEntry struct {
+	once sync.Once
+	idx  *requestParamIndex
+}
+
+// requestParamIndexFor builds, once per resolver, the index of the parameters
+// the workspace's links and forms send each page. An editor's resolver keeps
+// the index it built first; a page linked anew is seen when the server
+// restarts.
+func requestParamIndexFor(res *resolve.Resolver, file string) *requestParamIndex {
+	v, _ := requestIndexes.LoadOrStore(res, &requestIndexEntry{})
+	e, _ := v.(*requestIndexEntry)
+
+	e.once.Do(func() {
+		roots := res.WorkspaceFolders
+		if len(roots) == 0 {
+			roots = []string{filepath.Dir(file)}
+		}
+
+		e.idx = buildRequestParamIndex(res, roots)
+	})
+
+	return e.idx
+}
+
+func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParamIndex {
+	idx := &requestParamIndex{params: map[string]map[string]bool{}}
+	add := func(page, name string) {
+		page = strings.ToLower(page)
+		if idx.params[page] == nil {
+			idx.params[page] = map[string]bool{}
+		}
+
+		idx.params[page][strings.ToLower(name)] = true
+	}
+
+	keep := func(p string) bool {
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".cfm", ".cfc", ".js", ".htm", ".html":
+			return true
+		}
+
+		return false
+	}
+
+	for _, p := range cfpath.Collect(res.FS, roots, keep) {
+		b, err := res.FS.ReadFile(p)
+		if err != nil {
+			continue
+		}
+
+		s := string(b)
+		if parser.IndexFold(s, ".cfm") < 0 {
+			continue
+		}
+
+		for _, m := range pageLinkRe.FindAllStringSubmatch(s, -1) {
+			for kv := range strings.SplitSeq(strings.ReplaceAll(m[2], "&amp;", "&"), "&") {
+				if k, _, _ := strings.Cut(kv, "="); queryKeyRe.MatchString(k) {
+					add(m[1], k)
+				}
+			}
+		}
+
+		for _, m := range pageFormRe.FindAllStringSubmatch(s, -1) {
+			for _, f := range pageFieldRe.FindAllStringSubmatch(m[3], -1) {
+				add(m[2], f[1])
+			}
+		}
+	}
+
+	return idx
+}
+
+// chainWrites reports whether every branch of c holds a write in ws that runs
+// whenever that branch does: one inside no conditional stretch nested in it.
+func chainWrites(c ifChain, ws []int, segs segments) bool {
+	for _, b := range c.branches {
+		found := false
+
+		for _, w := range ws {
+			if w < b[0] || w >= b[1] {
+				continue
+			}
+
+			nested := false
+
+			for _, s := range segs {
+				if s != b && s[0] >= b[0] && s[1] <= b[1] && s[0] <= w && w < s[1] {
+					nested = true
+
+					break
+				}
+			}
+
+			if !nested {
+				found = true
+
+				break
+			}
+		}
+
+		if !found {
+			return false
+		}
+	}
+
+	return true
+}
+
+// segments are the conditional stretches of a page: each branch of a
+// <cfif>/<cfelseif>/<cfelse>, a <cfloop> body, a <cfcase>/<cfdefaultcase>, a
+// <cfcatch>, and every { } block in script.
+type segments [][2]int
+
+// dominates reports whether a write at w always runs before code at r runs:
+// every conditional stretch holding w also holds r.
+func (s segments) dominates(w, r int) bool {
+	for _, seg := range s {
+		if seg[0] <= w && w < seg[1] && (r < seg[0] || r >= seg[1]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// ifChain is a <cfif> with a <cfelse>: its branches, and where it ends. One
+// of its branches always runs, so a name each branch writes is written when
+// the chain ends.
+type ifChain struct {
+	branches [][2]int
+	end      int
+}
+
+func blockSegments(fc *FileContext) (segments, []ifChain) {
+	src := fc.Text()
+
+	var (
+		out    segments
+		chains []ifChain
+	)
+
+	type open struct {
+		name     string
+		segStart int
+		branches [][2]int
+		hasElse  bool
+	}
+
+	var stack []open
+
+	for _, tag := range parser.CFTags(src, "cfif", "cfelseif", "cfelse", "cfloop", "cfswitch", "cfcase", "cfdefaultcase", "cfcatch") {
+		switch {
+		case !tag.Close && (tag.Name == "cfelseif" || tag.Name == "cfelse"):
+			if n := len(stack); n > 0 && stack[n-1].name == "cfif" {
+				seg := [2]int{stack[n-1].segStart, tag.Start}
+				out = append(out, seg)
+				stack[n-1].branches = append(stack[n-1].branches, seg)
+				stack[n-1].segStart = tag.End
+				stack[n-1].hasElse = stack[n-1].hasElse || tag.Name == "cfelse"
+			}
+		case !tag.Close:
+			if tag.Name == "cfswitch" {
+				continue
+			}
+
+			if strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>") {
+				continue
+			}
+
+			stack = append(stack, open{name: tag.Name, segStart: tag.End})
+		default:
+			for n, top := range slices.Backward(stack) {
+				if top.name == tag.Name {
+					seg := [2]int{top.segStart, tag.Start}
+					out = append(out, seg)
+
+					if tag.Name == "cfif" && top.hasElse {
+						chains = append(chains, ifChain{branches: append(top.branches, seg), end: tag.End})
+					}
+
+					stack = stack[:n]
+
+					break
+				}
+			}
+		}
+	}
+
+	for _, r := range fc.Regions() {
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		var opens []int
+
+		for _, t := range scanCFMLScriptTokens(r.Text) {
+			switch t.Kind {
+			case parser.TokLBrace:
+				opens = append(opens, r.Offset+t.Offset)
+			case parser.TokRBrace:
+				if n := len(opens); n > 0 {
+					out = append(out, [2]int{opens[n-1], r.Offset + t.Offset})
+					opens = opens[:n-1]
+				}
+			default:
+			}
+		}
+	}
+
+	return out, chains
+}

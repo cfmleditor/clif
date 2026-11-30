@@ -304,3 +304,43 @@ all of these. Without a resolver (a file linted alone) the rule reports as
 before.
 
 **Test:** `TestImplicitStructSeesAncestorsAndIncludes`.
+## UNSCOPED_REQUEST_VARIABLE: what searchImplicitScopes=false breaks
+
+**Decision:** clif's own rule (`rules_unscoped_request.go`), for `.cfm` pages.
+Adobe ColdFusion's `searchImplicitScopes=false`, the default since the 2024
+updates, stops an unscoped name from finding the URL, FORM, CGI, COOKIE and
+CLIENT scopes. The rule reports, for a name the page receives in the request:
+
+- an unscoped `<cfparam name="x">` / `param x` when x is then read with no
+  write that always runs first: the default silently replaces the request
+  value. Not when the default reads the same name from URL or FORM
+  (`default="#URL.x#"`).
+- an unscoped `isDefined("x")`, which stops seeing the request value.
+- an unscoped read of x with no write that always runs first: it throws.
+
+"Receives" needs evidence: the page reads URL.x or FORM.x; x is a CGI
+variable; or, with the workspace resolver, a link or redirect to the page
+sends `x=`, or a form posting to it has a field x (an index built once per
+resolver). A write counts only if it always runs before the read: not inside
+an if branch, loop, case or catch the read is not also in, except that a
+name every branch of an if/elseif/else chain writes is written after the
+chain.
+
+Found on the reviewed codebase: a reconciliation page whose post-back would
+lose its lock batch, and a notification page that would drop a flag its
+delete link sends, both since fixed there.
+
+**Test:** `TestUnscopedRequestVariable`.
+
+## IMPLICIT_SCOPE: custom tag attributes are read
+
+**Decision:** the `#...#` in the attributes of a custom tag the template
+imports (`<cfimport prefix="ui">` ... `<ui:hidden value="#batch#">`), or one
+whose prefix the config names, are read as code wherever the tag stands, as
+ColdFusion evaluates them. They were read only inside `<cfoutput>`.
+
+**Effect:** on the reviewed codebase IMPLICIT_SCOPE went from 0 to 105
+findings, CFLint reporting none of them. The ones checked were real: pages
+passing `orientation="#orientation#"` where only `FORM.orientation` is set,
+which throws once `searchImplicitScopes` is false, and a value whose only
+assignment is commented out.
