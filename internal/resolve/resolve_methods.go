@@ -258,7 +258,7 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 		return ""
 	}
 
-	return "method '" + funcName + "' not found in " + displayComponent(comp)
+	return "method '" + funcName + "' not found in " + displayComponent(comp) + r.commentedOutNote(comp, funcName, baseDir)
 }
 
 // displayComponent is how a reason names comp. A component named by its file
