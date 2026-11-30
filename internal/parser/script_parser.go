@@ -979,7 +979,7 @@ func (p *scriptParser) tryConfiguredResolvers(callExpr string) string {
 		}
 
 		expr := callExpr + "(" + args.String() + ")"
-		if comp := p.resolveCall(expr); comp != "" {
+		if comp := p.resolveValue(expr); comp != "" {
 			// The matched resolver only had to account for the string args we
 			// read above — consume whatever real tokens remain through the
 			// matching ')' (there may be more args, or none) so a further
@@ -992,7 +992,7 @@ func (p *scriptParser) tryConfiguredResolvers(callExpr string) string {
 	} else {
 		// Try no-arg match: callExpr()
 		expr := callExpr + "()"
-		if comp := p.resolveCall(expr); comp != "" {
+		if comp := p.resolveValue(expr); comp != "" {
 			p.skipParenBody()
 
 			return comp
@@ -1006,6 +1006,11 @@ func (p *scriptParser) tryConfiguredResolvers(callExpr string) string {
 		if r.Prefix != "" && prefixEqualFold(callExpr, r.Prefix) {
 			if comp := matchResolverWithCache(callExpr, r); comp != "" {
 				p.resolverSet.noteSoft(r, comp)
+
+				// What a noFollow rule matched is dynamic: resolveValueExpr.
+				if r.NoFollow {
+					comp = "$any"
+				}
 
 				p.skipParenBody()
 

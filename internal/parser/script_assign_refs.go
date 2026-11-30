@@ -510,7 +510,7 @@ func (p *scriptParser) assignNonCall(varName, chain string, line int) {
 	}
 
 	if comp == "" && len(p.resolvers) > 0 {
-		comp = p.resolveCall(chain)
+		comp = p.resolveValue(chain)
 	}
 
 	if comp != "" {

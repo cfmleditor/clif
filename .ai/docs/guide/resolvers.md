@@ -491,7 +491,12 @@ any pattern where "this variable came from X" is enough and method checking is n
 fallback resolver, and the altComp fallback resolver. A variable assigned a call on a name such a
 resolver matches, `<cfset x = name.m()>`, is dynamic (`$any`) rather than given the resolver's
 component (`"nocheck"`, which names no file): nothing says what a dynamic value's method returns
-(`tagParser.resolveRHS`, `TestAValueMadeByANoFollowReceiverIsDynamic`).
+(`tagParser.resolveRHS`, `TestAValueMadeByANoFollowReceiverIsDynamic`). **So is a variable assigned
+anything a noFollow rule matches**: the name itself (`x = name`), a value (`variables._doc =
+temp.document`) or a whole call (`x = factory.build()`), in either syntax (`resolveValueExpr`,
+`ResolverSet.ResolveFull`, and the noFollow check in `tryConfiguredResolvers`). The rule's component
+used to reach the variable through the assignment, and every call on it was "component 'nocheck'
+does not exist" (`TestANoFollowValueAssignedToAVariableStaysDynamic`).
 
 **A rule that matches a name alone types the name, not a call on it.** Without `noFollow`,
 `<cfset x = name.m()>` where only `name` matches holds what `m` returns: the ref is given the
@@ -513,7 +518,7 @@ right-hand side first (`TestAMethodCallOnARuleTypedReceiverIsTypedByItsReturn`).
 | Dynamic keys: `x[y].f`, `arr[i].f` | Type can't be tracked through runtime keys | Not fixable with resolvers; suppress with `noFollow` on the resolver that produces `x` |
 | `ARGUMENTS.x` with `type="any"` | Argument has no type annotation | Add `type="pkg.path"` to `<cfargument>`, add an `ARGUMENTS.x` exact-match resolver, or document it with a `@serviceproperty` comment if `servicePropertyResolvers` is configured |
 | One component, many unrelated-looking missing methods (e.g. 50+ hits all "not found in studadmin") | `CanResolveCall`'s file-level fallback (`fileLevelRef`) and its function-scoped lookup (`funcScopedRef`, which took the first until `var x` redeclared per `<cfcase>` was checked against the first branch's component) both pick the `ComponentRef` with the highest line number *at or before* the call site (`internal/resolve/resolve.go`), falling back to file order only for a genuine forward reference — so a scratch variable reassigned per `<cfcase>`/`<cfif>` branch is read against the assignment actually in scope. A large single-component cluster is therefore real, unless the reassignments sit inside a construct the parser doesn't line-order the way the runtime does; confirm with `explain`, which prints the line of the ref it chose. |
-| A resolver with `"resolve": "nocheck", "noFollow": true` doesn't suppress the check | The resolver's `match` includes `(...)` (a call expression) rather than a bare variable name | `noFollow` only survives when the resolver re-runs live inside `CanResolveCall` (bare-word `ResolveFromCallFull(variable, ...)` lookups). A call-expression match fires once at parse time and is baked into `ComponentRef.Component`, which has no `NoFollow` field. Use `"resolve": "$any"` instead (checked unconditionally) for any resolver whose `match` contains parens. |
+| A resolver with `"resolve": "nocheck", "noFollow": true` doesn't suppress the check | The call is on a receiver the rule does not match, and nothing assigned it what the rule matched either (an assignment of a matched name, value or call makes the variable `$any`) | `noFollow` survives when the resolver re-runs live inside `CanResolveCall` (bare-word `ResolveFromCallFull(variable, ...)` lookups), and an assignment from a matched expression is typed `$any` at parse time, since `ComponentRef` has no `NoFollow` field. Elsewhere a parse-time match is baked in as the component; use `"resolve": "$any"` (checked unconditionally) there. |
 
 ## Java stubs
 

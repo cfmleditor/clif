@@ -977,13 +977,21 @@ func ResolveFromCall(expr string, resolvers []Resolver) string {
 
 // Resolve matches an expression against the pre-grouped resolvers.
 func (rs *ResolverSet) Resolve(expr string) string {
+	comp, _ := rs.ResolveFull(expr)
+
+	return comp
+}
+
+// ResolveFull is Resolve that also says whether the resolver that matched is
+// noFollow, as ResolveFromCallFull does for the array-order path.
+func (rs *ResolverSet) ResolveFull(expr string) (string, bool) {
 	if rs == nil {
-		return ""
+		return "", false
 	}
 
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
-		return ""
+		return "", false
 	}
 
 	m := rs.memo.shard(expr)
@@ -1012,7 +1020,7 @@ func (rs *ResolverSet) Resolve(expr string) string {
 	// parse that asked.
 	rs.noteSoft(a.resolver, a.component)
 
-	return a.component
+	return a.component, a.resolver != nil && a.resolver.NoFollow
 }
 
 // resolve is Resolve without the memo.
