@@ -409,6 +409,19 @@ accepting the false positive and overriding it with a more specific resolver lis
 `explain` names the resolver that fired (`match "...", prefix "...")`, so a wrong component can
 be traced to the exact `componentResolvers` entry instead of just "a componentResolver".
 
+**A call the code checks for first is not missing, and that is a proof, not a judgement**
+(`existsCheckGuarding`, `guarded_call.go`, asked by `missingMethod`). Inside the block of
+`structKeyExists( x, "m" )`, `x.keyExists( "m" )` or `isDefined( "x.m" )`, or after a negated
+check whose branch leaves the function, `x.m()` runs only when `x` has `m`, so it cannot fail for
+want of it. It is decided in the resolver, not in `classify.go`'s table, and holds in the strict view
+(`KeepUntypedHops`) like any accepted call. **The guard names the receiver as written, hops
+included** (`guardReceiver`): `StructKeyExists( arguments.context.getUser(), "setPreviewCSS" )`
+guards `arguments.context.getUser().setPreviewCSS()`. It was read against the call's variable
+alone, so that guard matched nothing, and a guard on `arguments.context` was taken to guard a call
+on what `getUser()` returns. The chain is read back from the call's byte span with its spaces
+removed, as `spells` reads the guard's argument; one it cannot read is guarded by nothing.
+`isInstanceOf` guards read the same receiver. `TestAGuardOnAChainedReceiverGuardsTheSameChain`.
+
 ## Expression mappings
 
 `expressionMappings` is a flat `map[string]string` of runtime expression → static value

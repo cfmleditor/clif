@@ -240,8 +240,11 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 		return MissingBaseReason(base)
 	}
 
-	// Nor one a type check before the call says the object has.
-	for _, c := range r.guardedInstanceOf(pr, variable, funcName, int(call.Line)) {
+	// Nor one a type check before the call says the object has. The check is
+	// of the receiver as written, the hops of a chained call included.
+	guarded := guardReceiver(pr, call)
+
+	for _, c := range r.guardedInstanceOf(pr, guarded, funcName, int(call.Line)) {
 		if def := r.ResolveFunc(c, funcName, baseDir); def != nil {
 			tr.addf("%q is called only after the code checks %q is a %q, which declares it", funcName, variable, c)
 			tr.hit(TargetComponent, c, def)
@@ -251,8 +254,8 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 	}
 
 	// Nor a method the code checks for before calling it.
-	if guard := r.existsCheckGuarding(pr, variable, funcName, int(call.Line)); guard != "" {
-		tr.addf("%q is called only after the code checks %q has it, %s — accepted as dynamic", funcName, variable, guard)
+	if guard := r.existsCheckGuarding(pr, guarded, funcName, int(call.Line)); guard != "" {
+		tr.addf("%q is called only after the code checks %q has it, %s — accepted as dynamic", funcName, guarded, guard)
 		tr.hit(TargetDynamic, comp, nil)
 
 		return ""

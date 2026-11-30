@@ -101,6 +101,89 @@ func (r *Resolver) existsCheckGuarding(pr *parser.ParseResult, variable, funcNam
 	return ""
 }
 
+// guardReceiver is the receiver a guard must name for call: its variable, or
+// for a call chained on hops the chain as written up to the method, with its
+// spaces taken out (`arguments.context.getUser()`), as spells reads a guard's
+// argument. A guard on the variable alone checks a different object, and
+// `structKeyExists( arguments.context.getUser(), "x" )` named nothing the
+// call's variable spells. It is "" when the written chain cannot be read,
+// which no guard names.
+func guardReceiver(pr *parser.ParseResult, call *parser.CallSite) string {
+	if len(call.Chain) == 0 {
+		return call.Variable
+	}
+
+	if pr == nil || !call.HasSpan || int(call.StartByte) > len(pr.Content) {
+		return ""
+	}
+
+	before := strings.TrimRight(pr.Content[:call.StartByte], " \t\r\n")
+	if !strings.HasSuffix(before, ".") {
+		return ""
+	}
+
+	before = strings.TrimRight(before[:len(before)-1], " \t\r\n")
+	written := strings.Join(strings.Fields(before[chainStart(before):]), "")
+
+	if !lex.HasPrefixFold(written, call.Variable) {
+		return ""
+	}
+
+	return written
+}
+
+// chainStart is where the chain of names, dots and argument lists ending s
+// begins: `x = a.b( 1 ).c()` gives the offset of a.
+func chainStart(s string) int {
+	i := len(s)
+
+	for i > 0 {
+		c := s[i-1]
+
+		switch {
+		case c == ')' || c == ']':
+			open := matchingOpen(s, i-1)
+			if open < 0 {
+				return i
+			}
+
+			i = open
+		case c == '.' || c == '$' || lex.IsIdent(c):
+			i--
+		default:
+			return i
+		}
+	}
+
+	return i
+}
+
+// matchingOpen is the offset of the bracket that closes at s[end], or -1.
+func matchingOpen(s string, end int) int {
+	closer := s[end]
+	opener := byte('(')
+
+	if closer == ']' {
+		opener = '['
+	}
+
+	depth := 0
+
+	for i := end; i >= 0; i-- {
+		switch s[i] {
+		case closer:
+			depth++
+		case opener:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+
+	return -1
+}
+
 // guardText is the code of the function holding line, from its start to the
 // call to variable.funcName on that line, and the offset it starts at.
 func guardText(pr *parser.ParseResult, variable, funcName string, line int) (string, int, bool) {

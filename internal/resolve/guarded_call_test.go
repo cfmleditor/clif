@@ -94,3 +94,50 @@ func TestATypeCheckSaysWhatTheObjectIs(t *testing.T) {
 		"arguments.aft.event":     "method 'event' not found in Event",
 	})
 }
+
+// TestAGuardOnAChainedReceiverGuardsTheSameChain: `<cfif StructKeyExists(
+// arguments.context.getUser(), "setPreviewCSS" )>` guards
+// `arguments.context.getUser().setPreviewCSS()`. The guard was read against
+// the call's variable alone (`arguments.context`), which it never names, so
+// the call was reported missing from what getUser returns. The receiver is the
+// chain as written; a different method, or the chain outside the block, is
+// still checked.
+func TestAGuardOnAChainedReceiverGuardsTheSameChain(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"User.cfc": `component { function getName() {} }`,
+		"Ctx.cfc":  `component { User function getUser() { return new User(); } }`,
+		"Page.cfc": `<cfcomponent>
+<cffunction name="clear">
+	<cfargument name="context" type="Ctx">
+	<cfif StructKeyExists(ARGUMENTS.context.getUser(), "setPreviewCSS")>
+		<cfset ARGUMENTS.context.getUser().setPreviewCSS(StructNew())>
+		<cfset ARGUMENTS.context.getUser().setWrongName()>
+	</cfif>
+	<cfset ARGUMENTS.context.getUser().setOutside()>
+	<cfif StructKeyExists(ARGUMENTS.context, "setOnContext")>
+		<cfset ARGUMENTS.context.getUser().setOnContext()>
+	</cfif>
+</cffunction>
+</cfcomponent>`,
+		"Script.cfc": `component {
+	function clear( Ctx context ) {
+		if ( structKeyExists( arguments.context.getUser(), "setPreviewCSS" ) ) {
+			arguments.context.getUser().setPreviewCSS( {} );
+		}
+		arguments.context.getUser().setOutside();
+	}
+}`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Page.cfc"), map[string]string{
+		"ARGUMENTS.context.getUser.setPreviewCSS": "",
+		"ARGUMENTS.context.getUser.setWrongName":  "method 'setWrongName' not found in User",
+		"ARGUMENTS.context.getUser.setOutside":    "method 'setOutside' not found in User",
+		"ARGUMENTS.context.getUser.setOnContext":  "method 'setOnContext' not found in User",
+	})
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Script.cfc"), map[string]string{
+		"arguments.context.getUser.setPreviewCSS": "",
+		"arguments.context.getUser.setOutside":    "method 'setOutside' not found in User",
+	})
+}
