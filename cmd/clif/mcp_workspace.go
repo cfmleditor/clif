@@ -69,7 +69,7 @@ func (w *mcpWorkspace) get() (*explainEnv, *daemon.Config, error) {
 
 func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath string, cfgMod time.Time) (*explainEnv, *daemon.Config, error) {
 	fsys := vfs.OS{}
-	env := newExplainEnv(fsys, absRoot, true, &unresolvedFlags{})
+	env := newExplainEnv(absRoot, true, &unresolvedFlags{})
 
 	if env == nil || env.resolver == nil {
 		return nil, nil, fmt.Errorf("could not index the workspace at %s", w.root)

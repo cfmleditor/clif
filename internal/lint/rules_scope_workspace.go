@@ -170,7 +170,7 @@ func includedWrites(fc *FileContext, raw, from string, visited map[string]bool, 
 		return nil
 	}
 
-	ifc := &FileContext{Path: inc, Content: content, Resolver: fc.Resolver}
+	ifc := &FileContext{Path: inc, Content: normalizeLineBreaks(content), Resolver: fc.Resolver}
 	defer ifc.Close()
 
 	a := analyzeCFMScope(ifc)
@@ -221,7 +221,7 @@ func includerWrites(fc *FileContext) map[string]bool {
 					continue
 				}
 
-				ifc := &FileContext{Path: inc, Content: content, Resolver: fc.Resolver}
+				ifc := &FileContext{Path: inc, Content: normalizeLineBreaks(content), Resolver: fc.Resolver}
 				a := analyzeCFMScope(ifc)
 				recordCallerWrites(ifc, a)
 				ifc.Close()

@@ -149,7 +149,7 @@ func privateRefsInIncludes(fc *FileContext, targets, used map[string]bool) {
 			continue
 		}
 
-		ifc := &FileContext{Path: inc, Content: content}
+		ifc := &FileContext{Path: inc, Content: normalizeLineBreaks(content)}
 		maps.Copy(used, collectPrivateMethodRefs(ifc, targets, []privMethodHeader(nil)))
 		ifc.Close()
 	}

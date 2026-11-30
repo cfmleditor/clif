@@ -837,7 +837,7 @@ func (p *tagParser) resolveRHS(rhs, varName string, line int) bool {
 		return false
 	}
 
-	if comp := p.resolveCall(rhs); comp != "" {
+	if comp := p.resolveValue(rhs); comp != "" {
 		methods := p.callsOnResolvedReceiver(rhs, comp)
 
 		p.addRef(&ComponentRef{
@@ -900,9 +900,11 @@ func (p *tagParser) resolveRHS(rhs, varName string, line int) bool {
 			// method of m's value reported missing from the name's component.
 			if hops := callsOnName(rhs, funcName); len(hops) > 0 {
 				ref.ChainRest = hops
-				if r.NoFollow {
-					ref.Component, ref.ChainRest = "$any", nil
-				}
+			}
+
+			// `x = name` is as dynamic as name is: see resolveValueExpr.
+			if r.NoFollow {
+				ref.Component, ref.ChainRest = "$any", nil
 			}
 
 			p.addRef(&ref)

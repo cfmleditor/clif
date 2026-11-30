@@ -110,6 +110,11 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 		comp = r.fw1ViewRc(variable, funcName, pr, tr)
 	}
 
+	// An element stored under a key, read under the same key.
+	if comp == "" {
+		comp = r.elementAssigned(variable, call.Line, call.Caller, call, pr, baseDir, tr, lookupCtx{call: call})
+	}
+
 	// Last, an untyped argument is what every caller passes it, when the scan
 	// was given the files to look through. After every other answer, so an
 	// inference never turns a call something else accepted into a finding.

@@ -215,6 +215,15 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 	}
 
 	if native := reachingLiteral(rhs, evalCaller == caller, container, pr.Assignments(), pr.Content, name, start, at, int(line)); native != "" {
+		// A placeholder set outside the function asking, which another
+		// function's write replaces, is not that native whatever the order
+		// the functions are written in.
+		if (evalCaller != caller || at < start) && placeholderReplaced(pr, name, native, at) {
+			tr.addf("%q is %s where it is set, but another function writes it a value that is not one — left untyped", variable, native)
+
+			return ""
+		}
+
 		if container == "" && !scoped && evalCaller == caller {
 			if output, written := r.literalQueryOutput(pr, name, at, int(line), caller, baseDir, ctx.call); written {
 				native = output
@@ -784,6 +793,44 @@ func (r *Resolver) variablesAssignment(pr *parser.ParseResult, name, caller stri
 	}
 
 	return rhs, at, true
+}
+
+// placeholderReplaced reports whether the component variable name, whose
+// write at line at (in another function, or none) gives it the native type
+// native, is written elsewhere in the file a value that is not that native:
+// `<cfset variables._w = "">` in the pseudo-constructor and
+// `<cfset variables._w = arguments.w>` in a setter. Which one a call in a
+// third function sees depends on whether the setter has run, which the order
+// the functions are written in does not say; the variable was a string when
+// the setter came after the call and untyped when it came before. A write of
+// a local or an argument of that name is not the component's.
+func placeholderReplaced(pr *parser.ParseResult, name, native string, at int) bool {
+	content := pr.Content
+
+	as := pr.Assignments()
+	for i := range as {
+		a := &as[i]
+		if a.Line == at || a.Local || !assignsName(a, content, name) {
+			continue
+		}
+
+		scope, _, _ := strings.Cut(a.Target, ".")
+		if strings.EqualFold(scope, "local") {
+			continue
+		}
+
+		if !strings.EqualFold(scope, "variables") {
+			if fn, ok := enclosingScope(pr, conv.Uint32(a.Line)); ok && (argumentOf(pr, fn.Name, name) != nil || windowDeclaresLocal(content, fn.Start, a.Line+1, name)) {
+				continue
+			}
+		}
+
+		if nativeLiteral(a.ValueLine(content, len(content))) != native {
+			return true
+		}
+	}
+
+	return false
 }
 
 // textDeclaresLocal reports whether text declares name as a local or an argument:

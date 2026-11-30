@@ -394,3 +394,20 @@ func TestCFQueryParamSafeBuiltins(t *testing.T) {
 		t.Errorf("flagged %q, want %q", got, want)
 	}
 }
+
+// A <cfqueryparam> value whose expression holds a string in the value's own
+// quote (`"'"`) is still the tag's value, not an interpolation in the SQL.
+func TestCFQueryParamValueHoldingItsOwnQuote(t *testing.T) {
+	t.Parallel()
+
+	src := strings.Join([]string{
+		`<cfquery name="q">`,
+		`  SELECT a FROM t WHERE c IN (<cfqueryparam cfsqltype="cf_sql_char" value="#Trim(ListQualify(VARIABLES.codes,"'"))#" list="true">)`,
+		`  AND d = #VARIABLES.unsafe#`,
+		`</cfquery>`,
+	}, "\n")
+
+	if got := cfqueryParamExprsIn(t, "page.cfm", src); !slices.Equal(got, []string{"VARIABLES.unsafe"}) {
+		t.Errorf("flagged %q, want only VARIABLES.unsafe", got)
+	}
+}

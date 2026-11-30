@@ -361,6 +361,8 @@ CFLint's two Experimental rules (`NEVER_USE_QUERY_IN_CFM`,
 `FILE_SHOULD_START_WITH_LOWERCASE`), which CFLint never reports, run only when
 `.clif.json`'s `linting.rules` names them; an includes list does not run them.
 `.ai/docs/LINT-DECISIONS.md` records each deliberate difference.
+`clif lint --rules <a,b> --no-suppress <path>` audits a project: only the named
+rules, on every file, ignoring rule lists and `@CFLintIgnore` comments.
 `clif lint --compare <path>` shows how the two differ on a project, and
 `--engine cflint` runs CFLint itself. What it replaces is how CFLint gets
 invoked. Hooks, CI jobs, scripts and editor

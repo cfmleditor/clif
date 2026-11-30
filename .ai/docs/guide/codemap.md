@@ -116,6 +116,12 @@ pieces, each used by every command that resolves in bulk:
   `ClassifyReason` applied to the reason just printed, so a built-in or a missing-base call says what
   the report does with it instead of a bare "unresolved". The editor's `clif.explainCall` prints
   the same line but traces with the session's live resolver, which does not infer arguments.
+  `explainEnv` sets the scan's `ResolverFor` and traces a file under its own nearest config, as the
+  report reads it; it read every file under the config above `--root`, and explained verdicts the
+  report never gave (`TestExplainReadsAFileUnderItsOwnConfig`). **Every config's resolver shares one
+  caller index** (`resolve.ShareEmptyCallerIndex` before indexing in `unresolved.NewResolver`, as
+  the map's `ShareCallerIndex`): each filled its own while indexing, so a caller under another
+  config never typed an argument (`TestAnArgumentIsTypedByCallersUnderAnotherConfig`).
   `batchFileConfig` is the map's per-file environment, fallback and per-config alike.
 **There is one way to parse a file of a workspace, and it is the resolver's.** `Resolver.ParseFile(file,
 content, spec)` parses a file as the workspace types it: the resolvers, mappings and property rules the

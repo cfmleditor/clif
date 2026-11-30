@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -107,6 +108,18 @@ func checkParseError(fc *FileContext) []report.Issue {
 	}
 
 	walk(root)
+
+	// A stray control character is the usual cause of an error the grammar
+	// places far from it (a NUL in a JavaScript string fails the <script>
+	// that holds it), so say where the first one is. Read only now, so a
+	// clean file never pays for the scan.
+	if hint := lex.StrayControlHint(fc.Content); hint != "" && len(out) > 0 {
+		msg := "Unable to parse CFML syntax: " + hint + "."
+		for i := range out {
+			out[i].Message = msg
+			out[i].Locations[0].Message = msg
+		}
+	}
 
 	return out
 }

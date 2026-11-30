@@ -527,6 +527,25 @@ placed or typed leaves it untyped. It is the **last** step of `canResolveCall`:
 inside `receiverComponent` it ran before the dynamic rules and turned accepted
 calls into findings. `TestAnUntypedArgumentHoldsWhatEveryCallerPasses`.
 
+**An element is what it was written under the same key** (`elementHeld`,
+`element_assigned.go`): `pages[ i ] = f()` then `pages[ i ].m()` is a call on what f
+returns. Script spells the receiver `pages[]`, so the key is read back from the source
+before the call's span (`elementBefore`); a tag keeps it in the variable. The writes are
+those of the same base under the same key text (case and space aside) before the call in
+the same function; each is typed as a plain assignment's right-hand side is
+(`elementValue`), and all must type alike, since they are read without their flow (a
+placeholder `StructNew()` in a failure branch). A write of the base, or of a name the key
+reads, after the last write leaves it untyped. A key with no same-key write that
+concatenates a leading literal with other expressions (`"sect" & n & "Table"`) holds
+what every write in the file of a member of the base it can name writes
+(`computedMemberWrites`), again all alike. As a receiver it is a step of
+`lateReceiverComponent`, after every other answer (a configured `REQUEST[]` resolver
+still wins). As an argument a caller passes (`elementArgument`, from
+`argumentExprComponentSource`) it is what made a forwarded argument typeable: one whose
+callers pass such a read was answerNone and blocked inference for every caller.
+`TestAnElementIsWhatItWasWrittenUnderTheSameKey`,
+`TestAnArgumentForwardedFromAComputedKeyIsTypedByItsMembers`.
+
 **A computed `invoke` selector is a call to every method its literal parts allow**
 (`invokeSelects`): `invoke( getGrammar(), "compile#command.getType()#", { blueprint: this } )`
 calls compileCreate, compileDrop and the rest, and was read as calling none of them. The
@@ -632,6 +651,17 @@ last assigned, is passed over when the method called is not one a struct has
 takes the next ref, a `componentResolver` or the extends chain. Only structs: any
 other native value missing a method is a finding to report.
 `TestANativeDefaultDoesNotOutrankWhatReplacesIt`.
+
+**A native placeholder another function replaces is not that native** (`placeholderReplaced`,
+`assigned_call.go`). `variables._w = ""` in the pseudo-constructor and `variables._w = arguments.w`
+in a setter: a call on `_w` in a third function sees whichever ran last, which the order the
+functions are written in does not say. The last write before the asking function was taken, so
+`_w` was `native.string` when the setter came after the call ("from its local assignment and output
+lifetime") and untyped when it came before. Now a native literal set outside the asking function is
+dropped when any other write in the file of the component's variable is not the same native type,
+and the lookup goes on (refs, resolvers, the extends chain, callers). A write of a local or an
+argument of that name does not count, nor does a write of the same native. Unlike the struct
+default above it does not depend on the method called. `TestAStringPlaceholderAnotherWriteReplacesIsNotAString`.
 
 ## Capabilities the VS Code extension has and this server does not
 

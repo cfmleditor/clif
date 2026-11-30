@@ -10,6 +10,38 @@ func (p *scriptParser) resolveCall(expr string) string {
 	return resolveCallExpr(p.resolverSet, p.resolvers, expr)
 }
 
+// resolveValueExpr is the component a variable assigned expr holds: what
+// resolveCallExpr says, except that a value a noFollow resolver matched is
+// dynamic. Its component ("nocheck", by convention) only tells the check to
+// stand down, which it does for the name the rule matches; given to the
+// variable, it was checked as a component and every call on the variable was
+// "component 'nocheck' does not exist".
+func resolveValueExpr(set *ResolverSet, resolvers []Resolver, expr string) string {
+	var (
+		comp     string
+		noFollow bool
+	)
+
+	if set != nil {
+		comp, noFollow = set.ResolveFull(expr)
+	} else {
+		comp, noFollow = ResolveFromCallFull(expr, resolvers)
+	}
+
+	switch {
+	case comp == "":
+		return dynamicCall(expr)
+	case noFollow:
+		return "$any"
+	}
+
+	return comp
+}
+
+func (p *scriptParser) resolveValue(expr string) string {
+	return resolveValueExpr(p.resolverSet, p.resolvers, expr)
+}
+
 // resolveCallExpr is the component a call expression returns: what the
 // configured resolvers name, else whatever dynamicCall makes of it. Both parsers
 // ask it.

@@ -960,6 +960,10 @@ func (p *tagParser) resolveCall(expr string) string {
 	return resolveCallExpr(p.resolverSet, p.resolvers, expr)
 }
 
+func (p *tagParser) resolveValue(expr string) string {
+	return resolveValueExpr(p.resolverSet, p.resolvers, expr)
+}
+
 // Refs assigned to VARIABLES. or this. scopes are always global.
 func (p *tagParser) addRef(ref *ComponentRef) {
 	ref.This = p.refThis

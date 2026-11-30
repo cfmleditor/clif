@@ -50,6 +50,25 @@ func AttachRuleOverrides(eng Engine, overrides map[string]string) {
 	}
 }
 
+// AttachAudit puts eng's native runner in audit mode (NativeRunner.SetAudit).
+// It reports false when eng has no native runner to audit with.
+func AttachAudit(eng Engine, codes []string, noSuppress bool) bool {
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetAudit(codes, noSuppress)
+
+		return true
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetAudit(codes, noSuppress)
+
+			return true
+		}
+	}
+
+	return false
+}
+
 // AttachConfigOverrides applies .clif.json linting.* overrides (includes, rules,
 // parameters, excludeFiles) to eng when eng supports them.
 func AttachConfigOverrides(eng Engine, overrides ConfigOverrides) {

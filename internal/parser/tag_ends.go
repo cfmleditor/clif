@@ -87,6 +87,10 @@ func newTagEnds(s string) tagEnds {
 // opens at from, relative to from, or -1 when the tag has no end. The '>' of
 // an arrow function's `=>` is not one (arrowContinues).
 func (t *tagEnds) at(from int) int {
+	if end := t.hashAware(from); end >= 0 {
+		return end
+	}
+
 	raw := t.atRaw(from)
 	if raw <= 0 || !arrowContinues(t.s, from+raw) || !readingCFTag(t.s, from) {
 		return raw
@@ -409,3 +413,35 @@ func indexTagGaps(s string) *tagGaps {
 
 	return g
 }
+
+// hashAware is hashAwareTagEnd for a CF tag at from whose quotes do not
+// balance before its first '>' and that holds a '#' there: the one shape a
+// quote-by-quote walk misreads. Every other tag takes the scans below, as
+// does one this walk cannot read (-1).
+func (t *tagEnds) hashAware(from int) int {
+	// Bounded so a document of long spans stays linear: a tag this walk
+	// rescues is a short one, and longer ones keep the scans below.
+	window := t.s[from:min(len(t.s), from+hashAwareWindow)]
+
+	gt := strings.IndexByte(window, '>')
+	if gt < 0 || strings.IndexByte(window[:gt], '#') < 0 || !readingCFTag(t.s, from) {
+		return -1
+	}
+
+	head := window[:gt]
+	if strings.Count(head, `"`)%2 == 0 && strings.Count(head, "'")%2 == 0 {
+		return -1
+	}
+
+	end := hashAwareTagEnd(window)
+	if end < 0 || arrowContinues(t.s, from+end) {
+		return -1
+	}
+
+	t.ltFrom = -1
+
+	return end
+}
+
+// hashAwareWindow is how far past a tag's start hashAware reads.
+const hashAwareWindow = 4096

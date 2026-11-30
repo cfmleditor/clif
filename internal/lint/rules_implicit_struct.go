@@ -3,6 +3,7 @@ package lint
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,8 +32,10 @@ func checkImplicitStructCreation(fc *FileContext) []report.Issue {
 		return checkImplicitStructInCFM(fc, src)
 	}
 
-	// For .cfc files, pre-seed component properties and file-scope declarations.
+	// For .cfc files, pre-seed component properties and file-scope declarations,
+	// and what ancestors and included templates initialize.
 	compInit := collectComponentInitVars(fc)
+	maps.Copy(compInit, workspaceInitVars(fc))
 	spans := fc.ParseResult().FunctionSpans()
 
 	var out []report.Issue
@@ -125,6 +128,7 @@ func tagFuncPieces(body string) []codePiece {
 func checkImplicitStructInCFM(fc *FileContext, src string) []report.Issue {
 	initialized := map[string]bool{}
 	collectTagInitVars(src, initialized)
+	maps.Copy(initialized, workspaceInitVars(fc))
 
 	reported := map[string]bool{}
 

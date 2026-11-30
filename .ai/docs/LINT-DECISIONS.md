@@ -283,3 +283,185 @@ On the reviewed codebase it reports 137 findings; a sample of them were all
 genuine single-statement bodies.
 
 **Test:** `TestIfWithoutBraces`.
+
+## INVALID_SOURCE_CHARACTER: clif's own rule
+
+**Decision:** added at the user's request (2026-11-30), in
+`rules_source_chars.go`. Each NUL byte, and each other C0 control character
+but tab, line feed, form feed and carriage return (`lex.IsStrayControl`), in a
+`.cfm` or `.cfc` file is reported at its own line and column, as an ERROR,
+with how to write it as an escape: "NUL byte (U+0000) in source; write it as
+an escape (\u0000 in JavaScript, Chr(0) in CFML)." A line reports at most
+three; the third says how many more the line holds, so a line of pasted
+binary does not report every byte. Sonar files it as RELIABILITY, beside
+PARSE_ERROR.
+
+**Why:** a page held two raw NULs inside JavaScript strings, written by an
+editor where the code meant `\u0000`. The grammar then reported one parse
+error at the enclosing `<script>`, a thousand lines above them, `file` called
+the page "data" and git treated it as binary; it took a bisect to find. ERROR
+because the file stops parsing and tools stop treating it as text.
+
+**CFLint:** has no such rule. Like IF_WITHOUT_BRACES and
+UNSCOPED_REQUEST_VARIABLE it runs where no includes list is set; a project
+with one (a `.cflintrc` or `linting.includes`) turns it on in `linting.rules`.
+It is not Experimental, so an includes list naming it turns it on too.
+
+**Test:** `TestInvalidSourceCharacter`, `TestInvalidSourceCharacterIsReliability`.
+
+## PARSE_ERROR names a stray control character
+
+**Decision:** when a file with a parse error holds a NUL or another stray
+control character (`lex.StrayControlHint`), PARSE_ERROR's message says where
+the first one is: "Unable to parse CFML syntax: the file contains a NUL byte
+(U+0000) at line 5, column 12." The finding stays where the grammar put the
+error. `clif scan` and the editor's parse diagnostics add the same clause to
+theirs. CFLint's message is "Unable to parse CFML syntax." alone, which a file
+with no such character keeps word for word.
+
+**Why:** the grammar reports a NUL inside a JavaScript string at the
+`<script>` holding it, often a thousand lines up, so the error itself does
+not lead to the byte. The file is read for one only once an error is being
+reported, so a clean file pays nothing.
+
+**Test:** `TestParseErrorNamesAStrayControlCharacter`.
+
+## A bare carriage return ends a line
+
+**Decision:** the native engine reads each file with every bare CR made a
+line feed (`normalizeLineBreaks` in `native.go`, over
+`lex.NormalizeLineBreaks`), before any rule, the suppression comments or the
+line count see it, and so do the FileContexts the workspace rules build for an
+included template or an ancestor. Offsets are unchanged; a CRLF stays one
+line break.
+
+**CFLint:** counts lines on CR as well, and the LSP ends a line at `\r`,
+`\n` or `\r\n`. The parser, the server and `clif scan` already read text
+this way; only the lint engine took the raw bytes, so a classic-Mac file was
+one line, every finding on line 1, and the length rules saw one line.
+
+**Test:** `TestABareCarriageReturnEndsALine`, `TestNormalizeLineBreaksLeavesCRLFUncopied`.
+
+## IMPLICIT_STRUCT_CREATION: ancestors and included templates initialize too
+
+**Decision:** with the workspace resolver, a name is also initialized for a
+file when (`rules_implicit_struct_workspace.go`):
+
+1. **An ancestor component initializes it** (its pseudo-constructor, a
+   `variables.x = ...` in any of its methods, a `<cfproperty>`), up to five
+   levels of `extends`. A test probe extending a config component whose
+   `init()` creates `VARIABLES._config` may write `VARIABLES._config.dir`.
+2. **A template the file includes sets it**, two levels of includes deep: a
+   mixin including a data template that sets `VARIABLES.snippets = {...}`.
+3. **For a template, a template including it sets it**, as IMPLICIT_SCOPE
+   already reads includers.
+
+The order is not checked: an ancestor's `init()` may run after the child's
+method, an include after the write. CFLint judges each file alone and reports
+all of these. Without a resolver (a file linted alone) the rule reports as
+before.
+
+**Test:** `TestImplicitStructSeesAncestorsAndIncludes`.
+## UNSCOPED_REQUEST_VARIABLE: what searchImplicitScopes=false breaks
+
+**Decision:** clif's own rule (`rules_unscoped_request.go`), for `.cfm` pages.
+Adobe ColdFusion's `searchImplicitScopes=false`, the default since the 2024
+updates, stops an unscoped name from finding the URL, FORM, CGI, COOKIE and
+CLIENT scopes. The rule reports, for a name the page receives in the request:
+
+- an unscoped `<cfparam name="x">` / `param x` when x is then read with no
+  write that always runs first: the default silently replaces the request
+  value. Not when the default reads the same name from URL or FORM
+  (`default="#URL.x#"`).
+- an unscoped `isDefined("x")`, which stops seeing the request value.
+- an unscoped read of x with no write that always runs first: it throws.
+
+"Receives" needs evidence: the page reads URL.x or FORM.x; x is a CGI
+variable; or, with the workspace resolver, a link or redirect to the page
+sends `x=`, or a form posting to it has a field x (an index built once per
+resolver). A write counts only if it always runs before the read: not inside
+an if branch, loop, case or catch the read is not also in, except that a
+name every branch of an if/elseif/else chain writes is written after the
+chain.
+
+Found on the reviewed codebase: a reconciliation page whose post-back would
+lose its lock batch, and a notification page that would drop a flag its
+delete link sends, both since fixed there.
+
+**Test:** `TestUnscopedRequestVariable`.
+
+## IMPLICIT_SCOPE: custom tag attributes are read
+
+**Decision:** the `#...#` in the attributes of a custom tag the template
+imports (`<cfimport prefix="ui">` ... `<ui:hidden value="#batch#">`), or one
+whose prefix the config names, are read as code wherever the tag stands, as
+ColdFusion evaluates them. They were read only inside `<cfoutput>`.
+
+**Effect:** on the reviewed codebase IMPLICIT_SCOPE went from 0 to 105
+findings, CFLint reporting none of them. The ones checked were real: pages
+passing `orientation="#orientation#"` where only `FORM.orientation` is set,
+which throws once `searchImplicitScopes` is false, and a value whose only
+assignment is commented out.
+
+### Refinements after the first triage
+
+Agents triaging the rule's findings on the reviewed codebase found these
+false positives, now fixed (TestUnscopedRequestVariable covers each):
+
+- **A comment inside a tag's attributes was read as code.** `<ui:x <!---
+  value="#y#" --->>` reported y; attribute text is now read with its CFML
+  comments blanked (IMPLICIT_SCOPE too).
+- **A `<cfswitch>` with a `<cfdefaultcase>` writing a name in every case** now
+  writes it after the switch, as an if/elseif/else chain does.
+- **`VARIABLES[i] = ...` in a `<cfloop list="a,b" index="i">` over a literal
+  list** writes each name in the list, where the loop starts (IMPLICIT_SCOPE
+  too): custom tags copy their saved settings this way.
+- **A write taking the request value itself** (`x = FORM.x`, `x = URL.x`),
+  however guarded, counts as the page handling it.
+- **A control's `id` is a submitted field only when the control submits it.**
+  Form fields are now an HTML control's `name`, a custom tag's `fieldname`,
+  or its `id` only when its template defaults `fieldName` to the id; a focus
+  button's id no longer counts.
+- **A read inside a `<cfloop query>` is the query's column,** not the request
+  value of the same name.
+
+On the reviewed codebase the two rules' findings went from 204 to 116, with
+every finding the agents confirmed and fixed still reported.
+
+Left as it is: a write under the same condition as the read (the page sets x
+under `StructKeyExists(URL,"x")` and reads it under the same test) still
+reports, as the check is not path-sensitive.
+
+### Refinements after the second triage
+
+The triage of two more projects found these, now fixed (TestUnscopedRequestVariable
+covers each, and removing any one fix fails it):
+
+- **A write through the variables scope was not a write.** `<cfset
+  VARIABLES.ttdate = CreateDate(...)>` followed by `#ttdate#` reported ttdate;
+  IMPLICIT_SCOPE escaped it only because it skips any name the file ever
+  writes as `variables.x`. `variables.x =`, `variables["x"] =` and
+  `variables[key] =` (for each literal the page assigns key: `<cfset outerLoop
+  = "prdNo">`) now count as writes where they stand (IMPLICIT_SCOPE too). A
+  write inside a `<cffunction>` does not, as it runs only when called.
+- **A `<cfloop list="#fields#">` over a list held in a variable** writes each
+  name of every literal the page assigns that variable, as a literal list does.
+- **The query-loop exemption was too wide.** Every unscoped read inside a
+  `<cfloop query>`/`<cfoutput query>` was taken for a column. When every
+  `<cfquery>` of that name in the page has a SELECT list clif can read (no
+  `*`, no `#...#`, no CFML tag in it; DISTINCT, TOP and table prefixes
+  allowed), only its columns (alias, or the name without its table) are
+  exempt. A real case: a page looping over `SELECT DISTINCT st.sub_code, ...`
+  read `Trim(stud_code)` inside the loop, which no column supplies, so it was
+  the posted `FORM.stud_code`, and threw once `searchImplicitScopes` was false.
+  This applies to UNSCOPED_REQUEST_VARIABLE only; IMPLICIT_SCOPE keeps CFLint's
+  whole-loop exemption.
+
+On the project triaged, the two rules' findings went from 26 to 6; nine other
+projects saw no change.
+
+- **A function's own names are not request values.** Inside a `<cffunction>`
+  in a template, an unscoped read of a name the function declares with `var`
+  or as a `<cfargument>` is the function's own; a page-level field of the same
+  name (a file input `keystoreFile`, say) no longer makes it a request read.
+  Test: the `funclocal.cfm` case in `TestUnscopedRequestVariable`.

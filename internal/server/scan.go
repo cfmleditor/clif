@@ -9,6 +9,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/language"
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -222,9 +223,24 @@ func formatParseErrorReport(findings []parseErrorFinding, scannedFiles int) stri
 	return b.String()
 }
 
+// collectErrorDiagnostics is a diagnostic for every error or missing node
+// under n. When there is one and the file holds a stray control character,
+// each message says where the first is (lex.StrayControlHint): a NUL in a
+// JavaScript string fails the <script> holding it, and the grammar reports
+// the error at the tag, far from the byte.
 func collectErrorDiagnostics(n *sitter.Node, src []byte) []protocol.Diagnostic {
 	var diags []protocol.Diagnostic
 	collectErrors(n, src, newColMapper(string(src)), &diags)
+
+	if len(diags) > 0 {
+		if hint := lex.StrayControlHint(src); hint != "" {
+			for i := range diags {
+				if msg, ok := diags[i].Message.(protocol.String); ok {
+					diags[i].Message = protocol.String(string(msg) + "; " + hint)
+				}
+			}
+		}
+	}
 
 	return diags
 }
