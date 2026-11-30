@@ -196,10 +196,42 @@ func (f *Formatter) exprObject(n *sitter.Node) string {
 	return f.exprCollection(n, "{", "}", "{ ", " }")
 }
 
+// hasEmptyCollectionSlot reports whether a collection literal has a leading or
+// consecutive comma (`{ , a = 1 }`, `{ a = 1,, b = 2 }`). The grammar allows
+// empty slots via `commaSep(optional(...))`, and re-joining named children with
+// ", " would drop them, which the safety guard refuses.
+func hasEmptyCollectionSlot(n *sitter.Node) bool {
+	afterSeparator := true
+
+	for i := range n.ChildCount() {
+		c := n.Child(i)
+		kind := c.Kind()
+
+		switch {
+		case kind == "{" || kind == "}" || kind == "[" || kind == "]" || isCommentKind(kind):
+			continue
+		case kind == ",":
+			if afterSeparator {
+				return true
+			}
+
+			afterSeparator = true
+		default:
+			afterSeparator = false
+		}
+	}
+
+	return false
+}
+
 // exprCollection renders an array or struct literal: on one line when it fits,
 // else one item per line. open and shut bracket the broken form; inlineOpen and
 // inlineClose bracket the one-line form.
 func (f *Formatter) exprCollection(n *sitter.Node, open, shut, inlineOpen, inlineClose string) string {
+	if hasEmptyCollectionSlot(n) {
+		return f.text(n)
+	}
+
 	if n.NamedChildCount() == 0 {
 		return open + shut
 	}

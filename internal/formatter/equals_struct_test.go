@@ -79,10 +79,10 @@ func TestEqualsStructLineComment(t *testing.T) {
 	assertReparses(t, out)
 }
 
-// TestEqualsStructLeftVerbatim pins the shapes isStructPattern refuses. An
-// empty slot between commas parses, but re-joining the entries would drop it;
-// a rest entry is destructuring, not a struct literal. Both keep their source
-// text rather than being refused by the guard.
+// TestEqualsStructLeftVerbatim pins empty-slot shapes that must stay verbatim:
+// an empty slot between commas parses, and re-joining entries would drop it.
+// A spread entry (`...q`) is a real struct spread (`spread_element` in `object`)
+// and formats cleanly alongside `=` entries.
 func TestEqualsStructLeftVerbatim(t *testing.T) {
 	tests := []struct {
 		name string
@@ -91,7 +91,7 @@ func TestEqualsStructLeftVerbatim(t *testing.T) {
 	}{
 		{"empty slot", "<cfscript>\nh = {a=1,,b=2};\n</cfscript>\n", "h = {a=1,,b=2};"},
 		{"leading comma", "<cfscript>\nh = {,a=1};\n</cfscript>\n", "h = {,a=1};"},
-		{"rest entry", "<cfscript>\nr = {...q, a=1};\n</cfscript>\n", "r = {...q, a=1};"},
+		{"spread entry formatted", "<cfscript>\nr = {...q, a=1};\n</cfscript>\n", "r = { ...q, a = 1 };"},
 	}
 
 	for _, tt := range tests {
