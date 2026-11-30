@@ -652,6 +652,17 @@ takes the next ref, a `componentResolver` or the extends chain. Only structs: an
 other native value missing a method is a finding to report.
 `TestANativeDefaultDoesNotOutrankWhatReplacesIt`.
 
+**A native placeholder another function replaces is not that native** (`placeholderReplaced`,
+`assigned_call.go`). `variables._w = ""` in the pseudo-constructor and `variables._w = arguments.w`
+in a setter: a call on `_w` in a third function sees whichever ran last, which the order the
+functions are written in does not say. The last write before the asking function was taken, so
+`_w` was `native.string` when the setter came after the call ("from its local assignment and output
+lifetime") and untyped when it came before. Now a native literal set outside the asking function is
+dropped when any other write in the file of the component's variable is not the same native type,
+and the lookup goes on (refs, resolvers, the extends chain, callers). A write of a local or an
+argument of that name does not count, nor does a write of the same native. Unlike the struct
+default above it does not depend on the method called. `TestAStringPlaceholderAnotherWriteReplacesIsNotAString`.
+
 ## Capabilities the VS Code extension has and this server does not
 
 The `cfmleditor` extension stands its own language providers down whenever this
