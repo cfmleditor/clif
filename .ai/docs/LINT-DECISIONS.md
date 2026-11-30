@@ -265,3 +265,21 @@ the template also sets at page level (`tempColspan = args.colspan;` in a UDF
 of a report page), clif reports MISSING_VAR; CFLint 1.5.17 does not. The
 function silently writes the page's variable, which is what the rule exists
 to catch; where that is intended, `variables.tempColspan` says so.
+
+## IF_WITHOUT_BRACES: clif's own rule
+
+**Decision:** added at the user's request (2026-11-30). A script `if (...)`,
+`else if (...)` or Lucee's `elseif (...)` whose body is a single statement
+rather than a `{ ... }` block is reported at its keyword, as a WARNING. A
+second statement added under such an `if` later runs whatever the condition,
+while the indentation says it is guarded. Tag `<cfif>` is not affected (it
+always has a body), nor is a bare `else`, which was not asked for; that would
+be a small extension of the same check.
+
+**CFLint:** has no such rule, so a project running CFLint in CI never sees
+these. Like any rule, it runs where no includes list is set; a project with
+one (a `.cflintrc` or `linting.includes`) turns it on in `linting.rules`.
+On the reviewed codebase it reports 137 findings; a sample of them were all
+genuine single-statement bodies.
+
+**Test:** `TestIfWithoutBraces`.
