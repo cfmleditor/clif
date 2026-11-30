@@ -41,17 +41,30 @@ func failedMethodName(reason string) (string, bool) {
 }
 
 // methodMissingFrom is the component named by `method 'x' not found in c`, as
-// `^method '[^']+' not found in (.+)$` read it: what follows is not empty and
-// holds no newline.
+// `^method '[^']+' not found in ([^\n]+?)(?:; [^\n]*)?$` read it: what
+// follows holds no newline, and the component is the shortest non-empty
+// prefix of it before a "; " (the start of a note) or the end.
 func methodMissingFrom(reason string) (string, bool) {
 	_, rest, ok := quotedName(reason, "method '")
 	if !ok {
 		return "", false
 	}
 
-	comp, ok := strings.CutPrefix(rest, " not found in ")
-	if !ok || comp == "" || strings.ContainsRune(comp, '\n') {
+	after, ok := strings.CutPrefix(rest, " not found in ")
+	if !ok || strings.ContainsRune(after, '\n') {
 		return "", false
+	}
+
+	if after == "" {
+		return "", false
+	}
+
+	// What follows "; " is a note on the reason ("; it is commented out in
+	// persist.cfc"), not part of the component's name, which is at least
+	// one byte long.
+	comp := after
+	if i := strings.Index(after[1:], "; "); i >= 0 {
+		comp = after[:i+1]
 	}
 
 	return comp, true
