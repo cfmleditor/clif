@@ -309,6 +309,23 @@ It is not Experimental, so an includes list naming it turns it on too.
 
 **Test:** `TestInvalidSourceCharacter`, `TestInvalidSourceCharacterIsReliability`.
 
+## PARSE_ERROR names a stray control character
+
+**Decision:** when a file with a parse error holds a NUL or another stray
+control character (`lex.StrayControlHint`), PARSE_ERROR's message says where
+the first one is: "Unable to parse CFML syntax: the file contains a NUL byte
+(U+0000) at line 5, column 12." The finding stays where the grammar put the
+error. `clif scan` and the editor's parse diagnostics add the same clause to
+theirs. CFLint's message is "Unable to parse CFML syntax." alone, which a file
+with no such character keeps word for word.
+
+**Why:** the grammar reports a NUL inside a JavaScript string at the
+`<script>` holding it, often a thousand lines up, so the error itself does
+not lead to the byte. The file is read for one only once an error is being
+reported, so a clean file pays nothing.
+
+**Test:** `TestParseErrorNamesAStrayControlCharacter`.
+
 ## IMPLICIT_STRUCT_CREATION: ancestors and included templates initialize too
 
 **Decision:** with the workspace resolver, a name is also initialized for a

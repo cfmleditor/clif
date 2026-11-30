@@ -46,3 +46,42 @@ func TestInvalidSourceCharacter(t *testing.T) {
 		t.Errorf("a file with only tab, form feed and line breaks reported %d issues", len(issues))
 	}
 }
+
+// TestParseErrorNamesAStrayControlCharacter: a NUL in a JavaScript string
+// fails the <script> holding it, and the grammar reports the error at the
+// tag. PARSE_ERROR keeps that position and says where the NUL is; a parse
+// error in a file holding none keeps its plain message.
+func TestParseErrorNamesAStrayControlCharacter(t *testing.T) {
+	src := "<cfoutput>\n<div>\n<script>\n\tvar a = 1;\n\tvar s = \"x\x00y\";\n</script>\n</div>\n</cfoutput>\n"
+
+	issues := runNativeRuleIssues(t, "page.cfm", "PARSE_ERROR", src)
+	if len(issues) == 0 {
+		t.Fatal("no PARSE_ERROR for a <script> holding a NUL; the grammar now parses it, so pick a sample that fails")
+	}
+
+	want := "Unable to parse CFML syntax: the file contains a NUL byte (U+0000) at line 5, column 12."
+
+	for _, iss := range issues {
+		loc := iss.Locations[0]
+		if loc.Message != want || iss.Message != want {
+			t.Errorf("message %q, want %q", loc.Message, want)
+		}
+
+		if loc.Line == 5 {
+			t.Errorf("the error moved to the NUL's line; it should stay where the grammar put it")
+		}
+	}
+
+	if got := issues[0].Locations[0]; got.Line != 3 || got.Column != 1 {
+		t.Errorf("first error at %d:%d, want 3:1 (the <script> tag)", got.Line, got.Column)
+	}
+
+	plain := runNativeRuleIssues(t, "bad.cfm", "PARSE_ERROR", "<cfoutput>\n<cfif>unclosed\n</cfoutput>\n")
+	if len(plain) == 0 {
+		t.Fatal("no PARSE_ERROR for an unclosed <cfif>")
+	}
+
+	if got := plain[0].Locations[0].Message; got != "Unable to parse CFML syntax." {
+		t.Errorf("a file with no control characters got message %q", got)
+	}
+}

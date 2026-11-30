@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/language"
+	"github.com/cfmleditor/clif/internal/lex"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -298,7 +299,28 @@ func parseErrors(file string, content []byte) []scanError {
 	}
 
 	// Scan injection languages based on injections.scm rules
-	return scanInjections(out, file, tree, content)
+	out = scanInjections(out, file, tree, content)
+
+	return withStrayControlHint(out, content)
+}
+
+// withStrayControlHint adds to each error where the file's first stray
+// control character is (lex.StrayControlHint), when it has one: a NUL in a
+// JavaScript string fails the whole <script> holding it, and the error is
+// reported at the tag, often far above the byte. The file is read for one
+// only when it has errors to report.
+func withStrayControlHint(errs []scanError, content []byte) []scanError {
+	if len(errs) == 0 {
+		return errs
+	}
+
+	if hint := lex.StrayControlHint(content); hint != "" {
+		for i := range errs {
+			errs[i].message += "; " + hint
+		}
+	}
+
+	return errs
 }
 
 // collectErrorNodes appends every error or missing node under n, stopping at

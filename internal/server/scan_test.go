@@ -105,3 +105,41 @@ func TestScanWorkspaceWritesParseErrorReport(t *testing.T) {
 		t.Errorf("clean file good.cfm should not appear in report:\n%s", text)
 	}
 }
+
+// TestCollectErrorDiagnosticsNamesAStrayControlCharacter: a NUL in a
+// JavaScript string fails the <script> holding it, and the diagnostic sits at
+// the tag. It stays there, and its message says where the NUL is.
+func TestCollectErrorDiagnosticsNamesAStrayControlCharacter(t *testing.T) {
+	src := []byte("<cfoutput>\n<div>\n<script>\n\tvar a = 1;\n\tvar s = \"x\x00y\";\n</script>\n</div>\n</cfoutput>\n")
+
+	tree := language.Parse(language.CFML, src, nil)
+	defer tree.Close()
+
+	diags := collectErrorDiagnostics(tree.RootNode(), src)
+	if len(diags) == 0 {
+		t.Fatal("no diagnostic for a <script> holding a NUL; the grammar now parses it, so pick a sample that fails")
+	}
+
+	const hint = "; the file contains a NUL byte (U+0000) at line 5, column 12"
+
+	for _, d := range diags {
+		if msg, _ := d.Message.(protocol.String); !strings.HasSuffix(string(msg), hint) {
+			t.Errorf("message %q does not end %q", msg, hint)
+		}
+	}
+
+	if start := diags[0].Range.Start; start.Line != 2 || start.Character != 0 {
+		t.Errorf("first diagnostic at %d:%d (0-based), want 2:0 (the <script> tag)", start.Line, start.Character)
+	}
+
+	plain := []byte("<cfoutput><cfif>unclosed")
+
+	ptree := language.Parse(language.CFML, plain, nil)
+	defer ptree.Close()
+
+	for _, d := range collectErrorDiagnostics(ptree.RootNode(), plain) {
+		if msg, _ := d.Message.(protocol.String); strings.Contains(string(msg), "the file contains") {
+			t.Errorf("a file with no control characters got message %q", msg)
+		}
+	}
+}
