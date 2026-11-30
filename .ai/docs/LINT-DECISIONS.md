@@ -401,3 +401,9 @@ covers each, and removing any one fix fails it):
 
 On the project triaged, the two rules' findings went from 26 to 6; nine other
 projects saw no change.
+
+- **A function's own names are not request values.** Inside a `<cffunction>`
+  in a template, an unscoped read of a name the function declares with `var`
+  or as a `<cfargument>` is the function's own; a page-level field of the same
+  name (a file input `keystoreFile`, say) no longer makes it a request read.
+  Test: the `funclocal.cfm` case in `TestUnscopedRequestVariable`.

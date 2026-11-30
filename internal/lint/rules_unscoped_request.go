@@ -91,10 +91,11 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 	unsafeRead := map[string]identUse{}
 
 	qLoops := queryLoops(src)
+	funcs := functionLocals(src)
 
 	for _, r := range a.implicitReads {
 		low := strings.ToLower(r.name)
-		if !received[low] || qLoops.column(r.offset, low) {
+		if !received[low] || qLoops.column(r.offset, low) || funcs.local(r.offset, low) {
 			continue
 		}
 
@@ -912,4 +913,71 @@ func splitTopLevel(list string) []string {
 	}
 
 	return append(out, list[start:])
+}
+
+// funcLocals are a template's <cffunction> bodies and the names each declares
+// for itself: `var` locals and <cfargument>s. Inside one, an unscoped read of
+// such a name is the function's own, never the request value of that name.
+type funcLocals []struct {
+	span  [2]int
+	names map[string]bool
+}
+
+var varDeclRe = regexp.MustCompile(`(?i)\bvar\s+([A-Za-z_]\w*)`)
+
+func functionLocals(src string) funcLocals {
+	if parser.IndexFold(src, "cffunction") < 0 {
+		return nil
+	}
+
+	var (
+		out  funcLocals
+		open []int
+	)
+
+	for _, tag := range parser.CFTags(src, "cffunction") {
+		if !tag.Close {
+			open = append(open, tag.End)
+
+			continue
+		}
+
+		if len(open) == 0 {
+			continue
+		}
+
+		start := open[len(open)-1]
+		open = open[:len(open)-1]
+		body := src[start:tag.Start]
+		names := map[string]bool{}
+
+		for _, m := range varDeclRe.FindAllStringSubmatch(maskCFMLComments(body), -1) {
+			names[strings.ToLower(m[1])] = true
+		}
+
+		for _, arg := range parser.CFTags(body, "cfargument") {
+			if n, ok := arg.Attr("name"); ok {
+				names[strings.ToLower(strings.TrimSpace(n))] = true
+			}
+		}
+
+		out = append(out, struct {
+			span  [2]int
+			names map[string]bool
+		}{[2]int{start, tag.Start}, names})
+	}
+
+	return out
+}
+
+// local reports whether a read of name at offset is inside a function that
+// declares name for itself.
+func (f funcLocals) local(offset int, name string) bool {
+	for _, fn := range f {
+		if offset >= fn.span[0] && offset < fn.span[1] && fn.names[name] {
+			return true
+		}
+	}
+
+	return false
 }

@@ -82,6 +82,8 @@ func TestUnscopedRequestVariable(t *testing.T) {
 		"keyed.cfm": `<cfif FORM.prdNo></cfif><cfset outer = "prdNo"><cfloop from="1" to="3" index="oe"><cfset VARIABLES[outer] = oe><cfoutput>#prdNo#</cfoutput></cfloop>`,
 		// And a loop over a list held in a variable the page sets.
 		"listvar.cfm": `<cfif FORM.surname></cfif><cfset fields = "surname,given"><cfloop list="#fields#" index="k"><cfset VARIABLES[k] = ""></cfloop><cfoutput>#surname#</cfoutput>`,
+		// A function's own var local or argument is never the request value.
+		"funclocal.cfm": `<cfif FORM.keystoreFile></cfif><cffunction name="f"><cfargument name="mode"><cfset var keystoreFile = 1><cftry><cfset x.load( keystoreFile, mode )><cfcatch></cfcatch></cftry></cffunction><cfif URL.mode></cfif>`,
 		// A write inside a function runs only when it is called.
 		"funcwrite.cfm": `<cfif FORM.zed></cfif><cffunction name="f"><cfset VARIABLES.zed = 1></cffunction><cfoutput>#zed#</cfoutput>`,
 		// A CGI variable read unscoped.
