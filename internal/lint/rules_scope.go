@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -1352,6 +1353,8 @@ func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 		recordOutputVarName(val, off, a)
 	})
 
+	recordListLoopWrites(src, a)
+
 	cfoutputDepth := 0
 
 	for _, r := range fc.Regions() {
@@ -1432,6 +1435,68 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 	}
 
 	return out
+}
+
+var listLoopKeyedWriteRe = regexp.MustCompile(`(?i)\bvariables\s*\[\s*([A-Za-z_]\w*)\s*\]\s*=`)
+
+// recordListLoopWrites records, as writes where the loop starts, the names a
+// <cfloop list="a,b,c" index="i"> over a literal list sets through
+// `VARIABLES[i] = ...` in its body: a custom tag copying its saved settings
+// into variables (`<cfset VARIABLES[i] = ATTRIBUTES.config[i]>`) sets every
+// name in the list, and a literal list always runs.
+func recordListLoopWrites(src string, a *funcScopeAnalysis) {
+	if parser.IndexFold(src, "variables[") < 0 {
+		return
+	}
+
+	var stack []parser.CFTag
+
+	for _, tag := range parser.CFTags(src, "cfloop") {
+		if !tag.Close {
+			stack = append(stack, tag)
+
+			continue
+		}
+
+		if len(stack) == 0 {
+			continue
+		}
+
+		open := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		list, okList := open.Attr("list")
+		index, okIndex := open.Attr("index")
+
+		if !okList || !okIndex || strings.Contains(list, "#") || strings.TrimSpace(list) == "" {
+			continue
+		}
+
+		delims := ","
+		if d, ok := open.Attr("delimiters"); ok && d != "" {
+			delims = d
+		}
+
+		written := false
+
+		for _, m := range listLoopKeyedWriteRe.FindAllStringSubmatch(maskCFMLComments(src[open.End:tag.Start]), -1) {
+			if strings.EqualFold(m[1], strings.TrimSpace(index)) {
+				written = true
+
+				break
+			}
+		}
+
+		if !written {
+			continue
+		}
+
+		for _, item := range strings.FieldsFunc(list, func(r rune) bool { return strings.ContainsRune(delims, r) }) {
+			if item = strings.TrimSpace(item); queryKeyRe.MatchString(item) {
+				a.bareWrites = append(a.bareWrites, identUse{name: item, offset: open.Start})
+			}
+		}
+	}
 }
 
 // importedTagPrefixes are the custom tag prefixes src imports with
@@ -1556,7 +1621,7 @@ func scanCFTagForScope(text string, pos, baseOffset int, cfoutputDepth *int, a *
 			attrEnd--
 		}
 
-		attrText := text[j:attrEnd]
+		attrText := maskCFMLComments(text[j:attrEnd])
 		if strings.ContainsRune(attrText, '#') {
 			scanHashExprsInRange(attrText, baseOffset+j, a)
 		}
@@ -1592,7 +1657,8 @@ func scanCustomTagForScope(text string, pos, j int, closing bool, baseOffset int
 		attrEnd--
 	}
 
-	if attrText := text[k:attrEnd]; strings.ContainsRune(attrText, '#') {
+	// A commented-out attribute (`<!--- value="#x#" --->`) is not code.
+	if attrText := maskCFMLComments(text[k:attrEnd]); strings.ContainsRune(attrText, '#') {
 		scanHashExprsInRange(attrText, baseOffset+k, a)
 	}
 

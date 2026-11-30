@@ -23,7 +23,15 @@ func TestUnscopedRequestVariable(t *testing.T) {
 	}
 
 	write(".cflintrc", `{"inheritParent":false,"includes":[{"code":"UNSCOPED_REQUEST_VARIABLE"}]}`)
-	write("links.cfm", `<a href="notice.cfm?msg=Saved&amp;id=1">x</a><form action="edit.cfm" method="post"><input name="title"></form>`)
+	write("links.cfm", `<a href="notice.cfm?msg=Saved&amp;id=1">x</a><form action="edit.cfm" method="post"><input name="title"></form>
+<form action="controls.cfm" method="post"><ui:nextfocus id="skipStudent"><ui:hidden id="keep"></form>`)
+
+	if err := os.MkdirAll(filepath.Join(dir, "ui"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	write("ui/hidden.cfm", `<cfparam name="attributes.id"><cfparam name="attributes.fieldName" type="string" default="#attributes.id#"><input type="hidden" name="#attributes.fieldName#">`)
+	write("ui/nextfocus.cfm", `<cfparam name="attributes.id"><input type="button" id="#attributes.id#">`)
 
 	pages := map[string]string{
 		// A post-back: the batch is written only in a branch, so the read
@@ -51,6 +59,18 @@ func TestUnscopedRequestVariable(t *testing.T) {
 		"tagattr.cfm": `<cfimport prefix="ui" taglib="ui"><cfparam name="FORM.batch" default="">
 <cfparam name="batch" default=""><cfif NOT len(FORM.batch)><cfset batch = "n"></cfif>
 <ui:hidden value="#batch#">`,
+		// Only the hidden control submits its id; the focus button submits nothing.
+		"controls.cfm": `<cfparam name="skipStudent" default="true"><cfparam name="keep" default=""><cfoutput>#skipStudent# #keep#</cfoutput>`,
+		// A switch with a default case assigns on every path.
+		"switch.cfm": `<cfswitch expression="#FORM.sortBy#"><cfcase value="a"><cfset sortBy = "a"></cfcase><cfdefaultcase><cfset sortBy = "b"></cfdefaultcase></cfswitch><cfoutput>#sortBy#</cfoutput>`,
+		// A loop over a literal list sets each name through VARIABLES[i].
+		"looped.cfm": `<cfif URL.mode EQ 1></cfif><cfloop list="mode,heading" index="i"><cfset VARIABLES[i] = ATTRIBUTES.cfg[i]></cfloop><cfoutput>#mode#</cfoutput>`,
+		// A commented-out attribute is not code.
+		"commented.cfm": `<cfimport prefix="ui" taglib="ui"><cfif FORM.ghost></cfif><ui:hidden id="a" <!--- value="#ghost#" --->>`,
+		// A value seeded from the request scope, however guarded, is handled.
+		"seeded.cfm": `<cfif NOT StructKeyExists(VARIABLES,"q")><cfif StructKeyExists(FORM,"q")><cfset q = FORM.q></cfif></cfif><cfoutput>#q#</cfoutput>`,
+		// A query loop's columns are its own, whatever the request sends.
+		"qloop.cfm": `<cfif FORM.sub_code></cfif><cfquery name="q">select 1</cfquery><cfloop query="q"><cfoutput>#sub_code#</cfoutput></cfloop>`,
 		// A CGI variable read unscoped.
 		"ip.cfm": `<cfoutput>#remote_addr#</cfoutput>`,
 		// Nothing sends heading: a page default, safe.
@@ -81,7 +101,7 @@ func TestUnscopedRequestVariable(t *testing.T) {
 
 	slices.Sort(got)
 
-	want := []string{"chain.cfm:title2", "edit.cfm:title", "ip.cfm:remote_addr", "notice.cfm:id", "notice.cfm:msg", "postback.cfm:batch_id", "tagattr.cfm:batch"}
+	want := []string{"chain.cfm:title2", "controls.cfm:keep", "edit.cfm:title", "ip.cfm:remote_addr", "notice.cfm:id", "notice.cfm:msg", "postback.cfm:batch_id", "tagattr.cfm:batch"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

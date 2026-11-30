@@ -344,3 +344,32 @@ findings, CFLint reporting none of them. The ones checked were real: pages
 passing `orientation="#orientation#"` where only `FORM.orientation` is set,
 which throws once `searchImplicitScopes` is false, and a value whose only
 assignment is commented out.
+
+### Refinements after the first triage
+
+Agents triaging the rule's findings on the reviewed codebase found these
+false positives, now fixed (TestUnscopedRequestVariable covers each):
+
+- **A comment inside a tag's attributes was read as code.** `<ui:x <!---
+  value="#y#" --->>` reported y; attribute text is now read with its CFML
+  comments blanked (IMPLICIT_SCOPE too).
+- **A `<cfswitch>` with a `<cfdefaultcase>` writing a name in every case** now
+  writes it after the switch, as an if/elseif/else chain does.
+- **`VARIABLES[i] = ...` in a `<cfloop list="a,b" index="i">` over a literal
+  list** writes each name in the list, where the loop starts (IMPLICIT_SCOPE
+  too): custom tags copy their saved settings this way.
+- **A write taking the request value itself** (`x = FORM.x`, `x = URL.x`),
+  however guarded, counts as the page handling it.
+- **A control's `id` is a submitted field only when the control submits it.**
+  Form fields are now an HTML control's `name`, a custom tag's `fieldname`,
+  or its `id` only when its template defaults `fieldName` to the id; a focus
+  button's id no longer counts.
+- **A read inside a `<cfloop query>` is the query's column,** not the request
+  value of the same name.
+
+On the reviewed codebase the two rules' findings went from 204 to 116, with
+every finding the agents confirmed and fixed still reported.
+
+Left as it is: a write under the same condition as the read (the page sets x
+under `StructKeyExists(URL,"x")` and reads it under the same test) still
+reports, as the check is not path-sensitive.

@@ -90,9 +90,11 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 	// The first read of each name that no earlier write always precedes.
 	unsafeRead := map[string]identUse{}
 
+	qSpans := queryLoopSpans(src)
+
 	for _, r := range a.implicitReads {
 		low := strings.ToLower(r.name)
-		if !received[low] {
+		if !received[low] || offsetInAnyRange(r.offset, qSpans) {
 			continue
 		}
 
@@ -100,7 +102,9 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		covered := false
+		// A write taking the value from the request scope (`x = FORM.x`),
+		// however guarded, is the page handling the request value itself.
+		covered := seededFromRequest(src, low, r.offset)
 
 		for _, w := range writes[low] {
 			if w < r.offset && segs.dominates(w, r.offset) {
@@ -158,6 +162,18 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 	}
 
 	return out
+}
+
+// seededFromRequest reports whether src assigns name from URL.name or
+// FORM.name before offset: `<cfset x = FORM.x>`, `variables.x = URL.x;`.
+func seededFromRequest(src, name string, offset int) bool {
+	if offset > len(src) {
+		offset = len(src)
+	}
+
+	re := regexp.MustCompile(`(?i)(?:^|[^\w.])(?:variables\s*\.\s*)?` + regexp.QuoteMeta(name) + `\s*=\s*(?:url|form)\s*\.\s*` + regexp.QuoteMeta(name) + `\b`)
+
+	return re.MatchString(maskCFMLComments(src[:offset]))
 }
 
 // unscopedSite is an unscoped cfparam, script param or isDefined in a page.
@@ -330,13 +346,56 @@ var (
 	requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
 	pageLinkRe     = regexp.MustCompile(`(?i)([\w\-]+\.cfm)\?([^"'\s<>]*)`)
 	pageFormRe     = regexp.MustCompile(`(?is)<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`)
-	pageFieldRe    = regexp.MustCompile(`(?i)\b(?:name|fieldname|id)\s*=\s*["']([A-Za-z_]\w*)["']`)
+	pageTagRe      = regexp.MustCompile(`(?is)<([A-Za-z]\w*(?::\w+)?)\b([^>]*)>`)
+	idFieldNameRe  = regexp.MustCompile(`(?i)<cfparam\s[^>]*name\s*=\s*["']attributes\.fieldname["'][^>]*default\s*=\s*["']#attributes\.id#["']`)
 	queryKeyRe     = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 )
 
 type requestIndexEntry struct {
 	once sync.Once
 	idx  *requestParamIndex
+}
+
+// formFields are the names a form body submits: an HTML control's name, a
+// custom tag's fieldname, or its id when its template makes the id the
+// field's name.
+func formFields(body string, idFields map[string]bool) []string {
+	var out []string
+
+	attr := func(attrs, name string) string {
+		m := regexp.MustCompile(`(?i)\b` + name + `\s*=\s*["']([A-Za-z_]\w*)["']`).FindStringSubmatch(attrs)
+		if m == nil {
+			return ""
+		}
+
+		return m[1]
+	}
+
+	for _, t := range pageTagRe.FindAllStringSubmatch(body, -1) {
+		tag := strings.ToLower(t[1])
+
+		prefix, local, custom := strings.Cut(tag, ":")
+		if !custom {
+			switch prefix {
+			case "input", "select", "textarea", "button":
+				if n := attr(t[2], "name"); n != "" {
+					out = append(out, n)
+				}
+			}
+
+			continue
+		}
+
+		if n := attr(t[2], "fieldname"); n != "" {
+			out = append(out, n)
+		} else if idFields[local] {
+			if n := attr(t[2], "id"); n != "" {
+				out = append(out, n)
+			}
+		}
+	}
+
+	return out
 }
 
 // requestParamIndexFor builds, once per resolver, the index of the parameters
@@ -379,7 +438,24 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 		return false
 	}
 
-	for _, p := range cfpath.Collect(res.FS, roots, keep) {
+	files := cfpath.Collect(res.FS, roots, keep)
+
+	// Custom tag templates whose fieldName defaults to their id submit the
+	// id as the field's name (<ui:hidden id="batch_id">); others, like a
+	// button, submit nothing under it.
+	idFields := map[string]bool{}
+
+	for _, p := range files {
+		if !strings.EqualFold(filepath.Ext(p), ".cfm") {
+			continue
+		}
+
+		if b, err := res.FS.ReadFile(p); err == nil && idFieldNameRe.Match(b) {
+			idFields[strings.ToLower(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)))] = true
+		}
+	}
+
+	for _, p := range files {
 		b, err := res.FS.ReadFile(p)
 		if err != nil {
 			continue
@@ -399,13 +475,41 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 		}
 
 		for _, m := range pageFormRe.FindAllStringSubmatch(s, -1) {
-			for _, f := range pageFieldRe.FindAllStringSubmatch(m[3], -1) {
-				add(m[2], f[1])
+			for _, f := range formFields(m[3], idFields) {
+				add(m[2], f)
 			}
 		}
 	}
 
 	return idx
+}
+
+// scriptBlockSegments are the { } blocks of the file's script regions.
+func scriptBlockSegments(fc *FileContext) segments {
+	var out segments
+
+	for _, r := range fc.Regions() {
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		var opens []int
+
+		for _, t := range scanCFMLScriptTokens(r.Text) {
+			switch t.Kind {
+			case parser.TokLBrace:
+				opens = append(opens, r.Offset+t.Offset)
+			case parser.TokRBrace:
+				if n := len(opens); n > 0 {
+					out = append(out, [2]int{opens[n-1], r.Offset + t.Offset})
+					opens = opens[:n-1]
+				}
+			default:
+			}
+		}
+	}
+
+	return out
 }
 
 // chainWrites reports whether every branch of c holds a write in ws that runs
@@ -486,7 +590,30 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 
 	var stack []open
 
+	// switches are the open <cfswitch>es' cases, and whether one is a
+	// <cfdefaultcase>: with one, a case always runs.
+	type switchFrame struct {
+		cases      [][2]int
+		hasDefault bool
+	}
+
+	var switches []switchFrame
+
 	for _, tag := range parser.CFTags(src, "cfif", "cfelseif", "cfelse", "cfloop", "cfswitch", "cfcase", "cfdefaultcase", "cfcatch") {
+		if tag.Name == "cfswitch" {
+			if !tag.Close {
+				switches = append(switches, switchFrame{})
+			} else if n := len(switches); n > 0 {
+				if sw := switches[n-1]; sw.hasDefault && len(sw.cases) > 0 {
+					chains = append(chains, ifChain{branches: sw.cases, end: tag.End})
+				}
+
+				switches = switches[:n-1]
+			}
+
+			continue
+		}
+
 		switch {
 		case !tag.Close && (tag.Name == "cfelseif" || tag.Name == "cfelse"):
 			if n := len(stack); n > 0 && stack[n-1].name == "cfif" {
@@ -497,10 +624,6 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 				stack[n-1].hasElse = stack[n-1].hasElse || tag.Name == "cfelse"
 			}
 		case !tag.Close:
-			if tag.Name == "cfswitch" {
-				continue
-			}
-
 			if strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>") {
 				continue
 			}
@@ -516,6 +639,12 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 						chains = append(chains, ifChain{branches: append(top.branches, seg), end: tag.End})
 					}
 
+					if (tag.Name == "cfcase" || tag.Name == "cfdefaultcase") && len(switches) > 0 {
+						sw := &switches[len(switches)-1]
+						sw.cases = append(sw.cases, seg)
+						sw.hasDefault = sw.hasDefault || tag.Name == "cfdefaultcase"
+					}
+
 					stack = stack[:n]
 
 					break
@@ -524,26 +653,7 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 		}
 	}
 
-	for _, r := range fc.Regions() {
-		if r.Kind != parser.RegionScript {
-			continue
-		}
-
-		var opens []int
-
-		for _, t := range scanCFMLScriptTokens(r.Text) {
-			switch t.Kind {
-			case parser.TokLBrace:
-				opens = append(opens, r.Offset+t.Offset)
-			case parser.TokRBrace:
-				if n := len(opens); n > 0 {
-					out = append(out, [2]int{opens[n-1], r.Offset + t.Offset})
-					opens = opens[:n-1]
-				}
-			default:
-			}
-		}
-	}
+	out = append(out, scriptBlockSegments(fc)...)
 
 	return out, chains
 }
