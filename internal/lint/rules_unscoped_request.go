@@ -2,6 +2,7 @@ package lint
 
 import (
 	"fmt"
+	"iter"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -345,12 +346,70 @@ func (x *requestParamIndex) forPage(base string) map[string]bool {
 
 var (
 	requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
-	pageLinkRe     = regexp.MustCompile(`(?i)([\w\-]+\.cfm)\?([^"'\s<>]*)`)
 	pageFormRe     = regexp.MustCompile(`(?is)<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`)
 	pageTagRe      = regexp.MustCompile(`(?is)<([A-Za-z]\w*(?::\w+)?)\b([^>]*)>`)
 	idFieldNameRe  = regexp.MustCompile(`(?i)<cfparam\s[^>]*name\s*=\s*["']attributes\.fieldname["'][^>]*default\s*=\s*["']#attributes\.id#["']`)
 	queryKeyRe     = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+
+	// formAttrRes read the attributes formFields takes a field's name from.
+	formAttrRes = map[string]*regexp.Regexp{
+		"name":      formAttrRe("name"),
+		"fieldname": formAttrRe("fieldname"),
+		"id":        formAttrRe("id"),
+	}
 )
+
+func formAttrRe(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b` + name + `\s*=\s*["']([A-Za-z_]\w*)["']`)
+}
+
+// pageLinks yields each `page.cfm?query` link in s: the page name, a run of
+// letters, digits, underscores and hyphens ending in .cfm (any case), and the
+// query after the ?, up to a quote, whitespace or angle bracket. It finds what
+// the regular expression `(?i)([\w\-]+\.cfm)\?([^"'\s<>]*)` finds, match for
+// match, by searching for ".cfm?" and walking out from it: that expression's
+// open-ended leading run made the engine try a match at every word character
+// of every file, the largest single cost of building the request index.
+func pageLinks(s string) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		pos := 0 // where the next match may start: the end of the last one
+
+		for {
+			i := parser.IndexFoldFrom(s, ".cfm?", pos)
+			if i < 0 {
+				return
+			}
+
+			start := i
+			for start > pos && pageNameByte(s[start-1]) {
+				start--
+			}
+
+			if start == i {
+				pos = i + 1
+
+				continue
+			}
+
+			end := i + len(".cfm?")
+			for end < len(s) && !strings.ContainsRune("\"'\t\n\f\r <>", rune(s[end])) {
+				end++
+			}
+
+			if !yield(s[start:i+len(".cfm")], s[i+len(".cfm?"):end]) {
+				return
+			}
+
+			pos = end
+		}
+	}
+}
+
+// pageNameByte reports whether b may be part of a linked page's name: \w or
+// a hyphen, ASCII only, as in the regular expression pageLinks replaces.
+func pageNameByte(b byte) bool {
+	return b == '_' || b == '-' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
 
 type requestIndexEntry struct {
 	once sync.Once
@@ -364,7 +423,7 @@ func formFields(body string, idFields map[string]bool) []string {
 	var out []string
 
 	attr := func(attrs, name string) string {
-		m := regexp.MustCompile(`(?i)\b` + name + `\s*=\s*["']([A-Za-z_]\w*)["']`).FindStringSubmatch(attrs)
+		m := formAttrRes[name].FindStringSubmatch(attrs)
 		if m == nil {
 			return ""
 		}
@@ -467,10 +526,10 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 			continue
 		}
 
-		for _, m := range pageLinkRe.FindAllStringSubmatch(s, -1) {
-			for kv := range strings.SplitSeq(strings.ReplaceAll(m[2], "&amp;", "&"), "&") {
+		for page, query := range pageLinks(s) {
+			for kv := range strings.SplitSeq(strings.ReplaceAll(query, "&amp;", "&"), "&") {
 				if k, _, _ := strings.Cut(kv, "="); queryKeyRe.MatchString(k) {
-					add(m[1], k)
+					add(page, k)
 				}
 			}
 		}
