@@ -44,7 +44,9 @@ func recordCallerWrites(fc *FileContext, a *funcScopeAnalysis) {
 		set, seen := names[key]
 		if !seen {
 			if content, err := fc.Resolver.FS.ReadFile(tpl); err == nil {
-				set = callerWritesIn(string(content))
+				set = templateNames(fc.Resolver, "caller", tpl, content, func() []string {
+					return callerWritesIn(string(content))
+				})
 			}
 
 			names[key] = set
@@ -246,44 +248,54 @@ func cutPrefixFold(s, prefix string) (string, bool) {
 	return s, false
 }
 
-// templateWrites caches, per resolver, the lowercased names each includer
-// sets: every template an includer includes asks for them again, and a
-// common includer was analysed once for each. An entry is reused while the
-// template's content is unchanged; a custom tag template it calls being
-// edited is seen when the server restarts.
-var templateWriteCaches sync.Map // *resolve.Resolver -> *sync.Map of templateWriteEntry
+// templateWrites returns the lowercased names the includer at path sets.
+// Every template an includer includes asks for them, so they are cached
+// (templateNames): a common includer was analysed once for each.
+func templateWrites(res *resolve.Resolver, path string, content []byte) []string {
+	return templateNames(res, "includer", path, content, func() []string {
+		ifc := &FileContext{Path: path, Content: normalizeLineBreaks(content), Resolver: res}
+		a := analyzeCFMScope(ifc)
+		recordCallerWrites(ifc, a)
+		ifc.Close()
 
-type templateWriteEntry struct {
+		names := make([]string, 0, len(a.bareWrites))
+		for _, w := range a.bareWrites {
+			names = append(names, strings.ToLower(w.name))
+		}
+
+		return names
+	})
+}
+
+// templateNameCaches holds, per resolver, names worked out from a template's
+// content, by what they are and the template's path. An entry is reused
+// while the template's content is unchanged. What it was worked out from
+// beyond that content (an includer's custom tags' templates) is not
+// checked, so an editor sees a change there when the server restarts.
+var templateNameCaches sync.Map // *resolve.Resolver -> *sync.Map of templateNameEntry
+
+type templateNameEntry struct {
 	sum   uint64
 	names []string
 }
 
-var templateWriteSeed = maphash.MakeSeed()
+var templateNameSeed = maphash.MakeSeed()
 
-func templateWrites(res *resolve.Resolver, path string, content []byte) []string {
-	v, _ := templateWriteCaches.LoadOrStore(res, &sync.Map{})
+func templateNames(res *resolve.Resolver, kind, path string, content []byte, compute func() []string) []string {
+	v, _ := templateNameCaches.LoadOrStore(res, &sync.Map{})
 	cache, _ := v.(*sync.Map)
 
-	key := strings.ToLower(filepath.Clean(path))
-	sum := maphash.Bytes(templateWriteSeed, content)
+	key := kind + "\x00" + strings.ToLower(filepath.Clean(path))
+	sum := maphash.Bytes(templateNameSeed, content)
 
 	if e, ok := cache.Load(key); ok {
-		if e, _ := e.(templateWriteEntry); e.sum == sum {
+		if e, _ := e.(templateNameEntry); e.sum == sum {
 			return e.names
 		}
 	}
 
-	ifc := &FileContext{Path: path, Content: normalizeLineBreaks(content), Resolver: res}
-	a := analyzeCFMScope(ifc)
-	recordCallerWrites(ifc, a)
-	ifc.Close()
-
-	names := make([]string, 0, len(a.bareWrites))
-	for _, w := range a.bareWrites {
-		names = append(names, strings.ToLower(w.name))
-	}
-
-	cache.Store(key, templateWriteEntry{sum: sum, names: names})
+	names := compute()
+	cache.Store(key, templateNameEntry{sum: sum, names: names})
 
 	return names
 }

@@ -43,6 +43,19 @@ type safeVarAnalyzer struct {
 
 	loopsOnce bool
 	loops     []cfloopSpan
+
+	// closed caches variablesScopeClosed, which scans the whole file.
+	closedOnce, closed bool
+
+	// occ holds each scope's occurrences of a name, found by a pattern
+	// compiled for that name: a name is looked at again from every query
+	// that uses it and every variable assigned from it.
+	occ map[occKey][][]int
+}
+
+type occKey struct {
+	base, end int
+	name      string
 }
 
 // cfloopSpan is one <cfloop>...</cfloop> in the file: the variable it binds
@@ -63,7 +76,7 @@ type safeVarKey struct {
 }
 
 func newSafeVarAnalyzer(fc *FileContext) *safeVarAnalyzer {
-	return &safeVarAnalyzer{fc: fc, result: make(map[safeVarKey]bool)}
+	return &safeVarAnalyzer{fc: fc, result: make(map[safeVarKey]bool), occ: make(map[occKey][][]int)}
 }
 
 var safeVarExprRe = regexp.MustCompile(`(?i)^(?:(local|variables)\s*\.\s*)?([a-z_][a-z0-9_]*)$`)
@@ -119,7 +132,7 @@ func (a *safeVarAnalyzer) safeAt(expr string, off, depth int) bool {
 		return v
 	}
 
-	sc := &safeVarScope{text: src[scopeStart:scopeEnd], local: key.fn >= 0, base: scopeStart, trusted: a.trusted}
+	sc := &safeVarScope{text: src[scopeStart:scopeEnd], local: key.fn >= 0, base: scopeStart, trusted: a.trusted, occ: a.occ}
 	v := sc.safeName(name, map[string]bool{})
 	a.result[key] = v
 
@@ -152,7 +165,7 @@ func (a *safeVarAnalyzer) inSafeLoop(name string, off, depth int) bool {
 	}
 
 	src := a.fc.Text()
-	sc := &safeVarScope{text: src[inner.bodyStart:inner.bodyEnd], local: true, base: inner.bodyStart, trusted: a.trusted}
+	sc := &safeVarScope{text: src[inner.bodyStart:inner.bodyEnd], local: true, base: inner.bodyStart, trusted: a.trusted, occ: a.occ}
 	ok, _ := sc.writesSafe(name, map[string]bool{name: true})
 
 	return ok
@@ -281,6 +294,15 @@ func (a *safeVarAnalyzer) isLocal(fn int, name, prefix string) bool {
 // variablesScopeClosed reports whether this file's variables scope can be
 // judged from the file alone: a component that includes no template.
 func (a *safeVarAnalyzer) variablesScopeClosed() bool {
+	if !a.closedOnce {
+		a.closedOnce = true
+		a.closed = a.scopeClosed()
+	}
+
+	return a.closed
+}
+
+func (a *safeVarAnalyzer) scopeClosed() bool {
 	if !strings.EqualFold(filepath.Ext(a.fc.Path), ".cfc") {
 		return false
 	}
@@ -302,6 +324,29 @@ type safeVarScope struct {
 
 	sqlOnce bool
 	sql     [][2]int // <cfquery> bodies: SQL text, where nothing is written
+
+	occ map[occKey][][]int // safeVarAnalyzer.occ; nil caches nothing
+}
+
+// occurrences returns where name occurs as a word in the scope's text, and
+// false when no pattern can be made for it.
+func (s *safeVarScope) occurrences(name string) ([][]int, bool) {
+	k := occKey{base: s.base, end: s.base + len(s.text), name: name}
+	if locs, ok := s.occ[k]; ok {
+		return locs, true
+	}
+
+	re, err := regexp.Compile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
+	if err != nil {
+		return nil, false
+	}
+
+	locs := re.FindAllStringIndex(s.text, -1)
+	if s.occ != nil {
+		s.occ[k] = locs
+	}
+
+	return locs, true
 }
 
 // inSQLText reports whether pos is in a <cfquery> body's SQL text, outside
@@ -365,12 +410,12 @@ func (s *safeVarScope) safeName(name string, assumed map[string]bool) bool {
 // writesSafe reports whether every write to name in the scope is safe, given
 // assumed, and how many writes there are.
 func (s *safeVarScope) writesSafe(name string, assumed map[string]bool) (ok bool, writes int) {
-	re, err := regexp.Compile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
-	if err != nil {
+	locs, ok := s.occurrences(name)
+	if !ok {
 		return false, 0
 	}
 
-	for _, loc := range re.FindAllStringIndex(s.text, -1) {
+	for _, loc := range locs {
 		if s.inSQLText(loc[0]) {
 			continue
 		}
