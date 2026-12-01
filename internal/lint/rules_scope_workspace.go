@@ -1,10 +1,13 @@
 package lint
 
 import (
+	"hash/maphash"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/resolve"
 )
 
 // maxIncluderDepth bounds how far up the include chain a template looks for
@@ -221,13 +224,8 @@ func includerWrites(fc *FileContext) map[string]bool {
 					continue
 				}
 
-				ifc := &FileContext{Path: inc, Content: normalizeLineBreaks(content), Resolver: fc.Resolver}
-				a := analyzeCFMScope(ifc)
-				recordCallerWrites(ifc, a)
-				ifc.Close()
-
-				for _, w := range a.bareWrites {
-					out[strings.ToLower(w.name)] = true
+				for _, name := range templateWrites(fc.Resolver, inc, content) {
+					out[name] = true
 				}
 
 				next = append(next, inc)
@@ -246,4 +244,46 @@ func cutPrefixFold(s, prefix string) (string, bool) {
 	}
 
 	return s, false
+}
+
+// templateWrites caches, per resolver, the lowercased names each includer
+// sets: every template an includer includes asks for them again, and a
+// common includer was analysed once for each. An entry is reused while the
+// template's content is unchanged; a custom tag template it calls being
+// edited is seen when the server restarts.
+var templateWriteCaches sync.Map // *resolve.Resolver -> *sync.Map of templateWriteEntry
+
+type templateWriteEntry struct {
+	sum   uint64
+	names []string
+}
+
+var templateWriteSeed = maphash.MakeSeed()
+
+func templateWrites(res *resolve.Resolver, path string, content []byte) []string {
+	v, _ := templateWriteCaches.LoadOrStore(res, &sync.Map{})
+	cache, _ := v.(*sync.Map)
+
+	key := strings.ToLower(filepath.Clean(path))
+	sum := maphash.Bytes(templateWriteSeed, content)
+
+	if e, ok := cache.Load(key); ok {
+		if e, _ := e.(templateWriteEntry); e.sum == sum {
+			return e.names
+		}
+	}
+
+	ifc := &FileContext{Path: path, Content: normalizeLineBreaks(content), Resolver: res}
+	a := analyzeCFMScope(ifc)
+	recordCallerWrites(ifc, a)
+	ifc.Close()
+
+	names := make([]string, 0, len(a.bareWrites))
+	for _, w := range a.bareWrites {
+		names = append(names, strings.ToLower(w.name))
+	}
+
+	cache.Store(key, templateWriteEntry{sum: sum, names: names})
+
+	return names
 }

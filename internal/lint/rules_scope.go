@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -1445,12 +1446,54 @@ var (
 	// `#variables.fields#`.
 	hashIdentRe = regexp.MustCompile(`(?i)^#\s*(?:variables\s*\.\s*)?([A-Za-z_]\w*)\s*#$`)
 
-	// variablesWriteRe is a write through the variables scope:
+	// variablesWriteTailRe is a write through the variables scope:
 	// `variables.x =`, `variables["x"] =`, `variables['x'] =` or
-	// `variables[key] =`. The character after `=` is checked by the caller,
-	// so `==` is not a write.
-	variablesWriteRe = regexp.MustCompile(`(?i)(?:^|[^\w.])variables\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*(?:"([A-Za-z_]\w*)"|'([A-Za-z_]\w*)'|([A-Za-z_]\w*))\s*\])\s*=`)
+	// `variables[key] =`, and variablesWritePrevRe the character that must
+	// come before it unless it starts the text. The character after `=` is
+	// checked by the caller, so `==` is not a write. variablesWrites runs
+	// them where the word occurs: one unanchored pattern tried a match at
+	// every position of the file, the lint's largest regexp cost.
+	variablesWriteTailRe = regexp.MustCompile(`(?i)\Avariables\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*(?:"([A-Za-z_]\w*)"|'([A-Za-z_]\w*)'|([A-Za-z_]\w*))\s*\])\s*=`)
+	variablesWritePrevRe = regexp.MustCompile(`(?i)\A[^\w.]\z`)
 )
+
+// variablesWrites returns the writes in s as FindAllStringSubmatchIndex
+// would, each match starting at `variables`.
+func variablesWrites(s string) [][]int {
+	var out [][]int
+
+	for pos, last := 0, 0; ; {
+		i := parser.IndexFoldFrom(s, "variable", pos)
+		if i < 0 {
+			return out
+		}
+
+		pos = i + 1
+
+		// The character before must not belong to an earlier match, and
+		// must be one the pattern allows, unless the word starts the text.
+		if i > 0 {
+			_, w := utf8.DecodeLastRuneInString(s[:i])
+			if i-w < last || !variablesWritePrevRe.MatchString(s[i-w:i]) {
+				continue
+			}
+		}
+
+		m := variablesWriteTailRe.FindStringSubmatchIndex(s[i:])
+		if m == nil {
+			continue
+		}
+
+		for k := range m {
+			if m[k] >= 0 {
+				m[k] += i
+			}
+		}
+
+		out = append(out, m)
+		pos, last = m[1], m[1]
+	}
+}
 
 // literalAssignments returns the string literals src assigns to name, page
 // wide: `<cfset name = "a,b">`, `variables.name = 'a';`. A value holding #...#
@@ -1497,7 +1540,7 @@ func recordVariablesWrites(src string, a *funcScopeAnalysis) {
 		}
 	}
 
-	for _, m := range variablesWriteRe.FindAllStringSubmatchIndex(masked, -1) {
+	for _, m := range variablesWrites(masked) {
 		if end := m[1]; end < len(masked) && masked[end] == '=' {
 			continue
 		}
