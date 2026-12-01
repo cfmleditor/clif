@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -95,6 +96,7 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 
 	qLoops := queryLoops(src)
 	funcs := functionLocals(src)
+	seeds := newRequestSeeds(src)
 
 	for _, r := range a.implicitReads {
 		low := strings.ToLower(r.name)
@@ -108,7 +110,7 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 
 		// A write taking the value from the request scope (`x = FORM.x`),
 		// however guarded, is the page handling the request value itself.
-		covered := seededFromRequest(src, low, r.offset)
+		covered := seeds.seeded(low, r.offset)
 
 		for _, w := range writes[low] {
 			if w < r.offset && segs.dominates(w, r.offset) {
@@ -170,14 +172,60 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 
 // seededFromRequest reports whether src assigns name from URL.name or
 // FORM.name before offset: `<cfset x = FORM.x>`, `variables.x = URL.x;`.
+// requestSeeds answers it for many reads of one page.
 func seededFromRequest(src, name string, offset int) bool {
 	if offset > len(src) {
 		offset = len(src)
 	}
 
-	re := regexp.MustCompile(`(?i)(?:^|[^\w.])(?:variables\s*\.\s*)?` + regexp.QuoteMeta(name) + `\s*=\s*(?:url|form)\s*\.\s*` + regexp.QuoteMeta(name) + `\b`)
+	return seedRe(name).MatchString(maskCFMLComments(src[:offset]))
+}
 
-	return re.MatchString(maskCFMLComments(src[:offset]))
+func seedRe(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[^\w.])(?:variables\s*\.\s*)?` + regexp.QuoteMeta(name) + `\s*=\s*(?:url|form)\s*\.\s*` + regexp.QuoteMeta(name) + `\b`)
+}
+
+// requestSeeds is seededFromRequest for one page, read many times. It masks
+// the page's comments once and searches it once per name, rather than
+// compiling a pattern and masking and searching everything before the offset
+// for every read, which grew with the square of the page's length.
+//
+// A match in the text before offset is one in the whole text ending by
+// offset, and the first match is the one ending first, as two matches cannot
+// nest: each holds one '=', and two holding the same one end alike. A cut
+// through a comment changes nothing: the text before it masks the unclosed
+// comment to its end, as the whole text masks it past the cut, and a cut
+// through the opener leaves `<!-`, which the pattern reads as it reads
+// spaces. A cut between two word characters does, as the pattern's closing \b
+// holds before it and not in the whole text, and seededFromRequest answers
+// that one.
+type requestSeeds struct {
+	src, masked string
+	first       map[string]int // name -> where its first match ends, or -1
+}
+
+func newRequestSeeds(src string) *requestSeeds {
+	return &requestSeeds{src: src, masked: maskCFMLComments(src), first: map[string]int{}}
+}
+
+func (r *requestSeeds) seeded(name string, offset int) bool {
+	offset = min(offset, len(r.src))
+
+	if offset > 0 && offset < len(r.src) && lex.IsWord(r.masked[offset-1]) && lex.IsWord(r.masked[offset]) {
+		return seededFromRequest(r.src, name, offset)
+	}
+
+	end, ok := r.first[name]
+	if !ok {
+		end = -1
+		if loc := seedRe(name).FindStringIndex(r.masked); loc != nil {
+			end = loc[1]
+		}
+
+		r.first[name] = end
+	}
+
+	return end >= 0 && end <= offset
 }
 
 // unscopedSite is an unscoped cfparam, script param or isDefined in a page.
@@ -188,8 +236,33 @@ type unscopedSite struct {
 }
 
 var (
-	unscopedDefinedRe = regexp.MustCompile(`(?i)\b(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`)
-	unscopedParamRe   = regexp.MustCompile(`(?i)(?:^|[;{}\s])param\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`)
+	// unscopedDefinedScan finds isDefined("x") and ParameterExists(x):
+	// `(?i)\b(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`.
+	unscopedDefinedScan = &anchoredScan{
+		full:  regexp.MustCompile(`(?i)\b(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`),
+		words: []string{"isdefined", "parameterexists"},
+		tail:  regexp.MustCompile(`(?i)\A(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`),
+		at:    atWordBoundary,
+	}
+
+	// unscopedParamScan finds script params, `param name="x"` and `param x=`:
+	// `(?i)(?:^|[;{}\s])param\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`.
+	unscopedParamScan = &anchoredScan{
+		full:  regexp.MustCompile(`(?i)(?:^|[;{}\s])param\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`),
+		words: []string{"param"},
+		tail:  regexp.MustCompile(`(?i)\Aparam\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`),
+		at: func(s string, i int) (int, bool) {
+			if i == 0 {
+				return 0, true
+			}
+
+			c := s[i-1]
+
+			// A match ends on '=' or a quote, so c is never the end of the
+			// match before.
+			return i - 1, c == ';' || c == '{' || c == '}' || lex.IsRegexpSpace(c)
+		},
+	}
 )
 
 // unscopedParams finds the unscoped cfparam, param and isDefined sites in src
@@ -224,7 +297,7 @@ func unscopedParams(src string) []unscopedSite {
 			continue
 		}
 
-		for _, m := range unscopedParamRe.FindAllStringSubmatchIndex(r.Text, -1) {
+		for _, m := range unscopedParamScan.findAll(r.Text, -1) {
 			name := ""
 			if m[2] >= 0 {
 				name = r.Text[m[2]:m[3]]
@@ -238,7 +311,7 @@ func unscopedParams(src string) []unscopedSite {
 		}
 	}
 
-	for _, m := range unscopedDefinedRe.FindAllStringSubmatchIndex(masked, -1) {
+	for _, m := range unscopedDefinedScan.findAll(masked, -1) {
 		if name := masked[m[2]:m[3]]; unscopedRoot(name) {
 			out = append(out, unscopedSite{"isDefined", rootName(name), m[0]})
 		}
@@ -312,10 +385,10 @@ func requestEvidence(fc *FileContext, src string) map[string]bool {
 		}
 	}
 
-	for _, m := range selfRequestRe.FindAllStringSubmatch(src, -1) {
-		for _, g := range m[1:] {
-			if g != "" {
-				out[strings.ToLower(g)] = true
+	for _, m := range selfRequestScan.findAll(src, -1) {
+		for k := 2; k < len(m); k += 2 {
+			if m[k] < m[k+1] {
+				out[strings.ToLower(src[m[k]:m[k+1]])] = true
 			}
 		}
 	}
@@ -330,7 +403,25 @@ func requestEvidence(fc *FileContext, src string) map[string]bool {
 	return out
 }
 
-var selfRequestRe = regexp.MustCompile(`(?i)\b(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`)
+// selfRequestScan finds URL.x, FORM.x, URL["x"] and FORM['x']:
+// `(?i)\b(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`.
+var selfRequestScan = &anchoredScan{
+	full:  regexp.MustCompile(`(?i)\b(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`),
+	words: []string{"url", "form"},
+	tail:  regexp.MustCompile(`(?i)\A(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`),
+	at:    atWordBoundary,
+}
+
+// atFormTag is pageFormScan's test of a '<': the tag's name, the letters, digits,
+// '_' and ':' after it, must hold "form" for <form>, <cfform> or <x:form>.
+func atFormTag(s string, i int) (int, bool) {
+	j := i + 1
+	for j < len(s) && (lex.IsWord(s[j]) || s[j] == ':') {
+		j++
+	}
+
+	return i, parser.IndexFold(s[i+1:j], "form") >= 0
+}
 
 // requestParamIndex holds, for each page name (lowercased base name), the
 // parameter names workspace links send it and the field names forms post it.
@@ -348,10 +439,15 @@ func (x *requestParamIndex) forPage(base string) map[string]bool {
 
 var (
 	requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
-	pageFormRe     = regexp.MustCompile(`(?is)<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`)
-	pageTagRe      = regexp.MustCompile(`(?is)<([A-Za-z]\w*(?::\w+)?)\b([^>]*)>`)
-	idFieldNameRe  = regexp.MustCompile(`(?i)<cfparam\s[^>]*name\s*=\s*["']attributes\.fieldname["'][^>]*default\s*=\s*["']#attributes\.id#["']`)
-	queryKeyRe     = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+	pageFormScan   = &anchoredScan{
+		full:  regexp.MustCompile(`(?is)<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`),
+		words: []string{"<"},
+		tail:  regexp.MustCompile(`(?is)\A<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`),
+		at:    atFormTag,
+	}
+	pageTagRe     = regexp.MustCompile(`(?is)<([A-Za-z]\w*(?::\w+)?)\b([^>]*)>`)
+	idFieldNameRe = regexp.MustCompile(`(?i)<cfparam\s[^>]*name\s*=\s*["']attributes\.fieldname["'][^>]*default\s*=\s*["']#attributes\.id#["']`)
+	queryKeyRe    = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 
 	// formAttrRes read the attributes formFields takes a field's name from.
 	formAttrRes = map[string]*regexp.Regexp{
@@ -551,9 +647,9 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 			}
 		}
 
-		for _, m := range pageFormRe.FindAllStringSubmatch(s, -1) {
-			for _, f := range formFields(m[3], idFields) {
-				out = append(out, [2]string{m[2], f})
+		for _, m := range pageFormScan.findAll(s, -1) {
+			for _, f := range formFields(s[m[6]:m[7]], idFields) {
+				out = append(out, [2]string{s[m[4]:m[5]], f})
 			}
 		}
 
