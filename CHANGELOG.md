@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.1]
+
 ### Changed
 
 - **Bumped `tree-sitter-cfml` to `v0.26.46` and `modernc.org/sqlite` to `v1.63.0`.** `tree-sitter-cfml` `v0.26.46` shrinks all three parse tables by 10–13%, eliminates 55–80% of large-state GLR conflicts, and speeds up `cfml`/`cfquery` parsing by ~20–26%. Updated `exprCollection` in the formatter to preserve empty comma slots (`{a=1,,b=2}`, `{,a=1}`) directly on `object` now that `=` struct literals parse as `object`/`cf_pair` instead of `object_pattern`.
