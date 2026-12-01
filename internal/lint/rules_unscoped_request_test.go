@@ -2,9 +2,12 @@ package lint
 
 import (
 	"context"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -119,5 +122,56 @@ func TestUnscopedRequestVariable(t *testing.T) {
 	want := []string{"chain.cfm:title2", "controls.cfm:keep", "edit.cfm:title", "funcwrite.cfm:zed", "ip.cfm:remote_addr", "notice.cfm:id", "notice.cfm:msg", "postback.cfm:batch_id", "qcols.cfm:stud_code", "tagattr.cfm:batch"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// TestPageLinksMatchesTheRegexpItReplaced holds pageLinks to the regular
+// expression it replaced, match for match, on hand-picked links and on random
+// text built from the characters that decide a match.
+func TestPageLinksMatchesTheRegexpItReplaced(t *testing.T) {
+	re := regexp.MustCompile(`(?i)([\w\-]+\.cfm)\?([^"'\s<>]*)`)
+
+	check := func(s string) {
+		t.Helper()
+
+		var want, got [][2]string
+
+		for _, m := range re.FindAllStringSubmatch(s, -1) {
+			want = append(want, [2]string{m[1], m[2]})
+		}
+
+		for page, query := range pageLinks(s) {
+			got = append(got, [2]string{page, query})
+		}
+
+		if !slices.Equal(want, got) {
+			t.Fatalf("pageLinks(%q) = %q, the regexp found %q", s, got, want)
+		}
+	}
+
+	for _, s := range []string{
+		``,
+		`<a href="edit.cfm?id=1&amp;mode=2">`,
+		`location("../sub/my-page.CFM?a=1 b.cfm?c=2")`,
+		`x.cfm?a.cfm?b`,
+		`/.cfm?x .cfm? a.cfm?`,
+		`ab.cfm?q=<b>`,
+		`é.cfm?x=1 \xff.cfm?y`,
+		`page.cfm?x=1'next.cfm?y=2"`,
+		`a.cfm.cfm?z`,
+	} {
+		check(s)
+	}
+
+	alphabet := []string{"a", "Z", "_", "-", "1", ".", "cfm", "CFM", "?", "=", "&", " ", "\t", "\"", "'", "<", ">", "/", "é", "\xff", "\v"}
+	rng := rand.New(rand.NewPCG(1, 2))
+
+	for range 20000 {
+		var b strings.Builder
+		for range rng.IntN(24) {
+			b.WriteString(alphabet[rng.IntN(len(alphabet))])
+		}
+
+		check(b.String())
 	}
 }

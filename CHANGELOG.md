@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`UNSCOPED_REQUEST_VARIABLE` builds its request index about 4s faster on a large project.** The index of `page.cfm?key=...` links is found by searching for `.cfm?` and walking out from it, not by the regular expression `(?i)([\w\-]+\.cfm)\?([^"'\s<>]*)`, whose open-ended leading run made the engine try a match at every word character of every file. The index is built once per run while the files that need it wait, so the saving is wall time: `clif lint` over a 6,800-file project went from 14.2s to 9.7s, with the same findings. The matches are the same, link for link; `TestPageLinksMatchesTheRegexpItReplaced` holds the two to each other on 20,000 random strings, and they agreed on 21,000 real files. The three form-field regular expressions are compiled once rather than for every tag.
+
 ## [0.8.1]
 
 ### Changed
