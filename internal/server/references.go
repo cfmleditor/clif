@@ -45,9 +45,11 @@ func (s *Server) handleReferences(_ context.Context, rawParams []byte) (any, err
 
 	docURI := params.TextDocument.URI
 
-	defer s.lockDoc(docURI)()
-
+	unlock := s.lockDoc(docURI)
 	content, ok := s.getDocument(docURI)
+
+	unlock()
+
 	if !ok {
 		return nil, nil
 	}

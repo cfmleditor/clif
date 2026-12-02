@@ -118,6 +118,10 @@ func (f *Formatter) exprFunctionExpr(n *sitter.Node) string {
 // it out as a block would turn every one-line callback into five lines. An
 // empty body written across lines becomes `{}`.
 func (f *Formatter) closureBody(body *sitter.Node) string {
+	if body == nil {
+		return ""
+	}
+
 	src := f.blockText(body)
 	if body.Kind() != "statement_block" || !strings.Contains(src, "\n") {
 		return src

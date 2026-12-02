@@ -10,6 +10,8 @@
 - **Fixed slice-bounds panics on short/empty comments** (`/*/` and `<!--->`/`<!---->`/`<!----->`) in the native linter (`rules_hints.go`) and formatter (`normalizeCFComment`, `holdsCommentedMarkup`).
 - **Fixed concurrent nil-map write panic in `warnIncludesShadow`** (`internal/server/lint_reload.go`) when `.clif.json` reloads while `ShadowedIncludes` is running.
 - **Fixed out-of-bounds slice panic on Unicode case-folding expansion** (e.g. `İ`) in cross-file property rename (`findPropNameCols` in `internal/server/rename_crossfile.go`), using `lex.IndexFoldFrom` directly on the source line.
+- **Guarded nil tree-sitter child nodes in formatter error recovery** (`formatQueryNode`, `update_expression`, and `closureBody`) so malformed CFQuery and CFScript inputs no longer panic when optional/missing fields are nil.
+- **Released per-document locks before workspace-wide disk scans in `textDocument/codeLens` and `textDocument/references`** (`internal/server/codelens.go`, `internal/server/references.go`) so edits and requests on the open document are not blocked behind workspace search I/O.
 
 ### Performance
 
@@ -20,6 +22,8 @@
   - `pairNearest` (`internal/lint/report/suppressions.go`): replace the `O(K³)` triple loop for same-key baseline subtraction with an exact `O(K log K)` sorted doubly-linked list + min-heap matching.
   - `safeVarAnalyzer` (`internal/lint/rules_queryparam_safe.go`): cache `<cfquery>` body spans from `fc.Tags("cfquery")` and precompute `<cf...>` angle-bracket spans once per file with binary-search lookups instead of rescanning backwards to byte 0 on every occurrence.
   - `tagParser.lookupComponentRef` (`internal/parser/tag_parser.go`): index `componentRefs` and `funcRefs` lazily by lowercased variable name (above a small-slice threshold) and short-circuit multi-assignment checks after two matches (`O(C × R)` → `O(C + R)`).
+- **Indexed function scope ends in `buildDocumentSymbols`** (`internal/server/symbol.go`) to eliminate `O(F²)` scope scanning on large components.
+- **Added a per-line incremental UTF-16 cursor in `utf16Columns.column`** (`internal/server/utf16_columns.go`) so sequential column lookups on long non-ASCII lines run in `O(T + L)` instead of `O(T × L)`.
 
 ## [0.8.3]
 

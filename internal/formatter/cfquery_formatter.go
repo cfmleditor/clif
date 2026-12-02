@@ -94,6 +94,10 @@ func (f *Formatter) formatQueryChildren(root *sitter.Node) {
 // formatQueryNode emits a single query grammar node, inserting newlines
 // before SQL clause keywords.
 func (f *Formatter) formatQueryNode(n *sitter.Node, first *bool) {
+	if n == nil {
+		return
+	}
+
 	kind := n.Kind()
 
 	switch kind {

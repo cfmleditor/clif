@@ -17,11 +17,17 @@ import (
 // of ASCII, which is nearly every line, has a column that is the byte distance,
 // so whether a line is ASCII is learned once and kept. A line with a
 // multi-byte character is measured exactly, as before.
+type utf16LineCursor struct {
+	off int
+	col int
+}
+
 type utf16Columns struct {
 	content string
 	lines   parser.LineTable
 	ascii   map[int]bool
 	lineLen map[int]uint32
+	cursor  map[int]utf16LineCursor
 }
 
 func newUTF16Columns(content string, lines parser.LineTable) *utf16Columns {
@@ -58,7 +64,29 @@ func (c *utf16Columns) column(line, off int) int {
 		return off - lineStart
 	}
 
-	return lex.UTF16Len(c.content[lineStart:off])
+	if c.cursor == nil {
+		c.cursor = map[int]utf16LineCursor{}
+	}
+
+	cur, hasCur := c.cursor[line]
+	if !hasCur {
+		cur = utf16LineCursor{off: lineStart}
+	}
+
+	var col int
+
+	switch {
+	case off >= cur.off:
+		col = cur.col + lex.UTF16Len(c.content[cur.off:off])
+	case cur.off-off < off-lineStart:
+		col = cur.col - lex.UTF16Len(c.content[off:cur.off])
+	default:
+		col = lex.UTF16Len(c.content[lineStart:off])
+	}
+
+	c.cursor[line] = utf16LineCursor{off: off, col: col}
+
+	return col
 }
 
 // lineEnd is the offset of the newline that ends the line starting at start, or

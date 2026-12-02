@@ -61,6 +61,7 @@ func buildDocumentSymbols(docURI uri.URI, pr *parser.ParseResult) []protocol.Doc
 		ctorName = header.InitMethod
 	}
 
+	scopeEnds := indexScopeEnds(pr.Scopes)
 	methods := make([]protocol.DocumentSymbol, 0, len(pr.Funcs))
 
 	for i := range pr.Funcs {
@@ -70,7 +71,7 @@ func buildDocumentSymbols(docURI uri.URI, pr *parser.ParseResult) []protocol.Doc
 		}
 
 		selRange := funcDefRange(d)
-		fullRange := functionOutlineRange(content, lines, columns, d, pr.Scopes, selRange)
+		fullRange := functionOutlineRange(content, lines, columns, d, scopeEnds, selRange)
 
 		kind := protocol.SymbolKindFunction
 
@@ -165,20 +166,35 @@ func propertySelectionRange(p *parser.PropertySymbol) protocol.Range {
 	}
 }
 
-func functionOutlineRange(content string, lines parser.LineTable, columns *utf16Columns, d *parser.FunctionDef, scopes []parser.FuncScope, sel protocol.Range) protocol.Range {
+type outlineScopeKey struct {
+	start int
+	name  string
+}
+
+func indexScopeEnds(scopes []parser.FuncScope) map[outlineScopeKey]int {
+	if len(scopes) == 0 {
+		return nil
+	}
+
+	ends := make(map[outlineScopeKey]int, len(scopes))
+	for _, sc := range scopes {
+		k := outlineScopeKey{start: sc.Start, name: strings.ToLower(sc.Name)}
+		if _, exists := ends[k]; !exists {
+			ends[k] = sc.End
+		}
+	}
+
+	return ends
+}
+
+func functionOutlineRange(content string, lines parser.LineTable, columns *utf16Columns, d *parser.FunctionDef, scopeEnds map[outlineScopeKey]int, sel protocol.Range) protocol.Range {
 	endLine := int(d.Line)
 	if d.HasNameRange() && int(d.NameLine) > endLine {
 		endLine = int(d.NameLine)
 	}
 
-	for _, sc := range scopes {
-		if sc.Start == int(d.Line) && strings.EqualFold(sc.Name, d.Name) {
-			if sc.End > endLine {
-				endLine = sc.End
-			}
-
-			break
-		}
+	if scEnd, ok := scopeEnds[outlineScopeKey{start: int(d.Line), name: strings.ToLower(d.Name)}]; ok && scEnd > endLine {
+		endLine = scEnd
 	}
 
 	startCol := firstNonSpaceCol(content, lines, int(d.Line))
