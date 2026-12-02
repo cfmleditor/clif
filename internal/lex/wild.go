@@ -30,7 +30,9 @@ type Wild struct {
 // more; the map is made on the first failure. One WildMemo serves every start
 // of one text.
 type WildMemo struct {
-	failed map[[2]int]bool
+	failed  map[[2]int]bool
+	noMatch map[int]int    // piece -> earliest offset where pieces[piece] does not occur
+	deadRun map[int][2]int // piece -> [minEnd, runEnd] where no match of pieces[piece+1:] exists
 }
 
 func (m *WildMemo) has(piece, pos int) bool { return m != nil && m.failed[[2]int{piece, pos}] }
@@ -47,12 +49,58 @@ func (m *WildMemo) add(piece, pos int) {
 	m.failed[[2]int{piece, pos}] = true
 }
 
+func (m *WildMemo) isAbsentFrom(piece, from int) bool {
+	if m == nil || m.noMatch == nil {
+		return false
+	}
+
+	at, ok := m.noMatch[piece]
+
+	return ok && from >= at
+}
+
+func (m *WildMemo) markAbsentFrom(piece, from int) {
+	if m == nil {
+		return
+	}
+
+	if m.noMatch == nil {
+		m.noMatch = map[int]int{}
+	}
+
+	if prev, ok := m.noMatch[piece]; !ok || from < prev {
+		m.noMatch[piece] = from
+	}
+}
+
+func (m *WildMemo) inDeadRun(piece, minEnd int) bool {
+	if m == nil || m.deadRun == nil {
+		return false
+	}
+
+	span, ok := m.deadRun[piece]
+
+	return ok && minEnd >= span[0] && minEnd <= span[1]
+}
+
+func (m *WildMemo) markDeadRun(piece, minEnd, runEnd int) {
+	if m == nil {
+		return
+	}
+
+	if m.deadRun == nil {
+		m.deadRun = map[int][2]int{}
+	}
+
+	m.deadRun[piece] = [2]int{minEnd, runEnd}
+}
+
 // MatchAt reports whether s matches pieces with pieces[0] at pos, and the runs
 // the wildcards took as [start, end) offsets of s, when capture is set. memo
 // is shared across the calls for one text; it may be nil.
 func (w Wild) MatchAt(s string, pieces []string, pos int, memo *WildMemo, capture bool) (runs [][2]int, ok bool) {
-	if len(pieces) <= 2 {
-		memo = nil // one wildcard or none has nothing to explode
+	if len(pieces) <= 1 {
+		memo = nil
 	}
 
 	return w.from(s, pieces, 0, pos, memo, capture, nil)
@@ -67,6 +115,16 @@ func (w Wild) from(s string, pieces []string, piece, pos int, memo *WildMemo, ca
 	end := pos + len(lit)
 	if piece == len(pieces)-1 {
 		return runs, !w.EndAnchored || end == len(s)
+	}
+
+	nextLit := pieces[piece+1]
+	if nextLit != "" {
+		return w.fromJumping(s, pieces, piece, pos, end, nextLit, memo, capture, runs)
+	}
+
+	// Empty next piece: if it is also the last piece, we can resolve in one pass.
+	if piece+1 == len(pieces)-1 {
+		return w.matchTrailingWild(s, piece, pos, end, memo, capture, runs)
 	}
 
 	for run := 0; ; {
@@ -90,4 +148,103 @@ func (w Wild) from(s string, pieces []string, piece, pos int, memo *WildMemo, ca
 		_, width := utf8.DecodeRuneInString(s[end+run:])
 		run += width
 	}
+}
+
+func (w Wild) matchTrailingWild(s string, piece, pos, end int, memo *WildMemo, capture bool, runs [][2]int) ([][2]int, bool) {
+	run := 0
+	for run < w.Least {
+		if end+run >= len(s) || !w.Accept(s[end+run]) {
+			memo.add(piece, pos)
+
+			return nil, false
+		}
+
+		_, width := utf8.DecodeRuneInString(s[end+run:])
+		run += width
+	}
+
+	if w.EndAnchored {
+		for end+run < len(s) {
+			if !w.Accept(s[end+run]) {
+				memo.add(piece, pos)
+
+				return nil, false
+			}
+
+			_, width := utf8.DecodeRuneInString(s[end+run:])
+			run += width
+		}
+	}
+
+	if capture {
+		runs = slices.Concat(runs, [][2]int{{end, end + run}})
+	}
+
+	return runs, true
+}
+
+// fromJumping jumps directly to candidate occurrences of non-empty nextLit via
+// IndexFoldFrom within the Accept-valid run starting at end, avoiding O(N^2)
+// rune-by-rune retries on non-matching inputs.
+func (w Wild) fromJumping(s string, pieces []string, piece, pos, end int, nextLit string, memo *WildMemo, capture bool, runs [][2]int) ([][2]int, bool) {
+	minEnd := end
+	for minEnd-end < w.Least {
+		if minEnd >= len(s) || !w.Accept(s[minEnd]) {
+			memo.add(piece, pos)
+
+			return nil, false
+		}
+
+		_, width := utf8.DecodeRuneInString(s[minEnd:])
+		minEnd += width
+	}
+
+	if memo.isAbsentFrom(piece+1, minEnd) || memo.inDeadRun(piece, minEnd) {
+		memo.add(piece, pos)
+
+		return nil, false
+	}
+
+	validEnd := minEnd
+	searchFrom := minEnd
+
+	for searchFrom+len(nextLit) <= len(s) {
+		cand := IndexFoldFrom(s, nextLit, searchFrom)
+		if cand < 0 {
+			memo.markAbsentFrom(piece+1, searchFrom)
+
+			break
+		}
+
+		// Verify all runes in [validEnd, cand) satisfy Accept and land on cand.
+		for validEnd < cand {
+			if !w.Accept(s[validEnd]) {
+				memo.markDeadRun(piece, minEnd, validEnd)
+				memo.add(piece, pos)
+
+				return nil, false
+			}
+
+			_, width := utf8.DecodeRuneInString(s[validEnd:])
+			validEnd += width
+		}
+
+		if validEnd == cand {
+			next := runs
+			if capture {
+				next = slices.Concat(runs, [][2]int{{end, cand}})
+			}
+
+			if got, ok := w.from(s, pieces, piece+1, cand, memo, capture, next); ok {
+				return got, true
+			}
+		}
+
+		searchFrom = cand + 1
+	}
+
+	memo.markDeadRun(piece, minEnd, len(s))
+	memo.add(piece, pos)
+
+	return nil, false
 }

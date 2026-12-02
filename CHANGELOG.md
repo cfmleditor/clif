@@ -25,6 +25,11 @@
 - **Cached `"//"` byte offsets in the formatter** (`internal/formatter/formatter.go`, `cfscript_formatter.go`) so `keptLineComments`, `lineComments`, and `containsLineComment` skip CGo tree-sitter subtree traversals on comment-free expressions (`O(N²)` → `O(N)` on long binary/ternary chains).
 - **Binary-searched `pr.Scopes` in `codemap.FileGraph.callerID`** (`internal/codemap/build.go`) to eliminate `O(Calls × Scopes)` lookups on large CFCs.
 - **Precomputed line offsets and pruned `!n.HasError()` subtrees in `clif scan`** (`cmd/clif/scan.go`) to eliminate `O(E × N)` line rescans on malformed files.
+- **Eliminated 5 remaining medium-severity quadratic paths across `lex`, `parser`, `lint`, and `formatter`.**
+  - `lex.Wild.MatchAt` (`internal/lex/wild.go`): jump directly to candidate occurrences of non-empty next pieces via `IndexFoldFrom`, keep `WildMemo` active for 2-piece patterns, and memoize absent-piece offsets (`O(K × N²)` → `O(K × N)`).
+  - `parser.TagProblems` (`internal/parser/tag_problems.go`) & `parser.FindUnclosedTags` (`internal/parser/tags_analysis.go`): track `openCount` alongside the tag stack to skip unmatched-close rescans in `O(1)` and precompute `lastGT` in `FindUnclosedTags`.
+  - `NO_DEFAULT_INSIDE_SWITCH` & `OUTPUT_ATTR` (`internal/lint/rules_structure.go`): replace per-`switch` forward rescans with a single-pass `switchFrame` stack (`O(T)`) and advance a single index over sorted `exprTags` (`O(F + E)`).
+  - `queryNodeHasTag` (`internal/formatter/cfquery_formatter.go`): memoize results per `StartByte` for the current source buffer to prevent `O(N²)` rescans on deeply nested parenthesized SQL.
 
 - **Eliminated 6 high-severity quadratic and cubic hotspots across the LSP server, formatter, linter, and tag parser.**
   - `lineDiff.replace` (`internal/server/lineedits.go`): defer joining merged edit slices to a single `buildEdits` pass instead of repeatedly concatenating `NewText` (`O(L²)` → `O(L)` on re-indented files).

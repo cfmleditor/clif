@@ -141,9 +141,18 @@ func checkOutputAttr(fc *FileContext) []report.Issue {
 		// Collect expression-bearing tags so `<cffunction` inside a `<cfset>`
 		// regex string literal is not mistaken for a real `<cffunction>` tag.
 		exprTags := parser.CFTags(r.Text, "cfset", "cfif", "cfelseif", "cfreturn")
+		exprIdx := 0
 
 		for _, tag := range parser.CFTags(r.Text, "cffunction") {
-			if tag.Close || insideAnyTag(tag.Start, exprTags) {
+			if tag.Close {
+				continue
+			}
+
+			for exprIdx < len(exprTags) && exprTags[exprIdx].End <= tag.Start {
+				exprIdx++
+			}
+
+			if exprIdx < len(exprTags) && tag.Start > exprTags[exprIdx].Start && tag.Start < exprTags[exprIdx].End {
 				continue
 			}
 
@@ -159,16 +168,6 @@ func checkOutputAttr(fc *FileContext) []report.Issue {
 	}
 
 	return out
-}
-
-func insideAnyTag(offset int, tags []parser.CFTag) bool {
-	for i := range tags {
-		if offset > tags[i].Start && offset < tags[i].End {
-			return true
-		}
-	}
-
-	return false
 }
 
 func checkNestedCFOutput(fc *FileContext) []report.Issue {
@@ -446,64 +445,94 @@ func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []re
 		toks = append(toks, t)
 	}
 
-	var out []report.Issue
+	type switchFrame struct {
+		offset     int
+		braceDepth int
+		hasDefault bool
+	}
 
-	for i := range toks {
+	var (
+		out      []report.Issue
+		stack    []switchFrame
+		brace    int
+		pending  []int // switch offsets waiting for their header `(...)` + `{`
+		pDepth   int
+		inHeader bool
+	)
+
+	// Match each switch(expr) { ... } in a single O(T) pass.
+	for i := 0; i < len(toks); i++ {
 		cur := toks[i]
-		if cur.Kind != parser.TokIdent || !strings.EqualFold(cur.Value, "switch") {
-			continue
-		}
 
-		if i > 0 && toks[i-1].Kind == parser.TokDot {
-			continue
-		}
-
-		if i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen {
-			continue
-		}
-
-		// Advance past `(...)` to `{`.
-		j := i + 2
-		pDepth := 1
-
-		for j < len(toks) && pDepth > 0 {
-			switch toks[j].Kind {
+		if inHeader {
+			switch cur.Kind {
 			case parser.TokLParen:
 				pDepth++
 			case parser.TokRParen:
 				pDepth--
-			default:
-			}
+				if pDepth == 0 {
+					inHeader = false
 
-			j++
-		}
+					if i+1 < len(toks) && toks[i+1].Kind == parser.TokLBrace {
+						// Next iteration's TokLBrace will open the switch frame.
+						continue
+					}
 
-		if j >= len(toks) || toks[j].Kind != parser.TokLBrace {
-			continue
-		}
-
-		// Scan the switch body at brace depth 1 for `default:`, without
-		// advancing `i` so nested switches are checked too.
-		bDepth := 1
-		hasDefault := false
-
-		for k := j + 1; k < len(toks) && bDepth > 0; k++ {
-			switch toks[k].Kind {
-			case parser.TokLBrace:
-				bDepth++
-			case parser.TokRBrace:
-				bDepth--
-			case parser.TokIdent:
-				if bDepth == 1 && strings.EqualFold(toks[k].Value, "default") &&
-					k+1 < len(toks) && toks[k+1].Kind == parser.TokColon {
-					hasDefault = true
+					pending = pending[:len(pending)-1]
 				}
 			default:
 			}
+
+			continue
 		}
 
-		if !hasDefault {
-			out = append(out, fc.IssueAt(baseOffset+cur.Offset, noDefaultInsideSwitchMsg, "switch"))
+		switch cur.Kind {
+		case parser.TokIdent:
+			if strings.EqualFold(cur.Value, "switch") &&
+				(i == 0 || toks[i-1].Kind != parser.TokDot) &&
+				i+1 < len(toks) && toks[i+1].Kind == parser.TokLParen {
+				pending = append(pending, cur.Offset)
+				inHeader = true
+				pDepth = 1
+				i++ // consume `(`
+
+				continue
+			}
+
+			if len(stack) > 0 && brace == stack[len(stack)-1].braceDepth &&
+				strings.EqualFold(cur.Value, "default") &&
+				i+1 < len(toks) && toks[i+1].Kind == parser.TokColon {
+				stack[len(stack)-1].hasDefault = true
+			}
+		case parser.TokLBrace:
+			brace++
+
+			if len(pending) > 0 {
+				off := pending[len(pending)-1]
+				pending = pending[:len(pending)-1]
+
+				stack = append(stack, switchFrame{offset: off, braceDepth: brace})
+			}
+		case parser.TokRBrace:
+			if len(stack) > 0 && brace == stack[len(stack)-1].braceDepth {
+				top := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+
+				if !top.hasDefault {
+					out = append(out, fc.IssueAt(baseOffset+top.offset, noDefaultInsideSwitchMsg, "switch"))
+				}
+			}
+
+			if brace > 0 {
+				brace--
+			}
+		default:
+		}
+	}
+
+	for _, top := range stack {
+		if !top.hasDefault {
+			out = append(out, fc.IssueAt(baseOffset+top.offset, noDefaultInsideSwitchMsg, "switch"))
 		}
 	}
 

@@ -166,9 +166,12 @@ func FindUnclosedTags(content string, startLine, line, char int) []string {
 
 	var stack []string
 
+	openCount := map[string]int{}
+	lastGT := strings.LastIndexByte(text, '>')
 	i := 0
+
 	for i < len(text) {
-		idx := strings.Index(text[i:], "<")
+		idx := strings.IndexByte(text[i:], '<')
 		if idx == -1 {
 			break
 		}
@@ -186,48 +189,63 @@ func FindUnclosedTags(content string, startLine, line, char int) []string {
 				break
 			}
 
-			closeName := toLowerASCII(text[i : i+end])
-			for j, s := range slices.Backward(stack) {
-				if s == closeName {
-					stack = append(stack[:j], stack[j+1:]...)
-
-					break
-				}
-			}
-
+			stack = popUnclosedTag(stack, openCount, toLowerASCII(text[i:i+end]))
 			i += end
+
+			continue
+		}
+
+		end := strings.IndexAny(text[i:], " \t\r\n/>")
+		if end == -1 {
+			break
+		}
+
+		name := toLowerASCII(text[i : i+end])
+		if name == "" || name[0] == '!' || name == "cfset" || IsSubordinateTag(name) || IsVoidTag(name) {
+			i += end
+
+			continue
+		}
+
+		closeIdx := -1
+		if i < lastGT {
+			closeIdx = strings.IndexByte(text[i:], '>')
+		}
+
+		if closeIdx > 0 && text[i+closeIdx-1] == '/' {
+			i += closeIdx + 1
+
+			continue
+		}
+
+		stack = append(stack, name)
+		openCount[name]++
+
+		if closeIdx != -1 {
+			i += closeIdx + 1
 		} else {
-			end := strings.IndexAny(text[i:], " \t\r\n/>")
-			if end == -1 {
-				break
-			}
-
-			name := toLowerASCII(text[i : i+end])
-			if name == "" || name[0] == '!' || name == "cfset" || IsSubordinateTag(name) || IsVoidTag(name) {
-				i += end
-
-				continue
-			}
-
-			closeIdx := strings.Index(text[i:], ">")
-			if closeIdx != -1 && closeIdx > 0 && text[i+closeIdx-1] == '/' {
-				i += closeIdx + 1
-
-				continue
-			}
-
-			stack = append(stack, name)
-
-			if closeIdx != -1 {
-				i += closeIdx + 1
-			} else {
-				i += end
-			}
+			i += end
 		}
 	}
 
 	for i, j := 0, len(stack)-1; i < j; i, j = i+1, j-1 {
 		stack[i], stack[j] = stack[j], stack[i]
+	}
+
+	return stack
+}
+
+func popUnclosedTag(stack []string, openCount map[string]int, closeName string) []string {
+	if openCount[closeName] == 0 {
+		return stack
+	}
+
+	for j, s := range slices.Backward(stack) {
+		if s == closeName {
+			openCount[closeName]--
+
+			return append(stack[:j], stack[j+1:]...)
+		}
 	}
 
 	return stack

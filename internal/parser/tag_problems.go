@@ -89,8 +89,9 @@ func TagProblems(content string) []TagProblem {
 	regions, _ := ClassifyRegionsIdx(content)
 
 	var (
-		problems []TagProblem
-		stack    []problemFrame
+		problems  []TagProblem
+		stack     []problemFrame
+		openCount = map[string]int{}
 	)
 
 	for i := range regions {
@@ -99,7 +100,7 @@ func TagProblems(content string) []TagProblem {
 			continue
 		}
 
-		problems, stack = tagRegionProblems(r.Text, r.Offset, problems, stack)
+		problems, stack = tagRegionProblems(r.Text, r.Offset, problems, stack, openCount)
 	}
 
 	// What is still open when the page ends.
@@ -118,7 +119,7 @@ func unclosedProblem(f problemFrame) TagProblem {
 
 // tagRegionProblems walks one tag region, which stands at base in the page,
 // adding to problems and stack.
-func tagRegionProblems(text string, base int, problems []TagProblem, stack []problemFrame) ([]TagProblem, []problemFrame) {
+func tagRegionProblems(text string, base int, problems []TagProblem, stack []problemFrame, openCount map[string]int) ([]TagProblem, []problemFrame) {
 	ends := newTagEnds(text)
 
 	for pos := 0; pos < len(text); {
@@ -147,7 +148,7 @@ func tagRegionProblems(text string, base int, problems []TagProblem, stack []pro
 			}
 
 			pos = tagEnd(&ends, lt+2+len(name))
-			problems, stack = closingProblem(strings.ToLower(name), base+lt, base+lt+2+len(name), problems, stack)
+			problems, stack = closingProblem(strings.ToLower(name), base+lt, base+lt+2+len(name), problems, stack, openCount)
 		default:
 			name := tagName(rest[1:])
 			if name == "" {
@@ -162,14 +163,14 @@ func tagRegionProblems(text string, base int, problems []TagProblem, stack []pro
 			lower := strings.ToLower(name)
 			if len(lower) > 2 && lower[0] == 'c' && lower[1] == 'f' {
 				problems = tagAttributeProblems(text[lt:gt], lower, base+lt, base+lt+1+len(name), problems)
-				problems, stack = openingProblem(lower, base+lt, base+lt+1+len(name), selfClosing(text, lt, gt), problems, stack)
+				problems, stack = openingProblem(lower, base+lt, base+lt+1+len(name), selfClosing(text, lt, gt), problems, stack, openCount)
 
 				continue
 			}
 
 			// An HTML tag's quoted values may hold CF tags, `class="a<cfif b>
 			// c</cfif>"`, which the walk above stepped over as text.
-			problems, stack = embeddedProblems(text, lt+1+len(name), gt, base, &ends, problems, stack)
+			problems, stack = embeddedProblems(text, lt+1+len(name), gt, base, &ends, problems, stack, openCount)
 
 			// <script> and <style> hold code, where `a<b` is no tag.
 			if raw := rawTextEnd(text, gt, name); raw >= 0 && !selfClosing(text, lt, gt) {
@@ -183,7 +184,7 @@ func tagRegionProblems(text string, base int, problems []TagProblem, stack []pro
 
 // embeddedProblems files the CF tags written inside the attribute values of an
 // HTML tag, whose attributes stand in text from from to gt.
-func embeddedProblems(text string, from, gt, base int, ends *tagEnds, problems []TagProblem, stack []problemFrame) ([]TagProblem, []problemFrame) {
+func embeddedProblems(text string, from, gt, base int, ends *tagEnds, problems []TagProblem, stack []problemFrame, openCount map[string]int) ([]TagProblem, []problemFrame) {
 	for i := from; i < gt-1; i++ {
 		if text[i] != '<' {
 			continue
@@ -203,14 +204,14 @@ func embeddedProblems(text string, from, gt, base int, ends *tagEnds, problems [
 
 		lower := strings.ToLower(name)
 		if closing {
-			problems, stack = closingProblem(lower, base+i, base+nameAt+len(name), problems, stack)
+			problems, stack = closingProblem(lower, base+i, base+nameAt+len(name), problems, stack, openCount)
 
 			continue
 		}
 
 		end := min(tagEnd(ends, nameAt+len(name)), len(text))
 		problems = tagAttributeProblems(text[i:end], lower, base+i, base+nameAt+len(name), problems)
-		problems, stack = openingProblem(lower, base+i, base+nameAt+len(name), selfClosing(text, i, end), problems, stack)
+		problems, stack = openingProblem(lower, base+i, base+nameAt+len(name), selfClosing(text, i, end), problems, stack, openCount)
 	}
 
 	return problems, stack
@@ -218,9 +219,18 @@ func embeddedProblems(text string, from, gt, base int, ends *tagEnds, problems [
 
 // openingProblem files an opening CF tag: its parent must be open, and a tag
 // with a body goes on the stack.
-func openingProblem(name string, start, end int, selfClosed bool, problems []TagProblem, stack []problemFrame) ([]TagProblem, []problemFrame) {
+func openingProblem(name string, start, end int, selfClosed bool, problems []TagProblem, stack []problemFrame, openCount map[string]int) ([]TagProblem, []problemFrame) {
 	if parents, ok := mustSitIn[name]; ok {
-		held := slices.ContainsFunc(stack, func(f problemFrame) bool { return slices.Contains(parents, f.name) })
+		held := false
+
+		for _, p := range parents {
+			if openCount[p] > 0 {
+				held = true
+
+				break
+			}
+		}
+
 		if !held {
 			problems = append(problems, TagProblem{
 				Kind: ProblemMisplacedTag, Start: start, End: end,
@@ -231,6 +241,7 @@ func openingProblem(name string, start, end int, selfClosed bool, problems []Tag
 
 	if endTagRequired[name] && !selfClosed {
 		stack = append(stack, problemFrame{name: name, start: start, end: end})
+		openCount[name]++
 	}
 
 	return problems, stack
@@ -239,8 +250,17 @@ func openingProblem(name string, start, end int, selfClosed bool, problems []Tag
 // closingProblem pairs a closing tag with the nearest open tag of its name.
 // The tags left open above it are unclosed; a close with no opener is
 // unmatched, when it is a tag that takes a body.
-func closingProblem(name string, start, end int, problems []TagProblem, stack []problemFrame) ([]TagProblem, []problemFrame) {
+func closingProblem(name string, start, end int, problems []TagProblem, stack []problemFrame, openCount map[string]int) ([]TagProblem, []problemFrame) {
 	if !endTagRequired[name] {
+		return problems, stack
+	}
+
+	if openCount[name] == 0 {
+		problems = append(problems, TagProblem{
+			Kind: ProblemUnmatchedClose, Start: start, End: end,
+			Message: "Unmatched closing tag </" + name + ">", Warning: true,
+		})
+
 		return problems, stack
 	}
 
@@ -249,17 +269,15 @@ func closingProblem(name string, start, end int, problems []TagProblem, stack []
 			continue
 		}
 
+		openCount[s.name]--
+
 		for _, f := range stack[i+1:] {
+			openCount[f.name]--
 			problems = append(problems, unclosedProblem(f))
 		}
 
 		return problems, stack[:i]
 	}
-
-	problems = append(problems, TagProblem{
-		Kind: ProblemUnmatchedClose, Start: start, End: end,
-		Message: "Unmatched closing tag </" + name + ">", Warning: true,
-	})
 
 	return problems, stack
 }
