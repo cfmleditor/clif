@@ -123,6 +123,13 @@ type FileContext struct {
 	textOnce sync.Once
 	text     string
 
+	blankedOnce sync.Once
+	blanked     string
+
+	tagsOnce  sync.Once
+	allTags   []parser.CFTag
+	tagsByKey map[string][]parser.CFTag
+
 	linesOnce sync.Once
 	lines     []string
 
@@ -245,6 +252,58 @@ func (fc *FileContext) Text() string {
 	return fc.text
 }
 
+// BlankedText returns Text with every <!--- ---> comment blanked to spaces
+// (preserving offsets and line breaks), cached once per file.
+func (fc *FileContext) BlankedText() string {
+	fc.blankedOnce.Do(func() {
+		fc.blanked = parser.BlankCFMLComments(fc.Text())
+	})
+
+	return fc.blanked
+}
+
+// Tags returns every <cf...> tag in the file matching names (any <cf...> tag
+// when names is empty), in source order. The underlying full-file tag scan runs
+// at most once per FileContext and is shared across all rules.
+func (fc *FileContext) Tags(names ...string) []parser.CFTag {
+	fc.tagsOnce.Do(func() {
+		all := parser.CFTags(fc.Text())
+		if len(all) == 0 {
+			return
+		}
+
+		byKey := make(map[string][]parser.CFTag, 16)
+
+		for _, t := range all {
+			byKey[t.Name] = append(byKey[t.Name], t)
+		}
+
+		fc.allTags = all
+		fc.tagsByKey = byKey
+	})
+
+	switch len(names) {
+	case 0:
+		return fc.allTags
+	case 1:
+		return fc.tagsByKey[strings.ToLower(names[0])]
+	}
+
+	var out []parser.CFTag
+
+	for _, t := range fc.allTags {
+		for _, want := range names {
+			if strings.EqualFold(t.Name, want) {
+				out = append(out, t)
+
+				break
+			}
+		}
+	}
+
+	return out
+}
+
 // LineTable returns the file's LineTable for O(log N) offset -> line mapping.
 func (fc *FileContext) LineTable() parser.LineTable {
 	fc.lineTableOnce.Do(func() {
@@ -313,7 +372,7 @@ func (fc *FileContext) IssueAt(offset int, msg, variable string) report.Issue {
 // Lines returns the file split into lines (with trailing \r trimmed).
 func (fc *FileContext) Lines() []string {
 	fc.linesOnce.Do(func() {
-		raw := strings.Split(string(fc.Content), "\n")
+		raw := strings.Split(fc.Text(), "\n")
 		for i, l := range raw {
 			raw[i] = strings.TrimSuffix(l, "\r")
 		}

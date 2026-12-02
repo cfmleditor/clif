@@ -72,7 +72,7 @@ func findScriptCalls(fc *FileContext, fnName, msg string) []report.Issue {
 	}
 
 	// Also check <cfset>, <cfif>, <cfelseif>, <cfreturn> tag expressions.
-	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
 		if tag.Close {
 			continue
 		}

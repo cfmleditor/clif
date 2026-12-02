@@ -136,7 +136,7 @@ func checkDebugAttr(fc *FileContext) []report.Issue {
 
 	var out []report.Issue
 
-	for _, tag := range parser.CFTags(src, "cfquery", "cfstoredproc", "cfldap", "cfobjectcache") {
+	for _, tag := range fc.Tags("cfquery", "cfstoredproc", "cfldap", "cfobjectcache") {
 		if tag.Close {
 			continue
 		}
@@ -160,7 +160,7 @@ func checkCFSettingDebug(fc *FileContext) []report.Issue {
 
 	var out []report.Issue
 
-	for _, tag := range parser.CFTags(src, "cfsetting") {
+	for _, tag := range fc.Tags("cfsetting") {
 		if tag.Close {
 			continue
 		}
@@ -184,7 +184,7 @@ func checkAddTokenAttr(fc *FileContext) []report.Issue {
 
 	var out []report.Issue
 
-	for _, tag := range parser.CFTags(src, "cflocation") {
+	for _, tag := range fc.Tags("cflocation") {
 		if tag.Close {
 			continue
 		}
@@ -233,7 +233,7 @@ func checkQueryInCFM(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	if parser.IndexFold(src, "<cfquery") >= 0 {
-		for _, tag := range parser.CFTags(src, "cfquery") {
+		for _, tag := range fc.Tags("cfquery") {
 			if !tag.Close {
 				out = append(out, fc.IssueAt(tag.Start, "Avoid using <cfquery> in .cfm files.", "cfquery"))
 			}

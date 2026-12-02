@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -145,10 +146,8 @@ func (r *Resolver) defaultedConstruction(tokens []parser.Token, name, dir string
 
 		text := strings.TrimSpace(producerText(tokens[i+1 : end]))
 
-		lower := strings.ToLower(text)
-
 		switch {
-		case strings.HasPrefix(lower, "createobject"):
+		case lex.HasPrefixFold(text, "createobject"):
 			m := createdComponent(text)
 			if m == nil {
 				continue
@@ -157,7 +156,7 @@ func (r *Resolver) defaultedConstruction(tokens []parser.Token, name, dir string
 			if comp := r.componentFromConstruction(m[1], dir); comp != "" {
 				return comp
 			}
-		case strings.HasPrefix(lower, "new "):
+		case lex.HasPrefixFold(text, "new "):
 			dotted := strings.TrimSpace(strings.SplitN(text[4:], "(", 2)[0])
 			if p := r.ComponentPath(dotted, dir); p != "" {
 				return p

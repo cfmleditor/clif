@@ -245,7 +245,6 @@ func collectPrivateMethodRefs[T interface {
 	}
 
 	used := map[string]bool{}
-	src := fc.Text()
 
 	scanScript := func(text string, baseOffset int) {
 		sc := parser.NewSourceScanner(text)
@@ -285,7 +284,7 @@ func collectPrivateMethodRefs[T interface {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn", "cfinvoke") {
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn", "cfinvoke") {
 		if tag.Close {
 			continue
 		}

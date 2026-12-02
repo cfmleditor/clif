@@ -212,9 +212,8 @@ func componentNameAndOffset(fc *FileContext) (string, int, bool) {
 	}
 
 	compName := strings.TrimSuffix(filepath.Base(fc.Path), filepath.Ext(fc.Path))
-	src := fc.Text()
 
-	for _, tag := range parser.CFTags(src, "cfcomponent") {
+	for _, tag := range fc.Tags("cfcomponent") {
 		if !tag.Close {
 			return compName, tag.Start, true
 		}
@@ -581,7 +580,7 @@ func checkScopeAllCapsName(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(fc.Text(), "cfset", "cfif", "cfelseif", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
 		if tag.Close {
 			continue
 		}
@@ -607,12 +606,10 @@ type varNameSite struct {
 // collectVarNameSites gathers variable declaration, assignment, and query-name
 // sites checked by VariableNameChecker.
 func collectVarNameSites(fc *FileContext) []varNameSite {
-	src := fc.Text()
-
 	var sites []varNameSite
 
 	// 1. `<cfquery name="...">`
-	for _, tag := range parser.CFTags(src, "cfquery") {
+	for _, tag := range fc.Tags("cfquery") {
 		if tag.Close {
 			continue
 		}
@@ -650,7 +647,7 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
 		if tag.Close {
 			continue
 		}

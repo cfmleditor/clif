@@ -8,7 +8,10 @@
 // formatter's skipSpace skips Unicode space; resolve's also skips \f and \v).
 package lex
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
 
 // IsIdent reports whether c can appear in a CFML identifier: a letter, a
 // digit, '_' or '$'. It does not say whether c may start one.
@@ -140,6 +143,36 @@ func NormalizeLineBreaks(s string) string {
 	}
 
 	return string(b)
+}
+
+// NormalizeLineBreaksBytes is NormalizeLineBreaks on a byte slice: b itself,
+// uncopied, when it holds no bare carriage return (LF-only or CRLF-only), and
+// a single copy with bare CRs replaced by LF otherwise.
+func NormalizeLineBreaksBytes(b []byte) []byte {
+	i := bytes.IndexByte(b, '\r')
+	for i >= 0 && i+1 < len(b) && b[i+1] == '\n' {
+		next := bytes.IndexByte(b[i+1:], '\r')
+		if next < 0 {
+			return b
+		}
+
+		i += 1 + next
+	}
+
+	if i < 0 {
+		return b
+	}
+
+	out := make([]byte, len(b))
+	copy(out, b)
+
+	for j := i; j < len(out); j++ {
+		if out[j] == '\r' && (j+1 == len(out) || out[j+1] != '\n') {
+			out[j] = '\n'
+		}
+	}
+
+	return out
 }
 
 // CROnly reports whether s ends its lines with bare carriage returns alone:

@@ -197,7 +197,7 @@ func checkNestedCFOutput(fc *FileContext) []report.Issue {
 		return false
 	}
 
-	for _, tag := range parser.CFTags(src, "cfoutput") {
+	for _, tag := range fc.Tags("cfoutput") {
 		if tag.Close {
 			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
@@ -225,12 +225,10 @@ func checkNestedCFOutput(fc *FileContext) []report.Issue {
 }
 
 func checkArgTypeMissing(fc *FileContext) []report.Issue {
-	src := fc.Text()
-
 	var out []report.Issue
 
 	// Tag form: <cfargument name="x"> without type="...".
-	for _, tag := range parser.CFTags(src, "cfargument") {
+	for _, tag := range fc.Tags("cfargument") {
 		if tag.Close {
 			continue
 		}
@@ -342,11 +340,9 @@ func checkScriptArgTypes(fc *FileContext, text string, baseOffset int) []report.
 }
 
 func checkFunctionAccessRemote(fc *FileContext) []report.Issue {
-	src := fc.Text()
-
 	var out []report.Issue
 
-	for _, tag := range parser.CFTags(src, "cffunction") {
+	for _, tag := range fc.Tags("cffunction") {
 		if tag.Close {
 			continue
 		}
@@ -409,7 +405,7 @@ func checkNoDefaultInsideSwitch(fc *FileContext) []report.Issue {
 
 		var stack []swFrame
 
-		for _, tag := range parser.CFTags(src, "cfswitch", "cfdefaultcase") {
+		for _, tag := range fc.Tags("cfswitch", "cfdefaultcase") {
 			switch tag.Name {
 			case "cfswitch":
 				if !tag.Close {
@@ -722,7 +718,7 @@ func checkSQLSelectStar(fc *FileContext) []report.Issue {
 	if parser.IndexFold(src, "<cfquery") >= 0 {
 		openEnd := -1
 
-		for _, tag := range parser.CFTags(src, "cfquery") {
+		for _, tag := range fc.Tags("cfquery") {
 			if !tag.Close {
 				openEnd = tag.End
 			} else if openEnd >= 0 {

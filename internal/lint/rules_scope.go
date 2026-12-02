@@ -1329,7 +1329,7 @@ func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 
 	// Collect tag-bound variables (<cfparam name>, <cfquery name>, <cfloop index/item>, <cfldap name>, etc.).
 	cfmBindTags := append([]string{"cfparam"}, outputBindingTagNames...)
-	for _, tag := range parser.CFTags(src, cfmBindTags...) {
+	for _, tag := range fc.Tags(cfmBindTags...) {
 		if tag.Close {
 			continue
 		}
@@ -1353,8 +1353,8 @@ func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 		recordOutputVarName(val, off, a)
 	})
 
-	recordListLoopWrites(src, a)
-	recordVariablesWrites(src, a)
+	recordListLoopWrites(fc, a)
+	recordVariablesWrites(fc, a)
 
 	cfoutputDepth := 0
 
@@ -1637,15 +1637,13 @@ func isVarAssignLeftBoundary(s string, i int) bool {
 	return k == 0 || (!lex.IsWord(s[k-1]) && s[k-1] != '.')
 }
 
-// literalAssignments returns the string literals src assigns to name, page
-// wide: `<cfset name = "a,b">`, `variables.name = 'a';`. A value holding #...#
-// is not a literal and is left out.
-func literalAssignments(src, name string) []string {
+// literalAssignmentsMasked returns the string literals already-comment-blanked
+// text assigns to name, page wide: `<cfset name = "a,b">`, `variables.name = 'a';`.
+// A value holding #...# is not a literal and is left out.
+func literalAssignmentsMasked(masked, name string) []string {
 	if name == "" {
 		return nil
 	}
-
-	masked := parser.BlankCFMLComments(src)
 
 	var out []string
 
@@ -1694,18 +1692,19 @@ func literalAssignments(src, name string) []string {
 // for each literal the page assigns it (`<cfset key = "x">` ...
 // `VARIABLES[key] = ...`). Writes inside a <cffunction> are left out: they
 // run only when it is called.
-func recordVariablesWrites(src string, a *funcScopeAnalysis) {
+func recordVariablesWrites(fc *FileContext, a *funcScopeAnalysis) {
+	src := fc.Text()
 	if parser.IndexFold(src, "variables") < 0 {
 		return
 	}
 
-	masked := parser.BlankCFMLComments(src)
+	masked := fc.BlankedText()
 
 	var funcs [][2]int
 
 	var open []int
 
-	for _, tag := range parser.CFTags(src, "cffunction") {
+	for _, tag := range fc.Tags("cffunction") {
 		switch {
 		case !tag.Close:
 			open = append(open, tag.End)
@@ -1735,7 +1734,7 @@ func recordVariablesWrites(src string, a *funcScopeAnalysis) {
 		case m[6] >= 0:
 			names = []string{masked[m[6]:m[7]]}
 		default:
-			for _, v := range literalAssignments(src, masked[m[8]:m[9]]) {
+			for _, v := range literalAssignmentsMasked(masked, masked[m[8]:m[9]]) {
 				if v = strings.TrimSpace(v); lex.IsWordIdent(v) {
 					names = append(names, v)
 				}
@@ -1753,14 +1752,17 @@ func recordVariablesWrites(src string, a *funcScopeAnalysis) {
 // `VARIABLES[i] = ...` in its body: a custom tag copying its saved settings
 // into variables (`<cfset VARIABLES[i] = ATTRIBUTES.config[i]>`) sets every
 // name in the list, and a literal list always runs.
-func recordListLoopWrites(src string, a *funcScopeAnalysis) {
+func recordListLoopWrites(fc *FileContext, a *funcScopeAnalysis) {
+	src := fc.Text()
 	if parser.IndexFold(src, "variables[") < 0 {
 		return
 	}
 
+	masked := fc.BlankedText()
+
 	var stack []parser.CFTag
 
-	for _, tag := range parser.CFTags(src, "cfloop") {
+	for _, tag := range fc.Tags("cfloop") {
 		if !tag.Close {
 			stack = append(stack, tag)
 
@@ -1780,7 +1782,7 @@ func recordListLoopWrites(src string, a *funcScopeAnalysis) {
 		// A list held in a variable the page sets from literals
 		// (`<cfset fields = "a,b">` ... list="#fields#") runs over those.
 		if name, ok := parseHashIdent(strings.TrimSpace(list)); ok {
-			list = strings.Join(literalAssignments(src, name), ",")
+			list = strings.Join(literalAssignmentsMasked(masked, name), ",")
 		}
 
 		if !okList || !okIndex || strings.Contains(list, "#") || strings.TrimSpace(list) == "" {
@@ -1792,7 +1794,7 @@ func recordListLoopWrites(src string, a *funcScopeAnalysis) {
 			delims = d
 		}
 
-		if !hasKeyedVariablesWrite(parser.BlankCFMLComments(src[open.End:tag.Start]), strings.TrimSpace(index)) {
+		if !hasKeyedVariablesWrite(masked[open.End:tag.Start], strings.TrimSpace(index)) {
 			continue
 		}
 

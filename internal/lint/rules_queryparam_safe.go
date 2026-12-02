@@ -244,7 +244,7 @@ func (a *safeVarAnalyzer) cfloops() []cfloopSpan {
 
 	var stack []cfloopSpan
 
-	for _, tag := range parser.CFTags(a.fc.Text(), "cfloop") {
+	for _, tag := range a.fc.Tags("cfloop") {
 		if !tag.Close {
 			if strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>") {
 				continue

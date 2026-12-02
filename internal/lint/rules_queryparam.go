@@ -121,7 +121,7 @@ func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 
 	openEnd := -1
 
-	for _, tag := range parser.CFTags(src, "cfquery") {
+	for _, tag := range fc.Tags("cfquery") {
 		if !tag.Close {
 			// Match QueryParamChecker: skip Query-of-Queries (`dbtype="query"`).
 			if dbtype, ok := tag.Attr("dbtype"); ok && strings.EqualFold(strings.TrimSpace(dbtype), "query") {

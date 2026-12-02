@@ -2,7 +2,6 @@
 package path
 
 import (
-	"bytes"
 	"errors"
 	"maps"
 	"net/url"
@@ -928,11 +927,7 @@ func AsText(data []byte) ([]byte, bool) {
 			return data, false
 		}
 
-		if bytes.IndexByte(data, '\r') < 0 {
-			return data, true
-		}
-
-		return []byte(lex.NormalizeLineBreaks(string(data))), true
+		return lex.NormalizeLineBreaksBytes(data), true
 	}
 
 	units := make([]uint16, 0, (len(data)-2)/2)
