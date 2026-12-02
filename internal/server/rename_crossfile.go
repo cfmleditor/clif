@@ -118,23 +118,21 @@ func findPropNameCols(lineText, name string) (startCol, endCol uint32, ok bool) 
 		limit = idx
 	}
 
-	lowerLine := strings.ToLower(lineText[:limit])
-	lowerName := strings.ToLower(name)
+	prefix := lineText[:limit]
 
 	lastPos := -1
 	from := 0
 
 	for {
-		idx := strings.Index(lowerLine[from:], lowerName)
-		if idx < 0 {
+		pos := lex.IndexFoldFrom(prefix, name, from)
+		if pos < 0 {
 			break
 		}
 
-		pos := from + idx
 		end := pos + len(name)
 
-		beforeOK := pos == 0 || !isSemIdentByte(lineText[pos-1])
-		afterOK := end >= limit || !isSemIdentByte(lineText[end])
+		beforeOK := pos == 0 || !isSemIdentByte(prefix[pos-1])
+		afterOK := end >= limit || !isSemIdentByte(prefix[end])
 
 		if beforeOK && afterOK {
 			lastPos = pos

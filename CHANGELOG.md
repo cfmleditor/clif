@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fixed parser infinite loop on unclosed `(`/`[` at EOF in a braceless control-flow body** (`openBracelessBody` in `internal/parser/script_body.go` now always returns on `TokEOF`).
+- **Fixed exponential `O(2^D)` backtracking in `tryExtendChain`** (`internal/parser/script_skip.go`): lookahead now skips balanced `(...)` with a lightweight token scan (`skipParensRaw`) and only parses the argument list once if the extended chain matches a configured resolver.
+- **Fixed stack overflow on cyclic shared-scope startup getters** (`internal/resolve`): threaded `startupVisiting` through `ReturnComponentOf` / `chainHopReturn` / `sharedGetterReturn` so `Application.cfc` startup chains calling a getter that returns the same shared-scope variable terminate cleanly without caching partial results.
+- **Fixed slice-bounds panics on short/empty comments** (`/*/` and `<!--->`/`<!---->`/`<!----->`) in the native linter (`rules_hints.go`) and formatter (`normalizeCFComment`, `holdsCommentedMarkup`).
+- **Fixed concurrent nil-map write panic in `warnIncludesShadow`** (`internal/server/lint_reload.go`) when `.clif.json` reloads while `ShadowedIncludes` is running.
+- **Fixed out-of-bounds slice panic on Unicode case-folding expansion** (e.g. `İ`) in cross-file property rename (`findPropNameCols` in `internal/server/rename_crossfile.go`), using `lex.IndexFoldFrom` directly on the source line.
+
 ## [0.8.3]
 
 ### Changed

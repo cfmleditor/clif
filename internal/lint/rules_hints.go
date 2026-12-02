@@ -190,7 +190,7 @@ func hasPrecedingDocComment(src string, offset int) bool {
 	before := strings.TrimRight(src[:offset], " \t\r\n")
 	if strings.HasSuffix(before, "*/") {
 		openIdx := strings.LastIndex(before, "/*")
-		if openIdx < 0 {
+		if openIdx < 0 || openIdx+2 > len(before)-2 {
 			return false
 		}
 
@@ -201,7 +201,7 @@ func hasPrecedingDocComment(src string, offset int) bool {
 
 	if strings.HasSuffix(before, "--->") {
 		openIdx := strings.LastIndex(before, "<!---")
-		if openIdx < 0 {
+		if openIdx < 0 || openIdx+5 > len(before)-4 {
 			return false
 		}
 
@@ -432,7 +432,7 @@ func precedingDocCommentBody(src string, offset int) string {
 	}
 
 	openIdx := strings.LastIndex(before, "/*")
-	if openIdx < 0 {
+	if openIdx < 0 || openIdx+2 > len(before)-2 {
 		return ""
 	}
 

@@ -135,6 +135,13 @@ func (s *Server) warnIncludesShadow(ctx context.Context, filePath string) {
 
 	for _, sh := range lint.ShadowedIncludes([]string{filePath}, includes, configFile) {
 		s.mu.Lock()
+		if s.shadowWarned == nil {
+			// reloadLintConfig cleared shadow state while ShadowedIncludes was running.
+			s.mu.Unlock()
+
+			return
+		}
+
 		first := len(s.shadowWarned) == 0
 		seen := s.shadowWarned[sh.CFLintRC]
 		s.shadowWarned[sh.CFLintRC] = true

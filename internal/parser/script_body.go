@@ -232,7 +232,9 @@ func (p *scriptParser) openBracelessBody(t Token) {
 			depth++
 		case TokRParen, TokRBracket:
 			depth--
-		case TokLBrace, TokRBrace, TokEOF:
+		case TokEOF:
+			return
+		case TokLBrace, TokRBrace:
 			if depth <= 0 {
 				return
 			}

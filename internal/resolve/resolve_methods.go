@@ -295,7 +295,7 @@ func displayComponent(comp string) string {
 // body withholds it, a call above all, since a call can write the scope:
 // TestAbsentOptionalArgumentBoundaries holds the guarded and computed shapes
 // to no answer.
-func (r *Resolver) sharedGetterReturn(fd *parser.FunctionDef) string {
+func (r *Resolver) sharedGetterReturn(fd *parser.FunctionDef, startupVisiting map[string]bool) string {
 	method := r.producerFor(fd)
 	if method == nil || len(method.body) != 1 || method.body[0].kind != "return" {
 		return ""
@@ -308,7 +308,7 @@ func (r *Resolver) sharedGetterReturn(fd *parser.FunctionDef) string {
 
 	dir := filepath.Dir(fd.URI.Path())
 
-	comp := r.startupComponent(path, dir, nil)
+	comp := r.startupComponentWithVisiting(path, dir, nil, startupVisiting)
 	if comp == "" || strings.HasPrefix(comp, "$") {
 		return ""
 	}

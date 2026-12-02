@@ -521,9 +521,17 @@ func assignEnd(s string, end byte) int {
 // they do not say. Several assignments that disagree name every component
 // they give, pipe-separated, as a componentResolver may.
 func (r *Resolver) startupComponent(variable, baseDir string, tr *callTrace) string {
+	return r.startupComponentWithVisiting(variable, baseDir, tr, nil)
+}
+
+func (r *Resolver) startupComponentWithVisiting(variable, baseDir string, tr *callTrace, visiting map[string]bool) string {
 	key, ok := splitSharedScope(variable)
 	if !ok {
 		return ""
+	}
+
+	if visiting == nil {
+		visiting = map[string]bool{}
 	}
 
 	assigns := r.startupAssigns(baseDir)
@@ -538,7 +546,7 @@ func (r *Resolver) startupComponent(variable, baseDir string, tr *callTrace) str
 		}
 	}
 
-	comp := r.typeOfShared(key, assigns, map[string]bool{})
+	comp := r.typeOfShared(key, assigns, visiting)
 	if comp != "" {
 		tr.addf("resolved %q to %q from an assignment in a startup template (one the Application.cfc includes, or a configured startupFiles entry)", variable, comp)
 	}
@@ -622,7 +630,7 @@ func (r *Resolver) typeOfExpr(rhs, dir string, assigns []startupAssign, visiting
 	}
 
 	if root != "" {
-		if comp, ok := r.typeOfFactory(root, methods, dir); ok {
+		if comp, ok := r.typeOfFactory(root, methods, dir, visiting); ok {
 			return comp
 		}
 	}
@@ -640,7 +648,7 @@ func hasReceiver(call string) bool {
 
 // typeOfFactory types a configured factory call and the methods chained on
 // it. ok is false when no resolver claims the call.
-func (r *Resolver) typeOfFactory(root string, methods []string, dir string) (string, bool) {
+func (r *Resolver) typeOfFactory(root string, methods []string, dir string, visiting map[string]bool) (string, bool) {
 	comp, _, soft := r.matchResolver(root, nil, nil)
 	if comp == "" {
 		return "", false
@@ -660,7 +668,7 @@ func (r *Resolver) typeOfFactory(root string, methods []string, dir string) (str
 			return "", true
 		}
 
-		comp = r.ReturnComponentOf(def)
+		comp = r.returnComponentOfCached(def, visiting)
 		if comp == "" || strings.HasPrefix(comp, "$") {
 			return "", true
 		}
@@ -722,7 +730,7 @@ func (r *Resolver) typeOfChain(rhs, dir string, assigns []startupAssign, visitin
 			return ""
 		}
 
-		comp, _, _ = r.chainHopReturn(comp, hop, "", fd, nil)
+		comp, _, _ = r.chainHopReturnWithVisiting(comp, hop, "", fd, nil, visiting)
 	}
 
 	// A return type is recorded as written, runtime expressions and all:
