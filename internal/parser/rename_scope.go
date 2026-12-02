@@ -34,7 +34,7 @@ func planScope(content string, spans []FunctionSpan, sc renameScope, at int) (*L
 
 	body := content[sc.body:sc.bodyEnd]
 
-	if strings.Contains(body, "```") || strings.Contains(strings.ToLower(body), "<cf") {
+	if strings.Contains(body, "```") || lex.IndexFold(body, "<cf") >= 0 {
 		return nil, refuse("the function holds CF tags")
 	}
 

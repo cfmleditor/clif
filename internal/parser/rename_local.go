@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // LocalRename is what renaming a local variable of a script function changes:
@@ -265,7 +267,7 @@ func planCatchScope(content string, spans []FunctionSpan, owner *FunctionSpan, s
 	}
 
 	body := content[cb.bodyStart:cb.bodyEnd]
-	if strings.Contains(body, "```") || strings.Contains(strings.ToLower(body), "<cf") {
+	if strings.Contains(body, "```") || lex.IndexFold(body, "<cf") >= 0 {
 		return nil, true, refuse("the catch block holds CF tags")
 	}
 

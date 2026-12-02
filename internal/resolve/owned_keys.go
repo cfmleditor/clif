@@ -213,11 +213,30 @@ func (r *Resolver) prefixFactoryIn(file, prefix string) string {
 	return ""
 }
 
-// quotedCount counts the strings in text that start with prefix.
+// quotedCount counts non-overlapping strings in text that start with prefix
+// (preceded by `"` or `'`), case-insensitively without copying text.
 func quotedCount(text, prefix string) int {
-	lower := strings.ToLower(text)
+	if prefix == "" {
+		return strings.Count(text, `"`) + strings.Count(text, `'`)
+	}
 
-	return strings.Count(lower, `"`+prefix) + strings.Count(lower, `'`+prefix)
+	count := 0
+
+	for pos := 0; pos < len(text); {
+		i := lex.IndexFoldFrom(text, prefix, pos)
+		if i < 0 {
+			break
+		}
+
+		if i > 0 && lex.IsQuote(text[i-1]) {
+			count++
+			pos = i + len(prefix)
+		} else {
+			pos = i + 1
+		}
+	}
+
+	return count
 }
 
 // storedComponent is the one component value evaluates to: a `new` of a

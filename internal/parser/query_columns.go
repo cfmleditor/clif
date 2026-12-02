@@ -269,7 +269,7 @@ func sqlSelectColumns(sql string) (columns []string, known bool) {
 	}
 
 	// A list written with `#…#` or CF tags is not what its text says.
-	if list := sql[from:to]; strings.Contains(list, "#") || strings.Contains(strings.ToLower(list), "<cf") || strings.Contains(strings.ToLower(list), "</cf") {
+	if list := sql[from:to]; strings.Contains(list, "#") || lex.IndexFold(list, "<cf") >= 0 || lex.IndexFold(list, "</cf") >= 0 {
 		return nil, false
 	}
 

@@ -268,6 +268,10 @@ func (fc *FileContext) BlankedText() string {
 func (fc *FileContext) Tags(names ...string) []parser.CFTag {
 	fc.tagsOnce.Do(func() {
 		all := parser.CFTags(fc.Text())
+		if len(all) == 0 {
+			return
+		}
+
 		byKey := make(map[string][]parser.CFTag, 16)
 
 		for _, t := range all {

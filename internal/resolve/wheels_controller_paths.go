@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -198,7 +199,7 @@ func (r *Resolver) readObjectPathWrites(dir, property string) (values []string, 
 		}
 
 		text, err := r.readText(filepath.Join(dir, entry.Name()))
-		if err != nil || !strings.Contains(strings.ToLower(text), strings.ToLower(property)) {
+		if err != nil || lex.IndexFold(text, property) < 0 {
 			continue
 		}
 
