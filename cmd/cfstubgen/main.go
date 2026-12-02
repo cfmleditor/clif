@@ -1152,8 +1152,11 @@ func properties(src *source) []string {
 	tags := tagProperties(src.text)
 	out := make([]string, 0, len(script)+len(tags))
 
+	prevPos, line := 0, 0
+
 	for _, loc := range script {
-		line := strings.Count(src.text[:loc[0]], "\n")
+		line += strings.Count(src.text[prevPos:loc[0]], "\n")
+		prevPos = loc[0]
 		stmt := strings.Join(strings.Fields(src.text[loc[0]:loc[1]]), " ")
 
 		p := ""

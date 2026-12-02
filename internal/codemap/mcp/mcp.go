@@ -135,6 +135,37 @@ const (
 	codeInternal      = -32603
 )
 
+const maxMCPLineBytes = 16 << 20
+
+var errLineTooLong = errors.New("request line exceeds maximum size")
+
+// readBoundedLine reads up to '\n' from r, refusing lines longer than limit
+// bytes so an unterminated or oversized payload cannot exhaust memory. When
+// limit is exceeded, the remainder of the line is drained up to '\n' or EOF.
+func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
+	var buf []byte
+
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > limit {
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = r.ReadSlice('\n')
+			}
+
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+
+			return nil, errLineTooLong
+		}
+
+		buf = append(buf, frag...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return buf, err
+		}
+	}
+}
+
 // Serve reads requests until the input ends.
 //
 // A notification — a request with no id — gets no reply, not even an error. That
@@ -147,7 +178,19 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 	enc := json.NewEncoder(writer)
 
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := readBoundedLine(reader, maxMCPLineBytes)
+		if errors.Is(err, errLineTooLong) {
+			resp := &response{
+				JSONRPC: "2.0", ID: json.RawMessage("null"),
+				Error: &rpcError{codeParse, err.Error()},
+			}
+			if writeErr := send(enc, writer, resp); writeErr != nil {
+				return writeErr
+			}
+
+			continue
+		}
+
 		if strings.TrimSpace(string(line)) != "" {
 			if writeErr := s.handleLine(line, enc, writer); writeErr != nil {
 				return writeErr

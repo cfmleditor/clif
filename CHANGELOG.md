@@ -17,8 +17,12 @@
 - **Cleared `extends`, `implements`, `delegates`, and `mentions` in `Index.RemoveFilesUnder`** (`internal/index/index_write.go`) so removing workspace folders no longer leaks memory or stale hierarchy metadata.
 - **Capped `Store.Path` `maxDepth` at 32** (`internal/codemap/store/query.go`) to match `Store.Impact`'s defensive bound against unbounded MCP `find_path` walks.
 - **Memoized the fallback temp directory in `cflint.embeddedBinary`** (`internal/cflint/cflint.go`) so environments without a writable `UserCacheDir` unpack the embedded CFLint binary once per process instead of leaking a ~90 MB temp directory per call.
+- **Bounded MCP JSON-RPC line reads to 16 MiB** (`internal/codemap/mcp/mcp.go`) so an unterminated or oversized line returns a parse error instead of growing unboundedly in memory.
+- **Checked `treeTooDeep` before `preformat` and made `findFirstError` iterative** (`internal/formatter/formatter.go`) so pathologically nested markup is refused before recursive preformat passes or error traversal.
 
 ### Performance
+
+- **Eliminated 5 low-severity quadratic scans**: `muraPluginTags` unclosed-quote tail scan (`internal/path/mura_plugin.go`), outer-parenthesis stripping (`internal/parser/conditional.go`, `internal/resolve/producer_analysis.go`), and offline stubgen property scans (`cmd/cfstubgen/readers.go`, `cmd/cfstubgen/main.go`).
 
 - **Batched `refs.Trace` workspace scans per hop and capped fan-out** (`internal/refs/trace.go`): collects workspace files once up front and scans each file at most once per depth hop across all discovered wrappers instead of running a full workspace walk per wrapper (`O(W × F)` → `O(H × F)`).
 - **Eliminated cubic/quartic dominance loops in `UNSCOPED_REQUEST_VARIABLE`** (`internal/lint/rules_unscoped_request.go`): filters writes to `received` variables, precomputes innermost enclosing segments in one `O((S + W) log S)` sweep-line pass, answers read-dominance queries in `O(log W)` via prefix-max ends, stops `findPageForms` on unclosed tags, and guards `blockSegments` with `openCount`.

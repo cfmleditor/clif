@@ -407,6 +407,12 @@ func Format(src []byte, tree *sitter.Tree, opts *Options) (out []byte, err error
 		}
 	}()
 
+	f := New(opts)
+
+	if f.treeTooDeep("document", tree.RootNode()) {
+		return nil, f.parseErr
+	}
+
 	if opts.SelfCloseTags && opts.ParseCFML != nil {
 		var owned *sitter.Tree
 
@@ -419,7 +425,6 @@ func Format(src []byte, tree *sitter.Tree, opts *Options) (out []byte, err error
 		}
 	}
 
-	f := New(opts)
 	f.src = src
 	root := tree.RootNode()
 
@@ -508,17 +513,29 @@ func parseErrorAt(context string, root *sitter.Node, src []byte, baseRow uint) e
 }
 
 func findFirstError(n *sitter.Node) *sitter.Node {
-	if n.IsError() || n.IsMissing() {
-		return n
+	if n == nil || !n.HasError() {
+		return nil
 	}
 
-	for i := range n.ChildCount() {
-		if found := findFirstError(n.Child(i)); found != nil {
-			return found
+	cursor := n.Walk()
+	defer cursor.Close()
+
+	for {
+		cur := cursor.Node()
+		if cur.IsError() || cur.IsMissing() {
+			return cur
+		}
+
+		if cur.HasError() && cursor.GotoFirstChild() {
+			continue
+		}
+
+		for !cursor.GotoNextSibling() {
+			if !cursor.GotoParent() {
+				return nil
+			}
 		}
 	}
-
-	return nil
 }
 
 // applyScopeCase transforms a CFML scope name based on the ScopeCase option.

@@ -396,16 +396,25 @@ func scriptProperties(text string) [][2]int {
 		if lex.HasPrefixFold(text[i:], "property") {
 			after := i + len("property")
 			if lex.SkipRegexpSpace(text, after) > after {
+				hitEOF := true
+
 				for j := after; j < len(text); j++ {
 					if text[j] == '{' || text[j] == '}' {
+						hitEOF = false
+
 						break
 					}
 
 					if text[j] == ';' {
 						end = j + 1
+						hitEOF = false
 
 						break
 					}
+				}
+
+				if hitEOF {
+					return out
 				}
 			}
 		}

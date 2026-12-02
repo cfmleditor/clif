@@ -92,9 +92,7 @@ func conditionalConstructions(expr string, resolve, applyImport func(string) str
 	}
 
 	// `( c ? a : b )` is the conditional the parentheses hold.
-	for len(tokens) > 2 && tokens[0].Kind == TokLParen && closingToken(tokens, 0) == len(tokens)-1 {
-		tokens = tokens[1 : len(tokens)-1]
-	}
+	tokens = stripOuterParens(tokens)
 
 	q, colon := ConditionalAt(tokens)
 	if q <= 0 || colon <= q+1 {
@@ -114,6 +112,41 @@ func conditionalConstructions(expr string, resolve, applyImport func(string) str
 	}
 
 	return unionComponents(a, b)
+}
+
+// stripOuterParens removes matching redundant outer `(...)` pairs in a single
+// O(N) pass instead of rescanning with closingToken per pair.
+func stripOuterParens(tokens []Token) []Token {
+	lead := 0
+	for len(tokens)-2*lead > 2 && tokens[lead].Kind == TokLParen && tokens[len(tokens)-1-lead].Kind == TokRParen {
+		lead++
+	}
+
+	if lead == 0 {
+		return tokens
+	}
+
+	depth := lead
+	minDepth := lead
+
+	for i := lead; i < len(tokens)-lead; i++ {
+		switch tokens[i].Kind {
+		case TokLParen:
+			depth++
+		case TokRParen:
+			depth--
+			if depth < minDepth {
+				minDepth = depth
+			}
+		default:
+		}
+	}
+
+	if depth != lead || minDepth <= 0 {
+		return tokens
+	}
+
+	return tokens[minDepth : len(tokens)-minDepth]
 }
 
 // closingToken is the index of the bracket closing the one at tokens[i], or -1.
