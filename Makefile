@@ -24,7 +24,7 @@ LEGACY_LINK := $(LINK_DIR)/$(LEGACY_BINARY)
 # Pinned so a scanner change never turns an unrelated build red on its own.
 # Bump deliberately; the advisory database itself is always fetched live, so a
 # pinned scanner still sees newly published vulnerabilities.
-GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.8.0
+GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
 # Pinned for the same reason, and built from source rather than taken from PATH.
 # golangci-lint refuses to load a config whose module targets a newer Go than the
@@ -53,7 +53,7 @@ GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.8.0
 # darwin build does not use the new form -- so a local `make lint` on macOS
 # passed while CI did not. Bump this in step with the go directive, and
 # follow .ai/docs/LINT-PLAN.md stage 6 when you do.
-GOLANGCI ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+GOLANGCI ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 # The version is read out of go.mod directly rather than with `go list -m`.
 # Inside a workspace that lists every module in go.work, one per line, and

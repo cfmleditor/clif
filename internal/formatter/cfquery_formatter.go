@@ -321,28 +321,33 @@ func (f *Formatter) formatQueryKeyword(n *sitter.Node, first *bool) {
 	}
 }
 
+func (f *Formatter) queryKeyword(text, upper string) string {
+	if f.opts.QueryUppercaseKeywords {
+		return upper
+	}
+
+	return text
+}
+
+func (f *Formatter) prevIsJoinModifier(n *sitter.Node) bool {
+	prev := n.PrevSibling()
+	if prev == nil {
+		return false
+	}
+
+	return sqlJoinModifiers[strings.ToUpper(trimSpace(f.text(prev)))]
+}
+
 // formatQueryIdentifier formats a query_identifier inside a query.
 func (f *Formatter) formatQueryIdentifier(n *sitter.Node, first *bool) {
 	text := f.text(n)
 	upper := strings.ToUpper(text)
+	kw := f.queryKeyword(text, upper)
 
 	switch {
 	case sqlClauseKeywords[upper]:
-		prevIsJoinMod := false
-
-		if upper == "JOIN" {
-			if prev := n.PrevSibling(); prev != nil {
-				prevText := strings.ToUpper(trimSpace(f.text(prev)))
-				prevIsJoinMod = sqlJoinModifiers[prevText]
-			}
-		}
-
-		if prevIsJoinMod {
-			if f.opts.QueryUppercaseKeywords {
-				f.write(" " + upper)
-			} else {
-				f.write(" " + text)
-			}
+		if upper == "JOIN" && f.prevIsJoinModifier(n) {
+			f.write(" " + kw)
 		} else {
 			if !*first {
 				if f.pendingComma {
@@ -354,41 +359,20 @@ func (f *Formatter) formatQueryIdentifier(n *sitter.Node, first *bool) {
 			}
 
 			f.writeIndent()
-
-			if f.opts.QueryUppercaseKeywords {
-				f.write(upper)
-			} else {
-				f.write(text)
-			}
+			f.write(kw)
 		}
 
 		*first = false
 	case sqlJoinModifiers[upper]:
-		prevIsJoinMod := false
-
-		if prev := n.PrevSibling(); prev != nil {
-			prevText := strings.ToUpper(trimSpace(f.text(prev)))
-			prevIsJoinMod = sqlJoinModifiers[prevText]
-		}
-
-		if prevIsJoinMod {
-			if f.opts.QueryUppercaseKeywords {
-				f.write(" " + upper)
-			} else {
-				f.write(" " + text)
-			}
+		if f.prevIsJoinModifier(n) {
+			f.write(" " + kw)
 		} else {
 			if !*first {
 				f.write("\n")
 			}
 
 			f.writeIndent()
-
-			if f.opts.QueryUppercaseKeywords {
-				f.write(upper)
-			} else {
-				f.write(text)
-			}
+			f.write(kw)
 		}
 
 		*first = false
@@ -399,13 +383,7 @@ func (f *Formatter) formatQueryIdentifier(n *sitter.Node, first *bool) {
 
 		f.level++
 		f.writeIndent()
-
-		if f.opts.QueryUppercaseKeywords {
-			f.write(upper)
-		} else {
-			f.write(text)
-		}
-
+		f.write(kw)
 		f.level--
 		*first = false
 	case sqlKeywords[upper]:

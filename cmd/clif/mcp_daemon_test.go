@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,5 +118,8 @@ func TestMCPDaemonClientSharesLiveIndex(t *testing.T) {
 	}
 
 	cancel()
-	<-errCh
+
+	if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
+		t.Errorf("daemon serve: %v", err)
+	}
 }
