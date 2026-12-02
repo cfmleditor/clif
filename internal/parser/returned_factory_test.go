@@ -6,6 +6,41 @@ import (
 	"testing"
 )
 
+func buildReturnedFactoryFixture(syntax, declaration, expr, other string) string {
+	if syntax == "script" {
+		content := fmt.Sprintf("component {\n%s function wrapper() {\nreturn %s;", declaration, expr)
+		if other != "" {
+			content += "\nreturn " + other + ";"
+		}
+
+		return content + "\n}\nfunction consumer() { var item=wrapper(); item.work(); }\n}"
+	}
+
+	attr := ""
+	if declaration != "" {
+		attr = ` returntype="` + declaration + `"`
+	}
+
+	content := `<cfcomponent>
+<cffunction name="wrapper"` + attr + `>`
+	if syntax == "mixed" {
+		content += "\n<cfscript>\nreturn " + expr + ";\n</cfscript>\n"
+	} else {
+		content += "\n<cfreturn " + expr + " />\n"
+	}
+
+	if other != "" {
+		content += "\n<cfreturn " + other + " />\n"
+	}
+
+	return content + `</cffunction>
+<cffunction name="consumer">
+<cfset var item=wrapper()>
+<cfset item.work()>
+</cffunction>
+</cfcomponent>`
+}
+
 func TestReturnedFactoryChains(t *testing.T) {
 	resolvers := []Resolver{{Match: `getBean("$1")`, Resolve: "models.$1", Prefix: "getBean"}}
 
@@ -32,40 +67,7 @@ func TestReturnedFactoryChains(t *testing.T) {
 	for _, syntax := range []string{"script", "tag", "mixed"} {
 		for _, tc := range cases {
 			t.Run(syntax+"/"+tc.name, func(t *testing.T) {
-				var content string
-				if syntax == "script" {
-					content = fmt.Sprintf("component {\n%s function wrapper() {\nreturn %s;", tc.declaration, tc.expr)
-					if tc.other != "" {
-						content += "\nreturn " + tc.other + ";"
-					}
-
-					content += "\n}\nfunction consumer() { var item=wrapper(); item.work(); }\n}"
-				} else {
-					attr := ""
-					if tc.declaration != "" {
-						attr = ` returntype="` + tc.declaration + `"`
-					}
-
-					content = `<cfcomponent>
-<cffunction name="wrapper"` + attr + `>`
-					if syntax == "mixed" {
-						content += "\n<cfscript>\nreturn " + tc.expr + ";\n</cfscript>\n"
-					} else {
-						content += "\n<cfreturn " + tc.expr + " />\n"
-					}
-
-					if tc.other != "" {
-						content += "\n<cfreturn " + tc.other + " />\n"
-					}
-
-					content += `</cffunction>
-<cffunction name="consumer">
-<cfset var item=wrapper()>
-<cfset item.work()>
-</cffunction>
-</cfcomponent>`
-				}
-
+				content := buildReturnedFactoryFixture(syntax, tc.declaration, tc.expr, tc.other)
 				pr := ParseWithOptions(testURI, content, &ParseOptions{Resolvers: resolvers, FuncLookup: returnedFactoryLookup, ExtractCalls: true})
 				found := false
 
