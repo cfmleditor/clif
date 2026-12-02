@@ -329,6 +329,9 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 		if remove(key) {
 			mark := idx.shapeBegin(key)
 
+			idx.dropExtendsLocked(key)
+			delete(idx.delegates, key)
+			delete(idx.implements, key)
 			delete(idx.fileFuncs, key)
 			delete(idx.fileURIs, key)
 			delete(idx.diskRevisions, key)
@@ -338,6 +341,8 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 			delete(idx.scopeRefs, key)
 		}
 	}
+
+	idx.sweepHierarchyLocked(remove)
 
 	// fileRefs can hold a file that declared no functions, so it cannot be
 	// swept only alongside fileFuncs.
@@ -390,6 +395,34 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 	for key := range idx.entityRead {
 		if remove(key) {
 			delete(idx.entityRead, key)
+		}
+	}
+}
+
+// sweepHierarchyLocked drops extends, delegates, and implements entries for
+// removed files (including files that had no functions in fileFuncs).
+func (idx *Index) sweepHierarchyLocked(remove func(string) bool) {
+	var dropExtends []string
+
+	for key := range idx.extends {
+		if remove(key) {
+			dropExtends = append(dropExtends, key)
+		}
+	}
+
+	for _, key := range dropExtends {
+		idx.dropExtendsLocked(key)
+	}
+
+	for key := range idx.delegates {
+		if remove(key) {
+			delete(idx.delegates, key)
+		}
+	}
+
+	for key := range idx.implements {
+		if remove(key) {
+			delete(idx.implements, key)
 		}
 	}
 }

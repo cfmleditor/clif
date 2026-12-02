@@ -329,6 +329,20 @@ func withStrayControlHint(errs []scanError, content []byte) []scanError {
 // "clean" from "reported problems": the one it once kept was never
 // incremented, so it printed each error and then "No parse errors found".
 func collectErrorNodes(out []scanError, file, lang string, n *sitter.Node, src []byte, lineOffset uint) []scanError {
+	if !n.HasError() {
+		return out
+	}
+
+	starts := buildLineStarts(src)
+
+	return collectErrorNodesWithLines(out, file, lang, n, src, starts, lineOffset)
+}
+
+func collectErrorNodesWithLines(out []scanError, file, lang string, n *sitter.Node, src []byte, starts []int, lineOffset uint) []scanError {
+	if !n.HasError() {
+		return out
+	}
+
 	if n.IsError() || n.IsMissing() {
 		pos := n.StartPosition()
 
@@ -348,37 +362,48 @@ func collectErrorNodes(out []scanError, file, lang string, n *sitter.Node, src [
 			file:    file,
 			lang:    lang,
 			message: msg,
-			source:  lineAt(src, pos.Row),
+			source:  lineAtStarts(src, starts, pos.Row),
 			line:    int(pos.Row+lineOffset) + 1,
 			col:     int(pos.Column) + 1,
 		})
 	}
 
 	for i := range n.ChildCount() {
-		out = collectErrorNodes(out, file, lang, n.Child(i), src, lineOffset)
+		out = collectErrorNodesWithLines(out, file, lang, n.Child(i), src, starts, lineOffset)
 	}
 
 	return out
 }
 
-func lineAt(src []byte, row uint) string {
-	start := 0
+func buildLineStarts(src []byte) []int {
+	starts := []int{0}
 
-	for range row {
-		idx := bytes.IndexByte(src[start:], '\n')
-		if idx < 0 {
-			return ""
+	for pos := 0; pos < len(src); {
+		rel := bytes.IndexByte(src[pos:], '\n')
+		if rel < 0 {
+			break
 		}
 
-		start += idx + 1
+		pos += rel + 1
+		starts = append(starts, pos)
 	}
 
-	rest := src[start:]
-	if idx := bytes.IndexByte(rest, '\n'); idx >= 0 {
-		rest = rest[:idx]
+	return starts
+}
+
+func lineAtStarts(src []byte, starts []int, row uint) string {
+	if int(row) >= len(starts) {
+		return ""
 	}
 
-	return strings.TrimSpace(strings.TrimSuffix(string(rest), "\r"))
+	start := starts[row]
+	end := len(src)
+
+	if int(row)+1 < len(starts) {
+		end = starts[row+1] - 1
+	}
+
+	return strings.TrimSpace(strings.TrimSuffix(string(src[start:end]), "\r"))
 }
 
 func scanInjections(out []scanError, file string, tree *sitter.Tree, src []byte) []scanError {
