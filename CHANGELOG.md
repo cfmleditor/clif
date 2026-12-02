@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.3]
+
 ### Changed
 
 - **Eliminated redundant full-file copies and repeated tag scans in `AsText` and the native linter.** Added `lex.NormalizeLineBreaksBytes` so `path.AsText` and `lint.normalizeLineBreaks` return LF and CRLF byte slices uncopied (previously `AsText` made two full-file copies on every CRLF file, and bare-CR files made three). `FileContext.Lines()` now reuses `fc.Text()` instead of converting `fc.Content` to `string` again, `FileContext.BlankedText()` caches `parser.BlankCFMLComments` once per file across the scope and request rules, and `FileContext.Tags(...)` caches a single `parser.CFTags` pass per file for all lint rules.
