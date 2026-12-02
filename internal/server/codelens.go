@@ -38,7 +38,7 @@ func (s *Server) handleCodeLens(_ context.Context, rawParams []byte) (any, error
 	docURI := params.TextDocument.URI
 	start := time.Now()
 
-	defer s.lockDoc(docURI)()
+	unlock := s.lockDoc(docURI)
 
 	s.mu.RLock()
 	pr := s.parseResults[docURI]
@@ -47,6 +47,8 @@ func (s *Server) handleCodeLens(_ context.Context, rawParams []byte) (any, error
 	if pr == nil {
 		content, ok := s.getDocument(docURI)
 		if !ok {
+			unlock()
+
 			return nil, nil
 		}
 
@@ -65,6 +67,10 @@ func (s *Server) handleCodeLens(_ context.Context, rawParams []byte) (any, error
 		funcs = append(funcs, *d)
 		names = append(names, d.Name)
 	}
+
+	// Release the per-document lock before the workspace-wide call scan so
+	// edits and requests on docURI are not blocked behind disk I/O.
+	unlock()
 
 	if len(funcs) == 0 {
 		return []protocol.CodeLens{}, nil

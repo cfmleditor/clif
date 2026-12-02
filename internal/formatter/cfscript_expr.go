@@ -133,7 +133,7 @@ func (f *Formatter) exprNode(n *sitter.Node) string {
 		arg := n.ChildByFieldName("argument")
 		op := f.operatorToken(n)
 		// prefix vs postfix
-		if n.Child(0).Kind() == op || n.Child(0).Kind() == "++" || n.Child(0).Kind() == "--" {
+		if first := n.Child(0); first != nil && (first.Kind() == op || first.Kind() == "++" || first.Kind() == "--") {
 			return fmt.Sprintf("%s%s", op, f.expr(arg))
 		}
 
