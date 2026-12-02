@@ -5,10 +5,12 @@ import (
 	"iter"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -503,41 +505,64 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 	// Custom tag templates whose fieldName defaults to their id submit the
 	// id as the field's name (<ui:hidden id="batch_id">); others, like a
 	// button, submit nothing under it.
-	idFields := map[string]bool{}
+	isIDField := make([]bool, len(files))
 
-	for _, p := range files {
+	forEachParallel(len(files), func(i int) {
+		p := files[i]
 		if !strings.EqualFold(filepath.Ext(p), ".cfm") {
-			continue
+			return
 		}
 
 		if b, err := res.FS.ReadFile(p); err == nil && idFieldNameRe.Match(b) {
+			isIDField[i] = true
+		}
+	})
+
+	idFields := map[string]bool{}
+
+	for i, p := range files {
+		if isIDField[i] {
 			idFields[strings.ToLower(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)))] = true
 		}
 	}
 
-	for _, p := range files {
-		b, err := res.FS.ReadFile(p)
+	// Each file's page and parameter pairs, found in parallel and added in
+	// file order.
+	pairs := make([][][2]string, len(files))
+
+	forEachParallel(len(files), func(i int) {
+		b, err := res.FS.ReadFile(files[i])
 		if err != nil {
-			continue
+			return
 		}
 
 		s := string(b)
 		if parser.IndexFold(s, ".cfm") < 0 {
-			continue
+			return
 		}
+
+		var out [][2]string
 
 		for page, query := range pageLinks(s) {
 			for kv := range strings.SplitSeq(strings.ReplaceAll(query, "&amp;", "&"), "&") {
 				if k, _, _ := strings.Cut(kv, "="); queryKeyRe.MatchString(k) {
-					add(page, k)
+					out = append(out, [2]string{page, k})
 				}
 			}
 		}
 
 		for _, m := range pageFormRe.FindAllStringSubmatch(s, -1) {
 			for _, f := range formFields(m[3], idFields) {
-				add(m[2], f)
+				out = append(out, [2]string{m[2], f})
 			}
+		}
+
+		pairs[i] = out
+	})
+
+	for _, ps := range pairs {
+		for _, pr := range ps {
+			add(pr[0], pr[1])
 		}
 	}
 
@@ -1039,4 +1064,23 @@ func (f funcLocals) local(offset int, name string) bool {
 	}
 
 	return false
+}
+
+// forEachParallel calls fn for each index below n, on as many goroutines as
+// GOMAXPROCS allows, and returns when every call has.
+func forEachParallel(n int, fn func(i int)) {
+	var (
+		next atomic.Int64
+		wg   sync.WaitGroup
+	)
+
+	for range min(max(runtime.GOMAXPROCS(0), 1), n) {
+		wg.Go(func() {
+			for i := int(next.Add(1) - 1); i < n; i = int(next.Add(1) - 1) {
+				fn(i)
+			}
+		})
+	}
+
+	wg.Wait()
 }
