@@ -467,8 +467,11 @@ type FileGraph struct {
 	// complete (resolve.ClassifyOptions.DeferCounts); settle adds what they
 	// contribute. cacheHash is the content hash to store the file under once
 	// they have, for a file the cache could not store when it was scanned.
-	pending   []pendingCall
-	cacheHash string
+	pending     []pendingCall
+	cacheHash   string
+	scopePR     *parser.ParseResult
+	topScopes   []parser.FuncScope
+	scopesIndex bool
 }
 
 // pendingCall is a call in a FileGraph left open: its class, the resolver of
@@ -909,17 +912,61 @@ func (res *FileGraph) addCallEdge(from, to string, dynamic bool) {
 // dropping it is what keeps .cfm pages in the graph at all — a page is almost
 // entirely top-level code, and it is where every request starts.
 func (res *FileGraph) callerID(pr *parser.ParseResult, rel string, line uint32) string {
-	l := int(line)
-	hi := sort.Search(len(pr.Scopes), func(i int) bool { return pr.Scopes[i].Start > l })
+	if res.scopePR != pr {
+		res.scopePR = pr
+		res.topScopes, res.scopesIndex = outerScopes(pr.Scopes)
+	}
 
-	if hi > 0 {
-		sc := pr.Scopes[hi-1]
-		if l >= sc.Start && l <= sc.End {
-			return FuncID(rel, sc.Name)
+	l := int(line)
+
+	if !res.scopesIndex {
+		for _, sc := range pr.Scopes {
+			if l >= sc.Start && l <= sc.End {
+				return FuncID(rel, sc.Name)
+			}
 		}
+
+		return FileID(rel)
+	}
+
+	i := sort.Search(len(res.topScopes), func(k int) bool { return res.topScopes[k].End >= l })
+	if i < len(res.topScopes) && l >= res.topScopes[i].Start {
+		return FuncID(rel, res.topScopes[i].Name)
 	}
 
 	return FileID(rel)
+}
+
+// outerScopes extracts the outer-envelope scopes from scopes in O(S) while
+// preserving first-match semantics for nested scopes (e.g. a <cffunction>
+// containing a <cfscript> function). Returns ok=false if scopes are not sorted
+// by Start, in which case callerID falls back to the linear scan.
+func outerScopes(scopes []parser.FuncScope) ([]parser.FuncScope, bool) {
+	if len(scopes) == 0 {
+		return nil, true
+	}
+
+	out := make([]parser.FuncScope, 0, len(scopes))
+	prevStart := scopes[0].Start
+	maxEnd := -1
+
+	for _, sc := range scopes {
+		if sc.Start < prevStart {
+			return nil, false
+		}
+
+		prevStart = sc.Start
+		if sc.End <= maxEnd {
+			// Fully contained in an earlier outer scope, which always wins
+			// first-match lookup for every line in [sc.Start, sc.End].
+			continue
+		}
+
+		out = append(out, sc)
+		maxEnd = sc.End
+	}
+
+	return out, true
 }
 
 // targetFile turns a component dot-path into a file node id, recording a

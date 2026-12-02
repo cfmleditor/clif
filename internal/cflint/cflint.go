@@ -687,6 +687,7 @@ func copyFromZip(dst io.Writer, src io.Reader, tmpDir string) error {
 
 var (
 	embeddedFallbackMu   sync.Mutex
+	embeddedFallbackDir  string
 	embeddedFallbackPath string
 )
 
@@ -720,10 +721,15 @@ func embeddedBinary() (string, error) {
 	defer embeddedFallbackMu.Unlock()
 
 	if embeddedFallbackPath != "" {
-		if _, statErr := os.Stat(embeddedFallbackPath); statErr == nil {
+		if info, statErr := os.Stat(embeddedFallbackPath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
 			return embeddedFallbackPath, nil
 		}
 
+		if embeddedFallbackDir != "" {
+			_ = os.RemoveAll(embeddedFallbackDir)
+		}
+
+		embeddedFallbackDir = ""
 		embeddedFallbackPath = ""
 	}
 
@@ -739,6 +745,7 @@ func embeddedBinary() (string, error) {
 		return "", unpackErr
 	}
 
+	embeddedFallbackDir = tmp
 	embeddedFallbackPath = p
 
 	return p, nil

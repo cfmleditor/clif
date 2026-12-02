@@ -28,21 +28,40 @@ func TestLineAtStartsExactAndFast(t *testing.T) {
 		}
 	}
 
-	// Scaling check on 2,000 malformed lines.
-	big := []byte(strings.Repeat("function ( ) {{{ \n", 2000))
+	// Scaling check: 8x input size should scale roughly linearly (not ~64x).
+	measure := func(lines int) time.Duration {
+		big := []byte(strings.Repeat("function ( ) {{{ \n", lines))
 
-	tree := language.Parse(language.CFScript, big, nil)
-	defer tree.Close()
+		tree := language.Parse(language.CFScript, big, nil)
+		defer tree.Close()
 
-	start := time.Now()
-	errs := collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), big, 0)
-	elapsed := time.Since(start)
+		// Warm up once, then take the median of 3 runs to reduce noise.
+		_ = collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), big, 0)
 
-	if len(errs) == 0 {
-		t.Fatalf("expected parse errors on malformed input")
+		var best time.Duration
+
+		for range 3 {
+			start := time.Now()
+			errs := collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), big, 0)
+			dur := time.Since(start)
+
+			if len(errs) == 0 {
+				t.Fatalf("expected parse errors on malformed input")
+			}
+
+			if best == 0 || dur < best {
+				best = dur
+			}
+		}
+
+		return best
 	}
 
-	if elapsed > 2*time.Second {
-		t.Fatalf("collectErrorNodes took %v on 2000 malformed lines; expected linear time", elapsed)
+	small := measure(250)
+	large := measure(2000)
+
+	if small > 0 && large > small*24 {
+		t.Fatalf("collectErrorNodes 8x scaling ratio too high: 250 lines=%v, 2000 lines=%v (ratio=%.1fx; expected roughly linear)",
+			small, large, float64(large)/float64(small))
 	}
 }

@@ -15,7 +15,6 @@
 - **Fixed data races on live `*parser.ParseResult` across call hierarchy, type hierarchy, and cross-file rename** (`internal/server/call_hierarchy.go`, `type_hierarchy.go`, `rename_crossfile.go`): `handleCallHierarchyOutgoingCalls` now holds `lockDoc(docURI)` before resolving callees, and cross-file helpers parse the immutable open-document text snapshot instead of reading another document's live `*parser.ParseResult` without its lock.
 - **Fixed an index-shift bug and `O(N²)` edge builder in `refs.traceEdges`** (`internal/refs/trace.go`) when duplicate labels are deduplicated.
 - **Cleared `extends`, `implements`, `delegates`, and `mentions` in `Index.RemoveFilesUnder`** (`internal/index/index_write.go`) so removing workspace folders no longer leaks memory or stale hierarchy metadata.
-- **Capped `Store.Path` `maxDepth` at 32** (`internal/codemap/store/query.go`) to match `Store.Impact`'s defensive bound against unbounded MCP `find_path` walks.
 - **Memoized the fallback temp directory in `cflint.embeddedBinary`** (`internal/cflint/cflint.go`) so environments without a writable `UserCacheDir` unpack the embedded CFLint binary once per process instead of leaking a ~90 MB temp directory per call.
 
 ### Performance
