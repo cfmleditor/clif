@@ -440,6 +440,8 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 		}
 	}
 
+	arrowLParens := findArrowParamLParens(toks)
+
 	for i, cur := range toks {
 		var prev2, prev, next parser.Token
 		if i >= 2 {
@@ -498,7 +500,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 				braceKinds = braceKinds[:len(braceKinds)-1]
 			}
 		case parser.TokLParen:
-			parens = append(parens, classifyScriptLParen(toks, i, prev2, prev, a))
+			parens = append(parens, classifyScriptLParen(toks, i, prev2, prev, arrowLParens[i], a))
 		case parser.TokRParen:
 			if len(parens) > 0 {
 				top := parens[len(parens)-1]
@@ -600,11 +602,11 @@ func classifyScriptLBrace(prev parser.Token, pendingClosureBrace bool) braceKind
 	return braceBlock
 }
 
-func classifyScriptLParen(toks []parser.Token, lpIdx int, prev2, prev parser.Token, a *funcScopeAnalysis) parenFrame {
+func classifyScriptLParen(toks []parser.Token, lpIdx int, prev2, prev parser.Token, isArrow bool, a *funcScopeAnalysis) parenFrame {
 	f := parenFrame{}
 
 	switch {
-	case isArrowParamList(toks, lpIdx):
+	case isArrow:
 		collectClosureParamNames(toks, lpIdx, a.catchVars)
 	case prev.Kind == parser.TokRBracket || prev.Kind == parser.TokRParen || prev.Kind == parser.TokString:
 		f.callName = "<call>"
@@ -972,29 +974,38 @@ func forEachStringHashExpr(tok parser.Token, fn func(expr string, relOff int)) {
 	}
 }
 
-// isArrowParamList reports whether the `(` at lpIdx is an arrow-function
-// parameter list `( a, b ) => ...`.
-func isArrowParamList(toks []parser.Token, lpIdx int) bool {
-	depth := 1
-	j := lpIdx + 1
+// findArrowParamLParens returns the set of `(` token indices in toks whose
+// matching `)` is immediately followed by `=>`, in a single O(T) pass.
+func findArrowParamLParens(toks []parser.Token) map[int]bool {
+	var (
+		open []int
+		out  map[int]bool
+	)
 
-	for j < len(toks) && depth > 0 {
-		switch toks[j].Kind {
+	for i := range toks {
+		switch toks[i].Kind {
 		case parser.TokLParen:
-			depth++
+			open = append(open, i)
 		case parser.TokRParen:
-			depth--
+			if len(open) == 0 {
+				continue
+			}
+
+			lp := open[len(open)-1]
+			open = open[:len(open)-1]
+
+			if i+2 < len(toks) && toks[i+1].Kind == parser.TokEquals && toks[i+2].Kind == parser.TokGT && toks[i+2].Offset == toks[i+1].Offset+1 {
+				if out == nil {
+					out = make(map[int]bool)
+				}
+
+				out[lp] = true
+			}
 		default:
 		}
-
-		j++
 	}
 
-	if depth != 0 || j+1 >= len(toks) {
-		return false
-	}
-
-	return toks[j].Kind == parser.TokEquals && toks[j+1].Kind == parser.TokGT && toks[j+1].Offset == toks[j].Offset+1
+	return out
 }
 
 // collectCatchVarName records the catch variable from a `catch (...)` header

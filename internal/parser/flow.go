@@ -55,6 +55,10 @@ type flowRecord struct {
 	// so a return can tell a branch that assigned something untyped (a
 	// string, an argument) from one that assigned nothing.
 	assigns []refNote
+	// assignsByName lazily indexes assigns by lowercased name when a file has
+	// many assignments, so untypedReaches does not scan every assignment per return.
+	assignsByName  map[string][]int
+	assignsIndexed int
 }
 
 type returnNote struct {
@@ -189,13 +193,37 @@ func (fb *flowBlocks) untypedReaches(reaching []*ComponentRef, name string, star
 		from = max(from, reaching[0].Line)
 	}
 
-	for _, a := range fb.rec.assigns {
-		if a.line <= from || a.line > line || a.block == 0 || slices.Contains(open, a.block) ||
-			!strings.EqualFold(a.name, name) {
-			continue
+	checkAssign := func(a refNote) bool {
+		if a.line <= from || a.line > line || a.block == 0 || slices.Contains(open, a.block) {
+			return false
 		}
 
-		if !slices.ContainsFunc(reaching, func(ref *ComponentRef) bool { return ref.Line == a.line }) {
+		return !slices.ContainsFunc(reaching, func(ref *ComponentRef) bool { return ref.Line == a.line })
+	}
+
+	r := fb.rec
+	if len(r.assigns) <= 16 {
+		for _, a := range r.assigns {
+			if strings.EqualFold(a.name, name) && checkAssign(a) {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	if r.assignsByName == nil || r.assignsIndexed > len(r.assigns) {
+		r.assignsByName = make(map[string][]int, len(r.assigns))
+		r.assignsIndexed = 0
+	}
+
+	for ; r.assignsIndexed < len(r.assigns); r.assignsIndexed++ {
+		k := strings.ToLower(r.assigns[r.assignsIndexed].name)
+		r.assignsByName[k] = append(r.assignsByName[k], r.assignsIndexed)
+	}
+
+	for _, i := range r.assignsByName[strings.ToLower(name)] {
+		if checkAssign(r.assigns[i]) {
 			return true
 		}
 	}

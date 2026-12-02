@@ -427,6 +427,33 @@ func returnedComponent(comp string, called bool) string {
 // for the pass after calls are typed, which passes none. It reports how many
 // functions it settled.
 func (pr *ParseResult) settleReturnVars(pending []returnPending, calls []pendingCall) (settled int) {
+	var callsByVar map[string][]int
+
+	hasAssignBetween := func(name string, from, to uint32) bool {
+		if len(calls) <= 16 {
+			return assignedBetween(calls, name, from, to)
+		}
+
+		if callsByVar == nil {
+			callsByVar = make(map[string][]int, len(calls))
+			for i := range calls {
+				c := &calls[i]
+				if !c.returnExpr && !c.memberSet {
+					k := strings.ToLower(c.varName)
+					callsByVar[k] = append(callsByVar[k], i)
+				}
+			}
+		}
+
+		for _, i := range callsByVar[strings.ToLower(name)] {
+			if c := &calls[i]; c.line > from && c.line <= to {
+				return true
+			}
+		}
+
+		return false
+	}
+
 	for _, rp := range pending {
 		if pr.Funcs[rp.funcIdx].ReturnComponent != "" {
 			continue
@@ -463,7 +490,7 @@ func (pr *ParseResult) settleReturnVars(pending []returnPending, calls []pending
 			continue
 		}
 
-		if len(reaching) > 0 && !assignedBetween(calls, name, reaching[0].Line, rp.line) {
+		if len(reaching) > 0 && !hasAssignBetween(name, reaching[0].Line, rp.line) {
 			comp := agreedComponent(reaching, pr.settledComponent)
 			if comp != "" && pr.flow.untypedReaches(reaching, name, pr.Funcs[rp.funcIdx].Line, rp.line) {
 				comp = "$any" // a branch assigned it something untyped

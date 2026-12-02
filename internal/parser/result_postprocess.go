@@ -81,6 +81,36 @@ func (pr *ParseResult) applyServiceProperties() {
 // by width. A call it cannot type makes the variable dynamic: keeping the type
 // of an earlier call is the wrong answer this exists to stop, and it reported
 // every method of the real value as missing from the builder.
+func indexFirstRefByVar(refs []ComponentRef) map[string]int {
+	idx := make(map[string]int, len(refs))
+	for i := range refs {
+		k := strings.ToLower(refs[i].Variable)
+		if _, exists := idx[k]; !exists {
+			idx[k] = i
+		}
+	}
+
+	return idx
+}
+
+func lookupRefComponent(refs []ComponentRef, idx map[string]int, varName string) (string, bool) {
+	if idx != nil {
+		if i, ok := idx[strings.ToLower(varName)]; ok {
+			return refs[i].Component, true
+		}
+
+		return "", false
+	}
+
+	for i := range refs {
+		if strings.EqualFold(refs[i].Variable, varName) {
+			return refs[i].Component, true
+		}
+	}
+
+	return "", false
+}
+
 func (pr *ParseResult) applyChainedReturnLookup() {
 	if pr.FuncLookup == nil {
 		dropChainRest(pr, dynamicIfTyped)
@@ -88,33 +118,41 @@ func (pr *ParseResult) applyChainedReturnLookup() {
 		return
 	}
 
-	lookupBase := func(baseVar string, scopedRefs []ComponentRef) string {
-		for i := range scopedRefs {
-			ref := &scopedRefs[i]
+	var (
+		globalIdx      map[string]int
+		globalIdxBuilt bool
+	)
 
-			if strings.EqualFold(ref.Variable, baseVar) {
-				return ref.Component
+	lookupBase := func(baseVar string, scopedRefs []ComponentRef, scopedIdx map[string]int) string {
+		if len(scopedRefs) > 0 {
+			if comp, ok := lookupRefComponent(scopedRefs, scopedIdx, baseVar); ok {
+				return comp
 			}
 		}
 
-		for i := range pr.ComponentRefs {
-			ref := &pr.ComponentRefs[i]
-
-			if strings.EqualFold(ref.Variable, baseVar) {
-				return ref.Component
-			}
+		if len(pr.ComponentRefs) > 16 && !globalIdxBuilt {
+			globalIdxBuilt = true
+			globalIdx = indexFirstRefByVar(pr.ComponentRefs)
 		}
 
-		return ""
+		comp, _ := lookupRefComponent(pr.ComponentRefs, globalIdx, baseVar)
+
+		return comp
 	}
 
 	override := func(refs []ComponentRef, scoped []ComponentRef) {
+		var scopedIdx map[string]int
+
 		for i := range refs {
 			if refs[i].ChainBase == "" {
 				continue
 			}
 
-			baseComp := lookupBase(refs[i].ChainBase, scoped)
+			if len(scoped) > 16 && scopedIdx == nil {
+				scopedIdx = indexFirstRefByVar(scoped)
+			}
+
+			baseComp := lookupBase(refs[i].ChainBase, scoped, scopedIdx)
 			if baseComp == "" {
 				continue
 			}

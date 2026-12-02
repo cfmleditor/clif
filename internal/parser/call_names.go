@@ -23,23 +23,22 @@ import "strings"
 // strings.EqualFold — avoiding map buckets and strings.ToLower allocations for
 // the common case — and promoted to a map only for functions with many locals.
 type localNames struct {
-	names []string
-	set   map[string]struct{}
+	parent *localNames
+	names  []string
+	set    map[string]struct{}
 }
 
 func (l *localNames) reset() {
+	l.parent = nil
 	l.names = l.names[:0]
+
 	if l.set != nil {
 		clear(l.set)
 		l.set = nil
 	}
 }
 
-func (l *localNames) has(name string) bool {
-	if l == nil {
-		return false
-	}
-
+func (l *localNames) hasOwn(name string) bool {
 	if l.set != nil {
 		var buf foldScratch
 
@@ -57,27 +56,26 @@ func (l *localNames) has(name string) bool {
 	return false
 }
 
+func (l *localNames) has(name string) bool {
+	for cur := l; cur != nil; cur = cur.parent {
+		if cur.hasOwn(name) {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (l *localNames) add(name string) {
-	if l == nil {
+	if l == nil || l.has(name) {
 		return
 	}
 
 	if l.set != nil {
-		var buf foldScratch
-		if _, ok := l.set[string(buf.lowerFold(name))]; ok {
-			return
-		}
-
 		l.set[strings.ToLower(name)] = struct{}{}
 		l.names = append(l.names, name)
 
 		return
-	}
-
-	for _, v := range l.names {
-		if strings.EqualFold(v, name) {
-			return
-		}
 	}
 
 	l.names = append(l.names, name)
@@ -90,22 +88,7 @@ func (l *localNames) add(name string) {
 }
 
 func (l *localNames) clone() *localNames {
-	out := &localNames{}
-	if l == nil || len(l.names) == 0 {
-		return out
-	}
-
-	out.names = make([]string, len(l.names))
-	copy(out.names, l.names)
-
-	if l.set != nil {
-		out.set = make(map[string]struct{}, len(l.set))
-		for k := range l.set {
-			out.set[k] = struct{}{}
-		}
-	}
-
-	return out
+	return &localNames{parent: l}
 }
 
 // scriptExtras is what a script parser records in some parses only, behind

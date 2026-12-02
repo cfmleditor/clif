@@ -24,6 +24,13 @@
   - `tagParser.lookupComponentRef` (`internal/parser/tag_parser.go`): index `componentRefs` and `funcRefs` lazily by lowercased variable name (above a small-slice threshold) and short-circuit multi-assignment checks after two matches (`O(C × R)` → `O(C + R)`).
 - **Indexed function scope ends in `buildDocumentSymbols`** (`internal/server/symbol.go`) to eliminate `O(F²)` scope scanning on large components.
 - **Added a per-line incremental UTF-16 cursor in `utf16Columns.column`** (`internal/server/utf16_columns.go`) so sequential column lookups on long non-ASCII lines run in `O(T + L)` instead of `O(T × L)`.
+- **Eliminated 8 medium-severity quadratic scans in the native linter and parser.**
+  - `findArrowParamLParens` (`internal/lint/rules_scope.go`): precompute arrow-function `(` indices once per script body in `O(T)` instead of rescanning to the matching `)` on every `(`.
+  - `scanQueryBodyHashes` / `skipTag` (`internal/lint/rules_queryparam.go`): ignore SQL comparison `<` operators and stop scanning past the last `>` in `<cfquery>` bodies (`O(K × N)` → `O(N)`).
+  - `applyChainedReturnLookup` (`internal/parser/result_postprocess.go`): index `ComponentRefs` and function refs by lowercased variable name above 16 entries while preserving live in-place `Component` updates.
+  - `localNames.clone` (`internal/parser/call_names.go`): link closure local scopes to their parent via a `parent` pointer instead of copying the enclosing function's slice and map on every closure (`O(C × L)` → `O(1)` per clone).
+  - `settleReturnVars` (`internal/parser/pending_calls.go`) and `flowBlocks.untypedReaches` (`internal/parser/flow.go`): lazily index pending calls and flow assignments by lowercased variable name above 16 entries.
+  - `splitTagIslands` (`internal/parser/islands.go`) and `arrowBefore` (`internal/parser/tagstructure.go`): maintain running newline and quote counts incrementally instead of rescanning from byte 0 on every island or `=>`.
 
 ## [0.8.3]
 
