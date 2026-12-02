@@ -1115,21 +1115,53 @@ func (f *Formatter) emitQueryExtrasAndRight(n *sitter.Node, right *sitter.Node, 
 	}
 }
 
-// queryNodeHasTag checks recursively if a node contains any CF tags.
+// queryNodeHasTag checks recursively if a node contains any CF tags,
+// memoizing per StartByte for the current f.src so deeply nested parenthesized
+// query expressions do not rescan subtrees quadratically.
 func (f *Formatter) queryNodeHasTag(n *sitter.Node) bool {
+	if n == nil {
+		return false
+	}
+
+	var cache map[uint]bool
+
+	if len(f.src) > 0 {
+		ptr := &f.src[0]
+		if f.queryTagSrc != ptr || f.queryTagLen != len(f.src) {
+			f.queryTagSrc = ptr
+			f.queryTagLen = len(f.src)
+			f.queryTagCache = make(map[uint]bool)
+		}
+
+		cache = f.queryTagCache
+		if cached, ok := cache[n.StartByte()]; ok {
+			return cached
+		}
+	}
+
+	found := false
+
 	for i := range n.ChildCount() {
 		c := n.Child(i)
 		switch c.Kind() {
 		case "cf_selfclose_tag", "cf_if_tag", "cf_tag":
-			return true
+			found = true
+		default:
+			if c.ChildCount() > 0 && f.queryNodeHasTag(c) {
+				found = true
+			}
 		}
 
-		if c.ChildCount() > 0 && f.queryNodeHasTag(c) {
-			return true
+		if found {
+			break
 		}
 	}
 
-	return false
+	if cache != nil {
+		cache[n.StartByte()] = found
+	}
+
+	return found
 }
 
 // formatQueryContent lays out a query body parsed with the query grammar.
