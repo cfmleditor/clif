@@ -661,10 +661,15 @@ func isStandaloneEquals(prev, tok, next parser.Token) bool {
 	return true
 }
 
-// sqlSelectStarRe matches `SELECT *`, and `SELECT DISTINCT *` and
+// sqlSelectStarScan matches `SELECT *`, and `SELECT DISTINCT *` and
 // `SELECT TOP n *` as well. CFLint 1.5.17 reports only the first; clif reports
 // all three on purpose, being select-stars alike (.ai/docs/LINT-DECISIONS.md).
-var sqlSelectStarRe = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`)
+var sqlSelectStarScan = &anchoredScan{
+	full:  regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`),
+	words: []string{"select"},
+	tail:  regexp.MustCompile(`(?i)\Aselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`),
+	at:    atWordBoundary,
+}
 
 func checkSQLSelectStar(fc *FileContext) []report.Issue {
 	src := fc.Text()
@@ -683,7 +688,7 @@ func checkSQLSelectStar(fc *FileContext) []report.Issue {
 				openEnd = tag.End
 			} else if openEnd >= 0 {
 				body := src[openEnd:tag.Start]
-				if loc := sqlSelectStarRe.FindStringIndex(body); loc != nil {
+				if loc := sqlSelectStarScan.findIndex(body); loc != nil {
 					out = append(out, fc.IssueAt(openEnd+loc[0], "Avoid using SELECT * in queries.", "*"))
 				}
 
@@ -704,7 +709,7 @@ func checkSQLSelectStar(fc *FileContext) []report.Issue {
 			if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, "queryExecute") {
 				if lp := sc.NextSkipComments(); lp.Kind == parser.TokLParen {
 					if str := sc.NextSkipComments(); str.Kind == parser.TokString {
-						if loc := sqlSelectStarRe.FindStringIndex(str.Value); loc != nil {
+						if loc := sqlSelectStarScan.findIndex(str.Value); loc != nil {
 							out = append(out, fc.IssueAt(r.Offset+str.Offset+loc[0], "Avoid using SELECT * in queries.", "*"))
 						}
 					}
