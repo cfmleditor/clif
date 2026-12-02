@@ -154,6 +154,8 @@ func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []string, matcher *queryParamMatcher) []report.Issue {
 	var out []report.Issue
 
+	lastGT := strings.LastIndexByte(body, '>')
+
 	for i := 0; i < len(body); {
 		switch body[i] {
 		case '<':
@@ -163,12 +165,16 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 				continue
 			}
 
-			// Skip over any CFML tag (<cfqueryparam ...>, <cfif ...>, <cfloop ...>, etc.)
+			// Skip over any CFML/HTML tag (<cfqueryparam ...>, <cfif ...>, <cfloop ...>, etc.)
 			// because attributes of <cfqueryparam value="#x#"> are parameterized.
-			if end := skipTag(body, i); end > i {
-				i = end
+			// Ignore SQL comparison operators (`a < b`, `a <= b`, `a <> b`) and
+			// stop scanning once past the last '>' in the body.
+			if i < lastGT && i+1 < len(body) && isQueryTagStart(body[i+1]) {
+				if end := skipTag(body, i); end > i {
+					i = end
 
-				continue
+					continue
+				}
 			}
 
 			i++
@@ -296,6 +302,10 @@ func scanHashString(s string, i int, quote byte, depth int) int {
 	}
 
 	return -1
+}
+
+func isQueryTagStart(c byte) bool {
+	return c == '/' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 func skipTag(s string, start int) int {

@@ -328,10 +328,16 @@ func splitTagIslands(regions []Region) []Region {
 		r.Text = string(b)
 		out = append(out, r)
 
+		prevPos := 0
+		line := r.StartLine
+
 		for _, is := range islands {
+			line += strings.Count(text[prevPos:is[0]], "\n")
+			prevPos = is[0]
+
 			out = append(out, Region{
 				Kind:      RegionTag,
-				StartLine: r.StartLine + strings.Count(text[:is[0]], "\n"),
+				StartLine: line,
 				Text:      text[is[0]:is[1]],
 				Offset:    r.Offset + is[0],
 				Island:    true,

@@ -189,6 +189,8 @@ func tagName(s string) string {
 // arrowBefore reports whether text holds an arrow function's `=>` outside a
 // quoted value.
 func arrowBefore(text string) bool {
+	prev, dq, sq := 0, 0, 0
+
 	for off := 0; ; {
 		i := strings.Index(text[off:], "=>")
 		if i < 0 {
@@ -196,7 +198,12 @@ func arrowBefore(text string) bool {
 		}
 
 		at := off + i
-		if arrowContinues(text, at+1) && strings.Count(text[:at], `"`)%2 == 0 && strings.Count(text[:at], "'")%2 == 0 {
+		seg := text[prev:at]
+		dq += strings.Count(seg, `"`)
+		sq += strings.Count(seg, "'")
+		prev = at
+
+		if arrowContinues(text, at+1) && dq%2 == 0 && sq%2 == 0 {
 			return true
 		}
 
