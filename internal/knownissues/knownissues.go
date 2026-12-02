@@ -479,17 +479,14 @@ func findNear(lines []string, line int, name string) (foundLine, col int, found 
 }
 
 func wordIndexFold(s, word string) int {
-	ls, lw := strings.ToLower(s), strings.ToLower(word)
-
 	for from := 0; ; {
-		i := strings.Index(ls[from:], lw)
+		i := lex.IndexFoldFrom(s, word, from)
 		if i < 0 {
 			return -1
 		}
 
-		i += from
-		before := i == 0 || !lex.IsIdent(ls[i-1])
-		after := i+len(lw) >= len(ls) || !lex.IsIdent(ls[i+len(lw)])
+		before := i == 0 || !lex.IsIdent(s[i-1])
+		after := i+len(word) >= len(s) || !lex.IsIdent(s[i+len(word)])
 
 		if before && after {
 			return i

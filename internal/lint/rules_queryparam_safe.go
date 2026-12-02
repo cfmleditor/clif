@@ -2,7 +2,6 @@ package lint
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -79,7 +78,37 @@ func newSafeVarAnalyzer(fc *FileContext) *safeVarAnalyzer {
 	return &safeVarAnalyzer{fc: fc, result: make(map[safeVarKey]bool), occ: make(map[occKey][][]int)}
 }
 
-var safeVarExprRe = regexp.MustCompile(`(?i)^(?:(local|variables)\s*\.\s*)?([a-z_][a-z0-9_]*)$`)
+// parseScopedVarExpr matches `^(?:(local|variables)\s*\.\s*)?([a-z_][a-z0-9_]*)$`
+// case-insensitively, returning the lowercased scope (or "") and name.
+func parseScopedVarExpr(s string) (scope, name string, ok bool) {
+	end1, ok := lex.ScanWord(s, 0)
+	if !ok {
+		return "", "", false
+	}
+
+	if end1 == len(s) {
+		return "", strings.ToLower(s), true
+	}
+
+	first := strings.ToLower(s[:end1])
+	if first != "local" && first != "variables" {
+		return "", "", false
+	}
+
+	i := lex.SkipRegexpSpace(s, end1)
+	if i >= len(s) || s[i] != '.' {
+		return "", "", false
+	}
+
+	i = lex.SkipRegexpSpace(s, i+1)
+
+	end2, ok := lex.ScanWord(s, i)
+	if !ok || end2 != len(s) {
+		return "", "", false
+	}
+
+	return first, strings.ToLower(s[i:end2]), true
+}
 
 // safe reports whether the interpolated expression expr, at file offset off,
 // is a variable that can only hold values the code wrote itself.
@@ -90,12 +119,10 @@ func (a *safeVarAnalyzer) safe(expr string, off int) bool { return a.safeAt(expr
 const maxLoopSourceDepth = 4
 
 func (a *safeVarAnalyzer) safeAt(expr string, off, depth int) bool {
-	m := safeVarExprRe.FindStringSubmatch(strings.TrimSpace(expr))
-	if m == nil {
+	prefix, name, ok := parseScopedVarExpr(strings.TrimSpace(expr))
+	if !ok {
 		return false
 	}
-
-	prefix, name := strings.ToLower(m[1]), strings.ToLower(m[2])
 
 	if prefix == "" && a.inSafeLoop(name, off, depth) {
 		return true
@@ -171,7 +198,20 @@ func (a *safeVarAnalyzer) inSafeLoop(name string, off, depth int) bool {
 	return ok
 }
 
-var hashExprOnlyRe = regexp.MustCompile(`^\s*#([^#]+)#\s*$`)
+// singleHashExpr extracts `expr` from `^\s*#([^#]+)#\s*$`.
+func singleHashExpr(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < 3 || s[0] != '#' || s[len(s)-1] != '#' {
+		return "", false
+	}
+
+	inner := s[1 : len(s)-1]
+	if strings.IndexByte(inner, '#') >= 0 {
+		return "", false
+	}
+
+	return inner, true
+}
 
 // loopSourceSafe reports whether every value lp binds is one the code wrote.
 func (a *safeVarAnalyzer) loopSourceSafe(lp *cfloopSpan, depth int) bool {
@@ -188,9 +228,9 @@ func (a *safeVarAnalyzer) loopSourceSafe(lp *cfloopSpan, depth int) bool {
 		return true // a literal list
 	}
 
-	m := hashExprOnlyRe.FindStringSubmatch(lp.list)
+	inner, ok := singleHashExpr(lp.list)
 
-	return m != nil && depth < maxLoopSourceDepth && a.safeAt(m[1], lp.openStart, depth+1)
+	return ok && depth < maxLoopSourceDepth && a.safeAt(inner, lp.openStart, depth+1)
 }
 
 // cfloops lists the file's <cfloop> blocks, pairing each opening tag with its
@@ -309,10 +349,34 @@ func (a *safeVarAnalyzer) scopeClosed() bool {
 
 	src := a.fc.Text()
 
-	return parser.IndexFold(src, "cfinclude") < 0 && !scriptIncludeRe.MatchString(src)
+	return parser.IndexFold(src, "cfinclude") < 0 && !hasScriptInclude(src)
 }
 
-var scriptIncludeRe = regexp.MustCompile(`(?i)(?:^|[;{}\s])include\s*["'(]`)
+// hasScriptInclude reports whether src contains a script `include "..."` /
+// `include '...'` / `include(...)` statement.
+func hasScriptInclude(src string) bool {
+	for pos := 0; pos < len(src); {
+		i := parser.IndexFoldFrom(src, "include", pos)
+		if i < 0 {
+			return false
+		}
+
+		pos = i + 1
+		if i > 0 {
+			c := src[i-1]
+			if c != ';' && c != '{' && c != '}' && !lex.IsRegexpSpace(c) {
+				continue
+			}
+		}
+
+		j := lex.SkipRegexpSpace(src, i+len("include"))
+		if j < len(src) && (src[j] == '"' || src[j] == '\'' || src[j] == '(') {
+			return true
+		}
+	}
+
+	return false
+}
 
 // safeVarScope judges the writes to variables within one scope's text.
 type safeVarScope struct {
@@ -328,25 +392,19 @@ type safeVarScope struct {
 	occ map[occKey][][]int // safeVarAnalyzer.occ; nil caches nothing
 }
 
-// occurrences returns where name occurs as a word in the scope's text, and
-// false when no pattern can be made for it.
-func (s *safeVarScope) occurrences(name string) ([][]int, bool) {
+// occurrences returns where name occurs as a word in the scope's text.
+func (s *safeVarScope) occurrences(name string) [][]int {
 	k := occKey{base: s.base, end: s.base + len(s.text), name: name}
 	if locs, ok := s.occ[k]; ok {
-		return locs, true
+		return locs
 	}
 
-	re, err := regexp.Compile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
-	if err != nil {
-		return nil, false
-	}
-
-	locs := re.FindAllStringIndex(s.text, -1)
+	locs := lex.WordOccurrences(s.text, name)
 	if s.occ != nil {
 		s.occ[k] = locs
 	}
 
-	return locs, true
+	return locs
 }
 
 // inSQLText reports whether pos is in a <cfquery> body's SQL text, outside
@@ -410,12 +468,7 @@ func (s *safeVarScope) safeName(name string, assumed map[string]bool) bool {
 // writesSafe reports whether every write to name in the scope is safe, given
 // assumed, and how many writes there are.
 func (s *safeVarScope) writesSafe(name string, assumed map[string]bool) (ok bool, writes int) {
-	locs, ok := s.occurrences(name)
-	if !ok {
-		return false, 0
-	}
-
-	for _, loc := range locs {
+	for _, loc := range s.occurrences(name) {
 		if s.inSQLText(loc[0]) {
 			continue
 		}
@@ -450,13 +503,132 @@ const (
 	occAssign // a write whose value is the returned expression
 )
 
-var (
-	attrBeforeRe     = regexp.MustCompile(`(?i)([a-z_][a-z0-9_]*)\s*=\s*$`)
-	setVariableRe    = regexp.MustCompile(`(?i)setvariable\s*\(\s*$`)
-	memberWriteRe    = regexp.MustCompile(`^(?:\s*\.\s*[A-Za-z_]\w*|\s*\[[^\]]*\])+\s*(?:[&+\-*/]?=)(?:[^=]|$)`)
-	forInAfterRe     = regexp.MustCompile(`(?i)^\s+in\b`)
-	cfloopFromAttrRe = regexp.MustCompile(`(?i)\bfrom\s*=`)
-)
+// endsWithSetVariableOpen reports whether s ends with `setvariable ( ` (case-insensitive).
+func endsWithSetVariableOpen(s string) bool {
+	s = lex.TrimRightRegexpSpace(s)
+	if !strings.HasSuffix(s, "(") {
+		return false
+	}
+
+	s = lex.TrimRightRegexpSpace(s[:len(s)-1])
+
+	const kw = "setvariable"
+
+	return len(s) >= len(kw) && strings.EqualFold(s[len(s)-len(kw):], kw)
+}
+
+// trailingAttrName returns the attribute name in `... name = ` at the end of s.
+func trailingAttrName(s string) (string, bool) {
+	s = lex.TrimRightRegexpSpace(s)
+	if !strings.HasSuffix(s, "=") {
+		return "", false
+	}
+
+	s = lex.TrimRightRegexpSpace(s[:len(s)-1])
+	end := len(s)
+
+	start := end
+	for start > 0 && lex.IsWord(s[start-1]) {
+		start--
+	}
+
+	// Match ([a-z_][a-z0-9_]*): skip any leading digits.
+	for start < end && s[start] >= '0' && s[start] <= '9' {
+		start++
+	}
+
+	if start == end {
+		return "", false
+	}
+
+	return strings.ToLower(s[start:end]), true
+}
+
+// hasCFLoopFromAttr reports whether tag contains `\bfrom\s*=` (case-insensitive).
+func hasCFLoopFromAttr(tag string) bool {
+	for pos := 0; pos < len(tag); {
+		i := parser.IndexFoldFrom(tag, "from", pos)
+		if i < 0 {
+			return false
+		}
+
+		pos = i + 1
+		if !lex.AtWordBoundary(tag, i) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(tag, i+len("from"))
+		if j < len(tag) && tag[j] == '=' {
+			return true
+		}
+	}
+
+	return false
+}
+
+// hasMemberWritePrefix reports whether s starts with one or more `.ident` or
+// `[...]` member accesses followed by a non-equality assignment operator.
+func hasMemberWritePrefix(s string) bool {
+	i := 0
+	segments := 0
+
+	for {
+		j := lex.SkipRegexpSpace(s, i)
+		if j < len(s) && s[j] == '.' {
+			k := lex.SkipRegexpSpace(s, j+1)
+
+			end, ok := lex.ScanWord(s, k)
+			if !ok {
+				break
+			}
+
+			i = end
+			segments++
+
+			continue
+		}
+
+		if j < len(s) && s[j] == '[' {
+			rel := strings.IndexByte(s[j+1:], ']')
+			if rel < 0 {
+				break
+			}
+
+			i = j + 1 + rel + 1
+			segments++
+
+			continue
+		}
+
+		break
+	}
+
+	if segments == 0 {
+		return false
+	}
+
+	i = lex.SkipRegexpSpace(s, i)
+	if i < len(s) {
+		switch s[i] {
+		case '&', '+', '-', '*', '/':
+			i++
+		}
+	}
+
+	return i < len(s) && s[i] == '=' && (i+1 == len(s) || s[i+1] != '=')
+}
+
+// hasForInPrefix reports whether s starts with `\s+in\b` (case-insensitive).
+func hasForInPrefix(s string) bool {
+	if s == "" || !lex.IsRegexpSpace(s[0]) {
+		return false
+	}
+
+	i := lex.SkipRegexpSpace(s, 0)
+	_, ok := lex.MatchWordFoldAt(s, i, "in")
+
+	return ok
+}
 
 // classifyOccurrence classifies the occurrence of a name at text[start:end].
 func (s *safeVarScope) classifyOccurrence(start, end int) (occKind, string) {
@@ -480,18 +652,17 @@ func (s *safeVarScope) classifyOccurrence(start, end int) (occKind, string) {
 	if start > 0 && (t[start-1] == '"' || t[start-1] == '\'') && end < len(t) && t[end] == t[start-1] {
 		lead := t[:start-1]
 
-		if setVariableRe.MatchString(lead) {
+		if endsWithSetVariableOpen(lead) {
 			return occUnsafeWrite, ""
 		}
 
-		am := attrBeforeRe.FindStringSubmatch(lead)
-		if am == nil {
+		attr, ok := trailingAttrName(lead)
+		if !ok {
 			return occRead, ""
 		}
 
-		attr := strings.ToLower(am[1])
 		if attr == "index" {
-			if tag, ok := enclosingCFLoopTag(t, start); ok && cfloopFromAttrRe.MatchString(tag) {
+			if tag, ok := enclosingCFLoopTag(t, start); ok && hasCFLoopFromAttr(tag) {
 				return occSafeWrite, ""
 			}
 		}
@@ -503,11 +674,11 @@ func (s *safeVarScope) classifyOccurrence(start, end int) (occKind, string) {
 
 	after := t[end:]
 
-	if memberWriteRe.MatchString(after) {
+	if hasMemberWritePrefix(after) {
 		return occUnsafeWrite, ""
 	}
 
-	if forInAfterRe.MatchString(after) {
+	if hasForInPrefix(after) {
 		return occUnsafeWrite, ""
 	}
 
@@ -617,30 +788,71 @@ func continuesOnNextLine(head, tail string) bool {
 // skipQuoted returns the index just past the string literal opened at s[i],
 // or -1 when it does not close.
 func skipQuoted(s string, i int) int {
-	q := s[i]
-
-	for j := i + 1; j < len(s); j++ {
-		if s[j] != q {
-			continue
-		}
-
-		if j+1 < len(s) && s[j+1] == q {
-			j++
-
-			continue
-		}
-
-		return j + 1
+	end := lex.ClosingQuote(s, i)
+	if end < 0 {
+		return -1
 	}
 
-	return -1
+	return end + 1
 }
 
-var (
-	numLiteralRe = regexp.MustCompile(`^\d+(?:\.\d+)?$`)
-	chrCallRe    = regexp.MustCompile(`(?i)^chr\s*\(\s*\d+\s*\)$`)
-	operandVarRe = regexp.MustCompile(`(?i)^(?:(local|variables)\s*\.\s*)?([a-z_][a-z0-9_]*)$`)
-)
+// isNumLiteral reports whether s matches `^\d+(?:\.\d+)?$`.
+func isNumLiteral(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+
+	if i == 0 {
+		return false
+	}
+
+	if i == len(s) {
+		return true
+	}
+
+	if s[i] != '.' {
+		return false
+	}
+
+	j := i + 1
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+
+	return j > i+1 && j == len(s)
+}
+
+// isChrCall reports whether s matches `(?i)^chr\s*\(\s*\d+\s*\)$`.
+func isChrCall(s string) bool {
+	if !lex.HasPrefixFold(s, "chr") {
+		return false
+	}
+
+	i := lex.SkipRegexpSpace(s, 3)
+	if i >= len(s) || s[i] != '(' {
+		return false
+	}
+
+	i = lex.SkipRegexpSpace(s, i+1)
+
+	d := i
+	for d < len(s) && s[d] >= '0' && s[d] <= '9' {
+		d++
+	}
+
+	if d == i {
+		return false
+	}
+
+	i = lex.SkipRegexpSpace(s, d)
+
+	return i+1 == len(s) && s[i] == ')'
+}
 
 // safeExpr reports whether expr evaluates to a value built only from
 // literals and safe variables.
@@ -669,15 +881,15 @@ func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth, at 
 			if strings.Contains(strings.ReplaceAll(op, "##", ""), "#") {
 				return false
 			}
-		case numLiteralRe.MatchString(op), strings.EqualFold(op, "true"), strings.EqualFold(op, "false"):
-		case chrCallRe.MatchString(op):
+		case isNumLiteral(op), strings.EqualFold(op, "true"), strings.EqualFold(op, "false"):
+		case isChrCall(op):
 		case op[0] == '(' && op[len(op)-1] == ')':
 			if !s.safeExpr(op[1:len(op)-1], assumed, depth+1, at) {
 				return false
 			}
 		default:
-			m := operandVarRe.FindStringSubmatch(op)
-			if m == nil {
+			scope, name, ok := parseScopedVarExpr(op)
+			if !ok {
 				if safeBuiltinValue(op) || (s.trusted != nil && s.trusted(op, s.base+at)) {
 					continue
 				}
@@ -687,11 +899,11 @@ func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth, at 
 
 			// A local scope judges its own variables; a variables.-qualified
 			// operand there is another variable it cannot see all of.
-			if s.local && strings.EqualFold(m[1], "variables") {
+			if s.local && scope == "variables" {
 				return false
 			}
 
-			if !s.safeName(strings.ToLower(m[2]), assumed) {
+			if !s.safeName(name, assumed) {
 				return false
 			}
 		}
@@ -763,10 +975,39 @@ var maskBuiltins = map[string]int{
 	"lsnumberformat": 1, "lstimeformat": 1, "numberformat": 1, "timeformat": 1,
 }
 
-var (
-	builtinCallHeadRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*\(`)
-	queryCountRe      = regexp.MustCompile(`(?i)^[a-z_]\w*\s*\.\s*(?:recordcount|currentrow)$`)
-)
+// isQueryCountExpr reports whether expr matches
+// `(?i)^[a-z_]\w*\s*\.\s*(?:recordcount|currentrow)$`.
+func isQueryCountExpr(expr string) bool {
+	end, ok := lex.ScanWord(expr, 0)
+	if !ok {
+		return false
+	}
+
+	i := lex.SkipRegexpSpace(expr, end)
+	if i >= len(expr) || expr[i] != '.' {
+		return false
+	}
+
+	rest := expr[lex.SkipRegexpSpace(expr, i+1):]
+
+	return strings.EqualFold(rest, "recordcount") || strings.EqualFold(rest, "currentrow")
+}
+
+// parseBuiltinCallHead matches `^([A-Za-z_]\w*)\s*\(` and returns the
+// lowercased function name and offset of `(`.
+func parseBuiltinCallHead(expr string) (string, int, bool) {
+	end, ok := lex.ScanWord(expr, 0)
+	if !ok {
+		return "", 0, false
+	}
+
+	lparen := lex.SkipRegexpSpace(expr, end)
+	if lparen >= len(expr) || expr[lparen] != '(' {
+		return "", 0, false
+	}
+
+	return strings.ToLower(expr[:end]), lparen, true
+}
 
 // safeBuiltinValue reports whether expr is a call to a built-in that can only
 // produce a number, a date or a boolean (or a formatted one, with a literal
@@ -774,16 +1015,15 @@ var (
 func safeBuiltinValue(expr string) bool {
 	expr = strings.TrimSpace(expr)
 
-	if queryCountRe.MatchString(expr) {
+	if isQueryCountExpr(expr) {
 		return true
 	}
 
-	m := builtinCallHeadRe.FindStringSubmatchIndex(expr)
-	if m == nil || !closesAtEnd(expr, m[1]-1) {
+	name, lparen, ok := parseBuiltinCallHead(expr)
+	if !ok || !closesAtEnd(expr, lparen) {
 		return false
 	}
 
-	name := strings.ToLower(expr[m[2]:m[3]])
 	if valueBuiltins[name] {
 		return true
 	}
@@ -793,7 +1033,7 @@ func safeBuiltinValue(expr string) bool {
 		return false
 	}
 
-	args := splitArgs(expr[m[1] : len(expr)-1])
+	args := splitArgs(expr[lparen+1 : len(expr)-1])
 	if len(args) <= pos {
 		return true
 	}

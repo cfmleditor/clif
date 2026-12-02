@@ -465,3 +465,30 @@ projects saw no change.
   or as a `<cfargument>` is the function's own; a page-level field of the same
   name (a file input `keystoreFile`, say) no longer makes it a request read.
   Test: the `funclocal.cfm` case in `TestUnscopedRequestVariable`.
+
+## No hardcoded `regexp` in the parser, scanner, resolver, formatter, or linter
+
+**Decision:** production code across `internal/` and `cmd/` does not use
+`regexp` for fixed-syntax scanning, matching, or parsing. Hand-written byte
+scanners (using `internal/lex` and `parser.IndexFoldFrom`) are used instead.
+`regexp` is reserved strictly for user-supplied patterns from configuration or
+CFML source:
+
+- `internal/lint/rc.go` (`.cflintrc` `excludes` file patterns)
+- `internal/lint/rules_queryparam.go` (`QueryParamChecker` `allowVar`/`allowLine`)
+- `internal/parser/ast.go` (`.clif.json` `componentResolvers` regex matches)
+- `internal/parser/mapping_sources.go` (evaluating CFML `reReplace`/`reReplaceNoCase`)
+- `internal/resolve/di.go` (DI `transientPattern`/`singletonPattern`)
+
+**Why:** Go's `regexp` engine adds avoidable per-byte scanning and compilation
+overhead on large codebases, carries subtle Unicode case-folding behaviour
+under `(?i)` (`ſ`/`K`) that CFML identifiers do not have, and obscures simple
+lexical rules behind dense patterns. Hand-written scanners are faster,
+predictable, allocation-light, and easier to audit alongside the rest of the
+parser and linter.
+
+**Test:** `TestNoHardcodedRegexpInProductionCode` (`internal/lint/no_regexp_test.go`)
+walks `internal/` and `cmd/` and fails if any non-test file outside the allowlist
+imports `"regexp"`. `TestDirectScansMatchTheRegexpsTheyReplaced` and
+`TestVariablesWritesMatchesTheRegexpItReplaced` hold the non-trivial scanners
+against the patterns they replaced on randomized inputs.

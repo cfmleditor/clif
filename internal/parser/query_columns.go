@@ -249,6 +249,14 @@ func splitColumnList(list string) []string {
 	return out
 }
 
+// SQLSelectColumns returns the column names of sql's first top-level SELECT:
+// the alias of each item, or the column's own name with its table dropped.
+// known is false when the list cannot be read whole: `*`, `#…#`, a CF tag in
+// the SELECT list, or no SELECT.
+func SQLSelectColumns(sql string) (columns []string, known bool) {
+	return sqlSelectColumns(sql)
+}
+
 // sqlSelectColumns is the names a SELECT's columns are given: the alias of
 // each item, or the column's own name with its table dropped. known is false
 // when the list cannot be read whole: `*`, or no SELECT.
@@ -282,25 +290,48 @@ func sqlSelectColumns(sql string) (columns []string, known bool) {
 	return columns, true
 }
 
-// selectListBounds is where the item list of the first SELECT in sql stands:
-// after the keyword and any DISTINCT, ALL or TOP n, up to its FROM at the
-// statement's own level, or the end when there is none.
+// selectListBounds is where the item list of the first top-level SELECT in sql
+// stands: after the keyword and any DISTINCT, ALL or TOP n [PERCENT] [WITH TIES],
+// up to its FROM at the statement's own level, or the end when there is none.
 func selectListBounds(sql string) (from, to int, ok bool) {
-	i := sqlWordAt(sql, 0, "select")
+	i := findTopLevelSQLWord(sql, "select")
 	if i < 0 {
 		return 0, 0, false
 	}
 
-	from = i
+	from = i + len("select")
 
-	for _, skip := range []string{"distinct", "all"} {
-		if j := sqlWordAt(sql, from, skip); j >= 0 {
+	for {
+		if j := sqlWordAt(sql, from, "distinct"); j >= 0 {
 			from = j
-		}
-	}
 
-	if j := sqlWordAt(sql, from, "top"); j >= 0 {
-		from = skipSQLNumberOrParens(sql, j)
+			continue
+		}
+
+		if j := sqlWordAt(sql, from, "all"); j >= 0 {
+			from = j
+
+			continue
+		}
+
+		if j := sqlWordAt(sql, from, "top"); j >= 0 {
+			next := skipSQLNumberOrParens(sql, j)
+			if p := sqlWordAt(sql, next, "percent"); p >= 0 {
+				next = p
+			}
+
+			if w := sqlWordAt(sql, next, "with"); w >= 0 {
+				if t := sqlWordAt(sql, w, "ties"); t >= 0 {
+					next = t
+				}
+			}
+
+			from = next
+
+			continue
+		}
+
+		break
 	}
 
 	depth := 0
@@ -313,7 +344,7 @@ func selectListBounds(sql string) (from, to int, ok bool) {
 			depth--
 		case c == '\'' || c == '"':
 			k = skipSQLString(sql, k)
-		case depth == 0 && isSQLWordStart(sql, k) && sqlWordAt(sql, k, "from") == k+len("from"):
+		case depth == 0 && lex.AtWordBoundary(sql, k) && sqlWordAt(sql, k, "from") == k+len("from"):
 			return from, k, true
 		}
 	}
@@ -321,32 +352,42 @@ func selectListBounds(sql string) (from, to int, ok bool) {
 	return from, len(sql), true
 }
 
+// findTopLevelSQLWord returns the start offset of the first whole-word
+// occurrence of word in sql outside parentheses and quotes, or -1.
+func findTopLevelSQLWord(sql, word string) int {
+	depth := 0
+
+	for k := 0; k < len(sql); k++ {
+		switch c := sql[k]; {
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == '\'' || c == '"':
+			k = skipSQLString(sql, k)
+		case depth == 0 && lex.AtWordBoundary(sql, k) && sqlWordAt(sql, k, word) == k+len(word):
+			return k
+		}
+	}
+
+	return -1
+}
+
 // sqlWordAt is the offset just past the word w, which must follow the blanks
 // at from, or -1.
 func sqlWordAt(sql string, from int, w string) int {
-	i := from
-	for i < len(sql) && lex.IsRegexpSpace(sql[i]) {
-		i++
+	i := lex.SkipRegexpSpace(sql, from)
+	if end, ok := lex.MatchWordFoldAt(sql, i, w); ok {
+		return end
 	}
 
-	end := i + len(w)
-	if end > len(sql) || !strings.EqualFold(sql[i:end], w) || end < len(sql) && lex.IsWord(sql[end]) {
-		return -1
-	}
-
-	return end
+	return -1
 }
-
-// isSQLWordStart reports whether a word begins at k, not part of a longer one.
-func isSQLWordStart(sql string, k int) bool { return k == 0 || !lex.IsWord(sql[k-1]) }
 
 // skipSQLNumberOrParens is the offset past the number, or the parenthesised
 // number, that follows TOP.
 func skipSQLNumberOrParens(sql string, from int) int {
-	i := from
-	for i < len(sql) && lex.IsRegexpSpace(sql[i]) {
-		i++
-	}
+	i := lex.SkipRegexpSpace(sql, from)
 
 	if i < len(sql) && sql[i] == '(' {
 		if c := strings.IndexByte(sql[i:], ')'); c >= 0 {
@@ -366,20 +407,8 @@ func skipSQLNumberOrParens(sql string, from int) int {
 // skipSQLString is the offset of the quote that closes the string opened at
 // k, or the last byte; a doubled quote is part of the string.
 func skipSQLString(sql string, k int) int {
-	q := sql[k]
-
-	for i := k + 1; i < len(sql); i++ {
-		if sql[i] != q {
-			continue
-		}
-
-		if i+1 < len(sql) && sql[i+1] == q {
-			i++
-
-			continue
-		}
-
-		return i
+	if end := lex.ClosingQuote(sql, k); end >= 0 {
+		return end
 	}
 
 	return len(sql) - 1
@@ -416,6 +445,14 @@ func splitSQLTopLevel(s string, sep byte) []string {
 // with its table dropped (`u.name`). A call or expression with no alias has
 // none.
 func columnName(item string) string {
+	// T-SQL `alias = expr` form (not `a == b`).
+	if end, ok := lex.ScanWord(item, 0); ok {
+		eq := lex.SkipRegexpSpace(item, end)
+		if eq+1 < len(item) && item[eq] == '=' && item[eq+1] != '=' {
+			return item[:end]
+		}
+	}
+
 	depth, cut := 0, -1
 
 	for i := 0; i < len(item); i++ {

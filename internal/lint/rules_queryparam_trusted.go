@@ -2,10 +2,10 @@ package lint
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/resolve"
 )
@@ -76,19 +76,56 @@ func newTrustedCalls(fc *FileContext, entries []string) *trustedCalls {
 	return t
 }
 
-var trustedCallHeadRe = regexp.MustCompile(`^([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\(`)
+// parseDottedCallHead matches `ident ( . ident )* (` at the start of expr,
+// returning the lowercased dot-joined callee and the offset of `(`.
+func parseDottedCallHead(expr string) (string, int, bool) {
+	end, ok := lex.ScanWord(expr, 0)
+	if !ok {
+		return "", 0, false
+	}
+
+	var b strings.Builder
+	b.WriteString(strings.ToLower(expr[:end]))
+
+	i := end
+
+	for {
+		j := lex.SkipRegexpSpace(expr, i)
+		if j >= len(expr) || expr[j] != '.' {
+			i = j
+
+			break
+		}
+
+		k := lex.SkipRegexpSpace(expr, j+1)
+
+		nextEnd, ok := lex.ScanWord(expr, k)
+		if !ok {
+			return "", 0, false
+		}
+
+		b.WriteByte('.')
+		b.WriteString(strings.ToLower(expr[k:nextEnd]))
+
+		i = nextEnd
+	}
+
+	if i >= len(expr) || expr[i] != '(' {
+		return "", 0, false
+	}
+
+	return b.String(), i, true
+}
 
 // trusted reports whether expr, at file offset off, is a single call to a
 // trusted function.
 func (t *trustedCalls) trusted(expr string, off int) bool {
 	expr = strings.TrimSpace(expr)
 
-	m := trustedCallHeadRe.FindStringSubmatchIndex(expr)
-	if m == nil || !closesAtEnd(expr, m[1]-1) {
+	callee, lparen, ok := parseDottedCallHead(expr)
+	if !ok || !closesAtEnd(expr, lparen) {
 		return false
 	}
-
-	callee := strings.ToLower(strings.Join(strings.Fields(expr[m[2]:m[3]]), ""))
 
 	receiver, method, qualified := strings.CutLast(callee, ".")
 	if !qualified {

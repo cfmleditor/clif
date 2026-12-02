@@ -16,7 +16,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -1564,7 +1563,7 @@ func (f *Formatter) sourceIndent(n *sitter.Node) string {
 // HTML: the kind that is kept as written. It does not look at the markers, so a caller that
 // has not checked for them must.
 func holdsCommentedMarkup(raw string) bool {
-	return strings.HasPrefix(raw, "<!---") && strings.HasSuffix(raw, "--->") && strings.Contains(raw, "\n") && commentedMarkupPattern.MatchString(raw[5:len(raw)-4])
+	return strings.HasPrefix(raw, "<!---") && strings.HasSuffix(raw, "--->") && strings.Contains(raw, "\n") && hasCommentedMarkup(raw[5:len(raw)-4])
 }
 
 // rebaseComment moves a comment that is kept as written to the depth it is being written at.
@@ -1593,10 +1592,44 @@ func (f *Formatter) rebaseComment(raw, sourceIndent string) string {
 	return strings.Join(lines, "\n")
 }
 
-// commentedMarkupPattern matches a tag or an end tag: a less-than sign that does not follow
+// hasCommentedMarkup matches a tag or an end tag: a less-than sign that does not follow
 // a word character, a letter or a slash and then a name, and a space, a slash or `>` after it.
 // `a < b` and `a<b` do not match.
-var commentedMarkupPattern = regexp.MustCompile(`(?:^|\W)</?[A-Za-z][\w:.-]*(?:[\s/>]|$)`)
+func hasCommentedMarkup(s string) bool {
+	for pos := 0; pos < len(s); {
+		rel := strings.IndexByte(s[pos:], '<')
+		if rel < 0 {
+			return false
+		}
+
+		i := pos + rel
+		pos = i + 1
+
+		if i > 0 && lex.IsWord(s[i-1]) {
+			continue
+		}
+
+		j := i + 1
+		if j < len(s) && s[j] == '/' {
+			j++
+		}
+
+		if j >= len(s) || !lex.IsASCIILetter(s[j]) {
+			continue
+		}
+
+		j++
+		for j < len(s) && (lex.IsWord(s[j]) || s[j] == ':' || s[j] == '.' || s[j] == '-') {
+			j++
+		}
+
+		if j == len(s) || lex.IsRegexpSpace(s[j]) || s[j] == '/' || s[j] == '>' {
+			return true
+		}
+	}
+
+	return false
+}
 
 // normalizeCFComment collapses extra internal whitespace in <!--- ... ---> comments.
 //

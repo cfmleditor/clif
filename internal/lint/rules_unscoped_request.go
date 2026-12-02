@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"iter"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -178,34 +177,121 @@ func seededFromRequest(src, name string, offset int) bool {
 		offset = len(src)
 	}
 
-	return seedRe(name).MatchString(maskCFMLComments(src[:offset]))
+	return findSeedEnd(parser.BlankCFMLComments(src[:offset]), name) >= 0
 }
 
-func seedRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)(?:^|[^\w.])(?:variables\s*\.\s*)?` + regexp.QuoteMeta(name) + `\s*=\s*(?:url|form)\s*\.\s*` + regexp.QuoteMeta(name) + `\b`)
+// findSeedEnd returns the end offset of the first `(?:variables.)?name =
+// (?:url|form).name\b` match in masked, or -1 if none.
+func findSeedEnd(masked, name string) int {
+	if name == "" {
+		return -1
+	}
+
+	for pos := 0; pos < len(masked); {
+		i := parser.IndexFoldFrom(masked, name, pos)
+		if i < 0 {
+			return -1
+		}
+
+		pos = i + 1
+		if !isVarAssignLeftBoundary(masked, i) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(masked, i+len(name))
+		if j >= len(masked) || masked[j] != '=' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(masked, j+1)
+		if end, ok := lex.MatchWordFoldAt(masked, j, "url"); ok {
+			j = end
+		} else if end, ok := lex.MatchWordFoldAt(masked, j, "form"); ok {
+			j = end
+		} else {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(masked, j)
+		if j >= len(masked) || masked[j] != '.' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(masked, j+1)
+		if end, ok := lex.MatchWordFoldAt(masked, j, name); ok {
+			return end
+		}
+	}
+
+	return -1
+}
+
+// hasURLOrFormDotRef reports whether s contains `\b(?:url|form)\s*\.\s*<name>\b`
+// (case-insensitive).
+func hasURLOrFormDotRef(s, name string) bool {
+	if name == "" {
+		return false
+	}
+
+	for pos := 0; pos < len(s); {
+		i := parser.IndexFoldFrom(s, name, pos)
+		if i < 0 {
+			return false
+		}
+
+		pos = i + 1
+
+		end := i + len(name)
+		if end < len(s) && lex.IsWord(s[end]) {
+			continue
+		}
+
+		j := i
+		for j > 0 && lex.IsRegexpSpace(s[j-1]) {
+			j--
+		}
+
+		if j == 0 || s[j-1] != '.' {
+			continue
+		}
+
+		j--
+		for j > 0 && lex.IsRegexpSpace(s[j-1]) {
+			j--
+		}
+
+		if j >= 3 && strings.EqualFold(s[j-3:j], "url") && lex.AtWordBoundary(s, j-3) {
+			return true
+		}
+
+		if j >= 4 && strings.EqualFold(s[j-4:j], "form") && lex.AtWordBoundary(s, j-4) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // requestSeeds is seededFromRequest for one page, read many times. It masks
 // the page's comments once and searches it once per name, rather than
-// compiling a pattern and masking and searching everything before the offset
-// for every read, which grew with the square of the page's length.
+// masking and searching everything before the offset for every read, which
+// grew with the square of the page's length.
 //
 // A match in the text before offset is one in the whole text ending by
 // offset, and the first match is the one ending first, as two matches cannot
 // nest: each holds one '=', and two holding the same one end alike. A cut
 // through a comment changes nothing: the text before it masks the unclosed
 // comment to its end, as the whole text masks it past the cut, and a cut
-// through the opener leaves `<!-`, which the pattern reads as it reads
-// spaces. A cut between two word characters does, as the pattern's closing \b
-// holds before it and not in the whole text, and seededFromRequest answers
-// that one.
+// through the opener leaves `<!-`, which the scan reads as it reads spaces.
+// A cut between two word characters does, as the closing word boundary holds
+// before it and not in the whole text, and seededFromRequest answers that one.
 type requestSeeds struct {
 	src, masked string
 	first       map[string]int // name -> where its first match ends, or -1
 }
 
 func newRequestSeeds(src string) *requestSeeds {
-	return &requestSeeds{src: src, masked: maskCFMLComments(src), first: map[string]int{}}
+	return &requestSeeds{src: src, masked: parser.BlankCFMLComments(src), first: map[string]int{}}
 }
 
 func (r *requestSeeds) seeded(name string, offset int) bool {
@@ -217,11 +303,7 @@ func (r *requestSeeds) seeded(name string, offset int) bool {
 
 	end, ok := r.first[name]
 	if !ok {
-		end = -1
-		if loc := seedRe(name).FindStringIndex(r.masked); loc != nil {
-			end = loc[1]
-		}
-
+		end = findSeedEnd(r.masked, name)
 		r.first[name] = end
 	}
 
@@ -235,42 +317,160 @@ type unscopedSite struct {
 	offset int
 }
 
-var (
-	// unscopedDefinedScan finds isDefined("x") and ParameterExists(x):
-	// `(?i)\b(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`.
-	unscopedDefinedScan = &anchoredScan{
-		full:  regexp.MustCompile(`(?i)\b(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`),
-		words: []string{"isdefined", "parameterexists"},
-		tail:  regexp.MustCompile(`(?i)\A(?:isDefined|ParameterExists)\s*\(\s*["']?([A-Za-z_][\w.]*)["']?\s*\)`),
-		at:    atWordBoundary,
+// scanDottedIdent scans `[A-Za-z_][\w.]*` starting at s[i].
+func scanDottedIdent(s string, i int) (int, bool) {
+	if i >= len(s) || !lex.IsWordStart(s[i]) {
+		return i, false
 	}
 
-	// unscopedParamScan finds script params, `param name="x"` and `param x=`:
-	// `(?i)(?:^|[;{}\s])param\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`.
-	unscopedParamScan = &anchoredScan{
-		full:  regexp.MustCompile(`(?i)(?:^|[;{}\s])param\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`),
-		words: []string{"param"},
-		tail:  regexp.MustCompile(`(?i)\Aparam\s+(?:name\s*=\s*["']([A-Za-z_][\w.]*)["']|([A-Za-z_][\w.]*)\s*=)`),
-		at: func(s string, i int) (int, bool) {
-			if i == 0 {
-				return 0, true
+	j := i + 1
+	for j < len(s) && (lex.IsWord(s[j]) || s[j] == '.') {
+		j++
+	}
+
+	return j, true
+}
+
+// findUnscopedDefined finds `isDefined("x")` and `ParameterExists(x)` calls in
+// s, returning [start, end, nameStart, nameEnd] per match.
+func findUnscopedDefined(s string) [][]int {
+	var out [][]int
+
+	nextIsDef, nextParam := -2, -2
+
+	for pos := 0; pos < len(s); {
+		if nextIsDef != -1 && nextIsDef < pos {
+			nextIsDef = parser.IndexFoldFrom(s, "isdefined", pos)
+		}
+
+		if nextParam != -1 && nextParam < pos {
+			nextParam = parser.IndexFoldFrom(s, "parameterexists", pos)
+		}
+
+		var i, wordLen int
+
+		switch {
+		case nextIsDef >= 0 && (nextParam < 0 || nextIsDef <= nextParam):
+			i, wordLen = nextIsDef, len("isdefined")
+		case nextParam >= 0:
+			i, wordLen = nextParam, len("parameterexists")
+		default:
+			return out
+		}
+
+		pos = i + 1
+		if !lex.AtWordBoundary(s, i) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(s, i+wordLen)
+		if j >= len(s) || s[j] != '(' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(s, j+1)
+		if j < len(s) && lex.IsQuote(s[j]) {
+			j++
+		}
+
+		nameStart := j
+
+		nameEnd, ok := scanDottedIdent(s, nameStart)
+		if !ok {
+			continue
+		}
+
+		j = nameEnd
+		if j < len(s) && lex.IsQuote(s[j]) {
+			j++
+		}
+
+		j = lex.SkipRegexpSpace(s, j)
+		if j >= len(s) || s[j] != ')' {
+			continue
+		}
+
+		end := j + 1
+		out = append(out, []int{i, end, nameStart, nameEnd})
+		pos = end
+	}
+
+	return out
+}
+
+// findUnscopedParams finds script params (`param name="x"` and `param x=`) in
+// s, returning [start, end, nameAttrS, nameAttrE, bareS, bareE] per match.
+func findUnscopedParams(s string) [][]int {
+	var out [][]int
+
+	for pos := 0; pos < len(s); {
+		i := parser.IndexFoldFrom(s, "param", pos)
+		if i < 0 {
+			return out
+		}
+
+		pos = i + 1
+
+		start := i
+		if i > 0 {
+			c := s[i-1]
+			if c != ';' && c != '{' && c != '}' && !lex.IsRegexpSpace(c) {
+				continue
 			}
 
-			c := s[i-1]
+			start = i - 1
+		}
 
-			// A match ends on '=' or a quote, so c is never the end of the
-			// match before.
-			return i - 1, c == ';' || c == '{' || c == '}' || lex.IsRegexpSpace(c)
-		},
+		j := i + len("param")
+		if j >= len(s) || !lex.IsRegexpSpace(s[j]) {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(s, j)
+
+		// Branch 1: `name = "ident"` or `name = 'ident'`.
+		if end, ok := lex.MatchWordFoldAt(s, j, "name"); ok {
+			k := lex.SkipRegexpSpace(s, end)
+			if k < len(s) && s[k] == '=' {
+				k = lex.SkipRegexpSpace(s, k+1)
+				if k < len(s) && lex.IsQuote(s[k]) {
+					nameStart := k + 1
+					if nameEnd, ok := scanDottedIdent(s, nameStart); ok && nameEnd < len(s) && lex.IsQuote(s[nameEnd]) {
+						matchEnd := nameEnd + 1
+						out = append(out, []int{start, matchEnd, nameStart, nameEnd, -1, -1})
+						pos = matchEnd
+
+						continue
+					}
+				}
+			}
+		}
+
+		// Branch 2: `ident =`.
+		nameEnd, ok := scanDottedIdent(s, j)
+		if !ok {
+			continue
+		}
+
+		k := lex.SkipRegexpSpace(s, nameEnd)
+		if k >= len(s) || s[k] != '=' {
+			continue
+		}
+
+		matchEnd := k + 1
+		out = append(out, []int{start, matchEnd, -1, -1, j, nameEnd})
+		pos = matchEnd
 	}
-)
+
+	return out
+}
 
 // unscopedParams finds the unscoped cfparam, param and isDefined sites in src
 // outside comments. A cfparam whose default reads the same name from URL or
 // FORM (`<cfparam name="x" default="#URL.x#">`) already takes the request
 // value and is left out.
 func unscopedParams(src string) []unscopedSite {
-	masked := maskCFMLComments(src)
+	masked := parser.BlankCFMLComments(src)
 
 	var out []unscopedSite
 
@@ -285,7 +485,7 @@ func unscopedParams(src string) []unscopedSite {
 		}
 
 		root := rootName(name)
-		if def, ok := tag.Attr("default"); ok && regexp.MustCompile(`(?i)\b(?:url|form)\s*\.\s*`+regexp.QuoteMeta(root)+`\b`).MatchString(def) {
+		if def, ok := tag.Attr("default"); ok && hasURLOrFormDotRef(def, root) {
 			continue
 		}
 
@@ -297,7 +497,7 @@ func unscopedParams(src string) []unscopedSite {
 			continue
 		}
 
-		for _, m := range unscopedParamScan.findAll(r.Text, -1) {
+		for _, m := range findUnscopedParams(r.Text) {
 			name := ""
 			if m[2] >= 0 {
 				name = r.Text[m[2]:m[3]]
@@ -311,7 +511,7 @@ func unscopedParams(src string) []unscopedSite {
 		}
 	}
 
-	for _, m := range unscopedDefinedScan.findAll(masked, -1) {
+	for _, m := range findUnscopedDefined(masked) {
 		if name := masked[m[2]:m[3]]; unscopedRoot(name) {
 			out = append(out, unscopedSite{"isDefined", rootName(name), m[0]})
 		}
@@ -320,35 +520,6 @@ func unscopedParams(src string) []unscopedSite {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].offset < out[j].offset })
 
 	return out
-}
-
-// maskCFMLComments blanks every <!--- ---> comment in s to spaces, keeping
-// line breaks and offsets, so commented-out code is not read.
-func maskCFMLComments(s string) string {
-	i := strings.Index(s, "<!---")
-	if i < 0 {
-		return s
-	}
-
-	b := []byte(s)
-
-	for i >= 0 {
-		end := parser.SkipCFMLComment(s, i)
-		for k := i; k < end; k++ {
-			if b[k] != '\n' && b[k] != '\r' {
-				b[k] = ' '
-			}
-		}
-
-		next := strings.Index(s[end:], "<!---")
-		if next < 0 {
-			break
-		}
-
-		i = end + next
-	}
-
-	return string(b)
 }
 
 func rootName(name string) string {
@@ -385,7 +556,7 @@ func requestEvidence(fc *FileContext, src string) map[string]bool {
 		}
 	}
 
-	for _, m := range selfRequestScan.findAll(src, -1) {
+	for _, m := range findSelfRequestRefs(src) {
 		for k := 2; k < len(m); k += 2 {
 			if m[k] < m[k+1] {
 				out[strings.ToLower(src[m[k]:m[k+1]])] = true
@@ -403,24 +574,266 @@ func requestEvidence(fc *FileContext, src string) map[string]bool {
 	return out
 }
 
-// selfRequestScan finds URL.x, FORM.x, URL["x"] and FORM['x']:
-// `(?i)\b(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`.
-var selfRequestScan = &anchoredScan{
-	full:  regexp.MustCompile(`(?i)\b(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`),
-	words: []string{"url", "form"},
-	tail:  regexp.MustCompile(`(?i)\A(?:url|form)\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*["']([A-Za-z_]\w*)["']\s*\])`),
-	at:    atWordBoundary,
-}
+// findSelfRequestRefs finds `URL.x`, `FORM.x`, `URL["x"]` and `FORM['x']` in
+// s, returning [start, end, dotS, dotE, bracketS, bracketE] per match.
+func findSelfRequestRefs(s string) [][]int {
+	var out [][]int
 
-// atFormTag is pageFormScan's test of a '<': the tag's name, the letters, digits,
-// '_' and ':' after it, must hold "form" for <form>, <cfform> or <x:form>.
-func atFormTag(s string, i int) (int, bool) {
-	j := i + 1
-	for j < len(s) && (lex.IsWord(s[j]) || s[j] == ':') {
-		j++
+	nextURL, nextForm := -2, -2
+
+	for pos := 0; pos < len(s); {
+		if nextURL != -1 && nextURL < pos {
+			nextURL = parser.IndexFoldFrom(s, "url", pos)
+		}
+
+		if nextForm != -1 && nextForm < pos {
+			nextForm = parser.IndexFoldFrom(s, "form", pos)
+		}
+
+		var i, wordLen int
+
+		switch {
+		case nextURL >= 0 && (nextForm < 0 || nextURL <= nextForm):
+			i, wordLen = nextURL, len("url")
+		case nextForm >= 0:
+			i, wordLen = nextForm, len("form")
+		default:
+			return out
+		}
+
+		pos = i + 1
+		if !lex.AtWordBoundary(s, i) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(s, i+wordLen)
+		if j >= len(s) {
+			continue
+		}
+
+		switch s[j] {
+		case '.':
+			k := lex.SkipRegexpSpace(s, j+1)
+
+			end, ok := lex.ScanWord(s, k)
+			if !ok {
+				continue
+			}
+
+			out = append(out, []int{i, end, k, end, -1, -1})
+			pos = end
+		case '[':
+			k := lex.SkipRegexpSpace(s, j+1)
+			if k >= len(s) || !lex.IsQuote(s[k]) {
+				continue
+			}
+
+			nameStart := k + 1
+
+			nameEnd, ok := lex.ScanWord(s, nameStart)
+			if !ok || nameEnd >= len(s) || !lex.IsQuote(s[nameEnd]) {
+				continue
+			}
+
+			k = lex.SkipRegexpSpace(s, nameEnd+1)
+			if k >= len(s) || s[k] != ']' {
+				continue
+			}
+
+			end := k + 1
+			out = append(out, []int{i, end, -1, -1, nameStart, nameEnd})
+			pos = end
+		}
 	}
 
-	return i, parser.IndexFold(s[i+1:j], "form") >= 0
+	return out
+}
+
+// matchFormOpenTag reports whether s[i:] begins with `<form`, `<cfform`, or
+// `<[a-z]+:form` (case-insensitive) followed by a word boundary, returning the
+// offset immediately after the tag name.
+func matchFormOpenTag(s string, i int) (int, bool) {
+	if i >= len(s) || s[i] != '<' {
+		return 0, false
+	}
+
+	j := i + 1
+	if end, ok := lex.MatchWordFoldAt(s, j, "form"); ok {
+		return end, true
+	}
+
+	if end, ok := lex.MatchWordFoldAt(s, j, "cfform"); ok {
+		return end, true
+	}
+
+	k := j
+	for k < len(s) && lex.IsASCIILetter(s[k]) {
+		k++
+	}
+
+	if k > j && k < len(s) && s[k] == ':' {
+		if end, ok := lex.MatchWordFoldAt(s, k+1, "form"); ok {
+			return end, true
+		}
+	}
+
+	return 0, false
+}
+
+// findFormCloseTag finds the earliest `</form>`, `</cfform>`, or
+// `</[a-z]+:form>` (case-insensitive) at or after start in s, returning its
+// [start, end] offsets or (-1, -1).
+func findFormCloseTag(s string, start int) (closeStart, closeEnd int) {
+	for pos := start; pos < len(s); {
+		rel := strings.Index(s[pos:], "</")
+		if rel < 0 {
+			return -1, -1
+		}
+
+		i := pos + rel
+		j := i + 2
+
+		if lex.HasPrefixFold(s[j:], "form>") {
+			return i, j + len("form>")
+		}
+
+		if lex.HasPrefixFold(s[j:], "cfform>") {
+			return i, j + len("cfform>")
+		}
+
+		k := j
+		for k < len(s) && lex.IsASCIILetter(s[k]) {
+			k++
+		}
+
+		if k > j && k < len(s) && s[k] == ':' && lex.HasPrefixFold(s[k+1:], "form>") {
+			return i, k + 1 + len("form>")
+		}
+
+		pos = i + 2
+	}
+
+	return -1, -1
+}
+
+// findFormActionPage searches openAttrs (between `<form` and `>`) for
+// `\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["']`, returning the
+// [actionS, actionE, pageS, pageE] offsets relative to openAttrs, or ok=false.
+func findFormActionPage(openAttrs string) (actionS, actionE, pageS, pageE int, ok bool) {
+	for pos := 0; pos < len(openAttrs); {
+		i := parser.IndexFoldFrom(openAttrs, "action", pos)
+		if i < 0 {
+			break
+		}
+
+		pos = i + 1
+		if !lex.AtWordBoundary(openAttrs, i) {
+			continue
+		}
+
+		endAction := i + len("action")
+		if endAction < len(openAttrs) && lex.IsWord(openAttrs[endAction]) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(openAttrs, endAction)
+		if j >= len(openAttrs) || openAttrs[j] != '=' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(openAttrs, j+1)
+		if j >= len(openAttrs) || !lex.IsQuote(openAttrs[j]) {
+			continue
+		}
+
+		valStart := j + 1
+		// Value ends at the next `"` or `'` (matching `[^"']*["']`).
+		valEnd := valStart
+		for valEnd < len(openAttrs) && !lex.IsQuote(openAttrs[valEnd]) {
+			valEnd++
+		}
+
+		if valEnd >= len(openAttrs) {
+			continue
+		}
+
+		// Search for `([\w\-]+\.cfm)` inside the prefix before `?` or `#`.
+		prefixEnd := valStart
+		for prefixEnd < valEnd && openAttrs[prefixEnd] != '?' && openAttrs[prefixEnd] != '#' {
+			prefixEnd++
+		}
+
+		prefix := openAttrs[valStart:prefixEnd]
+		for p := 0; p < len(prefix); {
+			cfm := parser.IndexFoldFrom(prefix, ".cfm", p)
+			if cfm < 0 {
+				break
+			}
+
+			ps := cfm
+			for ps > 0 && pageNameByte(prefix[ps-1]) {
+				ps--
+			}
+
+			if ps < cfm {
+				pe := cfm + len(".cfm")
+				actionS, actionE, pageS, pageE, ok = valStart, valStart+pe, valStart+ps, valStart+pe, true
+
+				break
+			}
+
+			p = cfm + 1
+		}
+	}
+
+	return actionS, actionE, pageS, pageE, ok
+}
+
+// findPageForms finds `<form|cfform|ns:form ... action="...file.cfm...">...</form>`
+// blocks in s, returning [start, end, actionS, actionE, pageS, pageE, bodyS, bodyE]
+// per match.
+func findPageForms(s string) [][]int {
+	var out [][]int
+
+	for pos := 0; pos < len(s); {
+		rel := strings.IndexByte(s[pos:], '<')
+		if rel < 0 {
+			return out
+		}
+
+		i := pos + rel
+		pos = i + 1
+
+		tagEnd, ok := matchFormOpenTag(s, i)
+		if !ok {
+			continue
+		}
+
+		gtRel := strings.IndexByte(s[tagEnd:], '>')
+		if gtRel < 0 {
+			continue
+		}
+
+		gt := tagEnd + gtRel
+		openAttrs := s[tagEnd:gt]
+
+		aS, aE, pS, pE, ok := findFormActionPage(openAttrs)
+		if !ok {
+			continue
+		}
+
+		bodyStart := gt + 1
+
+		closeStart, closeEnd := findFormCloseTag(s, bodyStart)
+		if closeStart < 0 {
+			continue
+		}
+
+		out = append(out, []int{i, closeEnd, tagEnd + aS, tagEnd + aE, tagEnd + pS, tagEnd + pE, bodyStart, closeStart})
+		pos = closeEnd
+	}
+
+	return out
 }
 
 // requestParamIndex holds, for each page name (lowercased base name), the
@@ -437,28 +850,74 @@ func (x *requestParamIndex) forPage(base string) map[string]bool {
 	return x.params[strings.ToLower(base)]
 }
 
-var (
-	requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
-	pageFormScan   = &anchoredScan{
-		full:  regexp.MustCompile(`(?is)<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`),
-		words: []string{"<"},
-		tail:  regexp.MustCompile(`(?is)\A<(?:form|cfform|[a-z]+:form)\b[^>]*\baction\s*=\s*["']([^"'?#]*?([\w\-]+\.cfm))[^"']*["'][^>]*>(.*?)(?:</form>|</cfform>|</[a-z]+:form>)`),
-		at:    atFormTag,
-	}
-	pageTagRe     = regexp.MustCompile(`(?is)<([A-Za-z]\w*(?::\w+)?)\b([^>]*)>`)
-	idFieldNameRe = regexp.MustCompile(`(?i)<cfparam\s[^>]*name\s*=\s*["']attributes\.fieldname["'][^>]*default\s*=\s*["']#attributes\.id#["']`)
-	queryKeyRe    = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+var requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
 
-	// formAttrRes read the attributes formFields takes a field's name from.
-	formAttrRes = map[string]*regexp.Regexp{
-		"name":      formAttrRe("name"),
-		"fieldname": formAttrRe("fieldname"),
-		"id":        formAttrRe("id"),
-	}
-)
+// findFormAttr extracts the identifier value of `\b<name>\s*=\s*["']([A-Za-z_]\w*)["']`
+// (case-insensitive) from a tag's attribute text.
+func findFormAttr(attrs, name string) string {
+	for pos := 0; pos < len(attrs); {
+		i := parser.IndexFoldFrom(attrs, name, pos)
+		if i < 0 {
+			return ""
+		}
 
-func formAttrRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)\b` + name + `\s*=\s*["']([A-Za-z_]\w*)["']`)
+		pos = i + 1
+		if !lex.AtWordBoundary(attrs, i) {
+			continue
+		}
+
+		endName := i + len(name)
+		if endName < len(attrs) && lex.IsWord(attrs[endName]) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(attrs, endName)
+		if j >= len(attrs) || attrs[j] != '=' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(attrs, j+1)
+		if j >= len(attrs) || !lex.IsQuote(attrs[j]) {
+			continue
+		}
+
+		valStart := j + 1
+
+		valEnd, ok := lex.ScanWord(attrs, valStart)
+		if !ok || valEnd >= len(attrs) || !lex.IsQuote(attrs[valEnd]) {
+			continue
+		}
+
+		return attrs[valStart:valEnd]
+	}
+
+	return ""
+}
+
+// hasIDFieldNameDefault reports whether a custom-tag template declares
+// `<cfparam name="attributes.fieldname" default="#attributes.id#">`.
+func hasIDFieldNameDefault(b []byte) bool {
+	s := string(b)
+	if parser.IndexFold(s, "attributes.fieldname") < 0 {
+		return false
+	}
+
+	for _, tag := range parser.CFTags(s, "cfparam") {
+		if tag.Close {
+			continue
+		}
+
+		name, okName := tag.Attr("name")
+
+		def, okDef := tag.Attr("default")
+		if okName && okDef &&
+			strings.EqualFold(strings.TrimSpace(name), "attributes.fieldname") &&
+			strings.EqualFold(strings.TrimSpace(def), "#attributes.id#") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // pageLinks yields each `page.cfm?query` link in s: the page name, a run of
@@ -520,23 +979,54 @@ type requestIndexEntry struct {
 func formFields(body string, idFields map[string]bool) []string {
 	var out []string
 
-	attr := func(attrs, name string) string {
-		m := formAttrRes[name].FindStringSubmatch(attrs)
-		if m == nil {
-			return ""
+	for pos := 0; pos < len(body); {
+		rel := strings.IndexByte(body[pos:], '<')
+		if rel < 0 {
+			break
 		}
 
-		return m[1]
-	}
+		i := pos + rel
+		pos = i + 1
 
-	for _, t := range pageTagRe.FindAllStringSubmatch(body, -1) {
-		tag := strings.ToLower(t[1])
+		if i+1 >= len(body) || !lex.IsASCIILetter(body[i+1]) {
+			continue
+		}
+
+		j := i + 2
+		for j < len(body) && lex.IsWord(body[j]) {
+			j++
+		}
+
+		if j < len(body) && body[j] == ':' {
+			k := j + 1
+			for k < len(body) && lex.IsWord(body[k]) {
+				k++
+			}
+
+			if k > j+1 {
+				j = k
+			}
+		}
+
+		// Word boundary after tag name.
+		if j < len(body) && lex.IsWord(body[j]) {
+			continue
+		}
+
+		gtRel := strings.IndexByte(body[j:], '>')
+		if gtRel < 0 {
+			break
+		}
+
+		tag := strings.ToLower(body[i+1 : j])
+		attrs := body[j : j+gtRel]
+		pos = j + gtRel + 1
 
 		prefix, local, custom := strings.Cut(tag, ":")
 		if !custom {
 			switch prefix {
 			case "input", "select", "textarea", "button":
-				if n := attr(t[2], "name"); n != "" {
+				if n := findFormAttr(attrs, "name"); n != "" {
 					out = append(out, n)
 				}
 			}
@@ -544,10 +1034,10 @@ func formFields(body string, idFields map[string]bool) []string {
 			continue
 		}
 
-		if n := attr(t[2], "fieldname"); n != "" {
+		if n := findFormAttr(attrs, "fieldname"); n != "" {
 			out = append(out, n)
 		} else if idFields[local] {
-			if n := attr(t[2], "id"); n != "" {
+			if n := findFormAttr(attrs, "id"); n != "" {
 				out = append(out, n)
 			}
 		}
@@ -609,7 +1099,7 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 			return
 		}
 
-		if b, err := res.FS.ReadFile(p); err == nil && idFieldNameRe.Match(b) {
+		if b, err := res.FS.ReadFile(p); err == nil && hasIDFieldNameDefault(b) {
 			isIDField[i] = true
 		}
 	})
@@ -641,13 +1131,13 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 
 		for page, query := range pageLinks(s) {
 			for kv := range strings.SplitSeq(strings.ReplaceAll(query, "&amp;", "&"), "&") {
-				if k, _, _ := strings.Cut(kv, "="); queryKeyRe.MatchString(k) {
+				if k, _, _ := strings.Cut(kv, "="); lex.IsWordIdent(k) {
 					out = append(out, [2]string{page, k})
 				}
 			}
 		}
 
-		for _, m := range pageFormScan.findAll(s, -1) {
+		for _, m := range findPageForms(s) {
 			for _, f := range formFields(s[m[6]:m[7]], idFields) {
 				out = append(out, [2]string{s[m[4]:m[5]], f})
 			}
@@ -912,14 +1402,6 @@ func queryLoops(src string) queryLoopSet {
 	return out
 }
 
-var (
-	selectWordRe  = regexp.MustCompile(`(?i)\bselect\b`)
-	fromWordRe    = regexp.MustCompile(`(?i)\bfrom\b`)
-	selectLeadRe  = regexp.MustCompile(`(?i)^\s*(?:distinct\b|all\b|top\s*\(?\s*\d+\s*\)?(?:\s+percent)?(?:\s+with\s+ties)?)\s*`)
-	columnAliasRe = regexp.MustCompile(`^\s*([A-Za-z_]\w*)\s*=[^=]`)
-	columnTailRe  = regexp.MustCompile(`(?:\[([^\]]+)\]|"([^"]+)"|([A-Za-z_]\w*))\s*$`)
-)
-
 // queryColumnsByName maps each <cfquery name> in src to the lowercased
 // columns it selects. A name with any query whose columns cannot be read maps
 // to nil.
@@ -944,10 +1426,10 @@ func queryColumnsByName(src string) map[string]map[string]bool {
 		}
 
 		name := openName
-		cols := selectColumns(src[openEnd:tag.Start])
+		cols, ok := parser.SQLSelectColumns(parser.BlankCFMLComments(src[openEnd:tag.Start]))
 		openEnd = -1
 
-		if cols == nil {
+		if !ok {
 			unknown[name] = true
 
 			continue
@@ -957,8 +1439,8 @@ func queryColumnsByName(src string) map[string]map[string]bool {
 			out[name] = map[string]bool{}
 		}
 
-		for c := range cols {
-			out[name][c] = true
+		for _, c := range cols {
+			out[name][strings.ToLower(c)] = true
 		}
 	}
 
@@ -969,132 +1451,6 @@ func queryColumnsByName(src string) map[string]map[string]bool {
 	return out
 }
 
-// selectColumns reads the result columns of a query body's first top-level
-// SELECT: each item's alias, or its column name without the table. It returns
-// nil when the list cannot be read.
-func selectColumns(body string) map[string]bool {
-	body = maskCFMLComments(body)
-	if strings.Contains(body, "<cf") || strings.Contains(body, "<CF") {
-		// A <cfif> or <cfqueryparam> may sit in the WHERE clause; only the
-		// SELECT list itself must be plain.
-		body = cutAtFrom(body)
-		if body == "" || strings.Contains(strings.ToLower(body), "<cf") {
-			return nil
-		}
-	}
-
-	loc := firstTopLevel(body, selectWordRe)
-	if loc < 0 {
-		return nil
-	}
-
-	list := cutAtFrom(body[loc+len("select"):])
-	list = selectLeadRe.ReplaceAllString(list, "")
-
-	if strings.ContainsAny(list, "#*") || strings.TrimSpace(list) == "" {
-		return nil
-	}
-
-	out := map[string]bool{}
-
-	for _, item := range splitTopLevel(list) {
-		if m := columnAliasRe.FindStringSubmatch(item); m != nil {
-			out[strings.ToLower(m[1])] = true
-
-			continue
-		}
-
-		if m := columnTailRe.FindStringSubmatch(item); m != nil {
-			out[strings.ToLower(strings.TrimSpace(m[1]+m[2]+m[3]))] = true
-		}
-	}
-
-	return out
-}
-
-// cutAtFrom returns s up to its first top-level FROM (all of s when none).
-func cutAtFrom(s string) string {
-	if i := firstTopLevel(s, fromWordRe); i >= 0 {
-		return s[:i]
-	}
-
-	return s
-}
-
-// firstTopLevel returns the offset of re's first match in s outside
-// parentheses and quotes, or -1.
-func firstTopLevel(s string, re *regexp.Regexp) int {
-	for _, m := range re.FindAllStringIndex(s, -1) {
-		if depthAt(s, m[0]) == 0 {
-			return m[0]
-		}
-	}
-
-	return -1
-}
-
-func depthAt(s string, end int) int {
-	depth := 0
-
-	var quote byte
-
-	for i := range end {
-		c := s[i]
-
-		switch {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '\'' || c == '"':
-			quote = c
-		case c == '(':
-			depth++
-		case c == ')':
-			depth--
-		}
-	}
-
-	if quote != 0 {
-		return -1
-	}
-
-	return depth
-}
-
-// splitTopLevel splits a SELECT list at the commas outside parentheses and
-// quotes.
-func splitTopLevel(list string) []string {
-	var (
-		out   []string
-		quote byte
-	)
-
-	depth, start := 0, 0
-
-	for i := range len(list) {
-		c := list[i]
-
-		switch {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '\'' || c == '"':
-			quote = c
-		case c == '(':
-			depth++
-		case c == ')':
-			depth--
-		case c == ',' && depth == 0:
-			out = append(out, list[start:i])
-			start = i + 1
-		}
-	}
-
-	return append(out, list[start:])
-}
-
 // funcLocals are a template's <cffunction> bodies and the names each declares
 // for itself: `var` locals and <cfargument>s. Inside one, an unscoped read of
 // such a name is the function's own, never the request value of that name.
@@ -1103,7 +1459,40 @@ type funcLocals []struct {
 	names map[string]bool
 }
 
-var varDeclRe = regexp.MustCompile(`(?i)\bvar\s+([A-Za-z_]\w*)`)
+// findVarDecls returns every lowercased identifier declared by `\bvar\s+([A-Za-z_]\w*)`
+// (case-insensitive) in s.
+func findVarDecls(s string) []string {
+	var out []string
+
+	for pos := 0; pos < len(s); {
+		i := parser.IndexFoldFrom(s, "var", pos)
+		if i < 0 {
+			return out
+		}
+
+		pos = i + 1
+		if !lex.AtWordBoundary(s, i) {
+			continue
+		}
+
+		j := i + len("var")
+		if j >= len(s) || !lex.IsRegexpSpace(s[j]) {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(s, j)
+
+		end, ok := lex.ScanWord(s, j)
+		if !ok {
+			continue
+		}
+
+		out = append(out, strings.ToLower(s[j:end]))
+		pos = end
+	}
+
+	return out
+}
 
 func functionLocals(src string) funcLocals {
 	if parser.IndexFold(src, "cffunction") < 0 {
@@ -1131,8 +1520,8 @@ func functionLocals(src string) funcLocals {
 		body := src[start:tag.Start]
 		names := map[string]bool{}
 
-		for _, m := range varDeclRe.FindAllStringSubmatch(maskCFMLComments(body), -1) {
-			names[strings.ToLower(m[1])] = true
+		for _, name := range findVarDecls(parser.BlankCFMLComments(body)) {
+			names[name] = true
 		}
 
 		for _, arg := range parser.CFTags(body, "cfargument") {
