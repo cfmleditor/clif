@@ -656,10 +656,9 @@ func (s *Server) methodHierarchyFiles(rootFile, methodName string) []string {
 // editor buffer so unsaved declaration ranges are up to date.
 func (s *Server) funcsForFile(fileURI uri.URI, path string) []*parser.FunctionDef {
 	if content, ok := s.getDocument(fileURI); ok {
-		pr := s.parseResultOf(fileURI)
-		if pr == nil || pr.Content != content {
-			pr = parser.Parse(fileURI, content)
-		}
+		// Parse the immutable buffer snapshot rather than reading
+		// s.parseResults[fileURI], which is mutated under fileURI's docLock.
+		pr := parser.Parse(fileURI, content)
 
 		out := make([]*parser.FunctionDef, len(pr.Funcs))
 		for i := range pr.Funcs {

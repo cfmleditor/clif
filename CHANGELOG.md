@@ -12,8 +12,14 @@
 - **Fixed out-of-bounds slice panic on Unicode case-folding expansion** (e.g. `İ`) in cross-file property rename (`findPropNameCols` in `internal/server/rename_crossfile.go`), using `lex.IndexFoldFrom` directly on the source line.
 - **Guarded nil tree-sitter child nodes in formatter error recovery** (`formatQueryNode`, `update_expression`, and `closureBody`) so malformed CFQuery and CFScript inputs no longer panic when optional/missing fields are nil.
 - **Released per-document locks before workspace-wide disk scans in `textDocument/codeLens` and `textDocument/references`** (`internal/server/codelens.go`, `internal/server/references.go`) so edits and requests on the open document are not blocked behind workspace search I/O.
+- **Fixed data races on live `*parser.ParseResult` across call hierarchy, type hierarchy, and cross-file rename** (`internal/server/call_hierarchy.go`, `type_hierarchy.go`, `rename_crossfile.go`): `handleCallHierarchyOutgoingCalls` now holds `lockDoc(docURI)` before resolving callees, and cross-file helpers parse the immutable open-document text snapshot instead of reading another document's live `*parser.ParseResult` without its lock.
+- **Fixed an index-shift bug and `O(N²)` edge builder in `refs.traceEdges`** (`internal/refs/trace.go`) when duplicate labels are deduplicated.
 
 ### Performance
+
+- **Batched `refs.Trace` workspace scans per hop and capped fan-out** (`internal/refs/trace.go`): collects workspace files once up front and scans each file at most once per depth hop across all discovered wrappers instead of running a full workspace walk per wrapper (`O(W × F)` → `O(H × F)`).
+- **Eliminated cubic/quartic dominance loops in `UNSCOPED_REQUEST_VARIABLE`** (`internal/lint/rules_unscoped_request.go`): filters writes to `received` variables, precomputes innermost enclosing segments in one `O((S + W) log S)` sweep-line pass, answers read-dominance queries in `O(log W)` via prefix-max ends, stops `findPageForms` on unclosed tags, and guards `blockSegments` with `openCount`.
+- **Cached `"//"` byte offsets in the formatter** (`internal/formatter/formatter.go`, `cfscript_formatter.go`) so `keptLineComments`, `lineComments`, and `containsLineComment` skip CGo tree-sitter subtree traversals on comment-free expressions (`O(N²)` → `O(N)` on long binary/ternary chains).
 
 - **Eliminated 6 high-severity quadratic and cubic hotspots across the LSP server, formatter, linter, and tag parser.**
   - `lineDiff.replace` (`internal/server/lineedits.go`): defer joining merged edit slices to a single `buildEdits` pass instead of repeatedly concatenating `NewText` (`O(L²)` → `O(L)` on re-indented files).

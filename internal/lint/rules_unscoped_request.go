@@ -1,8 +1,11 @@
 package lint
 
 import (
+	"cmp"
+	"container/heap"
 	"fmt"
 	"iter"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -70,25 +73,19 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 	writes := map[string][]int{}
 
 	for _, w := range a.bareWrites {
-		if !paramAt[w.offset] {
-			low := strings.ToLower(w.name)
-			writes[low] = append(writes[low], w.offset)
+		if paramAt[w.offset] {
+			continue
 		}
+
+		low := strings.ToLower(w.name)
+		if !received[low] {
+			continue
+		}
+
+		writes[low] = append(writes[low], w.offset)
 	}
 
-	// A chain whose every branch writes a name writes it where the chain
-	// ends, repeated so an outer chain sees its inner ones.
-	for range 3 {
-		for low, ws := range writes {
-			for _, c := range chains {
-				if chainWrites(c, ws, segs) && !slices.Contains(ws, c.end) {
-					ws = append(ws, c.end)
-				}
-			}
-
-			writes[low] = ws
-		}
-	}
+	writeDomMax := buildWriteDominance(writes, chains, segs)
 
 	// The first read of each name that no earlier write always precedes.
 	unsafeRead := map[string]identUse{}
@@ -110,12 +107,12 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 		// A write taking the value from the request scope (`x = FORM.x`),
 		// however guarded, is the page handling the request value itself.
 		covered := seeds.seeded(low, r.offset)
-
-		for _, w := range writes[low] {
-			if w < r.offset && segs.dominates(w, r.offset) {
-				covered = true
-
-				break
+		if !covered {
+			if ws := writes[low]; len(ws) > 0 {
+				k := sort.Search(len(ws), func(i int) bool { return ws[i] >= r.offset })
+				if k > 0 && writeDomMax[low][k-1] > r.offset {
+					covered = true
+				}
 			}
 		}
 
@@ -815,7 +812,7 @@ func findPageForms(s string) [][]int {
 
 		gtRel := strings.IndexByte(s[tagEnd:], '>')
 		if gtRel < 0 {
-			continue
+			return out
 		}
 
 		gt := tagEnd + gtRel
@@ -830,7 +827,7 @@ func findPageForms(s string) [][]int {
 
 		closeStart, closeEnd := findFormCloseTag(s, bodyStart)
 		if closeStart < 0 {
-			continue
+			return out
 		}
 
 		out = append(out, []int{i, closeEnd, tagEnd + aS, tagEnd + aE, tagEnd + pS, tagEnd + pE, bodyStart, closeStart})
@@ -1187,32 +1184,178 @@ func scriptBlockSegments(fc *FileContext) segments {
 	return out
 }
 
-// chainWrites reports whether every branch of c holds a write in ws that runs
-// whenever that branch does: one inside no conditional stretch nested in it.
-func chainWrites(c ifChain, ws []int, segs segments) bool {
-	for _, b := range c.branches {
-		found := false
+type segHeap [][2]int
 
-		for _, w := range ws {
-			if w < b[0] || w >= b[1] {
-				continue
+func (h *segHeap) Len() int { return len(*h) }
+
+func (h *segHeap) Less(i, j int) bool {
+	s := *h
+	if s[i][1] != s[j][1] {
+		return s[i][1] < s[j][1]
+	}
+
+	return s[i][0] > s[j][0]
+}
+
+func (h *segHeap) Swap(i, j int) {
+	s := *h
+	s[i], s[j] = s[j], s[i]
+}
+
+func (h *segHeap) Push(x any) {
+	if seg, ok := x.([2]int); ok {
+		*h = append(*h, seg)
+	}
+}
+
+func (h *segHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+
+	return item
+}
+
+// segmentIndex stores the innermost enclosing segment for each queried offset,
+// computed in a single O((S + P) log S) sweep over sorted segments and points.
+type segmentIndex struct {
+	inner map[int][2]int
+}
+
+func newSegmentIndex(segs segments, pts []int) segmentIndex {
+	idx := segmentIndex{inner: make(map[int][2]int, len(pts))}
+	if len(segs) == 0 || len(pts) == 0 {
+		return idx
+	}
+
+	sortedSegs := make([][2]int, len(segs))
+	copy(sortedSegs, segs)
+	slices.SortFunc(sortedSegs, func(a, b [2]int) int {
+		if a[0] != b[0] {
+			return cmp.Compare(a[0], b[0])
+		}
+
+		return cmp.Compare(b[1], a[1])
+	})
+
+	sortedPts := make([]int, len(pts))
+	copy(sortedPts, pts)
+	slices.Sort(sortedPts)
+
+	var h segHeap
+
+	si := 0
+
+	for i, p := range sortedPts {
+		if i > 0 && p == sortedPts[i-1] {
+			continue
+		}
+
+		for si < len(sortedSegs) && sortedSegs[si][0] <= p {
+			if sortedSegs[si][1] > p {
+				heap.Push(&h, sortedSegs[si])
 			}
 
-			nested := false
+			si++
+		}
 
-			for _, s := range segs {
-				if s != b && s[0] >= b[0] && s[1] <= b[1] && s[0] <= w && w < s[1] {
-					nested = true
+		for h.Len() > 0 && h[0][1] <= p {
+			heap.Pop(&h)
+		}
 
-					break
+		if h.Len() > 0 {
+			idx.inner[p] = h[0]
+		}
+	}
+
+	return idx
+}
+
+func (idx segmentIndex) minEnd(w int) int {
+	if seg, ok := idx.inner[w]; ok {
+		return seg[1]
+	}
+
+	return math.MaxInt
+}
+
+// buildWriteDominance propagates guaranteed if/else and switch/default writes
+// across chains and returns, for each variable's sorted write slice, the
+// prefix maximum of minEnd(w) so read-dominance queries run in O(log W).
+func buildWriteDominance(writes map[string][]int, chains []ifChain, segs segments) map[string][]int {
+	var sweepPts []int
+	for _, ws := range writes {
+		sweepPts = append(sweepPts, ws...)
+	}
+
+	for _, c := range chains {
+		sweepPts = append(sweepPts, c.end)
+	}
+
+	segIdx := newSegmentIndex(segs, sweepPts)
+
+	for low, ws := range writes {
+		slices.Sort(ws)
+		writes[low] = ws
+	}
+
+	for range 3 {
+		for low, ws := range writes {
+			changed := false
+
+			for _, c := range chains {
+				if chainWritesIndexed(c, ws, segIdx) {
+					if _, found := slices.BinarySearch(ws, c.end); !found {
+						ws = append(ws, c.end)
+						changed = true
+					}
 				}
 			}
 
-			if !nested {
-				found = true
-
-				break
+			if changed {
+				slices.Sort(ws)
+				writes[low] = ws
 			}
+		}
+	}
+
+	writeDomMax := make(map[string][]int, len(writes))
+	for low, ws := range writes {
+		dom := make([]int, len(ws))
+		best := 0
+
+		for i, w := range ws {
+			if end := segIdx.minEnd(w); end > best {
+				best = end
+			}
+
+			dom[i] = best
+		}
+
+		writeDomMax[low] = dom
+	}
+
+	return writeDomMax
+}
+
+// chainWritesIndexed reports whether every branch of c holds a write in sorted
+// ws that runs whenever that branch does: one inside no conditional stretch
+// nested in it.
+func chainWritesIndexed(c ifChain, ws []int, segIdx segmentIndex) bool {
+	for _, b := range c.branches {
+		found := false
+		lo := sort.Search(len(ws), func(i int) bool { return ws[i] >= b[0] })
+
+		for i := lo; i < len(ws) && ws[i] < b[1]; i++ {
+			w := ws[i]
+			if inner, ok := segIdx.inner[w]; ok && inner != b && inner[0] >= b[0] && inner[1] <= b[1] {
+				continue
+			}
+
+			found = true
+
+			break
 		}
 
 		if !found {
@@ -1227,18 +1370,6 @@ func chainWrites(c ifChain, ws []int, segs segments) bool {
 // <cfif>/<cfelseif>/<cfelse>, a <cfloop> body, a <cfcase>/<cfdefaultcase>, a
 // <cfcatch>, and every { } block in script.
 type segments [][2]int
-
-// dominates reports whether a write at w always runs before code at r runs:
-// every conditional stretch holding w also holds r.
-func (s segments) dominates(w, r int) bool {
-	for _, seg := range s {
-		if seg[0] <= w && w < seg[1] && (r < seg[0] || r >= seg[1]) {
-			return false
-		}
-	}
-
-	return true
-}
 
 // ifChain is a <cfif> with a <cfelse>: its branches, and where it ends. One
 // of its branches always runs, so a name each branch writes is written when
@@ -1263,6 +1394,8 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 
 	var stack []open
 
+	openCount := map[string]int{}
+
 	// switches are the open <cfswitch>es' cases, and whether one is a
 	// <cfdefaultcase>: with one, a case always runs.
 	type switchFrame struct {
@@ -1271,6 +1404,14 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 	}
 
 	var switches []switchFrame
+
+	popFrom := func(n int) {
+		for k := n; k < len(stack); k++ {
+			openCount[stack[k].name]--
+		}
+
+		stack = stack[:n]
+	}
 
 	for _, tag := range fc.Tags("cfif", "cfelseif", "cfelse", "cfloop", "cfswitch", "cfcase", "cfdefaultcase", "cfcatch") {
 		if tag.Name == "cfswitch" {
@@ -1302,7 +1443,12 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 			}
 
 			stack = append(stack, open{name: tag.Name, segStart: tag.End})
+			openCount[tag.Name]++
 		default:
+			if openCount[tag.Name] == 0 {
+				continue
+			}
+
 			for n, top := range slices.Backward(stack) {
 				if top.name == tag.Name {
 					seg := [2]int{top.segStart, tag.Start}
@@ -1318,7 +1464,7 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 						sw.hasDefault = sw.hasDefault || tag.Name == "cfdefaultcase"
 					}
 
-					stack = stack[:n]
+					popFrom(n)
 
 					break
 				}

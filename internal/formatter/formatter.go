@@ -235,6 +235,12 @@ type Formatter struct {
 	closureBodies map[closureKey]string
 	// exprs caches expr by node, level and column; see exprKey.
 	exprs map[exprKey]exprResult
+	// slashSlashSrc/slashSlashLen/slashSlashPos cache sorted "//" byte offsets
+	// for the current f.src so keptLineComments and containsLineComment skip
+	// CGo subtree traversals on comment-free expressions in O(log C).
+	slashSlashSrc *byte
+	slashSlashLen int
+	slashSlashPos []uint
 	// deadline and exprCalls are overBudget's; see there.
 	deadline  time.Time
 	exprCalls uint

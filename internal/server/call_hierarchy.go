@@ -204,6 +204,8 @@ func (s *Server) handleCallHierarchyOutgoingCalls(_ context.Context, rawParams [
 		return []protocol.CallHierarchyOutgoingCall{}, nil
 	}
 
+	defer s.lockDoc(docURI)()
+
 	content, ok := s.readFileContent(docURI, file)
 	if !ok {
 		return []protocol.CallHierarchyOutgoingCall{}, nil
@@ -250,7 +252,12 @@ func (s *Server) handleCallHierarchyOutgoingCalls(_ context.Context, rawParams [
 
 		outCall, exists := grouped[k]
 		if !exists {
-			to := s.callHierarchyItemForFunc(def, nil)
+			var itemPR *parser.ParseResult
+			if def.URI == docURI {
+				itemPR = pr
+			}
+
+			to := s.callHierarchyItemForFunc(def, itemPR)
 			outCall = &protocol.CallHierarchyOutgoingCall{To: to}
 			grouped[k] = outCall
 			order = append(order, k)
@@ -324,7 +331,11 @@ func (s *Server) callHierarchyItemForFunc(def *parser.FunctionDef, pr *parser.Pa
 	full := sel
 
 	if pr == nil {
-		pr = s.parseResultOf(def.URI)
+		// Parse the immutable open-document snapshot instead of reading
+		// s.parseResults[def.URI], which is mutated under def.URI's docLock.
+		if content, ok := s.getDocument(def.URI); ok {
+			pr = parser.ParseWithOptions(def.URI, content, &parser.ParseOptions{Shallow: true})
+		}
 	}
 
 	if pr != nil {
