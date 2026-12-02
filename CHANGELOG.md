@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.2]
+
 ### Changed
 
 - **Five more lint regular expressions are run only where a match can begin.** `UNSCOPED_REQUEST_VARIABLE`'s searches for `URL.x`/`FORM.x`, `isDefined("x")` and script `param`, the form search in its request index, and `SQL_SELECT_STAR`'s `SELECT *` each opened with `\b` or a separator class under `(?i)`, which gives Go's regexp no literal to skip to, so it tried a match at every byte. Each now finds its opening word and runs the pattern anchored there; a text holding `ſ` or the Kelvin sign, which `(?i)` folds onto `s` and `k`, still goes to the full pattern. `UNSCOPED_REQUEST_VARIABLE` also compiled a pattern and re-masked the page up to the read for every unscoped read it checked; it now masks once and searches once per name. `clif lint` over a 6,800-file project went from 6.1–6.7s to 5.6–5.8s wall and about 4.5s less CPU, with identical output on four projects, unsuppressed findings included. `TestAnchoredScansMatchTheRegexpsTheyReplaced` and `TestRequestSeedsMatchSeededFromRequest` hold each to the code it replaced on random text.
