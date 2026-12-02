@@ -5,9 +5,11 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
@@ -62,11 +64,12 @@ func findDocumentColors(content string) []protocol.ColorInformation {
 	}
 
 	lines := parser.NewLineTable(content)
+	columns := newUTF16Columns(content, lines)
 	out := make([]protocol.ColorInformation, 0, len(matches))
 
 	for _, m := range matches {
 		out = append(out, protocol.ColorInformation{
-			Range: offsetRange(content, lines, m.start, m.end),
+			Range: offsetRangeWithColumns(content, lines, columns, m.start, m.end),
 			Color: m.color,
 		})
 	}
@@ -74,10 +77,35 @@ func findDocumentColors(content string) []protocol.ColorInformation {
 	return out
 }
 
+func offsetRangeWithColumns(content string, lines parser.LineTable, columns *utf16Columns, start, end int) protocol.Range {
+	return protocol.Range{
+		Start: offsetPositionWithColumns(content, lines, columns, start),
+		End:   offsetPositionWithColumns(content, lines, columns, max(start, end)),
+	}
+}
+
+func offsetPositionWithColumns(content string, lines parser.LineTable, columns *utf16Columns, offset int) protocol.Position {
+	offset = min(max(offset, 0), len(content))
+	line := lines.LineOf(offset)
+
+	if _, ok := lines.Start(line); !ok {
+		return protocol.Position{}
+	}
+
+	return protocol.Position{
+		Line:      conv.Uint32(line),
+		Character: conv.Uint32(columns.column(line, offset)),
+	}
+}
+
 func findCSSColors(content string) []cssColorMatch {
 	outSpans := parser.OutputSpans(content)
+	lastGT := strings.LastIndexByte(content, '>')
 
-	var matches []cssColorMatch
+	var (
+		matches []cssColorMatch
+		failed  []uint8
+	)
 
 	for pos := 0; pos < len(content); {
 		rel := strings.IndexByte(content[pos:], '<')
@@ -103,9 +131,13 @@ func findCSSColors(content string) []cssColorMatch {
 			break
 		}
 
+		if i >= lastGT {
+			break
+		}
+
 		// Skip <cfscript>...</cfscript> blocks so script code is not read as markup.
 		if isOpenTagNamed(content, i, "cfscript") {
-			end := findTagClose(content, i)
+			end := findTagClose(content, i, &failed)
 			if end < 0 {
 				break
 			}
@@ -122,7 +154,7 @@ func findCSSColors(content string) []cssColorMatch {
 
 		// <style ...>...</style> block.
 		if isOpenTagNamed(content, i, "style") {
-			end := findTagClose(content, i)
+			end := findTagClose(content, i, &failed)
 			if end < 0 {
 				break
 			}
@@ -137,7 +169,7 @@ func findCSSColors(content string) []cssColorMatch {
 
 		// Any tag with an inline style="..." or style='...' attribute.
 		if i+1 < len(content) && content[i+1] != '/' {
-			end := findTagClose(content, i)
+			end := findTagClose(content, i, &failed)
 			if end < 0 {
 				pos = i + 1
 
@@ -177,10 +209,18 @@ func isOpenTagNamed(s string, at int, name string) bool {
 	}
 }
 
-func findTagClose(s string, open int) int {
+func findTagClose(s string, open int, failed *[]uint8) int {
 	var quote byte
 
+	f := *failed
+
 	for i := open + 1; i < len(s); i++ {
+		if f != nil && f[i]&tagCloseQuoteBit(quote) != 0 {
+			markTagCloseFailed(s, open, i, f)
+
+			return -1
+		}
+
 		c := s[i]
 		if quote != 0 {
 			if c == quote {
@@ -198,7 +238,46 @@ func findTagClose(s string, open int) int {
 		}
 	}
 
+	if f == nil {
+		f = make([]uint8, len(s))
+		*failed = f
+	}
+
+	markTagCloseFailed(s, open, len(s), f)
+
 	return -1
+}
+
+func tagCloseQuoteBit(quote byte) uint8 {
+	switch quote {
+	case '"':
+		return 1 << 1
+	case '\'':
+		return 1 << 2
+	default:
+		return 1
+	}
+}
+
+func markTagCloseFailed(s string, open, stop int, failed []uint8) {
+	var quote byte
+
+	for i := open + 1; i < stop; i++ {
+		failed[i] |= tagCloseQuoteBit(quote)
+
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+
+			continue
+		}
+
+		if c == '"' || c == '\'' {
+			quote = c
+		}
+	}
 }
 
 func findCloseTag(s string, from int, name string) int {
@@ -873,15 +952,7 @@ func isCSSSpace(c byte) bool {
 }
 
 func inOutputSpans(spans [][2]int, offset int) bool {
-	for _, span := range spans {
-		if offset < span[0] {
-			return false
-		}
+	i := sort.Search(len(spans), func(k int) bool { return spans[k][1] > offset })
 
-		if offset < span[1] {
-			return true
-		}
-	}
-
-	return false
+	return i < len(spans) && offset >= spans[i][0]
 }

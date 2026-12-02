@@ -1,7 +1,6 @@
 package formatter
 
 import (
-	"slices"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -34,14 +33,7 @@ func preformat(src []byte, tree *sitter.Tree, parse func([]byte) *sitter.Tree) (
 			break
 		}
 
-		// Apply edits in reverse order to preserve byte offsets.
-		result := string(src)
-
-		for _, e := range slices.Backward(edits) {
-			result = result[:e.start] + e.replacement + result[e.end:]
-		}
-
-		src = []byte(result)
+		src = applyPreformatEdits(src, edits)
 
 		if owned != nil {
 			owned.Close()
@@ -52,6 +44,30 @@ func preformat(src []byte, tree *sitter.Tree, parse func([]byte) *sitter.Tree) (
 	}
 
 	return src, tree, owned
+}
+
+func applyPreformatEdits(src []byte, edits []preformatEdit) []byte {
+	total := len(src)
+	for _, e := range edits {
+		total += len(e.replacement) - int(e.end-e.start)
+	}
+
+	out := make([]byte, 0, max(total, 0))
+	cursor := uint(0)
+
+	for _, e := range edits {
+		if e.start < cursor || e.end > uint(len(src)) || e.start > e.end {
+			continue
+		}
+
+		out = append(out, src[cursor:e.start]...)
+		out = append(out, e.replacement...)
+		cursor = e.end
+	}
+
+	out = append(out, src[cursor:]...)
+
+	return out
 }
 
 func collectEdits(n *sitter.Node, src []byte, edits *[]preformatEdit) {

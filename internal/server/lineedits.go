@@ -31,7 +31,12 @@ func lineEdits(before, after string) []protocol.TextEdit {
 	d.ka, d.kb = trimmedKeys(d.a), trimmedKeys(d.b)
 	d.patience(0, len(d.a), 0, len(d.b))
 
-	return d.edits
+	return d.buildEdits()
+}
+
+type lineEditSpan struct {
+	alo, ahi int
+	blo, bhi int
 }
 
 // lineDiff matches lines on their trimmed text, as range formatting does (see
@@ -42,8 +47,7 @@ func lineEdits(before, after string) []protocol.TextEdit {
 type lineDiff struct {
 	a, b   []string // the lines, each with its "\n"
 	ka, kb []string // the same lines trimmed
-	edits  []protocol.TextEdit
-	last   int // a index where the last edit ends, to merge one that follows on
+	spans  []lineEditSpan
 }
 
 func trimmedKeys(lines []string) []string {
@@ -59,24 +63,38 @@ func trimmedKeys(lines []string) []string {
 // and one that starts where the last ended extends it: a run of changed lines
 // is one edit, not one per line, which on a file the formatter changes
 // throughout would make the response bigger than the document.
+//
+// Merging only updates index bounds; NewText is joined once in buildEdits so a
+// long run of reindented lines stays O(N) instead of O(N^2).
 func (d *lineDiff) replace(alo, ahi, blo, bhi int) {
 	if alo == ahi && blo == bhi {
 		return
 	}
 
-	if n := len(d.edits); n > 0 && d.last == alo {
-		d.edits[n-1].Range.End = linePos(d.a, ahi)
-		d.edits[n-1].NewText += strings.Join(d.b[blo:bhi], "")
-		d.last = ahi
+	if n := len(d.spans); n > 0 && d.spans[n-1].ahi == alo && d.spans[n-1].bhi == blo {
+		d.spans[n-1].ahi = ahi
+		d.spans[n-1].bhi = bhi
 
 		return
 	}
 
-	d.last = ahi
-	d.edits = append(d.edits, protocol.TextEdit{
-		Range:   protocol.Range{Start: linePos(d.a, alo), End: linePos(d.a, ahi)},
-		NewText: strings.Join(d.b[blo:bhi], ""),
-	})
+	d.spans = append(d.spans, lineEditSpan{alo: alo, ahi: ahi, blo: blo, bhi: bhi})
+}
+
+func (d *lineDiff) buildEdits() []protocol.TextEdit {
+	if len(d.spans) == 0 {
+		return nil
+	}
+
+	edits := make([]protocol.TextEdit, len(d.spans))
+	for i, s := range d.spans {
+		edits[i] = protocol.TextEdit{
+			Range:   protocol.Range{Start: linePos(d.a, s.alo), End: linePos(d.a, s.ahi)},
+			NewText: strings.Join(d.b[s.blo:s.bhi], ""),
+		}
+	}
+
+	return edits
 }
 
 // same records that a[i] and b[j] are the same line, replacing it if its raw

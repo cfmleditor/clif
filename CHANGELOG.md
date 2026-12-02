@@ -11,6 +11,16 @@
 - **Fixed concurrent nil-map write panic in `warnIncludesShadow`** (`internal/server/lint_reload.go`) when `.clif.json` reloads while `ShadowedIncludes` is running.
 - **Fixed out-of-bounds slice panic on Unicode case-folding expansion** (e.g. `İ`) in cross-file property rename (`findPropNameCols` in `internal/server/rename_crossfile.go`), using `lex.IndexFoldFrom` directly on the source line.
 
+### Performance
+
+- **Eliminated 6 high-severity quadratic and cubic hotspots across the LSP server, formatter, linter, and tag parser.**
+  - `lineDiff.replace` (`internal/server/lineedits.go`): defer joining merged edit slices to a single `buildEdits` pass instead of repeatedly concatenating `NewText` (`O(L²)` → `O(L)` on re-indented files).
+  - `findDocumentColors` / `findCSSColors` (`internal/server/color.go`): memoize failed `(offset, quote)` states in `findTagClose` so unclosed quotes/tags scan at most `O(N)` instead of `O(N²)`, reuse `utf16Columns` for `offsetRange`, and binary-search `inOutputSpans`.
+  - `preformat` (`internal/formatter/preformat.go`): apply collected self-closing tag edits in a single forward `[]byte` pass (`O(N + K)` instead of `O(K × N)` string slicing).
+  - `pairNearest` (`internal/lint/report/suppressions.go`): replace the `O(K³)` triple loop for same-key baseline subtraction with an exact `O(K log K)` sorted doubly-linked list + min-heap matching.
+  - `safeVarAnalyzer` (`internal/lint/rules_queryparam_safe.go`): cache `<cfquery>` body spans from `fc.Tags("cfquery")` and precompute `<cf...>` angle-bracket spans once per file with binary-search lookups instead of rescanning backwards to byte 0 on every occurrence.
+  - `tagParser.lookupComponentRef` (`internal/parser/tag_parser.go`): index `componentRefs` and `funcRefs` lazily by lowercased variable name (above a small-slice threshold) and short-circuit multi-assignment checks after two matches (`O(C × R)` → `O(C + R)`).
+
 ## [0.8.3]
 
 ### Changed

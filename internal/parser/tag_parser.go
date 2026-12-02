@@ -16,6 +16,8 @@ type tagParser struct {
 	vars           []VarDef
 	componentRefs  []ComponentRef
 	funcRefs       map[fnKey][]ComponentRef // keyed by function (fnKey)
+	globalRefIdx   refNameIndex
+	funcRefIdx     map[fnKey]*refNameIndex
 	funcLinks      map[fnKey][]DocumentLink // keyed by function (fnKey)
 	funcCalls      map[fnKey][]CallSite     // keyed by function (fnKey)
 	links          []DocumentLink           // global scope links
@@ -996,19 +998,81 @@ func (p *tagParser) addRef(ref *ComponentRef) {
 // in parse order may belong to an earlier, unrelated branch. Falls back to the
 // first match in parse order for a genuine forward reference, where no
 // preceding ref exists.
+const refIndexThreshold = 16
+
+type refNameIndex struct {
+	byName  map[string][]int
+	indexed int
+}
+
+func (idx *refNameIndex) indices(refs []ComponentRef, lowerName string) []int {
+	if idx.byName == nil || idx.indexed > len(refs) {
+		idx.byName = make(map[string][]int, len(refs))
+		idx.indexed = 0
+	}
+
+	for ; idx.indexed < len(refs); idx.indexed++ {
+		k := strings.ToLower(refs[idx.indexed].Variable)
+		idx.byName[k] = append(idx.byName[k], idx.indexed)
+	}
+
+	return idx.byName[lowerName]
+}
+
+func (p *tagParser) funcRefIndex(key fnKey) *refNameIndex {
+	if p.funcRefIdx == nil {
+		p.funcRefIdx = make(map[fnKey]*refNameIndex)
+	}
+
+	idx := p.funcRefIdx[key]
+	if idx == nil {
+		idx = &refNameIndex{}
+		p.funcRefIdx[key] = idx
+	}
+
+	return idx
+}
+
 func (p *tagParser) lookupComponentRef(varName string, atLine int) string {
 	lookupVar := varName
 	if dot := strings.LastIndexByte(lookupVar, '.'); dot >= 0 {
 		lookupVar = lookupVar[dot+1:]
 	}
 
-	ref := (*ComponentRef)(nil)
+	var funcRefs []ComponentRef
 	if p.inFunc.in {
-		ref = nearestComponentRef(p.funcRefs[p.inFunc], lookupVar, atLine)
+		funcRefs = p.funcRefs[p.inFunc]
 	}
 
-	if ref == nil {
-		ref = nearestComponentRef(p.componentRefs, lookupVar, atLine)
+	lowerVar := ""
+	if len(funcRefs) > refIndexThreshold || len(p.componentRefs) > refIndexThreshold {
+		lowerVar = strings.ToLower(lookupVar)
+	}
+
+	// A variable assigned more than once before the call may hold any of the
+	// assignments a branch lets through; the resolver reads them all.
+	// Check this before nearestComponentRef so a heavily-reassigned variable
+	// exits in O(1) after seeing two preceding refs.
+	if p.hasMultipleRefsBefore(funcRefs, lookupVar, lowerVar, atLine) {
+		return ""
+	}
+
+	ref := (*ComponentRef)(nil)
+
+	if len(funcRefs) > 0 {
+		if len(funcRefs) > refIndexThreshold {
+			ref = nearestComponentRefAt(funcRefs, p.funcRefIndex(p.inFunc).indices(funcRefs, lowerVar), atLine)
+		} else {
+			ref = nearestComponentRef(funcRefs, lookupVar, atLine)
+		}
+	}
+
+	if ref == nil && len(p.componentRefs) > 0 {
+		if len(p.componentRefs) > refIndexThreshold {
+			ref = nearestComponentRefAt(p.componentRefs, p.globalRefIdx.indices(p.componentRefs, lowerVar), atLine)
+		} else {
+			ref = nearestComponentRef(p.componentRefs, lookupVar, atLine)
+		}
 	}
 
 	// An assignment between the ref and atLine that only resolvePendingCalls
@@ -1021,35 +1085,59 @@ func (p *tagParser) lookupComponentRef(varName string, atLine int) string {
 		return ""
 	}
 
-	// A variable assigned more than once before the call may hold any of the
-	// assignments a branch lets through; the resolver reads them all.
-	if p.assignedBefore(lookupVar, atLine) > 1 {
-		return ""
-	}
-
 	return ref.Component
 }
 
-// assignedBefore counts the refs of name made before line, in the function
-// being parsed and at the top level.
-func (p *tagParser) assignedBefore(name string, line int) int {
+// hasMultipleRefsBefore reports whether more than one ref of name was made
+// before line, in the function being parsed and at the top level.
+func (p *tagParser) hasMultipleRefsBefore(funcRefs []ComponentRef, name, lowerName string, line int) bool {
 	n := 0
 
-	count := func(refs []ComponentRef) {
+	countSlice := func(refs []ComponentRef) bool {
 		for i := range refs {
 			if int(refs[i].Line) < line && strings.EqualFold(refs[i].Variable, name) {
 				n++
+				if n > 1 {
+					return true
+				}
 			}
+		}
+
+		return false
+	}
+
+	countIndexed := func(refs []ComponentRef, indices []int) bool {
+		for _, i := range indices {
+			if int(refs[i].Line) < line {
+				n++
+				if n > 1 {
+					return true
+				}
+			}
+		}
+
+		return false
+	}
+
+	if len(funcRefs) > 0 {
+		if len(funcRefs) > refIndexThreshold {
+			if countIndexed(funcRefs, p.funcRefIndex(p.inFunc).indices(funcRefs, lowerName)) {
+				return true
+			}
+		} else if countSlice(funcRefs) {
+			return true
 		}
 	}
 
-	if p.inFunc.in {
-		count(p.funcRefs[p.inFunc])
+	if len(p.componentRefs) > 0 {
+		if len(p.componentRefs) > refIndexThreshold {
+			return countIndexed(p.componentRefs, p.globalRefIdx.indices(p.componentRefs, lowerName))
+		}
+
+		return countSlice(p.componentRefs)
 	}
 
-	count(p.componentRefs)
-
-	return n
+	return false
 }
 
 // assignedSince is assignedBetween(p.pendingCalls, name, from, to), through
@@ -1073,6 +1161,35 @@ func (p *tagParser) assignedSince(name string, from, to uint32) bool {
 	}
 
 	return false
+}
+
+// nearestComponentRefAt is nearestComponentRef over pre-indexed positions
+// already matching lookupVar.
+func nearestComponentRefAt(refs []ComponentRef, indices []int, atLine int) *ComponentRef {
+	var best *ComponentRef
+
+	for _, i := range indices {
+		ref := &refs[i]
+		if chainPending(ref) || int(ref.Line) > atLine {
+			continue
+		}
+
+		if best == nil || ref.Line > best.Line {
+			best = ref
+		}
+	}
+
+	if best != nil {
+		return best
+	}
+
+	for _, i := range indices {
+		if !chainPending(&refs[i]) {
+			return &refs[i]
+		}
+	}
+
+	return nil
 }
 
 // nearestComponentRef returns the ref matching lookupVar whose Line is the

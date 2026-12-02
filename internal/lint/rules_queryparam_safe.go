@@ -2,6 +2,7 @@ package lint
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -45,6 +46,14 @@ type safeVarAnalyzer struct {
 
 	// closed caches variablesScopeClosed, which scans the whole file.
 	closedOnce, closed bool
+
+	// sqlOnce/sqlSpans cache <cfquery> body spans for the whole file from fc.Tags.
+	sqlOnce  bool
+	sqlSpans [][2]int
+
+	// cfTagOnce/cfTagSpans cache <cf...>/<\/cf...> angle-bracket spans for the whole file.
+	cfTagOnce  bool
+	cfTagSpans [][2]int
 
 	// occ holds each scope's occurrences of a name, found by a pattern
 	// compiled for that name: a name is looked at again from every query
@@ -159,7 +168,7 @@ func (a *safeVarAnalyzer) safeAt(expr string, off, depth int) bool {
 		return v
 	}
 
-	sc := &safeVarScope{text: src[scopeStart:scopeEnd], local: key.fn >= 0, base: scopeStart, trusted: a.trusted, occ: a.occ}
+	sc := &safeVarScope{text: src[scopeStart:scopeEnd], local: key.fn >= 0, base: scopeStart, trusted: a.trusted, occ: a.occ, analyzer: a}
 	v := sc.safeName(name, map[string]bool{})
 	a.result[key] = v
 
@@ -192,7 +201,7 @@ func (a *safeVarAnalyzer) inSafeLoop(name string, off, depth int) bool {
 	}
 
 	src := a.fc.Text()
-	sc := &safeVarScope{text: src[inner.bodyStart:inner.bodyEnd], local: true, base: inner.bodyStart, trusted: a.trusted, occ: a.occ}
+	sc := &safeVarScope{text: src[inner.bodyStart:inner.bodyEnd], local: true, base: inner.bodyStart, trusted: a.trusted, occ: a.occ, analyzer: a}
 	ok, _ := sc.writesSafe(name, map[string]bool{name: true})
 
 	return ok
@@ -383,13 +392,93 @@ type safeVarScope struct {
 	text  string
 	local bool
 	// base is text's offset in the file; trusted is safeVarAnalyzer.trusted.
-	base    int
-	trusted func(expr string, off int) bool
+	base     int
+	trusted  func(expr string, off int) bool
+	analyzer *safeVarAnalyzer
 
 	sqlOnce bool
 	sql     [][2]int // <cfquery> bodies: SQL text, where nothing is written
 
 	occ map[occKey][][]int // safeVarAnalyzer.occ; nil caches nothing
+}
+
+// sqlBodySpans returns all <cfquery>...</cfquery> body spans in the file,
+// computed once from fc.Tags("cfquery").
+func (a *safeVarAnalyzer) sqlBodySpans() [][2]int {
+	if !a.sqlOnce {
+		a.sqlOnce = true
+		open := -1
+
+		for _, tag := range a.fc.Tags("cfquery") {
+			if !tag.Close {
+				open = tag.End
+
+				continue
+			}
+
+			if open >= 0 && tag.Start > open {
+				a.sqlSpans = append(a.sqlSpans, [2]int{open, tag.Start})
+			}
+
+			open = -1
+		}
+	}
+
+	return a.sqlSpans
+}
+
+// cfTagAngleSpans returns sorted, non-overlapping [start, end) file-offset
+// spans where the most recent '<' or '>' before pos is a '<cf' or '</cf'.
+func (a *safeVarAnalyzer) cfTagAngleSpans() [][2]int {
+	if !a.cfTagOnce {
+		a.cfTagOnce = true
+		a.cfTagSpans = scanCFTagAngleSpans(a.fc.Text())
+	}
+
+	return a.cfTagSpans
+}
+
+func scanCFTagAngleSpans(t string) [][2]int {
+	var spans [][2]int
+
+	inCF := false
+	start := 0
+
+	for i := range len(t) {
+		switch t[i] {
+		case '<':
+			if inCF {
+				spans = append(spans, [2]int{start, i + 1})
+				inCF = false
+			}
+
+			rest := t[i+1:]
+			if lex.HasPrefixFold(rest, "cf") || lex.HasPrefixFold(rest, "/cf") {
+				inCF = true
+				start = i + 1
+			}
+		case '>':
+			if inCF {
+				spans = append(spans, [2]int{start, i + 1})
+				inCF = false
+			}
+		}
+	}
+
+	if inCF {
+		spans = append(spans, [2]int{start, len(t) + 1})
+	}
+
+	return spans
+}
+
+func inSpanSet(spans [][2]int, pos int) (int, bool) {
+	i := sort.Search(len(spans), func(k int) bool { return spans[k][1] > pos })
+	if i < len(spans) && pos >= spans[i][0] {
+		return spans[i][0], true
+	}
+
+	return 0, false
 }
 
 // occurrences returns where name occurs as a word in the scope's text.
@@ -410,6 +499,14 @@ func (s *safeVarScope) occurrences(name string) [][]int {
 // inSQLText reports whether pos is in a <cfquery> body's SQL text, outside
 // any tag in it.
 func (s *safeVarScope) inSQLText(pos int) bool {
+	if s.analyzer != nil {
+		if _, ok := inSpanSet(s.analyzer.sqlBodySpans(), s.base+pos); ok {
+			return !s.inCFTag(pos)
+		}
+
+		return false
+	}
+
 	if !s.sqlOnce {
 		s.sqlOnce = true
 		open := -1
@@ -429,13 +526,22 @@ func (s *safeVarScope) inSQLText(pos int) bool {
 		}
 	}
 
-	for _, r := range s.sql {
-		if pos >= r[0] && pos < r[1] {
-			return !inCFTag(s.text, pos)
-		}
+	if _, ok := inSpanSet(s.sql, pos); ok {
+		return !s.inCFTag(pos)
 	}
 
 	return false
+}
+
+// inCFTag reports whether pos is inside a CFML tag's angle brackets.
+func (s *safeVarScope) inCFTag(pos int) bool {
+	if s.analyzer != nil {
+		start, ok := inSpanSet(s.analyzer.cfTagAngleSpans(), s.base+pos)
+
+		return ok && start > s.base
+	}
+
+	return inCFTag(s.text, pos)
 }
 
 // inCFTag reports whether pos is inside a CFML tag's angle brackets.
@@ -683,7 +789,7 @@ func (s *safeVarScope) classifyOccurrence(start, end int) (occKind, string) {
 	}
 
 	rest := strings.TrimLeft(after, " \t\r\n")
-	inTag := inCFTag(t, start)
+	inTag := s.inCFTag(start)
 
 	switch {
 	case strings.HasPrefix(rest, "++"), strings.HasPrefix(rest, "--"):

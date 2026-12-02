@@ -2,6 +2,7 @@ package report
 
 import (
 	"cmp"
+	"container/heap"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -327,46 +328,178 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 	return matched, stale
 }
 
-// pairNearest matches the issues idx to the baseline entries ents, all with
-// one key, closest lines first, marking each pair in known and used, and
-// returns how many pairs it made.
-func pairNearest(issues []RunIssue, idx []int, baseline []knownissues.Entry, ents []int, known, used []bool) int {
-	n := 0
+type pairNode struct {
+	line    int
+	origIdx int
+	isEntry bool
+	prev    int
+	next    int
+	dead    bool
+}
 
-	for {
-		bestIssue, bestEntry, bestDist := -1, -1, 0
+type pairCandidate struct {
+	left     int
+	right    int
+	dist     int
+	issueIdx int
+	entryIdx int
+}
 
-		for _, i := range idx {
-			if known[i] {
-				continue
-			}
+type pairHeap []pairCandidate
 
-			// CFLint's lines are 1-based; a known-issues entry's are 0-based.
-			line := FirstLocation(&issues[i].Issue).Line - 1
+func (h *pairHeap) Len() int { return len(*h) }
 
-			for _, e := range ents {
-				if used[e] {
-					continue
-				}
+func (h *pairHeap) Less(i, j int) bool {
+	s := *h
+	if s[i].dist != s[j].dist {
+		return s[i].dist < s[j].dist
+	}
 
-				if d := abs(baseline[e].Line - line); bestIssue < 0 || d < bestDist {
-					bestIssue, bestEntry, bestDist = i, e, d
-				}
-			}
-		}
+	if s[i].issueIdx != s[j].issueIdx {
+		return s[i].issueIdx < s[j].issueIdx
+	}
 
-		if bestIssue < 0 {
-			return n
-		}
+	return s[i].entryIdx < s[j].entryIdx
+}
 
-		known[bestIssue], used[bestEntry] = true, true
-		n++
+func (h *pairHeap) Swap(i, j int) {
+	s := *h
+	s[i], s[j] = s[j], s[i]
+}
+
+func (h *pairHeap) Push(x any) {
+	if c, ok := x.(pairCandidate); ok {
+		*h = append(*h, c)
 	}
 }
 
-func abs(n int) int {
-	if n < 0 {
-		return -n
+func (h *pairHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+
+	return item
+}
+
+func makePairCandidate(nodes []pairNode, left, right int) pairCandidate {
+	issueIdx, entryIdx := nodes[left].origIdx, nodes[right].origIdx
+	if nodes[left].isEntry {
+		issueIdx, entryIdx = nodes[right].origIdx, nodes[left].origIdx
+	}
+
+	return pairCandidate{
+		left:     left,
+		right:    right,
+		dist:     nodes[right].line - nodes[left].line,
+		issueIdx: issueIdx,
+		entryIdx: entryIdx,
+	}
+}
+
+// pairNearest matches the issues idx to the baseline entries ents, all with
+// one key, closest lines first, marking each pair in known and used, and
+// returns how many pairs it made.
+//
+// In 1D, the closest remaining opposite-type pair is always adjacent in line
+// order, so a sorted doubly-linked list + min-heap computes the exact greedy
+// closest-first matching in O(K log K) instead of O(K^3).
+func pairNearest(issues []RunIssue, idx []int, baseline []knownissues.Entry, ents []int, known, used []bool) int {
+	if len(idx) == 0 || len(ents) == 0 {
+		return 0
+	}
+
+	nodes := make([]pairNode, 0, len(idx)+len(ents))
+	for _, i := range idx {
+		if known[i] {
+			continue
+		}
+
+		// CFLint's lines are 1-based; a known-issues entry's are 0-based.
+		nodes = append(nodes, pairNode{
+			line:    FirstLocation(&issues[i].Issue).Line - 1,
+			origIdx: i,
+		})
+	}
+
+	for _, e := range ents {
+		if used[e] {
+			continue
+		}
+
+		nodes = append(nodes, pairNode{
+			line:    baseline[e].Line,
+			origIdx: e,
+			isEntry: true,
+		})
+	}
+
+	if len(nodes) < 2 {
+		return 0
+	}
+
+	slices.SortFunc(nodes, func(a, b pairNode) int {
+		if a.line != b.line {
+			return cmp.Compare(a.line, b.line)
+		}
+
+		if a.isEntry != b.isEntry {
+			if !a.isEntry {
+				return -1
+			}
+
+			return 1
+		}
+
+		return cmp.Compare(a.origIdx, b.origIdx)
+	})
+
+	for i := range nodes {
+		nodes[i].prev = i - 1
+		if i+1 < len(nodes) {
+			nodes[i].next = i + 1
+		} else {
+			nodes[i].next = -1
+		}
+	}
+
+	h := make(pairHeap, 0, len(nodes))
+	for i := 0; i+1 < len(nodes); i++ {
+		if nodes[i].isEntry != nodes[i+1].isEntry {
+			h = append(h, makePairCandidate(nodes, i, i+1))
+		}
+	}
+
+	heap.Init(&h)
+
+	n := 0
+
+	for h.Len() > 0 {
+		c, ok := heap.Pop(&h).(pairCandidate)
+		if !ok || nodes[c.left].dead || nodes[c.right].dead {
+			continue
+		}
+
+		nodes[c.left].dead = true
+		nodes[c.right].dead = true
+		known[c.issueIdx] = true
+		used[c.entryIdx] = true
+		n++
+
+		l := nodes[c.left].prev
+		r := nodes[c.right].next
+
+		if l >= 0 {
+			nodes[l].next = r
+		}
+
+		if r >= 0 {
+			nodes[r].prev = l
+		}
+
+		if l >= 0 && r >= 0 && nodes[l].isEntry != nodes[r].isEntry {
+			heap.Push(&h, makePairCandidate(nodes, l, r))
+		}
 	}
 
 	return n
