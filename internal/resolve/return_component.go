@@ -25,7 +25,11 @@ import (
 // with none: a resolver is matched against that, so `event( "x" )` is not the
 // `event()` that returns the event object.
 func (r *Resolver) chainHopReturn(comp, hop, callText string, fd *parser.FunctionDef, tr *callTrace) (ret string, noFollow, soft bool) {
-	ret = r.ReturnComponentOf(fd)
+	return r.chainHopReturnWithVisiting(comp, hop, callText, fd, tr, nil)
+}
+
+func (r *Resolver) chainHopReturnWithVisiting(comp, hop, callText string, fd *parser.FunctionDef, tr *callTrace, startupVisiting map[string]bool) (ret string, noFollow, soft bool) {
+	ret = r.returnComponentOfCached(fd, startupVisiting)
 	if ret != "" {
 		tr.addf("chain hop %q on %q: returns %q (declared %q)", hop, comp, ret, fd.ReturnType)
 	}
@@ -72,10 +76,14 @@ func (r *Resolver) chainHopReturn(comp, hop, callText string, fd *parser.Functio
 // `returntype="pkg.acmeui"` is a contract the engine enforces. Any other
 // inferred component is kept, since it may be the more specific of the two.
 func (r *Resolver) ReturnComponentOf(fd *parser.FunctionDef) string {
+	return r.returnComponentOfCached(fd, nil)
+}
+
+func (r *Resolver) returnComponentOfCached(fd *parser.FunctionDef, startupVisiting map[string]bool) string {
 	if r.Index == nil || fd == nil {
 		budget := 128
 
-		return r.returnComponentOf(fd, 0, &budget)
+		return r.returnComponentOfWithVisiting(fd, 0, &budget, startupVisiting)
 	}
 
 	// The generation is read before the answer is computed, so a write made
@@ -99,7 +107,13 @@ func (r *Resolver) ReturnComponentOf(fd *parser.FunctionDef) string {
 	}
 
 	budget := 128
-	component := r.returnComponentOf(fd, 0, &budget)
+	component := r.returnComponentOfWithVisiting(fd, 0, &budget, startupVisiting)
+
+	// Do not cache answers computed under an active startup-visiting set,
+	// because a cycle-broken result depends on which keys were in flight.
+	if len(startupVisiting) > 0 {
+		return component
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -119,8 +133,8 @@ func (r *Resolver) ReturnComponentOf(fd *parser.FunctionDef) string {
 
 // getterReturn is what a getter of a field returns: a shared-scope field the
 // startup files type, a lazily built one, or one its constructor is handed.
-func (r *Resolver) getterReturn(fd *parser.FunctionDef) string {
-	if ret := r.sharedGetterReturn(fd); ret != "" {
+func (r *Resolver) getterReturn(fd *parser.FunctionDef, startupVisiting map[string]bool) string {
+	if ret := r.sharedGetterReturn(fd, startupVisiting); ret != "" {
 		return ret
 	}
 
@@ -148,6 +162,10 @@ func (r *Resolver) getterReturn(fd *parser.FunctionDef) string {
 }
 
 func (r *Resolver) returnComponentOf(fd *parser.FunctionDef, depth int, budget *int) string {
+	return r.returnComponentOfWithVisiting(fd, depth, budget, nil)
+}
+
+func (r *Resolver) returnComponentOfWithVisiting(fd *parser.FunctionDef, depth int, budget *int, startupVisiting map[string]bool) string {
 	if depth > 8 {
 		return ""
 	}
@@ -166,7 +184,7 @@ func (r *Resolver) returnComponentOf(fd *parser.FunctionDef, depth int, budget *
 		}
 	}
 
-	if ret, done := r.producerReturn(fd, depth, budget); done {
+	if ret, done := r.producerReturn(fd, depth, budget, startupVisiting); done {
 		return ret
 	}
 
@@ -203,7 +221,7 @@ func (r *Resolver) returnComponentOf(fd *parser.FunctionDef, depth int, budget *
 // the plan of its body evaluates (producer_*.go), when that is the answer:
 // done says whether the declared contracts below it in returnComponentOf are
 // skipped, which an answer of "" can ask for too.
-func (r *Resolver) producerReturn(fd *parser.FunctionDef, depth int, budget *int) (ret string, done bool) {
+func (r *Resolver) producerReturn(fd *parser.FunctionDef, depth int, budget *int, startupVisiting map[string]bool) (ret string, done bool) {
 	if !fd.URI.IsFile() || fd.ReturnType != "" && !strings.EqualFold(fd.ReturnType, "any") && !strings.EqualFold(fd.ReturnType, "component") && !strings.EqualFold(fd.ReturnType, "object") {
 		return "", false
 	}
@@ -215,7 +233,7 @@ func (r *Resolver) producerReturn(fd *parser.FunctionDef, depth int, budget *int
 		return "", true
 	}
 
-	if ret := r.getterReturn(fd); ret != "" {
+	if ret := r.getterReturn(fd, startupVisiting); ret != "" {
 		return ret, true
 	}
 

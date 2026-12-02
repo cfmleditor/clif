@@ -1563,7 +1563,7 @@ func (f *Formatter) sourceIndent(n *sitter.Node) string {
 // HTML: the kind that is kept as written. It does not look at the markers, so a caller that
 // has not checked for them must.
 func holdsCommentedMarkup(raw string) bool {
-	return strings.HasPrefix(raw, "<!---") && strings.HasSuffix(raw, "--->") && strings.Contains(raw, "\n") && hasCommentedMarkup(raw[5:len(raw)-4])
+	return len(raw) >= 9 && strings.HasPrefix(raw, "<!---") && strings.HasSuffix(raw, "--->") && strings.Contains(raw, "\n") && hasCommentedMarkup(raw[5:len(raw)-4])
 }
 
 // rebaseComment moves a comment that is kept as written to the depth it is being written at.
@@ -1641,7 +1641,7 @@ func hasCommentedMarkup(s string) bool {
 // though the first line sits after the marker at a depth of its own, so the rest of
 // the block came out ragged.
 func (f *Formatter) normalizeCFComment(raw, sourceIndent string) string {
-	if !strings.HasPrefix(raw, "<!---") || !strings.HasSuffix(raw, "--->") {
+	if len(raw) < 9 || !strings.HasPrefix(raw, "<!---") || !strings.HasSuffix(raw, "--->") {
 		return raw
 	}
 
