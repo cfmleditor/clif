@@ -65,3 +65,26 @@ func TestClosingQuote(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeLineBreaksBytes(t *testing.T) {
+	lf := []byte("a\nb\nc\n")
+	if got := NormalizeLineBreaksBytes(lf); &got[0] != &lf[0] {
+		t.Fatal("LF-only input was copied")
+	}
+
+	crlf := []byte("a\r\nb\r\nc\r\n")
+	if got := NormalizeLineBreaksBytes(crlf); &got[0] != &crlf[0] {
+		t.Fatal("CRLF-only input was copied")
+	}
+
+	bare := []byte("a\r\nb\rc\r")
+
+	got := NormalizeLineBreaksBytes(bare)
+	if string(got) != "a\r\nb\nc\n" {
+		t.Fatalf("NormalizeLineBreaksBytes = %q, want %q", got, "a\r\nb\nc\n")
+	}
+
+	if string(bare) != "a\r\nb\rc\r" {
+		t.Fatal("NormalizeLineBreaksBytes mutated caller slice")
+	}
+}

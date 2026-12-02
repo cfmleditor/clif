@@ -91,7 +91,7 @@ func checkExcessiveFunctions(fc *FileContext) []report.Issue {
 	// Also count self-closing `<cffunction ... />` tags which FunctionSpans may skip.
 	tagCount := 0
 
-	for _, tag := range parser.CFTags(fc.Text(), "cffunction") {
+	for _, tag := range fc.Tags("cffunction") {
 		if !tag.Close {
 			tagCount++
 		}
@@ -310,7 +310,6 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 
 func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 	maxOcc := rcIntParam(fc, "LiteralChecker.maxOccurancesOfGlobal", 3)
-	src := fc.Text()
 	counts := map[string]int{}
 
 	// A literal inside a function is the local rule's, counted per function:
@@ -325,7 +324,7 @@ func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
 		if tag.Close {
 			continue
 		}
@@ -405,7 +404,7 @@ func checkUnquotedStructKey(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(fc.Text(), "cfset", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfreturn") {
 		if tag.Close {
 			continue
 		}

@@ -180,7 +180,7 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfproperty") {
+	for _, tag := range fc.Tags("cfproperty") {
 		if !tag.Close {
 			if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
 				vars[strings.ToLower(strings.TrimSpace(name))] = true

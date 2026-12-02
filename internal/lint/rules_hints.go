@@ -262,7 +262,7 @@ func checkComponentHintMissing(fc *FileContext) []report.Issue {
 	compName := strings.TrimSuffix(filepath.Base(fc.Path), filepath.Ext(fc.Path))
 
 	// Tag component: `<cfcomponent ...>`
-	for _, tag := range parser.CFTags(src, "cfcomponent") {
+	for _, tag := range fc.Tags("cfcomponent") {
 		if tag.Close {
 			continue
 		}
@@ -350,11 +350,9 @@ func checkFunctionHintMissing(fc *FileContext) []report.Issue {
 }
 
 func checkArgHintMissing(fc *FileContext) []report.Issue {
-	src := fc.Text()
-
 	var out []report.Issue
 
-	for _, tag := range parser.CFTags(src, "cfargument") {
+	for _, tag := range fc.Tags("cfargument") {
 		if tag.Close {
 			continue
 		}
@@ -377,7 +375,7 @@ func checkArgHintMissing(fc *FileContext) []report.Issue {
 func checkArgMissingName(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
-	for _, tag := range parser.CFTags(fc.Text(), "cfargument") {
+	for _, tag := range fc.Tags("cfargument") {
 		if tag.Close {
 			continue
 		}
@@ -469,7 +467,7 @@ func checkArgDefaultMissing(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	// 1. Tag `<cfargument>` without `required="true"` and without `default`.
-	for _, tag := range parser.CFTags(src, "cfargument") {
+	for _, tag := range fc.Tags("cfargument") {
 		if tag.Close {
 			continue
 		}
@@ -586,7 +584,7 @@ func checkArgTypeAny(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	// 1. Tag `<cfargument type="any">`.
-	for _, tag := range parser.CFTags(src, "cfargument") {
+	for _, tag := range fc.Tags("cfargument") {
 		if tag.Close {
 			continue
 		}
@@ -682,9 +680,7 @@ func checkScriptArgTypeAny(fc *FileContext, paramsText string, baseOffset int, f
 }
 
 func checkUseDisplayName(fc *FileContext) []report.Issue {
-	src := fc.Text()
-
-	for _, tag := range parser.CFTags(src, "cfcomponent") {
+	for _, tag := range fc.Tags("cfcomponent") {
 		if tag.Close {
 			continue
 		}

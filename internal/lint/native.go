@@ -1,7 +1,6 @@
 package lint
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -402,22 +401,12 @@ func (c *rcDirCache) forFile(filePath string) (*RCConfig, error) {
 }
 
 // normalizeLineBreaks makes each bare carriage return in content a line
-// feed (lex.NormalizeLineBreaks), so a file with classic Mac line endings is
-// as many lines to every rule as to CFLint and the editor, not one. Every
+// feed (lex.NormalizeLineBreaksBytes), so a file with classic Mac line endings
+// is as many lines to every rule as to CFLint and the editor, not one. Every
 // offset is kept, and a CRLF is left as it is. content itself is returned,
-// uncopied, when it holds no CR.
+// uncopied, when it holds no bare CR.
 func normalizeLineBreaks(content []byte) []byte {
-	for off := 0; ; {
-		i := bytes.IndexByte(content[off:], '\r')
-		if i < 0 {
-			return content // no CR, or only CRLFs: most files, left uncopied
-		}
-
-		off += i + 1
-		if off == len(content) || content[off] != '\n' {
-			return []byte(lex.NormalizeLineBreaks(string(content)))
-		}
-	}
+	return lex.NormalizeLineBreaksBytes(content)
 }
 
 func countLines(content []byte) int {

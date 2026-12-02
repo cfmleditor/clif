@@ -82,7 +82,7 @@ func checkQueryNewDuplicateColumns(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfreturn") {
 		if tag.Close {
 			continue
 		}
@@ -208,7 +208,7 @@ func checkPackageCaseMismatch(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfreturn") {
 		if tag.Close {
 			continue
 		}
@@ -498,7 +498,7 @@ func checkQueryNewDatatype(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfreturn") {
 		if tag.Close {
 			continue
 		}
@@ -558,11 +558,9 @@ func checkCFTagPreferredCase(fc *FileContext) []report.Issue {
 		}
 	}
 
-	src := fc.Text()
-
 	var out []report.Issue
 
-	for _, tag := range parser.CFTags(src) {
+	for _, tag := range fc.Tags() {
 		if tag.Close {
 			continue
 		}
@@ -606,7 +604,7 @@ func checkExplicitBooleanCheck(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
 		if tag.Close {
 			continue
 		}
@@ -690,7 +688,6 @@ func isBooleanComparisonOp(toks []parser.Token, opIdx int) bool {
 // `ComplexBooleanExpressionChecker.max` (default 5) boolean operators.
 func checkComplexBooleanCheck(fc *FileContext) []report.Issue {
 	maxOps := rcIntParam(fc, "ComplexBooleanExpressionChecker.max", 5)
-	src := fc.Text()
 
 	var out []report.Issue
 
@@ -700,7 +697,7 @@ func checkComplexBooleanCheck(fc *FileContext) []report.Issue {
 		}
 	}
 
-	for _, tag := range parser.CFTags(src, "cfset", "cfif", "cfelseif", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
 		if tag.Close {
 			continue
 		}

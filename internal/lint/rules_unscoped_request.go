@@ -53,7 +53,7 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 	recordCallerWrites(fc, a)
 	recordIncludedWrites(fc, a)
 
-	params := unscopedParams(src)
+	params := unscopedParams(fc)
 	received := requestEvidence(fc, src)
 
 	if len(received) == 0 {
@@ -93,9 +93,9 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 	// The first read of each name that no earlier write always precedes.
 	unsafeRead := map[string]identUse{}
 
-	qLoops := queryLoops(src)
-	funcs := functionLocals(src)
-	seeds := newRequestSeeds(src)
+	qLoops := queryLoops(fc)
+	funcs := functionLocals(fc)
+	seeds := newRequestSeedsWithMasked(src, fc.BlankedText())
 
 	for _, r := range a.implicitReads {
 		low := strings.ToLower(r.name)
@@ -291,7 +291,11 @@ type requestSeeds struct {
 }
 
 func newRequestSeeds(src string) *requestSeeds {
-	return &requestSeeds{src: src, masked: parser.BlankCFMLComments(src), first: map[string]int{}}
+	return newRequestSeedsWithMasked(src, parser.BlankCFMLComments(src))
+}
+
+func newRequestSeedsWithMasked(src, masked string) *requestSeeds {
+	return &requestSeeds{src: src, masked: masked, first: map[string]int{}}
 }
 
 func (r *requestSeeds) seeded(name string, offset int) bool {
@@ -469,12 +473,12 @@ func findUnscopedParams(s string) [][]int {
 // outside comments. A cfparam whose default reads the same name from URL or
 // FORM (`<cfparam name="x" default="#URL.x#">`) already takes the request
 // value and is left out.
-func unscopedParams(src string) []unscopedSite {
-	masked := parser.BlankCFMLComments(src)
+func unscopedParams(fc *FileContext) []unscopedSite {
+	masked := fc.BlankedText()
 
 	var out []unscopedSite
 
-	for _, tag := range parser.CFTags(masked, "cfparam") {
+	for _, tag := range fc.Tags("cfparam") {
 		if tag.Close {
 			continue
 		}
@@ -1245,8 +1249,6 @@ type ifChain struct {
 }
 
 func blockSegments(fc *FileContext) (segments, []ifChain) {
-	src := fc.Text()
-
 	var (
 		out    segments
 		chains []ifChain
@@ -1270,7 +1272,7 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 
 	var switches []switchFrame
 
-	for _, tag := range parser.CFTags(src, "cfif", "cfelseif", "cfelse", "cfloop", "cfswitch", "cfcase", "cfdefaultcase", "cfcatch") {
+	for _, tag := range fc.Tags("cfif", "cfelseif", "cfelse", "cfloop", "cfswitch", "cfcase", "cfdefaultcase", "cfcatch") {
 		if tag.Name == "cfswitch" {
 			if !tag.Close {
 				switches = append(switches, switchFrame{})
@@ -1354,12 +1356,13 @@ func (qs queryLoopSet) column(offset int, name string) bool {
 // queryLoops finds the query loops in src and, for each, the columns of the
 // query it loops over: those of every <cfquery> of that name in src, when
 // each SELECT list can be read (no *, no #...#, no CFML tags).
-func queryLoops(src string) queryLoopSet {
+func queryLoops(fc *FileContext) queryLoopSet {
+	src := fc.Text()
 	if parser.IndexFold(src, "query") < 0 {
 		return nil
 	}
 
-	cols := queryColumnsByName(src)
+	cols := queryColumnsByName(fc)
 
 	type frame struct {
 		openEnd int
@@ -1371,7 +1374,7 @@ func queryLoops(src string) queryLoopSet {
 		out         queryLoopSet
 	)
 
-	for _, tag := range parser.CFTags(src, "cfloop", "cfoutput") {
+	for _, tag := range fc.Tags("cfloop", "cfoutput") {
 		stack := &loops
 		if tag.Name == "cfoutput" {
 			stack = &outs
@@ -1405,7 +1408,8 @@ func queryLoops(src string) queryLoopSet {
 // queryColumnsByName maps each <cfquery name> in src to the lowercased
 // columns it selects. A name with any query whose columns cannot be read maps
 // to nil.
-func queryColumnsByName(src string) map[string]map[string]bool {
+func queryColumnsByName(fc *FileContext) map[string]map[string]bool {
+	masked := fc.BlankedText()
 	out := map[string]map[string]bool{}
 	unknown := map[string]bool{}
 
@@ -1413,7 +1417,7 @@ func queryColumnsByName(src string) map[string]map[string]bool {
 
 	openEnd := -1
 
-	for _, tag := range parser.CFTags(src, "cfquery") {
+	for _, tag := range fc.Tags("cfquery") {
 		if !tag.Close {
 			n, _ := tag.Attr("name")
 			openName, openEnd = strings.ToLower(strings.TrimSpace(n)), tag.End
@@ -1426,7 +1430,7 @@ func queryColumnsByName(src string) map[string]map[string]bool {
 		}
 
 		name := openName
-		cols, ok := parser.SQLSelectColumns(parser.BlankCFMLComments(src[openEnd:tag.Start]))
+		cols, ok := parser.SQLSelectColumns(masked[openEnd:tag.Start])
 		openEnd = -1
 
 		if !ok {
@@ -1494,17 +1498,20 @@ func findVarDecls(s string) []string {
 	return out
 }
 
-func functionLocals(src string) funcLocals {
+func functionLocals(fc *FileContext) funcLocals {
+	src := fc.Text()
 	if parser.IndexFold(src, "cffunction") < 0 {
 		return nil
 	}
+
+	masked := fc.BlankedText()
 
 	var (
 		out  funcLocals
 		open []int
 	)
 
-	for _, tag := range parser.CFTags(src, "cffunction") {
+	for _, tag := range fc.Tags("cffunction") {
 		if !tag.Close {
 			open = append(open, tag.End)
 
@@ -1520,7 +1527,7 @@ func functionLocals(src string) funcLocals {
 		body := src[start:tag.Start]
 		names := map[string]bool{}
 
-		for _, name := range findVarDecls(parser.BlankCFMLComments(body)) {
+		for _, name := range findVarDecls(masked[start:tag.Start]) {
 			names[name] = true
 		}
 
