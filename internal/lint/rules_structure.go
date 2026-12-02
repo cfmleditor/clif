@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -661,14 +660,54 @@ func isStandaloneEquals(prev, tok, next parser.Token) bool {
 	return true
 }
 
-// sqlSelectStarScan matches `SELECT *`, and `SELECT DISTINCT *` and
-// `SELECT TOP n *` as well. CFLint 1.5.17 reports only the first; clif reports
-// all three on purpose, being select-stars alike (.ai/docs/LINT-DECISIONS.md).
-var sqlSelectStarScan = &anchoredScan{
-	full:  regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`),
-	words: []string{"select"},
-	tail:  regexp.MustCompile(`(?i)\Aselect\s+(?:distinct\s+)?(?:top\s+\d+\s+)?\*`),
-	at:    atWordBoundary,
+// findSQLSelectStar returns the start offset of the first `SELECT *`,
+// `SELECT DISTINCT *`, or `SELECT TOP n *` in s, or -1 if none. CFLint 1.5.17
+// reports only the first; clif reports all three on purpose, being select-stars
+// alike (.ai/docs/LINT-DECISIONS.md).
+func findSQLSelectStar(s string) int {
+	for pos := 0; pos < len(s); {
+		i := parser.IndexFoldFrom(s, "select", pos)
+		if i < 0 {
+			return -1
+		}
+
+		pos = i + 1
+		if !lex.AtWordBoundary(s, i) {
+			continue
+		}
+
+		j := i + len("select")
+		if j >= len(s) || !lex.IsRegexpSpace(s[j]) {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(s, j)
+
+		// Optional DISTINCT <space>.
+		if end, ok := lex.MatchWordFoldAt(s, j, "distinct"); ok && end < len(s) && lex.IsRegexpSpace(s[end]) {
+			j = lex.SkipRegexpSpace(s, end)
+		}
+
+		// Optional TOP <space> <digits> <space>.
+		if end, ok := lex.MatchWordFoldAt(s, j, "top"); ok && end < len(s) && lex.IsRegexpSpace(s[end]) {
+			k := lex.SkipRegexpSpace(s, end)
+
+			d := k
+			for d < len(s) && s[d] >= '0' && s[d] <= '9' {
+				d++
+			}
+
+			if d > k && d < len(s) && lex.IsRegexpSpace(s[d]) {
+				j = lex.SkipRegexpSpace(s, d)
+			}
+		}
+
+		if j < len(s) && s[j] == '*' {
+			return i
+		}
+	}
+
+	return -1
 }
 
 func checkSQLSelectStar(fc *FileContext) []report.Issue {
@@ -688,8 +727,8 @@ func checkSQLSelectStar(fc *FileContext) []report.Issue {
 				openEnd = tag.End
 			} else if openEnd >= 0 {
 				body := src[openEnd:tag.Start]
-				if loc := sqlSelectStarScan.findIndex(body); loc != nil {
-					out = append(out, fc.IssueAt(openEnd+loc[0], "Avoid using SELECT * in queries.", "*"))
+				if off := findSQLSelectStar(body); off >= 0 {
+					out = append(out, fc.IssueAt(openEnd+off, "Avoid using SELECT * in queries.", "*"))
 				}
 
 				openEnd = -1
@@ -709,8 +748,8 @@ func checkSQLSelectStar(fc *FileContext) []report.Issue {
 			if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, "queryExecute") {
 				if lp := sc.NextSkipComments(); lp.Kind == parser.TokLParen {
 					if str := sc.NextSkipComments(); str.Kind == parser.TokString {
-						if loc := sqlSelectStarScan.findIndex(str.Value); loc != nil {
-							out = append(out, fc.IssueAt(r.Offset+str.Offset+loc[0], "Avoid using SELECT * in queries.", "*"))
+						if off := findSQLSelectStar(str.Value); off >= 0 {
+							out = append(out, fc.IssueAt(r.Offset+str.Offset+off, "Avoid using SELECT * in queries.", "*"))
 						}
 					}
 				}

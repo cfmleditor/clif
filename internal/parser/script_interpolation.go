@@ -4,6 +4,8 @@ package parser
 
 import (
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // scanInterpolation records the calls written inside a string's #...# spans.
@@ -250,21 +252,5 @@ func skipQuotedIn(s string, i int) int {
 		quotedSkipCount.Add(1)
 	}
 
-	q := s[i]
-
-	for j := i + 1; j < len(s); j++ {
-		if s[j] != q {
-			continue
-		}
-
-		if j+1 < len(s) && s[j+1] == q {
-			j++
-
-			continue
-		}
-
-		return j
-	}
-
-	return -1
+	return lex.ClosingQuote(s, i)
 }

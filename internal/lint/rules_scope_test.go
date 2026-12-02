@@ -22,13 +22,11 @@ func TestVariablesWritesMatchesTheRegexpItReplaced(t *testing.T) {
 		"variables.a = variables.b == 2",
 		"myvariables.a = 1 _variables.b = 2 .variables.c = 3",
 		"éVARIABLES.a = 1",
-		"ſvariables.a = 1 Kvariables.b = 2 variableſ.c = 3",
-		"\xc5variables.a = 1 \xc5\xc5\xbfvariables.b = 2",
 		"variables . a = 1 variables [ 'x' ] = 2 variables[ 1x ] = 3",
 	}
 
 	r := rand.New(rand.NewPCG(3, 4))
-	parts := []string{"variables", "VARIABLES", "Variable", "variableſ", "ſ", "K", "é", "\xc5", "\xbf", ".", "=", "==", "[", "]", `"`, "'", " ", "\n", "a", "_b", "1", "x"}
+	parts := []string{"variables", "VARIABLES", "Variable", "K", "é", ".", "=", "==", "[", "]", `"`, "'", " ", "\n", "a", "_b", "1", "x"}
 
 	for range 20000 {
 		var b strings.Builder

@@ -2,9 +2,9 @@ package resolve
 
 import (
 	"path/filepath"
-	"regexp"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -45,9 +45,6 @@ func declaredInComment(text, name string) bool {
 		return false
 	}
 
-	decl := regexp.MustCompile(`(?i)(?:<cffunction\b[^>]*\bname\s*=\s*["']` + regexp.QuoteMeta(name) +
-		`["']|\bfunction\s+` + regexp.QuoteMeta(name) + `\s*\()`)
-
 	for i := 0; i < len(text); {
 		start := -1
 		end := -1
@@ -70,11 +67,120 @@ func declaredInComment(text, name string) bool {
 			continue
 		}
 
-		if decl.MatchString(text[start:end]) {
+		if commentDeclaresFunction(text[start:end], name) {
 			return true
 		}
 
 		i = max(end, i+1)
+	}
+
+	return false
+}
+
+// commentDeclaresFunction reports whether comment contains `<cffunction
+// name="name">` or `function name(`.
+func commentDeclaresFunction(comment, name string) bool {
+	if parser.IndexFold(comment, name) < 0 {
+		return false
+	}
+
+	// Tag form: `<cffunction\b[^>]*\bname\s*=\s*["']<name>["']`.
+	// Scanned directly rather than via parser.CFTags, which skips CFML comments.
+	for pos := 0; pos < len(comment); {
+		i := parser.IndexFoldFrom(comment, "<cffunction", pos)
+		if i < 0 {
+			break
+		}
+
+		after := i + len("<cffunction")
+		pos = after
+
+		if after < len(comment) && lex.IsWord(comment[after]) {
+			continue
+		}
+
+		gtRel := strings.IndexByte(comment[after:], '>')
+		if gtRel < 0 {
+			break
+		}
+
+		attrs := comment[after : after+gtRel]
+		if tagAttrsMatchName(attrs, name) {
+			return true
+		}
+
+		pos = after + gtRel + 1
+	}
+
+	// Script form: `\bfunction\s+<name>\s*\(`.
+	for pos := 0; pos < len(comment); {
+		i := parser.IndexFoldFrom(comment, "function", pos)
+		if i < 0 {
+			return false
+		}
+
+		pos = i + 1
+		if i > 0 && lex.IsWord(comment[i-1]) {
+			continue
+		}
+
+		j := i + len("function")
+		if j >= len(comment) || !lex.IsRegexpSpace(comment[j]) {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(comment, j)
+		if !lex.HasPrefixFold(comment[j:], name) {
+			continue
+		}
+
+		k := lex.SkipRegexpSpace(comment, j+len(name))
+		if k < len(comment) && comment[k] == '(' {
+			return true
+		}
+	}
+
+	return false
+}
+
+// tagAttrsMatchName reports whether attrs contains `\bname\s*=\s*["']<want>["']`
+// (case-insensitive).
+func tagAttrsMatchName(attrs, want string) bool {
+	for pos := 0; pos < len(attrs); {
+		i := parser.IndexFoldFrom(attrs, "name", pos)
+		if i < 0 {
+			return false
+		}
+
+		pos = i + 1
+		if i > 0 && lex.IsWord(attrs[i-1]) {
+			continue
+		}
+
+		endName := i + len("name")
+		if endName < len(attrs) && lex.IsWord(attrs[endName]) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(attrs, endName)
+		if j >= len(attrs) || attrs[j] != '=' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(attrs, j+1)
+		if j >= len(attrs) || !lex.IsQuote(attrs[j]) {
+			continue
+		}
+
+		valStart := j + 1
+		if !lex.HasPrefixFold(attrs[valStart:], want) {
+			continue
+		}
+
+		valEnd := valStart + len(want)
+		if valEnd < len(attrs) && lex.IsQuote(attrs[valEnd]) {
+			return true
+		}
 	}
 
 	return false

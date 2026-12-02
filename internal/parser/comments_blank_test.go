@@ -21,8 +21,8 @@ func TestBlankCFMLCommentsKeepsOffsets(t *testing.T) {
 	}
 
 	for in, want := range cases {
-		if got := blankCFMLComments(in); got != want || len(got) != len(in) {
-			t.Errorf("blankCFMLComments(%q) = %q, want %q", in, got, want)
+		if got := BlankCFMLComments(in); got != want || len(got) != len(in) {
+			t.Errorf("BlankCFMLComments(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

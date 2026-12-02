@@ -91,12 +91,12 @@ func CFMLCommentEnd(s string, i int) (int, bool) {
 	return len(s), false
 }
 
-// blankCFMLComments returns s with every <!--- ---> comment in it replaced by
+// BlankCFMLComments returns s with every <!--- ---> comment in it replaced by
 // spaces, its line breaks kept, so offsets and line numbers into s still hold.
 // ColdFusion strips a comment before it reads the tag around it, so
 // `<cfset x =<!--- why ---> createObject(...)>` assigns the object; read with
 // the comment in place, the value began "<!---" and the assignment was lost.
-func blankCFMLComments(s string) string {
+func BlankCFMLComments(s string) string {
 	i := strings.Index(s, "<!---")
 	if i < 0 {
 		return s

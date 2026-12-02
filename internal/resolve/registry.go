@@ -385,20 +385,8 @@ func tagLoopEnd(tags []parser.CFTag, open int) (int, bool) {
 // closer's offset. CFML escapes a quote by doubling it; a backslash is an
 // ordinary character.
 func skipQuoted(content string, i int) int {
-	quote := content[i]
-
-	for i++; i < len(content); i++ {
-		if content[i] != quote {
-			continue
-		}
-
-		if i+1 < len(content) && content[i+1] == quote {
-			i++
-
-			continue
-		}
-
-		return i
+	if end := lex.ClosingQuote(content, i); end >= 0 {
+		return end
 	}
 
 	return len(content) - 1

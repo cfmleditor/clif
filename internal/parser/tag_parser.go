@@ -437,7 +437,7 @@ func (p *tagParser) handleCFTag(idx int) int {
 	// A comment inside the tag is whitespace to ColdFusion; blanked, every
 	// offset into the tag still holds.
 	if strings.Contains(tag[1:], "<!---") {
-		tag = blankCFMLComments(tag)
+		tag = BlankCFMLComments(tag)
 	}
 
 	p.tagCalls = len(p.calls)

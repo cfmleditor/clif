@@ -4,11 +4,10 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -1439,75 +1438,251 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 	return out
 }
 
-var (
-	listLoopKeyedWriteRe = regexp.MustCompile(`(?i)\bvariables\s*\[\s*([A-Za-z_]\w*)\s*\]\s*=`)
+// parseHashIdent extracts the variable name from `#fields#` or
+// `#variables.fields#`.
+func parseHashIdent(s string) (string, bool) {
+	if len(s) < 3 || s[0] != '#' || s[len(s)-1] != '#' {
+		return "", false
+	}
 
-	// hashIdentRe is an attribute value naming one variable: `#fields#` or
-	// `#variables.fields#`.
-	hashIdentRe = regexp.MustCompile(`(?i)^#\s*(?:variables\s*\.\s*)?([A-Za-z_]\w*)\s*#$`)
+	inner := strings.TrimSpace(s[1 : len(s)-1])
 
-	// variablesWriteTailRe is a write through the variables scope:
-	// `variables.x =`, `variables["x"] =`, `variables['x'] =` or
-	// `variables[key] =`, and variablesWritePrevRe the character that must
-	// come before it unless it starts the text. The character after `=` is
-	// checked by the caller, so `==` is not a write. variablesWrites runs
-	// them where the word occurs: one unanchored pattern tried a match at
-	// every position of the file, the lint's largest regexp cost.
-	variablesWriteTailRe = regexp.MustCompile(`(?i)\Avariables\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*(?:"([A-Za-z_]\w*)"|'([A-Za-z_]\w*)'|([A-Za-z_]\w*))\s*\])\s*=`)
-	variablesWritePrevRe = regexp.MustCompile(`(?i)\A[^\w.]\z`)
-)
+	scope, name, ok := parseScopedVarExpr(inner)
+	if !ok || (scope != "" && scope != "variables") {
+		return "", false
+	}
 
-// variablesWrites returns the writes in s as FindAllStringSubmatchIndex
-// would, each match starting at `variables`.
+	return name, true
+}
+
+// hasKeyedVariablesWrite reports whether body contains `variables[key] =`
+// (case-insensitive) where key is an identifier.
+func hasKeyedVariablesWrite(body, key string) bool {
+	if key == "" {
+		return false
+	}
+
+	for pos := 0; pos < len(body); {
+		i := parser.IndexFoldFrom(body, "variables", pos)
+		if i < 0 {
+			return false
+		}
+
+		pos = i + 1
+		if !lex.AtWordBoundary(body, i) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(body, i+len("variables"))
+		if j >= len(body) || body[j] != '[' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(body, j+1)
+
+		end, ok := lex.ScanWord(body, j)
+		if !ok || !strings.EqualFold(body[j:end], key) {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(body, end)
+		if j >= len(body) || body[j] != ']' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(body, j+1)
+		if j < len(body) && body[j] == '=' {
+			return true
+		}
+	}
+
+	return false
+}
+
+// variablesWrites finds writes through the variables scope:
+// `variables.x =`, `variables["x"] =`, `variables['x'] =` or `variables[key] =`.
+// Each entry has the submatch-index layout [start, end, dotS, dotE, dqS, dqE,
+// sqS, sqE, keyS, keyE] starting at `variables`. The character after `=` is
+// checked by the caller, so `==` is not a write.
 func variablesWrites(s string) [][]int {
 	var out [][]int
 
-	for pos, last := 0, 0; ; {
-		i := parser.IndexFoldFrom(s, "variable", pos)
+	for pos, last := 0, 0; pos < len(s); {
+		i := parser.IndexFoldFrom(s, "variables", pos)
 		if i < 0 {
 			return out
 		}
 
 		pos = i + 1
 
-		// The character before must not belong to an earlier match, and
-		// must be one the pattern allows, unless the word starts the text.
+		// The byte before must not belong to an earlier match, and must not
+		// be a word character or `.`, unless `variables` starts the text.
 		if i > 0 {
-			_, w := utf8.DecodeLastRuneInString(s[:i])
-			if i-w < last || !variablesWritePrevRe.MatchString(s[i-w:i]) {
+			prev := s[i-1]
+			if i <= last || lex.IsWord(prev) || prev == '.' {
 				continue
 			}
 		}
 
-		m := variablesWriteTailRe.FindStringSubmatchIndex(s[i:])
-		if m == nil {
+		j := lex.SkipRegexpSpace(s, i+len("variables"))
+		if j >= len(s) {
 			continue
 		}
 
-		for k := range m {
-			if m[k] >= 0 {
-				m[k] += i
+		dotS, dotE := -1, -1
+		dqS, dqE := -1, -1
+		sqS, sqE := -1, -1
+		keyS, keyE := -1, -1
+
+		switch s[j] {
+		case '.':
+			k := lex.SkipRegexpSpace(s, j+1)
+
+			end, ok := lex.ScanWord(s, k)
+			if !ok {
+				continue
 			}
+
+			dotS, dotE = k, end
+			j = end
+		case '[':
+			k := lex.SkipRegexpSpace(s, j+1)
+			if k >= len(s) {
+				continue
+			}
+
+			switch s[k] {
+			case '"', '\'':
+				q := s[k]
+
+				end, ok := lex.ScanWord(s, k+1)
+				if !ok || end >= len(s) || s[end] != q {
+					continue
+				}
+
+				if q == '"' {
+					dqS, dqE = k+1, end
+				} else {
+					sqS, sqE = k+1, end
+				}
+
+				k = end + 1
+			default:
+				end, ok := lex.ScanWord(s, k)
+				if !ok {
+					continue
+				}
+
+				keyS, keyE = k, end
+				k = end
+			}
+
+			k = lex.SkipRegexpSpace(s, k)
+			if k >= len(s) || s[k] != ']' {
+				continue
+			}
+
+			j = k + 1
+		default:
+			continue
 		}
 
-		out = append(out, m)
-		pos, last = m[1], m[1]
+		j = lex.SkipRegexpSpace(s, j)
+		if j >= len(s) || s[j] != '=' {
+			continue
+		}
+
+		end := j + 1
+		out = append(out, []int{i, end, dotS, dotE, dqS, dqE, sqS, sqE, keyS, keyE})
+		pos, last = end, end
 	}
+
+	return out
+}
+
+// isVarAssignLeftBoundary reports whether s[:i] ends with a valid left
+// boundary for `(?:^|[^\w.])(?:variables\s*\.\s*)?` before a variable name at i.
+func isVarAssignLeftBoundary(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+
+	prev := s[i-1]
+	if !lex.IsWord(prev) && prev != '.' {
+		return true
+	}
+
+	// Check for `(?:^|[^\w.])variables\s*\.\s*`.
+	j := i
+	for j > 0 && lex.IsRegexpSpace(s[j-1]) {
+		j--
+	}
+
+	if j == 0 || s[j-1] != '.' {
+		return false
+	}
+
+	j--
+	for j > 0 && lex.IsRegexpSpace(s[j-1]) {
+		j--
+	}
+
+	const kw = "variables"
+	if j < len(kw) || !strings.EqualFold(s[j-len(kw):j], kw) {
+		return false
+	}
+
+	k := j - len(kw)
+
+	return k == 0 || (!lex.IsWord(s[k-1]) && s[k-1] != '.')
 }
 
 // literalAssignments returns the string literals src assigns to name, page
 // wide: `<cfset name = "a,b">`, `variables.name = 'a';`. A value holding #...#
 // is not a literal and is left out.
 func literalAssignments(src, name string) []string {
-	re, err := regexp.Compile(`(?i)(?:^|[^\w.])(?:variables\s*\.\s*)?` + regexp.QuoteMeta(name) + `\s*=\s*(?:"([^"#]*)"|'([^'#]*)')`)
-	if err != nil {
+	if name == "" {
 		return nil
 	}
 
+	masked := parser.BlankCFMLComments(src)
+
 	var out []string
 
-	for _, m := range re.FindAllStringSubmatch(maskCFMLComments(src), -1) {
-		out = append(out, m[1]+m[2])
+	for pos := 0; pos < len(masked); {
+		i := parser.IndexFoldFrom(masked, name, pos)
+		if i < 0 {
+			break
+		}
+
+		pos = i + 1
+		if !isVarAssignLeftBoundary(masked, i) {
+			continue
+		}
+
+		j := lex.SkipRegexpSpace(masked, i+len(name))
+		if j >= len(masked) || masked[j] != '=' {
+			continue
+		}
+
+		j = lex.SkipRegexpSpace(masked, j+1)
+		if j >= len(masked) || !lex.IsQuote(masked[j]) {
+			continue
+		}
+
+		q := masked[j]
+
+		k := j + 1
+		for k < len(masked) && masked[k] != q && masked[k] != '#' {
+			k++
+		}
+
+		if k >= len(masked) || masked[k] != q {
+			continue
+		}
+
+		out = append(out, masked[j+1:k])
+		pos = k + 1
 	}
 
 	return out
@@ -1524,7 +1699,7 @@ func recordVariablesWrites(src string, a *funcScopeAnalysis) {
 		return
 	}
 
-	masked := maskCFMLComments(src)
+	masked := parser.BlankCFMLComments(src)
 
 	var funcs [][2]int
 
@@ -1561,8 +1736,8 @@ func recordVariablesWrites(src string, a *funcScopeAnalysis) {
 			names = []string{masked[m[6]:m[7]]}
 		default:
 			for _, v := range literalAssignments(src, masked[m[8]:m[9]]) {
-				if queryKeyRe.MatchString(strings.TrimSpace(v)) {
-					names = append(names, strings.TrimSpace(v))
+				if v = strings.TrimSpace(v); lex.IsWordIdent(v) {
+					names = append(names, v)
 				}
 			}
 		}
@@ -1604,8 +1779,8 @@ func recordListLoopWrites(src string, a *funcScopeAnalysis) {
 
 		// A list held in a variable the page sets from literals
 		// (`<cfset fields = "a,b">` ... list="#fields#") runs over those.
-		if m := hashIdentRe.FindStringSubmatch(strings.TrimSpace(list)); m != nil {
-			list = strings.Join(literalAssignments(src, m[1]), ",")
+		if name, ok := parseHashIdent(strings.TrimSpace(list)); ok {
+			list = strings.Join(literalAssignments(src, name), ",")
 		}
 
 		if !okList || !okIndex || strings.Contains(list, "#") || strings.TrimSpace(list) == "" {
@@ -1617,22 +1792,12 @@ func recordListLoopWrites(src string, a *funcScopeAnalysis) {
 			delims = d
 		}
 
-		written := false
-
-		for _, m := range listLoopKeyedWriteRe.FindAllStringSubmatch(maskCFMLComments(src[open.End:tag.Start]), -1) {
-			if strings.EqualFold(m[1], strings.TrimSpace(index)) {
-				written = true
-
-				break
-			}
-		}
-
-		if !written {
+		if !hasKeyedVariablesWrite(parser.BlankCFMLComments(src[open.End:tag.Start]), strings.TrimSpace(index)) {
 			continue
 		}
 
 		for _, item := range strings.FieldsFunc(list, func(r rune) bool { return strings.ContainsRune(delims, r) }) {
-			if item = strings.TrimSpace(item); queryKeyRe.MatchString(item) {
+			if item = strings.TrimSpace(item); lex.IsWordIdent(item) {
 				a.bareWrites = append(a.bareWrites, identUse{name: item, offset: open.Start})
 			}
 		}
@@ -1761,7 +1926,7 @@ func scanCFTagForScope(text string, pos, baseOffset int, cfoutputDepth *int, a *
 			attrEnd--
 		}
 
-		attrText := maskCFMLComments(text[j:attrEnd])
+		attrText := parser.BlankCFMLComments(text[j:attrEnd])
 		if strings.ContainsRune(attrText, '#') {
 			scanHashExprsInRange(attrText, baseOffset+j, a)
 		}
@@ -1798,7 +1963,7 @@ func scanCustomTagForScope(text string, pos, j int, closing bool, baseOffset int
 	}
 
 	// A commented-out attribute (`<!--- value="#x#" --->`) is not code.
-	if attrText := maskCFMLComments(text[k:attrEnd]); strings.ContainsRune(attrText, '#') {
+	if attrText := parser.BlankCFMLComments(text[k:attrEnd]); strings.ContainsRune(attrText, '#') {
 		scanHashExprsInRange(attrText, baseOffset+k, a)
 	}
 

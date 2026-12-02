@@ -5,7 +5,9 @@ _The parser (`internal/parser`): scanner, the two parse loops, call extraction, 
 ## Parser design (`internal/parser`)
 
 The parser is intentionally **not** a full tree-sitter traversal — it uses a fast line-by-line
-`Scanner` for script regions and string/regex searches for tag regions. tree-sitter is used by
+`Scanner` for script regions and hand-written byte/string scanners for tag regions (hardcoded
+`regexp` is disallowed across the parser, scanner, resolver, formatter, and linter — see
+`.ai/docs/LINT-DECISIONS.md` and `TestNoHardcodedRegexpInProductionCode`). tree-sitter is used by
 the *formatter*, not the parser.
 
 - Entry points: `Parse(fileURI, content, resolvers...)` and `ParseWithOptions(fileURI, content,

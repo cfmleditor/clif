@@ -1102,147 +1102,15 @@ func indexFold(s, substr string) int {
 	return indexFoldFrom(s, substr, 0)
 }
 
-// IndexFold is strings.Index, case-insensitive, without lowercasing s: the one
-// such search, shared with internal/resolve, so a fix to it reaches both.
-func IndexFold(s, substr string) int { return indexFoldFrom(s, substr, 0) }
+// IndexFold is strings.Index, case-insensitive, without lowercasing s.
+func IndexFold(s, substr string) int { return lex.IndexFold(s, substr) }
 
 // IndexFoldFrom is IndexFold starting at byte offset from.
-func IndexFoldFrom(s, substr string, from int) int { return indexFoldFrom(s, substr, from) }
+func IndexFoldFrom(s, substr string, from int) int { return lex.IndexFoldFrom(s, substr, from) }
 
-// indexFoldFrom is indexFold resumed at an offset, and is the allocation-free
-// alternative to lowercasing a string before searching it.
-//
-// The first-byte check before each EqualFold is what makes it worth using on a
-// hot path: EqualFold on a two-byte needle is a function call, and skipping it
-// for every position whose first byte cannot match turns the common case into a
-// byte comparison. Folding the first byte by hand (rather than EqualFold on one
-// byte) keeps that check inlineable.
-func indexFoldFrom(s, substr string, from int) int {
-	if substr == "" {
-		return max(from, 0)
-	}
+func indexFoldFrom(s, substr string, from int) int { return lex.IndexFoldFrom(s, substr, from) }
 
-	from = max(from, 0)
-
-	last := len(s) - len(substr) // the last start a match fits at
-	if last < from {
-		return -1
-	}
-
-	// Candidates are found with IndexByte, which is vectorised, rather than by
-	// testing every byte, and on the needle's rarest byte rather than its
-	// first: "include" is searched for by its 'u', since an 'i' is in every
-	// other identifier and each one cost an EqualFold. That is only sound for
-	// an ASCII needle, whose case-insensitive matches are byte for byte — a
-	// rune folding to an ASCII letter is longer than one byte, so it cannot
-	// stand in a slice the needle's length. Any other needle is searched for
-	// by its first byte, as lowerASCII always matched it.
-	k := 0
-	if isASCII(substr) {
-		k = rarestByte(substr)
-	}
-
-	lo := lex.LowerASCII(substr[k])
-	up := lo
-
-	if lo >= 'a' && lo <= 'z' {
-		up = lo - 32
-	}
-
-	hay := s[:last+k+1] // where the anchor byte of a fitting start can be
-	nextLo, nextUp := -1, -1
-
-	// For an ASCII needle the first and last bytes are compared inline before
-	// EqualFold is called: an anchor byte is common enough in code that the
-	// call per candidate was most of the search.
-	ascii := k > 0 || isASCII(substr)
-	first, final := lex.LowerASCII(substr[0]), lex.LowerASCII(substr[len(substr)-1])
-
-	for p := from + k; p <= last+k; {
-		if nextLo < p {
-			nextLo = indexByteFrom(hay, lo, p)
-		}
-
-		j := nextLo
-
-		if up != lo {
-			if nextUp < p {
-				nextUp = indexByteFrom(hay, up, p)
-			}
-
-			j = min(j, nextUp)
-		}
-
-		if j > last+k {
-			return -1
-		}
-
-		start := j - k
-		if (!ascii || lex.LowerASCII(s[start]) == first && lex.LowerASCII(s[start+len(substr)-1]) == final) &&
-			strings.EqualFold(s[start:start+len(substr)], substr) {
-			return start
-		}
-
-		p = j + 1
-	}
-
-	return -1
-}
-
-func isASCII(s string) bool {
-	for i := range len(s) {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-
-	return true
-}
-
-// letterFrequency orders the letters most common first, as measured over the
-// 28,000 .cfc and .cfm files of the corpus and acmeweb: code is not English,
-// and t, r and s are commoner, h and w rarer. The order only picks which byte
-// of a needle to look for, so a poor pick costs speed, never a result.
-const letterFrequency = "etrasncioludfmpgybhvqxwkjz"
-
-// rarestByte is the offset of the byte of needle least likely to occur in
-// source text: a rare letter, else a rare symbol or digit. Spaces and the
-// punctuation code is full of are never chosen over anything else.
-func rarestByte(needle string) int {
-	best, bestRank := 0, -2
-
-	for i := range len(needle) {
-		c := lex.LowerASCII(needle[i])
-
-		rank := -1
-
-		switch {
-		case c >= 'a' && c <= 'z':
-			rank = strings.IndexByte(letterFrequency, c)
-		case c >= '0' && c <= '9':
-			rank = 12
-		case strings.IndexByte("$@!?%^`~|\\", c) >= 0:
-			rank = 30
-		}
-
-		if rank > bestRank {
-			best, bestRank = i, rank
-		}
-	}
-
-	return best
-}
-
-// indexByteFrom is strings.IndexByte from offset i, as an offset into s, or
-// len(s) when c does not occur again: past every start, so it is never
-// searched for twice.
-func indexByteFrom(s string, c byte, i int) int {
-	if j := strings.IndexByte(s[i:], c); j >= 0 {
-		return i + j
-	}
-
-	return len(s)
-}
+func isASCII(s string) bool { return lex.IsASCII(s) }
 
 // substitutePlaceholder replaces $N and its case-folded ${N:lower}/${N:upper} variants in
 // result with captured. The case-folded forms let a resolver normalize a captured call-site

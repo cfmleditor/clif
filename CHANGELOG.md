@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Replaced all remaining hardcoded `regexp` patterns across the linter, resolver, and formatter with hand-written byte scanners, and consolidated shared scanning helpers.** Every fixed-syntax scan in `internal/lint` (`rules_queryparam_safe.go`, `rules_queryparam_trusted.go`, `rules_scope.go`, `rules_structure.go`, `rules_unscoped_request.go`), `internal/resolve/commented_out.go`, and `internal/formatter/formatter.go` now scans bytes directly via `internal/lex` (`IndexFold`/`IndexFoldFrom`, `ScanWord`, `IsWordIdent`, `MatchWordFoldAt`, `AtWordBoundary`, `WordOccurrences`, `ClosingQuote`), removing `anchored_scan.go` as well. `internal/lint` now shares `parser.BlankCFMLComments` and `parser.SQLSelectColumns` instead of keeping separate copies of CFML comment blanking and SQL `SELECT` column parsing. `regexp` is now used strictly for user-supplied patterns from configuration or CFML source, documented in `.ai/docs/LINT-DECISIONS.md` and enforced by `TestNoHardcodedRegexpInProductionCode`.
+
 ## [0.8.2]
 
 ### Changed
