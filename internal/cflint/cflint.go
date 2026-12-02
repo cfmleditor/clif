@@ -685,10 +685,16 @@ func copyFromZip(dst io.Writer, src io.Reader, tmpDir string) error {
 	return copyBinary(dst, entry)
 }
 
+var (
+	embeddedFallbackMu   sync.Mutex
+	embeddedFallbackPath string
+)
+
 // embeddedBinary unpacks the CFLint this build carries into the cache, where
 // pinnedVersion's download would go, once; later runs find it there. With no
 // usable cache ($HOME unset, a read-only home) it unpacks into a fresh private
-// temporary directory instead, so a locked-down machine still lints.
+// temporary directory once per process instead, so a locked-down machine still
+// lints without leaking a ~90 MB temp directory on every NewRunner call.
 func embeddedBinary() (string, error) {
 	name := binaryName()
 	if name == "" {
@@ -710,12 +716,32 @@ func embeddedBinary() (string, error) {
 		return "", err
 	}
 
+	embeddedFallbackMu.Lock()
+	defer embeddedFallbackMu.Unlock()
+
+	if embeddedFallbackPath != "" {
+		if _, statErr := os.Stat(embeddedFallbackPath); statErr == nil {
+			return embeddedFallbackPath, nil
+		}
+
+		embeddedFallbackPath = ""
+	}
+
 	tmp, tmpErr := os.MkdirTemp("", "clif-cflint-")
 	if tmpErr != nil {
 		return "", fmt.Errorf("unpacking the embedded cflint: %w", errors.Join(err, tmpErr))
 	}
 
-	return unpackEmbedded(tmp, name)
+	p, unpackErr := unpackEmbedded(tmp, name)
+	if unpackErr != nil {
+		_ = os.RemoveAll(tmp)
+
+		return "", unpackErr
+	}
+
+	embeddedFallbackPath = p
+
+	return p, nil
 }
 
 // unpackEmbedded leaves the embedded CFLint at dir/name, unless it is there.

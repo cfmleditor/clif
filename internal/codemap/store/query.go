@@ -222,9 +222,14 @@ func (s *Store) neighbours(query, id string, limit int) ([]Neighbour, error) {
 //
 // Each level is one query over the frontier rather than one per node, so the
 // number of round trips is the depth, not the number of nodes visited.
+const maxPathDepth = 32
+
+// Path returns a shortest path from `from` to `to` within maxDepth hops.
 func (s *Store) Path(from, to string, maxDepth int) ([]Symbol, error) {
 	if maxDepth <= 0 {
 		maxDepth = 12
+	} else if maxDepth > maxPathDepth {
+		maxDepth = maxPathDepth
 	}
 
 	if from == to {

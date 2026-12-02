@@ -909,8 +909,12 @@ func (res *FileGraph) addCallEdge(from, to string, dynamic bool) {
 // dropping it is what keeps .cfm pages in the graph at all — a page is almost
 // entirely top-level code, and it is where every request starts.
 func (res *FileGraph) callerID(pr *parser.ParseResult, rel string, line uint32) string {
-	for _, sc := range pr.Scopes {
-		if int(line) >= sc.Start && int(line) <= sc.End {
+	l := int(line)
+	hi := sort.Search(len(pr.Scopes), func(i int) bool { return pr.Scopes[i].Start > l })
+
+	if hi > 0 {
+		sc := pr.Scopes[hi-1]
+		if l >= sc.Start && l <= sc.End {
 			return FuncID(rel, sc.Name)
 		}
 	}

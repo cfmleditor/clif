@@ -14,12 +14,17 @@
 - **Released per-document locks before workspace-wide disk scans in `textDocument/codeLens` and `textDocument/references`** (`internal/server/codelens.go`, `internal/server/references.go`) so edits and requests on the open document are not blocked behind workspace search I/O.
 - **Fixed data races on live `*parser.ParseResult` across call hierarchy, type hierarchy, and cross-file rename** (`internal/server/call_hierarchy.go`, `type_hierarchy.go`, `rename_crossfile.go`): `handleCallHierarchyOutgoingCalls` now holds `lockDoc(docURI)` before resolving callees, and cross-file helpers parse the immutable open-document text snapshot instead of reading another document's live `*parser.ParseResult` without its lock.
 - **Fixed an index-shift bug and `O(N²)` edge builder in `refs.traceEdges`** (`internal/refs/trace.go`) when duplicate labels are deduplicated.
+- **Cleared `extends`, `implements`, `delegates`, and `mentions` in `Index.RemoveFilesUnder`** (`internal/index/index_write.go`) so removing workspace folders no longer leaks memory or stale hierarchy metadata.
+- **Capped `Store.Path` `maxDepth` at 32** (`internal/codemap/store/query.go`) to match `Store.Impact`'s defensive bound against unbounded MCP `find_path` walks.
+- **Memoized the fallback temp directory in `cflint.embeddedBinary`** (`internal/cflint/cflint.go`) so environments without a writable `UserCacheDir` unpack the embedded CFLint binary once per process instead of leaking a ~90 MB temp directory per call.
 
 ### Performance
 
 - **Batched `refs.Trace` workspace scans per hop and capped fan-out** (`internal/refs/trace.go`): collects workspace files once up front and scans each file at most once per depth hop across all discovered wrappers instead of running a full workspace walk per wrapper (`O(W × F)` → `O(H × F)`).
 - **Eliminated cubic/quartic dominance loops in `UNSCOPED_REQUEST_VARIABLE`** (`internal/lint/rules_unscoped_request.go`): filters writes to `received` variables, precomputes innermost enclosing segments in one `O((S + W) log S)` sweep-line pass, answers read-dominance queries in `O(log W)` via prefix-max ends, stops `findPageForms` on unclosed tags, and guards `blockSegments` with `openCount`.
 - **Cached `"//"` byte offsets in the formatter** (`internal/formatter/formatter.go`, `cfscript_formatter.go`) so `keptLineComments`, `lineComments`, and `containsLineComment` skip CGo tree-sitter subtree traversals on comment-free expressions (`O(N²)` → `O(N)` on long binary/ternary chains).
+- **Binary-searched `pr.Scopes` in `codemap.FileGraph.callerID`** (`internal/codemap/build.go`) to eliminate `O(Calls × Scopes)` lookups on large CFCs.
+- **Precomputed line offsets and pruned `!n.HasError()` subtrees in `clif scan`** (`cmd/clif/scan.go`) to eliminate `O(E × N)` line rescans on malformed files.
 
 - **Eliminated 6 high-severity quadratic and cubic hotspots across the LSP server, formatter, linter, and tag parser.**
   - `lineDiff.replace` (`internal/server/lineedits.go`): defer joining merged edit slices to a single `buildEdits` pass instead of repeatedly concatenating `NewText` (`O(L²)` → `O(L)` on re-indented files).
