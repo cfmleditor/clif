@@ -205,7 +205,9 @@ func (s *Server) extendsForFile(docURI uri.URI, file string) string {
 		return ext
 	}
 
-	if pr := s.parseResultOf(docURI); pr != nil {
+	if content, ok := s.getDocument(docURI); ok {
+		pr := parser.ParseWithOptions(docURI, content, &parser.ParseOptions{Shallow: true})
+
 		return pr.Extends
 	}
 

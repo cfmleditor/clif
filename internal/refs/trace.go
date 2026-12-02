@@ -5,10 +5,25 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/graph"
+	cflog "github.com/cfmleditor/clif/internal/log"
+	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
+
+const (
+	maxTraceHops   = 10
+	maxTracedFuncs = 500
+)
+
+type traceFuncRef struct {
+	name  string
+	file  string
+	depth int
+}
 
 // TraceResult holds the output of a recursive reference trace.
 type TraceResult struct {
@@ -24,10 +39,11 @@ type TraceResult struct {
 // a direct call to the target apart from a call to some other same-named
 // function that itself, further down the chain, reaches the target.
 func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
-	entries := Find(fsys, roots, opts)
+	files := cfpath.CollectCFML(fsys, roots)
+	entries := findInFiles(fsys, files, opts)
 
-	// Recursively trace callers that are inside a named function
-	// Each recursive level verifies calls resolve to the file containing the wrapper
+	// Recursively trace callers that are inside a named function.
+	// Each recursive level verifies calls resolve to the file containing the wrapper.
 	// A copy, not the caller's: each recursion below rewrites FuncName and
 	// SourceFile on it.
 	recurseOpts := *opts
@@ -35,26 +51,24 @@ func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
 	// wrappers the recursion moves on to.
 	recurseOpts.AlsoSources = nil
 
-	type funcRef struct {
-		name  string
-		file  string
-		depth int
-	}
-
 	tracedFuncs := make(map[string]bool)
 	tracedFuncs[opts.SourceFile+"\t"+strings.ToLower(opts.FuncName)] = true
 
-	for range 10 {
-		var newFuncs []funcRef
+	for range maxTraceHops {
+		var newFuncs []traceFuncRef
 
 		for i := range entries {
+			if len(tracedFuncs) >= maxTracedFuncs {
+				break
+			}
+
 			e := &entries[i]
 
 			key := e.File + "\t" + strings.ToLower(e.Function)
 			if e.Function != "" && !tracedFuncs[key] {
 				tracedFuncs[key] = true
 
-				newFuncs = append(newFuncs, funcRef{name: e.Function, file: e.File, depth: e.Depth + 1})
+				newFuncs = append(newFuncs, traceFuncRef{name: e.Function, file: e.File, depth: e.Depth + 1})
 			}
 		}
 
@@ -62,10 +76,16 @@ func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
 			break
 		}
 
+		if recurseOpts.Component == "" {
+			entries = append(entries, findTraceHopInFiles(fsys, files, newFuncs, &recurseOpts)...)
+
+			continue
+		}
+
 		for _, fr := range newFuncs {
 			recurseOpts.FuncName = fr.name
 			recurseOpts.SourceFile = fr.file
-			extra := Find(fsys, roots, &recurseOpts)
+			extra := findInFiles(fsys, files, &recurseOpts)
 
 			for i := range extra {
 				extra[i].Depth = fr.depth
@@ -78,6 +98,141 @@ func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
 	}
 
 	return dedupEntries(entries)
+}
+
+// findTraceHopInFiles scans files once for all wrapper functions in targets,
+// avoiding O(len(targets) * len(files)) redundant disk reads and parses.
+func findTraceHopInFiles(fsys vfs.FS, files []string, targets []traceFuncRef, baseOpts *Options) []Entry {
+	byName := make(map[string][]traceFuncRef, len(targets))
+	uniqueNames := make([]string, 0, len(targets))
+
+	for _, fr := range targets {
+		low := strings.ToLower(fr.name)
+		if low == "" {
+			continue
+		}
+
+		if _, exists := byName[low]; !exists {
+			uniqueNames = append(uniqueNames, low)
+		}
+
+		byName[low] = append(byName[low], fr)
+	}
+
+	if len(uniqueNames) == 0 {
+		return nil
+	}
+
+	var (
+		mu      sync.Mutex
+		wg      sync.WaitGroup
+		results []Entry
+		sem     = make(chan struct{}, 8)
+	)
+
+	for _, f := range files {
+		wg.Add(1)
+
+		sem <- struct{}{}
+
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			found := findTraceHopInFileRecovered(fsys, f, uniqueNames, byName, baseOpts)
+			if len(found) == 0 {
+				return
+			}
+
+			mu.Lock()
+
+			results = append(results, found...)
+
+			mu.Unlock()
+		}()
+	}
+
+	wg.Wait()
+
+	return results
+}
+
+func findTraceHopInFileRecovered(fsys vfs.FS, f string, uniqueNames []string, byName map[string][]traceFuncRef, baseOpts *Options) (entries []Entry) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			cflog.Recovered(nil, "reference trace panic", rec, cflog.String("file", f))
+
+			entries = nil
+		}
+	}()
+
+	return findTraceHopInFile(fsys, f, uniqueNames, byName, baseOpts)
+}
+
+func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[string][]traceFuncRef, baseOpts *Options) []Entry {
+	data, err := fsys.ReadFile(f)
+	if err != nil {
+		return nil
+	}
+
+	data, isText := cfpath.AsText(data)
+	if !isText {
+		return nil
+	}
+
+	var matched []string
+
+	for _, name := range uniqueNames {
+		if containsFold(data, name) {
+			matched = append(matched, name)
+		}
+	}
+
+	if len(matched) == 0 {
+		return nil
+	}
+
+	content := string(data)
+	spec := resolve.ParseSpec{Calls: true, AllScopes: true, ByResolversOnly: true, FindCalls: matched}
+	pr := baseOpts.Resolver.ParseFile(f, content, spec)
+
+	if len(pr.Calls) == 0 {
+		return nil
+	}
+
+	var contentLines []string
+
+	lines := func() []string {
+		if contentLines == nil {
+			contentLines = strings.Split(content, "\n")
+		}
+
+		return contentLines
+	}
+
+	var out []Entry
+
+	for j := range pr.Calls {
+		call := &pr.Calls[j]
+		for _, fr := range byName[strings.ToLower(call.FuncName)] {
+			hopOpts := *baseOpts
+			hopOpts.FuncName = fr.name
+			hopOpts.SourceFile = fr.file
+
+			resolved, ok := matchCall(call, pr, f, &hopOpts)
+			if !ok {
+				continue
+			}
+
+			e := callEntry(call, pr, f, resolved, lines, &hopOpts)
+			e.Depth = fr.depth
+			e.Via = fr.name
+			e.ViaFile = fr.file
+			out = append(out, e)
+		}
+	}
+
+	return out
 }
 
 // dedupEntries drops exact repeats of the same call site. These arise because
@@ -199,6 +354,7 @@ func entrySummaryLine(e *Entry, roots []string) string {
 // traceNode is a call site as a graph node.
 type traceNode struct {
 	label, fileBase string
+	entry           *Entry
 }
 
 // traceEdges is FormatResult's graph: an edge into each call site, from the
@@ -207,9 +363,9 @@ func traceEdges(entries []Entry, funcName, sourceRel string, roots []string) []g
 	sourceLabel := sourceRel + "::" + funcName
 	sourceBase := strings.ToLower(strings.TrimSuffix(filepath.Base(sourceRel), filepath.Ext(sourceRel)))
 
-	var nodes []traceNode
-
-	seen := make(map[string]bool)
+	nodes := make([]traceNode, 0, len(entries))
+	byFileBase := make(map[string][]int, len(entries))
+	seen := make(map[string]bool, len(entries))
 
 	for i := range entries {
 		e := &entries[i]
@@ -227,29 +383,30 @@ func traceEdges(entries []Entry, funcName, sourceRel string, roots []string) []g
 
 		seen[label] = true
 		fileBase := strings.ToLower(strings.TrimSuffix(filepath.Base(e.File), filepath.Ext(e.File)))
-		nodes = append(nodes, traceNode{label: label, fileBase: fileBase})
+		idx := len(nodes)
+		nodes = append(nodes, traceNode{label: label, fileBase: fileBase, entry: e})
+
+		// Keep at most two node indices per fileBase so edgeSource can find
+		// the first other node (j != i) in O(1).
+		if len(byFileBase[fileBase]) < 2 {
+			byFileBase[fileBase] = append(byFileBase[fileBase], idx)
+		}
 	}
 
-	var edges []graph.Edge
+	edges := make([]graph.Edge, 0, len(nodes))
 
-	for i := range entries {
-		if i >= len(nodes) {
-			break
-		}
-
-		e := &entries[i]
-		from, dashed := edgeSource(e, i, nodes, sourceLabel, sourceBase)
-
+	for i := range nodes {
+		from, dashed := edgeSource(nodes[i].entry, i, nodes, byFileBase, sourceLabel, sourceBase)
 		edges = append(edges, graph.Edge{From: from, To: nodes[i].label, Dashed: dashed})
 	}
 
 	return edges
 }
 
-// edgeSource is where the edge into entry i starts: the node for the file its
+// edgeSource is where the edge into node i starts: the node for the file its
 // component names, when that is another entry's file, else the traced
 // function, dashed when the call did not resolve.
-func edgeSource(e *Entry, i int, nodes []traceNode, sourceLabel, sourceBase string) (string, bool) {
+func edgeSource(e *Entry, i int, nodes []traceNode, byFileBase map[string][]int, sourceLabel, sourceBase string) (string, bool) {
 	if e.Component == "" {
 		return sourceLabel, !e.Resolved
 	}
@@ -260,13 +417,13 @@ func edgeSource(e *Entry, i int, nodes []traceNode, sourceLabel, sourceBase stri
 	}
 
 	compBase = strings.TrimSuffix(compBase, ".cfc")
-	if strings.EqualFold(compBase, sourceBase) {
+	if compBase == sourceBase {
 		return sourceLabel, !e.Resolved
 	}
 
-	for j, other := range nodes {
-		if j != i && strings.EqualFold(compBase, other.fileBase) {
-			return other.label, false
+	for _, j := range byFileBase[compBase] {
+		if j != i {
+			return nodes[j].label, false
 		}
 	}
 

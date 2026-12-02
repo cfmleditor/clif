@@ -4,6 +4,7 @@ package formatter
 
 import (
 	"bytes"
+	"sort"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -258,7 +259,57 @@ func (f *Formatter) scriptNL()            { f.nl() }
 // flat one does not. Checking the result against the source catches all of
 // them, including the ones nobody has hit yet. Callers reproduce the source
 // when this returns false.
+func (f *Formatter) slashSlashOffsets() []uint {
+	if len(f.src) < 2 {
+		return nil
+	}
+
+	ptr := &f.src[0]
+	if f.slashSlashSrc == ptr && f.slashSlashLen == len(f.src) {
+		return f.slashSlashPos
+	}
+
+	var offs []uint
+
+	for pos := 0; pos < len(f.src); {
+		rel := bytes.Index(f.src[pos:], []byte("//"))
+		if rel < 0 {
+			break
+		}
+
+		at := pos + rel
+		offs = append(offs, uint(at))
+		pos = at + 2
+	}
+
+	f.slashSlashSrc = ptr
+	f.slashSlashLen = len(f.src)
+	f.slashSlashPos = offs
+
+	return offs
+}
+
+func (f *Formatter) hasSlashSlash(n *sitter.Node) bool {
+	if n == nil {
+		return false
+	}
+
+	offs := f.slashSlashOffsets()
+	if len(offs) == 0 {
+		return false
+	}
+
+	start, end := n.StartByte(), n.EndByte()
+	i := sort.Search(len(offs), func(k int) bool { return offs[k] >= start })
+
+	return i < len(offs) && offs[i]+1 < end
+}
+
 func (f *Formatter) keptLineComments(n *sitter.Node, rendered string) bool {
+	if !f.hasSlashSlash(n) {
+		return true
+	}
+
 	for _, c := range f.lineComments(n) {
 		_, after, ok := strings.Cut(rendered, c)
 		if !ok {
@@ -281,7 +332,7 @@ func (f *Formatter) keptLineComments(n *sitter.Node, rendered string) bool {
 // lineComments returns the text of every `//` comment in n's subtree, so a
 // rendering can be checked for the ones it dropped.
 func (f *Formatter) lineComments(n *sitter.Node) []string {
-	if n == nil {
+	if !f.hasSlashSlash(n) {
 		return nil
 	}
 
@@ -302,7 +353,7 @@ func (f *Formatter) lineComments(n *sitter.Node) []string {
 // line form counts: a delimited comment can be moved and re-inlined, while a
 // line comment runs to end of line and takes whatever follows it with it.
 func (f *Formatter) containsLineComment(n *sitter.Node) bool {
-	if n == nil {
+	if !f.hasSlashSlash(n) {
 		return false
 	}
 
