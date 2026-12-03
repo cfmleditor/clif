@@ -23,12 +23,11 @@
 - **Cleared `extends`, `implements`, `delegates`, and `mentions` in `Index.RemoveFilesUnder`** (`internal/index/index_write.go`) so removing workspace folders no longer leaks memory or stale hierarchy metadata.
 - **Memoized the fallback temp directory in `cflint.embeddedBinary`** (`internal/cflint/cflint.go`) so environments without a writable `UserCacheDir` unpack the embedded CFLint binary once per process instead of leaking a ~90 MB temp directory per call.
 - **Bounded MCP JSON-RPC line reads to 16 MiB** (`internal/codemap/mcp/mcp.go`) so an unterminated or oversized line returns a parse error instead of growing unboundedly in memory.
-- **Checked `treeTooDeep` before `preformat` and made `findFirstError` iterative** (`internal/formatter/formatter.go`) so pathologically nested markup is refused before recursive preformat passes or error traversal.
+- **Made `preformat.collectEdits` and `findFirstError` iterative** (`internal/formatter/preformat.go`, `internal/formatter/formatter.go`) so deeply nested unclosed markup is flattened without call-stack exhaustion before `treeTooDeep` runs.
 
 ### Performance
 
-- **Eliminated 5 low-severity quadratic scans**: `muraPluginTags` unclosed-quote tail scan (`internal/path/mura_plugin.go`), outer-parenthesis stripping (`internal/parser/conditional.go`, `internal/resolve/producer_analysis.go`), and offline stubgen property scans (`cmd/cfstubgen/readers.go`, `cmd/cfstubgen/main.go`).
-
+- **Eliminated 4 low-severity quadratic scans and added a last-quote fast-path**: outer-parenthesis stripping (`internal/parser/conditional.go`, `internal/resolve/producer_analysis.go`), offline stubgen property scans (`cmd/cfstubgen/readers.go`, `cmd/cfstubgen/main.go`), and `muraPluginTags` unclosed-quote tail scan (`internal/path/mura_plugin.go`).
 - **Batched `refs.Trace` workspace scans per hop and capped fan-out** (`internal/refs/trace.go`): collects workspace files once up front and scans each file at most once per depth hop across all discovered wrappers instead of running a full workspace walk per wrapper (`O(W × F)` → `O(H × F)`).
 - **Eliminated cubic/quartic dominance loops in `UNSCOPED_REQUEST_VARIABLE`** (`internal/lint/rules_unscoped_request.go`): filters writes to `received` variables, precomputes innermost enclosing segments in one `O((S + W) log S)` sweep-line pass, answers read-dominance queries in `O(log W)` via prefix-max ends, stops `findPageForms` on unclosed tags, and guards `blockSegments` with `openCount`.
 - **Cached `"//"` byte offsets in the formatter** (`internal/formatter/formatter.go`, `cfscript_formatter.go`) so `keptLineComments`, `lineComments`, and `containsLineComment` skip CGo tree-sitter subtree traversals on comment-free expressions (`O(N²)` → `O(N)` on long binary/ternary chains).
@@ -38,7 +37,7 @@
   - `lex.Wild.MatchAt` (`internal/lex/wild.go`): jump directly to candidate occurrences of non-empty next pieces via `IndexFoldFrom`, keep `WildMemo` active for 2-piece patterns, and memoize absent-piece offsets (`O(K × N²)` → `O(K × N)`).
   - `parser.TagProblems` (`internal/parser/tag_problems.go`) & `parser.FindUnclosedTags` (`internal/parser/tags_analysis.go`): track `openCount` alongside the tag stack to skip unmatched-close rescans in `O(1)` and precompute `lastGT` in `FindUnclosedTags`.
   - `NO_DEFAULT_INSIDE_SWITCH` & `OUTPUT_ATTR` (`internal/lint/rules_structure.go`): replace per-`switch` forward rescans with a single-pass `switchFrame` stack (`O(T)`) and advance a single index over sorted `exprTags` (`O(F + E)`).
-  - `queryNodeHasTag` (`internal/formatter/cfquery_formatter.go`): memoize results per `StartByte` for the current source buffer to prevent `O(N²)` rescans on deeply nested parenthesized SQL.
+  - `queryNodeHasTag` (`internal/formatter/cfquery_formatter.go`): memoize results per node ID (`n.Id()`) for the current query tree to prevent `O(N²)` rescans on deeply nested parenthesized SQL.
 
 - **Eliminated 6 high-severity quadratic and cubic hotspots across the LSP server, formatter, linter, and tag parser.**
   - `lineDiff.replace` (`internal/server/lineedits.go`): defer joining merged edit slices to a single `buildEdits` pass instead of repeatedly concatenating `NewText` (`O(L²)` → `O(L)` on re-indented files).
