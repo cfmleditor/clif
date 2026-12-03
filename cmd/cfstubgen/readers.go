@@ -392,6 +392,7 @@ func scriptProperties(text string) [][2]int {
 		}
 
 		end := -1
+		skipTo := -1
 
 		if lex.HasPrefixFold(text[i:], "property") {
 			after := i + len("property")
@@ -401,6 +402,7 @@ func scriptProperties(text string) [][2]int {
 				for j := after; j < len(text); j++ {
 					if text[j] == '{' || text[j] == '}' {
 						hitEOF = false
+						skipTo = j + 1
 
 						break
 					}
@@ -420,7 +422,11 @@ func scriptProperties(text string) [][2]int {
 		}
 
 		if end < 0 {
-			q++
+			if skipTo > q {
+				q = skipTo
+			} else {
+				q++
+			}
 
 			continue
 		}

@@ -409,10 +409,6 @@ func Format(src []byte, tree *sitter.Tree, opts *Options) (out []byte, err error
 
 	f := New(opts)
 
-	if f.treeTooDeep("document", tree.RootNode()) {
-		return nil, f.parseErr
-	}
-
 	if opts.SelfCloseTags && opts.ParseCFML != nil {
 		var owned *sitter.Tree
 
