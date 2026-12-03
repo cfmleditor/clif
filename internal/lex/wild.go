@@ -118,12 +118,12 @@ func (w Wild) from(s string, pieces []string, piece, pos int, memo *WildMemo, ca
 	}
 
 	nextLit := pieces[piece+1]
-	if nextLit != "" && isASCII(nextLit) {
-		return w.fromJumping(s, pieces, piece, pos, end, nextLit, memo, capture, runs)
-	}
-
-	// Empty next piece: if it is also the last piece, we can resolve in one pass.
-	if piece+1 == len(pieces)-1 {
+	if nextLit != "" {
+		if isASCII(nextLit) {
+			return w.fromJumping(s, pieces, piece, pos, end, nextLit, memo, capture, runs)
+		}
+	} else if piece+1 == len(pieces)-1 {
+		// Empty next piece: if it is also the last piece, we can resolve in one pass.
 		return w.matchTrailingWild(s, piece, pos, end, memo, capture, runs)
 	}
 
