@@ -155,7 +155,7 @@ as before.
 ## SQL_SELECT_STAR: wider than CFLint, TOP and DISTINCT included
 
 **Decision:** report `SELECT *`, `SELECT DISTINCT *` and `SELECT TOP n *`
-(`sqlSelectStarRe`). First made the other way (match CFLint, drop the last
+(`findSQLSelectStar`). First made the other way (match CFLint, drop the last
 two) and reversed the same day: they are select-stars alike, and dropping
 them lost a real one on the reviewed codebase (`SELECT top 1 * FROM
 paraddress`).
