@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.8.4]
+
+### Changed
+
+- **Bumped `tree-sitter-cfml` to `v0.26.47`** (`<cfinput>` and 14 other CFML tags are now void tags; `cfquery` scanner refuses undeclared external tokens).
+
 ### Fixed
 
 - **Fixed parser infinite loop on unclosed `(`/`[` at EOF in a braceless control-flow body** (`openBracelessBody` in `internal/parser/script_body.go` now always returns on `TokEOF`).
