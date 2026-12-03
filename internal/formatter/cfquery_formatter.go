@@ -1116,27 +1116,20 @@ func (f *Formatter) emitQueryExtrasAndRight(n *sitter.Node, right *sitter.Node, 
 }
 
 // queryNodeHasTag checks recursively if a node contains any CF tags,
-// memoizing per StartByte for the current f.src so deeply nested parenthesized
-// query expressions do not rescan subtrees quadratically.
+// memoizing per node ID for the current query tree so deeply nested
+// parenthesized query expressions do not rescan subtrees quadratically.
 func (f *Formatter) queryNodeHasTag(n *sitter.Node) bool {
 	if n == nil {
 		return false
 	}
 
-	var cache map[uint]bool
+	if f.queryTagCache == nil {
+		f.queryTagCache = make(map[uintptr]bool)
+	}
 
-	if len(f.src) > 0 {
-		ptr := &f.src[0]
-		if f.queryTagSrc != ptr || f.queryTagLen != len(f.src) {
-			f.queryTagSrc = ptr
-			f.queryTagLen = len(f.src)
-			f.queryTagCache = make(map[uint]bool)
-		}
-
-		cache = f.queryTagCache
-		if cached, ok := cache[n.StartByte()]; ok {
-			return cached
-		}
+	id := n.Id()
+	if cached, ok := f.queryTagCache[id]; ok {
+		return cached
 	}
 
 	found := false
@@ -1157,9 +1150,7 @@ func (f *Formatter) queryNodeHasTag(n *sitter.Node) bool {
 		}
 	}
 
-	if cache != nil {
-		cache[n.StartByte()] = found
-	}
+	f.queryTagCache[id] = found
 
 	return found
 }
@@ -1180,6 +1171,11 @@ func (f *Formatter) formatQueryContent(c *sitter.Node, querySrc []byte) {
 	if f.treeTooDeep("cfquery", tree.RootNode()) {
 		return
 	}
+
+	prevCache := f.queryTagCache
+	f.queryTagCache = nil
+
+	defer func() { f.queryTagCache = prevCache }()
 
 	origSrc := f.src
 	f.src = querySrc

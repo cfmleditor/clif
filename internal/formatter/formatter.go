@@ -241,10 +241,9 @@ type Formatter struct {
 	slashSlashSrc *byte
 	slashSlashLen int
 	slashSlashPos []uint
-	// queryTagCache memoizes queryNodeHasTag by StartByte for the current f.src.
-	queryTagSrc   *byte
-	queryTagLen   int
-	queryTagCache map[uint]bool
+	// queryTagCache memoizes queryNodeHasTag by node ID within a single
+	// formatQueryContent tree walk.
+	queryTagCache map[uintptr]bool
 	// deadline and exprCalls are overBudget's; see there.
 	deadline  time.Time
 	exprCalls uint

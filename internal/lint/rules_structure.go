@@ -451,54 +451,52 @@ func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []re
 		hasDefault bool
 	}
 
+	// Precompute matching ')' for every '(' in O(T) so switch(expr) { ... }
+	// locates its body '{' without skipping tokens inside the header expression
+	// or getting wedged on an unclosed '('.
+	matchRParen := make([]int, len(toks))
+	for i := range matchRParen {
+		matchRParen[i] = -1
+	}
+
+	var lpStack []int
+
+	for i, tok := range toks {
+		switch tok.Kind {
+		case parser.TokLParen:
+			lpStack = append(lpStack, i)
+		case parser.TokRParen:
+			if len(lpStack) > 0 {
+				open := lpStack[len(lpStack)-1]
+				lpStack = lpStack[:len(lpStack)-1]
+				matchRParen[open] = i
+			}
+		default:
+		}
+	}
+
+	switchBodyStart := make(map[int]int)
+
+	for i, tok := range toks {
+		if tok.Kind == parser.TokIdent && strings.EqualFold(tok.Value, "switch") &&
+			(i == 0 || toks[i-1].Kind != parser.TokDot) &&
+			i+1 < len(toks) && toks[i+1].Kind == parser.TokLParen {
+			rp := matchRParen[i+1]
+			if rp >= 0 && rp+1 < len(toks) && toks[rp+1].Kind == parser.TokLBrace {
+				switchBodyStart[rp+1] = tok.Offset
+			}
+		}
+	}
+
 	var (
-		out      []report.Issue
-		stack    []switchFrame
-		brace    int
-		pending  []int // switch offsets waiting for their header `(...)` + `{`
-		pDepth   int
-		inHeader bool
+		out   []report.Issue
+		stack []switchFrame
+		brace int
 	)
 
-	// Match each switch(expr) { ... } in a single O(T) pass.
-	for i := 0; i < len(toks); i++ {
-		cur := toks[i]
-
-		if inHeader {
-			switch cur.Kind {
-			case parser.TokLParen:
-				pDepth++
-			case parser.TokRParen:
-				pDepth--
-				if pDepth == 0 {
-					inHeader = false
-
-					if i+1 < len(toks) && toks[i+1].Kind == parser.TokLBrace {
-						// Next iteration's TokLBrace will open the switch frame.
-						continue
-					}
-
-					pending = pending[:len(pending)-1]
-				}
-			default:
-			}
-
-			continue
-		}
-
+	for i, cur := range toks {
 		switch cur.Kind {
 		case parser.TokIdent:
-			if strings.EqualFold(cur.Value, "switch") &&
-				(i == 0 || toks[i-1].Kind != parser.TokDot) &&
-				i+1 < len(toks) && toks[i+1].Kind == parser.TokLParen {
-				pending = append(pending, cur.Offset)
-				inHeader = true
-				pDepth = 1
-				i++ // consume `(`
-
-				continue
-			}
-
 			if len(stack) > 0 && brace == stack[len(stack)-1].braceDepth &&
 				strings.EqualFold(cur.Value, "default") &&
 				i+1 < len(toks) && toks[i+1].Kind == parser.TokColon {
@@ -507,10 +505,7 @@ func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []re
 		case parser.TokLBrace:
 			brace++
 
-			if len(pending) > 0 {
-				off := pending[len(pending)-1]
-				pending = pending[:len(pending)-1]
-
+			if off, ok := switchBodyStart[i]; ok {
 				stack = append(stack, switchFrame{offset: off, braceDepth: brace})
 			}
 		case parser.TokRBrace:
