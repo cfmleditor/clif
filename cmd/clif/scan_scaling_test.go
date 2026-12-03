@@ -29,36 +29,52 @@ func TestLineAtStartsExactAndFast(t *testing.T) {
 	}
 
 	// Scaling check: 8x input size should scale roughly linearly (not ~64x).
-	measure := func(lines int) time.Duration {
-		big := []byte(strings.Repeat("function ( ) {{{ \n", lines))
+	smallSrc := []byte(strings.Repeat("function ( ) {{{ \n", 250))
+	largeSrc := []byte(strings.Repeat("function ( ) {{{ \n", 2000))
 
-		tree := language.Parse(language.CFScript, big, nil)
-		defer tree.Close()
+	smallTree := language.Parse(language.CFScript, smallSrc, nil)
+	defer smallTree.Close()
 
-		// Warm up once, then take the median of 3 runs to reduce noise.
-		_ = collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), big, 0)
+	largeTree := language.Parse(language.CFScript, largeSrc, nil)
+	defer largeTree.Close()
 
-		var best time.Duration
+	runOnce := func(run func() int) time.Duration {
+		start := time.Now()
+		n := run()
+		dur := time.Since(start)
 
-		for range 3 {
-			start := time.Now()
-			errs := collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), big, 0)
-			dur := time.Since(start)
-
-			if len(errs) == 0 {
-				t.Fatalf("expected parse errors on malformed input")
-			}
-
-			if best == 0 || dur < best {
-				best = dur
-			}
+		if n == 0 {
+			t.Fatalf("expected parse errors on malformed input")
 		}
 
-		return best
+		return dur
 	}
 
-	small := measure(250)
-	large := measure(2000)
+	smallFn := func() int {
+		return len(collectErrorNodes(nil, "bad.cfc", "cfscript", smallTree.RootNode(), smallSrc, 0))
+	}
+	largeFn := func() int {
+		return len(collectErrorNodes(nil, "bad.cfc", "cfscript", largeTree.RootNode(), largeSrc, 0))
+	}
+
+	// Warm up both sizes, then interleave 3 pairs and take the minimum of each
+	// to reduce scheduler/thermal skew between sizes.
+	_ = runOnce(smallFn)
+	_ = runOnce(largeFn)
+
+	var small, large time.Duration
+
+	for range 3 {
+		dSmall := runOnce(smallFn)
+		if small == 0 || dSmall < small {
+			small = dSmall
+		}
+
+		dLarge := runOnce(largeFn)
+		if large == 0 || dLarge < large {
+			large = dLarge
+		}
+	}
 
 	if small > 0 && large > small*24 {
 		t.Fatalf("collectErrorNodes 8x scaling ratio too high: 250 lines=%v, 2000 lines=%v (ratio=%.1fx; expected roughly linear)",

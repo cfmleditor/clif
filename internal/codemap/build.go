@@ -605,6 +605,12 @@ func scanFile(opts *Options, root, file, fingerprint string) *FileGraph {
 	res.addCalls(opts, &cfg, pr, rel, baseDir, root)
 	res.addRoutes(&cfg, rel, root, content)
 
+	// Drop the temporary callerID scope index so open FileGraphs kept in memory
+	// until Build settles pending calls do not pin the full ParseResult.
+	res.scopePR = nil
+	res.topScopes = nil
+	res.scopesIndex = false
+
 	if opts.Cache != nil {
 		if len(res.pending) > 0 {
 			// Not yet what the file contributes: Build stores it once the
