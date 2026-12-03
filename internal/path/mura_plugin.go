@@ -181,6 +181,9 @@ func muraPluginPackage(content string, tags []muraTag) string {
 func muraPluginTags(content string) []muraTag {
 	var tags []muraTag
 
+	lastSQ := strings.LastIndexByte(content, '\'')
+	lastDQ := strings.LastIndexByte(content, '"')
+
 	for i := 0; i < len(content); {
 		lt := strings.IndexByte(content[i:], '<')
 		if lt < 0 {
@@ -202,7 +205,7 @@ func muraPluginTags(content string) []muraTag {
 				name++
 			}
 
-			end := muraTagEnd(rest)
+			end := muraTagEnd(rest, i, lastSQ, lastDQ)
 			if end < 0 {
 				// A tag that is never closed runs to the end of the file.
 				end = len(rest)
@@ -233,7 +236,7 @@ func skipPast(s string, from int, sep string) int {
 // the next tag begins, since a '<' stands in no tag; a tag whose quotes never
 // close (a stray apostrophe in a CF tag) ends at its first '>' or '<'; -1 when
 // there is neither, and the tag runs to the end of the text.
-func muraTagEnd(s string) int {
+func muraTagEnd(s string, base, lastSQ, lastDQ int) int {
 	var quote byte
 
 	for i := 1; i < len(s); i++ {
@@ -243,6 +246,15 @@ func muraTagEnd(s string) int {
 				quote = 0
 			}
 		case lex.IsQuote(c):
+			// If this is the last occurrence of c in the file, it can never close;
+			// break immediately instead of scanning to EOF on every tag.
+			abs := base + i
+			if (c == '\'' && abs == lastSQ) || (c == '"' && abs == lastDQ) {
+				i = len(s)
+
+				continue
+			}
+
 			quote = c
 		case c == '>':
 			return i + 1

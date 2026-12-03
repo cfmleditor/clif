@@ -70,20 +70,34 @@ func applyPreformatEdits(src []byte, edits []preformatEdit) []byte {
 	return out
 }
 
-func collectEdits(n *sitter.Node, src []byte, edits *[]preformatEdit) {
-	if n.Kind() == "element" {
-		tryConvertToSelfClosing(n, src, edits)
+func collectEdits(root *sitter.Node, src []byte, edits *[]preformatEdit) {
+	if root == nil {
+		return
 	}
 
-	// Descend even into an element that was just converted. Its edit touches
-	// only its own start tag, so an edit collected inside its body cannot
+	// Descend iteratively even into an element that was just converted. Its edit
+	// touches only its own start tag, so an edit collected inside its body cannot
 	// overlap. Unclosed markup nests each following element inside the last —
-	// a run of unclosed <tr>/<td> is twenty levels deep — and stopping here
-	// converted one level per pass. Deeper nesting than maxPasses was left half
-	// converted, finished by the *next* run of the formatter, so an unchanged
-	// file kept producing a fresh diff.
-	for i := range n.ChildCount() {
-		collectEdits(n.Child(i), src, edits)
+	// a run of unclosed <tr>/<td> or <br> can be thousands of levels deep — and
+	// an iterative walk avoids call-stack exhaustion before preformat flattens it.
+	cursor := root.Walk()
+	defer cursor.Close()
+
+	for {
+		n := cursor.Node()
+		if n.Kind() == "element" {
+			tryConvertToSelfClosing(n, src, edits)
+		}
+
+		if cursor.GotoFirstChild() {
+			continue
+		}
+
+		for !cursor.GotoNextSibling() {
+			if !cursor.GotoParent() {
+				return
+			}
+		}
 	}
 }
 

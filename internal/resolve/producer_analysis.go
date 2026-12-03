@@ -11,11 +11,36 @@ import (
 // `return( this );` is how jsonSerializer, and many a CFML style guide, writes
 // `return this;`.
 func producerUnwrap(tokens []parser.Token) []parser.Token {
-	for len(tokens) > 2 && tokens[0].Kind == parser.TokLParen && producerGroupEnd(tokens, 0, parser.TokLParen, parser.TokRParen) == len(tokens)-1 {
-		tokens = tokens[1 : len(tokens)-1]
+	lead := 0
+	for len(tokens)-2*lead > 2 && tokens[lead].Kind == parser.TokLParen && tokens[len(tokens)-1-lead].Kind == parser.TokRParen {
+		lead++
 	}
 
-	return tokens
+	if lead == 0 {
+		return tokens
+	}
+
+	depth := lead
+	minDepth := lead
+
+	for i := lead; i < len(tokens)-lead; i++ {
+		switch tokens[i].Kind {
+		case parser.TokLParen:
+			depth++
+		case parser.TokRParen:
+			depth--
+			if depth < minDepth {
+				minDepth = depth
+			}
+		default:
+		}
+	}
+
+	if depth != lead || minDepth <= 0 {
+		return tokens
+	}
+
+	return tokens[minDepth : len(tokens)-minDepth]
 }
 
 func producerReturnsThis(nodes []producerNode) bool {
