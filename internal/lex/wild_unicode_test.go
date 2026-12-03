@@ -8,16 +8,19 @@ func TestWildMatchAtNonASCIICaseFold(t *testing.T) {
 	cases := []struct {
 		text   string
 		pieces []string
+		want   bool
 	}{
-		{"aΣ", []string{"a", "σ"}},
-		{"a_Ω_b", []string{"a", "ω", "b"}},
-		{"xŸz", []string{"x", "ÿ", "z"}},
-		{"pЯq", []string{"p", "я", "q"}},
+		{"aΣ", []string{"a", "σ"}, true},
+		{"a_Ω_b", []string{"a", "ω", "b"}, true},
+		{"xŸz", []string{"x", "ÿ", "z"}, true},
+		{"pЯq", []string{"p", "я", "q"}, true},
+		{"aZ", []string{"a", "σ"}, false},
+		{"a_X_b", []string{"a", "ω", "b"}, false},
 	}
 
 	for _, tc := range cases {
-		if _, ok := w.MatchAt(tc.text, tc.pieces, 0, nil, false); !ok {
-			t.Fatalf("Wild.MatchAt(%q, %q) = false, want true", tc.text, tc.pieces)
+		if _, ok := w.MatchAt(tc.text, tc.pieces, 0, nil, false); ok != tc.want {
+			t.Fatalf("Wild.MatchAt(%q, %q) = %v, want %v", tc.text, tc.pieces, ok, tc.want)
 		}
 	}
 }

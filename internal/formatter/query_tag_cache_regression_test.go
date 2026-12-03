@@ -17,33 +17,8 @@ func TestQueryNodeHasTagDoesNotPoisonSharedStartByte(t *testing.T) {
 	f := New(&Options{})
 	f.src = querySrc
 
-	// Find two distinct nodes sharing StartByte where the outer contains a CF
-	// tag and the inner does not.
-	var outer, inner *sitter.Node
-
-	var walk func(n *sitter.Node)
-
-	walk = func(n *sitter.Node) {
-		if n == nil {
-			return
-		}
-
-		if n.Kind() == "paren_expr" {
-			if outer == nil {
-				outer = n
-			} else if inner == nil && n.StartByte() == outer.StartByte()+1 {
-				inner = n
-			}
-		}
-
-		for i := range n.ChildCount() {
-			walk(n.Child(i))
-		}
-	}
-	walk(tree.RootNode())
-
-	// Also verify direct parent/first-child shared StartByte (e.g. root vs first child
-	// or outer binary/paren vs its first child sharing the exact same StartByte).
+	// Verify direct parent/first-child shared StartByte (root vs firstChild
+	// share byte 0 while only root contains a CF tag).
 	root := tree.RootNode()
 	if !f.queryNodeHasTag(root) {
 		t.Fatalf("expected root query node to contain a CF tag")
@@ -54,7 +29,12 @@ func TestQueryNodeHasTagDoesNotPoisonSharedStartByte(t *testing.T) {
 		t.Fatalf("expected non-empty query AST")
 	}
 
-	if firstChild.StartByte() == root.StartByte() && f.queryNodeHasTag(firstChild) {
+	if firstChild.StartByte() != root.StartByte() {
+		t.Fatalf("precondition failed: firstChild.StartByte()=%d != root.StartByte()=%d",
+			firstChild.StartByte(), root.StartByte())
+	}
+
+	if f.queryNodeHasTag(firstChild) {
 		t.Fatalf("firstChild (%s, %q) falsely poisoned by root's StartByte cache",
 			firstChild.Kind(), string(querySrc[firstChild.StartByte():firstChild.EndByte()]))
 	}

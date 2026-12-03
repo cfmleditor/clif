@@ -6,17 +6,17 @@ import (
 )
 
 func TestBuildWriteDominanceKeepsWritesSortedAcrossChains(t *testing.T) {
-	// Two unconditional-on-all-branches if-chains in descending end-offset order.
-	// If buildWriteDominance appends chain[0].end (200) into ws without keeping
-	// ws sorted, the subsequent BinarySearch/chainWritesIndexed for chain[1] (end=50)
-	// runs against an unsorted slice.
+	// Two chains sharing end=50 (< max existing write 122). If buildWriteDominance
+	// appends chain[0].end (50) directly to ws without keeping ws sorted, then
+	// slices.BinarySearch(ws, 50) for chain[1] misses the unsorted trailing 50
+	// and appends a duplicate entry.
 	writes := map[string][]int{
 		"x": {12, 22, 112, 122},
 	}
 	chains := []ifChain{
 		{
-			branches: [][2]int{{110, 120}, {120, 130}},
-			end:      200,
+			branches: [][2]int{{10, 20}, {20, 30}},
+			end:      50,
 		},
 		{
 			branches: [][2]int{{10, 20}, {20, 30}},
@@ -27,16 +27,10 @@ func TestBuildWriteDominanceKeepsWritesSortedAcrossChains(t *testing.T) {
 	_ = buildWriteDominance(writes, chains, nil)
 
 	ws := writes["x"]
-	if !slices.IsSorted(ws) {
-		t.Fatalf("writes[x] is not sorted: %v", ws)
-	}
+	want := []int{12, 22, 50, 112, 122}
 
-	if _, ok := slices.BinarySearch(ws, 50); !ok {
-		t.Fatalf("writes[x] missing chain end 50: %v", ws)
-	}
-
-	if _, ok := slices.BinarySearch(ws, 200); !ok {
-		t.Fatalf("writes[x] missing chain end 200: %v", ws)
+	if !slices.Equal(ws, want) {
+		t.Fatalf("writes[x] = %v, want %v", ws, want)
 	}
 }
 

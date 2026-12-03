@@ -119,7 +119,7 @@ func (w Wild) from(s string, pieces []string, piece, pos int, memo *WildMemo, ca
 
 	nextLit := pieces[piece+1]
 	if nextLit != "" {
-		if isASCII(nextLit) {
+		if IsASCII(nextLit) {
 			return w.fromJumping(s, pieces, piece, pos, end, nextLit, memo, capture, runs)
 		}
 	} else if piece+1 == len(pieces)-1 {
@@ -148,16 +148,6 @@ func (w Wild) from(s string, pieces []string, piece, pos int, memo *WildMemo, ca
 		_, width := utf8.DecodeRuneInString(s[end+run:])
 		run += width
 	}
-}
-
-func isASCII(s string) bool {
-	for i := range len(s) {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-
-	return true
 }
 
 func (w Wild) matchTrailingWild(s string, piece, pos, end int, memo *WildMemo, capture bool, runs [][2]int) ([][2]int, bool) {
