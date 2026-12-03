@@ -1302,19 +1302,20 @@ func buildWriteDominance(writes map[string][]int, chains []ifChain, segs segment
 
 	for range 3 {
 		for low, ws := range writes {
-			changed := false
+			var added []int
 
 			for _, c := range chains {
 				if chainWritesIndexed(c, ws, segIdx) {
 					if _, found := slices.BinarySearch(ws, c.end); !found {
-						ws = append(ws, c.end)
-						changed = true
+						added = append(added, c.end)
 					}
 				}
 			}
 
-			if changed {
+			if len(added) > 0 {
+				ws = append(ws, added...)
 				slices.Sort(ws)
+				ws = slices.Compact(ws)
 				writes[low] = ws
 			}
 		}

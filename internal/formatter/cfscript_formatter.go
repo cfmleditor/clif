@@ -279,7 +279,7 @@ func (f *Formatter) slashSlashOffsets() []uint {
 
 		at := pos + rel
 		offs = append(offs, uint(at))
-		pos = at + 2
+		pos = at + 1
 	}
 
 	f.slashSlashSrc = ptr
