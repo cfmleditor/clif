@@ -152,7 +152,7 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		}
 	}
 
-	if h.reason == "step" && s.stepAgain(h.thread, s.location(h.loc)) {
+	if h.reason == "step" && s.stepAgain(h.thread, h.loc) {
 		s.resume(es.SuspendPolicy, h.thread)
 
 		return
@@ -385,19 +385,61 @@ func (s *Session) armStep(th jdwp.ThreadID, kind StepKind) error {
 // stepAgain reports whether a step has not yet reached a new line, and if so
 // arms the next instruction. A location with no line (a method's first
 // instructions) and one on the line the step began on both count as not yet.
-func (s *Session) stepAgain(th jdwp.ThreadID, loc Location) bool {
+func (s *Session) stepAgain(th jdwp.ThreadID, at jdwp.Location) bool {
 	o, ok := s.stepFrom[th]
+	loc := s.location(at)
+
 	if !ok || o.kind == StepOut || !loc.CFML {
 		return false
 	}
 
 	same := loc.Line == 0 || (loc.Line == o.loc.Line && loc.Source == o.loc.Source &&
 		loc.Class == o.loc.Class && loc.Method == o.loc.Method)
+
+	// Stepping into a function lands on its declaration line, where its
+	// arguments are bound: go on to the first statement.
+	if !same && o.kind == StepInto && loc.Method == "runFunction" &&
+		(loc.Class != o.loc.Class || loc.Method != o.loc.Method) && s.isFirstLine(at, loc.Line) {
+		o.loc = loc
+		s.stepFrom[th] = o
+		same = true
+	}
+
 	if !same {
 		return false
 	}
 
 	return s.armStep(th, o.kind) == nil
+}
+
+// isFirstLine reports whether line is the lowest line of the method at loc
+// and the method has others.
+func (s *Session) isFirstLine(at jdwp.Location, line int) bool {
+	ci := s.class(at.Class, "")
+
+	m := s.method(ci, at.Method)
+	if m == nil {
+		return false
+	}
+
+	lo, other := 0, false
+
+	for _, e := range s.lines(ci, m) {
+		l := toCFLine(ci, e.Line)
+
+		switch {
+		case lo == 0 || l < lo:
+			if lo != 0 {
+				other = true
+			}
+
+			lo = l
+		case l != lo:
+			other = true
+		}
+	}
+
+	return line == lo && other
 }
 
 // catchpoint is an exception catchpoint on one class: its exception
