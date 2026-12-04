@@ -1,6 +1,7 @@
 package jdwp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"io"
 	"net"
@@ -37,7 +38,7 @@ func TestValuesDecodeAtTheirOwnWidth(t *testing.T) {
 		e := &encoder{ids: ids}
 		e.value(v)
 
-		if string(e.b) != string(d.b) {
+		if !bytes.Equal(e.b, d.b) {
 			t.Errorf("%c: re-encoded as % x, want % x", c.tag, e.b, d.b)
 		}
 	}
@@ -54,7 +55,7 @@ func TestIDsUseTheVMsSizes(t *testing.T) {
 	e.obj(0x01020304)
 	e.method(0x0506)
 
-	if want := []byte{1, 2, 3, 4, 5, 6}; string(e.b) != string(want) {
+	if want := []byte{1, 2, 3, 4, 5, 6}; !bytes.Equal(e.b, want) {
 		t.Fatalf("encoded % x, want % x", e.b, want)
 	}
 
@@ -63,7 +64,9 @@ func TestIDsUseTheVMsSizes(t *testing.T) {
 		t.Fatalf("decoded %x %x (%v)", o, m, d.err)
 	}
 
-	if d.u8(); d.err == nil {
+	d.u8()
+
+	if d.err == nil {
 		t.Error("reading past the end did not fail")
 	}
 }
@@ -86,7 +89,7 @@ func fakeVM(t *testing.T, reply func(set, cmd byte, body []byte) (uint16, []byte
 			return
 		}
 
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 
 		buf := make([]byte, len(handshake))
 		if _, err := io.ReadFull(c, buf); err != nil {
@@ -171,7 +174,7 @@ func TestConnRoutesRepliesAndEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 
 	v, err := c.Version()
 	if err != nil || v.VMName != "Fake VM" || v.Major != 17 {
@@ -219,6 +222,7 @@ func TestConnFailsPendingCallsWhenTheVMGoes(t *testing.T) {
 	}()
 
 	time.Sleep(50 * time.Millisecond)
+
 	_ = c.Close()
 
 	select {

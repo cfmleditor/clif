@@ -53,8 +53,11 @@ func TestParsePath(t *testing.T) {
 	}
 
 	want := []segment{
-		{name: "local"}, {name: "items"}, {index: 2, isIndex: true},
-		{name: "first-name", quoted: true}, {name: "title"},
+		{name: "local"},
+		{name: "items"},
+		{index: 2, isIndex: true},
+		{name: "first-name", quoted: true},
+		{name: "title"},
 	}
 	if !reflect.DeepEqual(segs, want) {
 		t.Fatalf("segments = %+v", segs)

@@ -28,8 +28,14 @@ type debugFlags struct {
 }
 
 func cmdDebug(args []string) {
-	fl := parseDebugFlags(args)
+	if err := runDebug(parseDebugFlags(args)); err != nil {
+		fmt.Fprintf(os.Stderr, "clif debug: %v\n%s", err, debugAttachHint)
+		os.Exit(1)
+	}
+}
 
+// runDebug attaches, runs the prompt until it ends, and detaches.
+func runDebug(fl debugFlags) error {
 	r := &debugREPL{out: os.Stdout, prompt: "(clif debug) "}
 	fl.opts.OnEvent = r.onEvent
 	fl.opts.PathMaps, fl.opts.SourceRoots = fl.maps, fl.roots
@@ -39,12 +45,11 @@ func cmdDebug(args []string) {
 
 	s, err := cfdebug.Attach(ctx, fl.addr, &fl.opts)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "clif debug: cannot attach to %s: %v\n%s", fl.addr, err, debugAttachHint)
-		os.Exit(1)
+		return fmt.Errorf("cannot attach to %s: %w", fl.addr, err)
 	}
 
 	r.s = s
-	fmt.Fprintf(r.out, "Attached to %s at %s; %d compiled templates loaded.\n", s.VM(), fl.addr, s.CompiledTemplates())
+	r.printf("Attached to %s at %s; %d compiled templates loaded.\n", s.VM(), fl.addr, s.CompiledTemplates())
 
 	for _, b := range fl.breaks {
 		r.exec("break " + b)
@@ -52,7 +57,9 @@ func cmdDebug(args []string) {
 
 	r.run(ctx, os.Stdin)
 	s.Detach()
-	fmt.Fprintln(r.out, "Detached; the server is running normally.")
+	r.printf("Detached; the server is running normally.\n")
+
+	return nil
 }
 
 const debugAttachHint = `
@@ -142,7 +149,7 @@ func (r *debugREPL) printf(format string, a ...any) {
 	r.outMu.Lock()
 	defer r.outMu.Unlock()
 
-	fmt.Fprintf(r.out, format, a...)
+	_, _ = fmt.Fprintf(r.out, format, a...)
 }
 
 func (r *debugREPL) onEvent(e cfdebug.Event) {

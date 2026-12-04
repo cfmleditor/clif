@@ -574,17 +574,16 @@ func (s *Session) locals(th jdwp.ThreadID, frame int) ([]Variable, error) {
 }
 
 func (s *Session) argVariables(th jdwp.ThreadID, f *jdwp.Frame, m *methodInfo) ([]Variable, error) {
-	var (
-		reqs  []jdwp.SlotReq
-		names []string
-	)
+	types := argTypes(m.Signature)
+	reqs := make([]jdwp.SlotReq, 0, len(types))
+	names := make([]string, 0, len(types))
 
 	slot := 1
 	if m.Mod&jdwp.ModStatic != 0 {
 		slot = 0
 	}
 
-	for i, t := range argTypes(m.Signature) {
+	for i, t := range types {
 		reqs = append(reqs, jdwp.SlotReq{Slot: conv.Int32(slot), Tag: t[0]})
 		names = append(names, fmt.Sprintf("arg%d", i))
 		slot += slotWidth(t)

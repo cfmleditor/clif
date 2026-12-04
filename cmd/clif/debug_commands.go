@@ -148,6 +148,7 @@ func (r *debugREPL) cmdBreakpoints(string) error {
 
 	for i := range bps {
 		bp := &bps[i]
+
 		where := "pending"
 		if len(bp.Sources) > 0 {
 			where = strings.Join(bp.Sources, ", ")
