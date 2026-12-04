@@ -212,6 +212,14 @@ func (s *Session) describeObject(th jdwp.ObjectID, out *Variable) {
 		return
 	}
 
+	// A function (UDF) is a class named for its template and, after $func, its
+	// own name: cfkernel2ecfc242478162$funcGETCORE.
+	if _, name, ok := strings.Cut(out.Type, "$func"); ok && name != "" {
+		out.Type, out.Value = "function", "function "+strings.TrimPrefix(name, "_")
+
+		return
+	}
+
 	switch s.kindOf(ci) {
 	case kindMap:
 		out.Len = s.size(th, obj)
