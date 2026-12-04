@@ -28,14 +28,16 @@ type debugFlags struct {
 }
 
 func cmdDebug(args []string) {
-	if err := runDebug(parseDebugFlags(args)); err != nil {
+	fl := parseDebugFlags(args)
+	if err := runDebug(&fl); err != nil {
 		fmt.Fprintf(os.Stderr, "clif debug: %v\n%s", err, debugAttachHint)
 		os.Exit(1)
 	}
 }
 
-// runDebug attaches, runs the prompt until it ends, and detaches.
-func runDebug(fl debugFlags) error {
+// runDebug attaches, runs the prompt until it ends, and detaches. It fills
+// in fl.opts, which cmdDebug's own flags are for.
+func runDebug(fl *debugFlags) error {
 	r := &debugREPL{out: os.Stdout, prompt: "(clif debug) "}
 	fl.opts.OnEvent = r.onEvent
 	fl.opts.PathMaps, fl.opts.SourceRoots = fl.maps, fl.roots
