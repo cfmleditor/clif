@@ -7,8 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/cfmleditor/clif/internal/language"
 	"github.com/cfmleditor/clif/internal/lex"
@@ -85,18 +88,7 @@ func cmdScan(args []string) {
 
 	slices.Sort(files)
 
-	var errs []scanError
-
-	for _, f := range files {
-		content, err := vfs.ReadRegular(f)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "  skip %s: %v\n", f, err)
-
-			continue
-		}
-
-		errs = append(errs, parseErrors(f, content)...)
-	}
+	errs := scanFiles(files, os.Stderr)
 
 	out := os.Stdout
 
@@ -135,6 +127,79 @@ func cmdScan(args []string) {
 	if outPath != "" {
 		fmt.Fprintf(os.Stderr, "Wrote %s (%d parse errors in %d files)\n", outPath, len(errs), len(files))
 	}
+}
+
+// scanFiles reads and parses files in parallel across a bounded worker pool,
+// returning errors in the exact input order of files.
+func scanFiles(files []string, stderr io.Writer) []scanError {
+	n := len(files)
+	if n == 0 {
+		return nil
+	}
+
+	perFile := make([][]scanError, n)
+	readErrs := make([]error, n)
+
+	workers := min(runtime.GOMAXPROCS(0), n)
+	if workers <= 1 {
+		for i, f := range files {
+			content, err := vfs.ReadRegular(f)
+			if err != nil {
+				readErrs[i] = err
+
+				continue
+			}
+
+			perFile[i] = parseErrors(f, content)
+		}
+	} else {
+		var (
+			next atomic.Int64
+			wg   sync.WaitGroup
+		)
+
+		wg.Add(workers)
+
+		for range workers {
+			go func() {
+				defer wg.Done()
+
+				for {
+					idx := int(next.Add(1) - 1)
+					if idx >= n {
+						return
+					}
+
+					f := files[idx]
+
+					content, err := vfs.ReadRegular(f)
+					if err != nil {
+						readErrs[idx] = err
+
+						continue
+					}
+
+					perFile[idx] = parseErrors(f, content)
+				}
+			}()
+		}
+
+		wg.Wait()
+	}
+
+	var errs []scanError
+
+	for i, f := range files {
+		if readErrs[i] != nil {
+			_, _ = fmt.Fprintf(stderr, "  skip %s: %v\n", f, readErrs[i])
+
+			continue
+		}
+
+		errs = append(errs, perFile[i]...)
+	}
+
+	return errs
 }
 
 func defaultScanFormat(outPath string) string {
