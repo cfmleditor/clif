@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`clif debug`: a runtime debugger for CFML on Adobe ColdFusion** (#524). It attaches to the server's JVM over JDWP (`internal/jdwp`) and works in CFML terms (`internal/cfdebug`): breakpoints on template lines, pending until the template is compiled and re-applied when it is recompiled, with optional conditions; stepping that stays in compiled CFML; CFML stack traces; the CF scopes, dotted and bracketed expressions, `dump` and `set`; exception catchpoints. Only the request that stops is suspended, and detaching clears every breakpoint and resumes everything. The core is frontend-neutral, for a Debug Adapter Protocol server to follow.
+
 ## [0.8.5]
 
 ### Fixed

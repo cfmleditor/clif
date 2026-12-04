@@ -1,0 +1,140 @@
+package cfdebug
+
+import (
+	"strconv"
+	"strings"
+)
+
+// smap is the part of a JSR-45 source map (a class's SourceDebugExtension)
+// the debugger needs: the primary source file and how its lines map to the
+// class's Java lines.
+type smap struct {
+	files   map[int]string
+	primary string
+	lines   []smapLine
+	pfile   int
+}
+
+// smapLine is one *L entry: input lines in..in+rep-1 of file map to output
+// lines starting at out, inc output lines each.
+type smapLine struct{ file, in, rep, out, inc int }
+
+func parseSMAP(text string) *smap {
+	sm := &smap{files: map[int]string{}}
+	rows := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	section := ""
+	curFile := 0
+
+	for i := 0; i < len(rows); i++ {
+		r := strings.TrimSpace(rows[i])
+
+		if strings.HasPrefix(r, "*") {
+			section = strings.Fields(r)[0]
+
+			continue
+		}
+
+		switch section {
+		case "*F":
+			i = sm.parseFile(rows, i)
+		case "*L":
+			if ln, ok := parseSMAPLine(r, curFile); ok {
+				curFile = ln.file
+				sm.lines = append(sm.lines, ln)
+			}
+		}
+	}
+
+	if len(sm.lines) == 0 {
+		return nil
+	}
+
+	sm.pfile = sm.lines[0].file
+	sm.primary = sm.files[sm.pfile]
+
+	return sm
+}
+
+// parseFile reads a "*F" entry, "id name" or "+ id name" followed by the
+// file's path, and returns the index of the last row it used.
+func (sm *smap) parseFile(rows []string, i int) int {
+	r := strings.TrimSpace(rows[i])
+	withPath := strings.HasPrefix(r, "+")
+
+	f := strings.Fields(strings.TrimPrefix(r, "+"))
+	if len(f) < 2 {
+		return i
+	}
+
+	id, err := strconv.Atoi(f[0])
+	if err != nil {
+		return i
+	}
+
+	name := strings.Join(f[1:], " ")
+
+	if withPath && i+1 < len(rows) {
+		i++
+		name = strings.TrimSpace(rows[i])
+	}
+
+	sm.files[id] = name
+
+	return i
+}
+
+// parseSMAPLine reads "in[#file][,rep]:out[,inc]".
+func parseSMAPLine(r string, curFile int) (smapLine, bool) {
+	in, out, ok := strings.Cut(r, ":")
+	if !ok {
+		return smapLine{}, false
+	}
+
+	ln := smapLine{file: curFile, rep: 1, inc: 1}
+
+	if start, rest, found := strings.Cut(in, "#"); found {
+		fid, rep, hasRep := strings.Cut(rest, ",")
+		ln.file, _ = strconv.Atoi(fid)
+
+		in = start
+		if hasRep {
+			in += "," + rep
+		}
+	}
+
+	first, rep, hasRep := strings.Cut(in, ",")
+	ln.in, _ = strconv.Atoi(first)
+
+	if hasRep {
+		ln.rep, _ = strconv.Atoi(rep)
+	}
+
+	start, inc, hasInc := strings.Cut(out, ",")
+	ln.out, _ = strconv.Atoi(start)
+
+	if hasInc {
+		ln.inc, _ = strconv.Atoi(inc)
+	}
+
+	return ln, ln.in > 0 && ln.out > 0
+}
+
+// inputLine maps an output (Java) line back to a line of the primary file.
+func (sm *smap) inputLine(out int) int {
+	for _, l := range sm.lines {
+		if l.file != sm.pfile {
+			continue
+		}
+
+		span := max(l.inc, 1)
+
+		for i := range l.rep {
+			start := l.out + i*l.inc
+			if out >= start && out < start+span {
+				return l.in + i
+			}
+		}
+	}
+
+	return 0
+}

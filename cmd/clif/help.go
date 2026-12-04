@@ -36,6 +36,7 @@ func subcommands() map[string]subcommand {
 		"suppressions":    {cmdSuppressions, suppressionsUsage},
 		"hook":            {cmdHook, hookUsage},
 		"explain":         {cmdExplain, explainUsage},
+		"debug":           {cmdDebug, debugUsage},
 	}
 }
 
@@ -46,6 +47,28 @@ func wantsHelp(args []string) bool {
 		return a == "-h" || a == "--help"
 	})
 }
+
+const debugUsage = `usage: clif debug [options] [[host:]port]
+
+Debug CFML running on Adobe ColdFusion: attach to the server's JVM over
+JDWP (default localhost:5005), set breakpoints on template lines, step,
+and read the CF scopes. Detaching (quit, Ctrl-C, end of input) clears every
+breakpoint and resumes every thread.
+
+The server must run with the JDWP agent, e.g. in cfusion/bin/jvm.config:
+  -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005
+JDWP lets whoever connects run code in the server: keep it on localhost or
+behind an SSH tunnel, never on production.
+
+  --break, -b <file>:<line>[ if <cond>]
+                            set a breakpoint on attaching (repeatable)
+  --map <server>=<local>    map a server path prefix to a local one, to show source
+  --src <dir>               look for templates under dir by their trailing path
+  --suspend-all             suspend the whole server on a stop, not just the request
+  --java                    let steps stop in Java code as well as CFML
+
+Type help at the (clif debug) prompt for its commands.
+`
 
 const parseUsage = `usage: clif parse <file-or-dir> [...]
 

@@ -124,6 +124,7 @@ Commands:
   routes            Report framework routes and what they resolve to
   explain           Explain how a call site's component was resolved
   unresolved-diff   Compare two unresolved --json runs, finding by finding
+  debug             Debug CFML on a running Adobe ColdFusion server (JDWP)
   version           Print version (also --version)
   help              Show this help
 

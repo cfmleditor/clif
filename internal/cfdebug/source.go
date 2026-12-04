@@ -1,0 +1,87 @@
+package cfdebug
+
+import (
+	"bufio"
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/vfs"
+)
+
+// LocalPath finds a template's source on this machine: the path as the
+// server knows it after the path maps, then under each source root by its
+// trailing segments (the whole relative path first, the file name last).
+// It returns "" when nothing is found.
+func (s *Session) LocalPath(src string) string {
+	return localPath(src, s.opts.PathMaps, s.opts.SourceRoots)
+}
+
+func localPath(src string, maps []PathMap, roots []string) string {
+	if src == "" {
+		return ""
+	}
+
+	n := normPath(src)
+
+	for _, m := range maps {
+		prefix := strings.TrimSuffix(normPath(m.Remote), "/")
+		if n == prefix || strings.HasPrefix(n, prefix+"/") {
+			rest := strings.ReplaceAll(src, "\\", "/")[len(prefix):]
+			if p := filepath.Join(m.Local, filepath.FromSlash(rest)); isFile(p) {
+				return p
+			}
+		}
+	}
+
+	if isFile(src) {
+		return src
+	}
+
+	segs := strings.Split(strings.Trim(strings.ReplaceAll(src, "\\", "/"), "/"), "/")
+	for _, root := range roots {
+		for i := range segs {
+			if p := filepath.Join(root, filepath.Join(segs[i:]...)); isFile(p) {
+				return p
+			}
+		}
+	}
+
+	return ""
+}
+
+func isFile(p string) bool {
+	fi, err := os.Stat(p)
+
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// SourceLines returns a local file's lines, cached. The file is read through
+// vfs.ReadRegular, as every file clif reads is.
+func (s *Session) SourceLines(local string) ([]string, error) {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+
+	if lines, ok := s.srcCache[local]; ok {
+		return lines, nil
+	}
+
+	data, err := vfs.ReadRegular(local)
+	if err != nil {
+		return nil, err
+	}
+
+	var lines []string
+
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 64<<10), len(data)+1)
+
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+	}
+
+	s.srcCache[local] = lines
+
+	return lines, sc.Err()
+}

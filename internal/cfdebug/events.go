@@ -1,0 +1,501 @@
+package cfdebug
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/jdwp"
+)
+
+func (s *Session) eventLoop() {
+	for es := range s.conn.Events() {
+		if len(es.Events) == 0 {
+			continue
+		}
+
+		if vmGone(es) {
+			s.emit(Event{Kind: EventExited, Message: "The server's JVM exited."})
+			s.finish()
+
+			return
+		}
+
+		th := es.Events[0].Thread
+
+		if allClassPrepare(es) {
+			go s.handleClassPrepare(es)
+
+			continue
+		}
+
+		if inv := s.invoking.Load(); inv != 0 && uint64(th) == inv {
+			// A breakpoint or step hit inside code being evaluated.
+			go s.resume(es.SuspendPolicy, th)
+
+			continue
+		}
+
+		go s.handleStop(es)
+	}
+
+	if !s.detaching.Load() {
+		s.emit(Event{Kind: EventExited, Message: "The connection to the server closed."})
+	}
+
+	s.finish()
+}
+
+func vmGone(es *jdwp.EventSet) bool {
+	return slices.ContainsFunc(es.Events, func(e jdwp.Event) bool {
+		return e.Kind == jdwp.EventVMDeath || e.Kind == jdwp.EventVMDisconnected
+	})
+}
+
+func allClassPrepare(es *jdwp.EventSet) bool {
+	return !slices.ContainsFunc(es.Events, func(e jdwp.Event) bool {
+		return e.Kind != jdwp.EventClassPrepare
+	})
+}
+
+func (s *Session) resume(policy byte, th jdwp.ThreadID) {
+	switch policy {
+	case jdwp.SuspendEventThread:
+		_ = s.conn.ResumeThread(th)
+	case jdwp.SuspendAll:
+		_ = s.conn.ResumeVM()
+	}
+}
+
+// classPrepared handles a class the server has just loaded: a compiled
+// template gets its breakpoints, an exception class its pending catchpoint.
+// It takes no lock but bpMu and catchMu, so it can run while mu is held by an
+// evaluation whose thread the load suspended.
+func (s *Session) classPrepared(e *jdwp.Event) {
+	s.class(e.TypeID, e.Signature)
+
+	if strings.HasPrefix(e.Signature, "Lcf") {
+		s.registerCFClass(e.TypeID)
+	}
+
+	s.catchLoaded(e.Signature, e.TypeID)
+}
+
+func (s *Session) handleClassPrepare(es *jdwp.EventSet) {
+	for i := range es.Events {
+		s.classPrepared(&es.Events[i])
+	}
+
+	s.resume(es.SuspendPolicy, es.Events[0].Thread)
+}
+
+// hit is what one event set says about a possible stop.
+type hit struct {
+	bp     *breakpoint
+	reason string
+	loc    jdwp.Location
+	thread jdwp.ThreadID
+	exc    jdwp.ObjectID
+}
+
+func (s *Session) collectHit(es *jdwp.EventSet) hit {
+	var h hit
+
+	for i := range es.Events {
+		e := &es.Events[i]
+
+		switch e.Kind {
+		case jdwp.EventClassPrepare:
+			s.classPrepared(e)
+		case jdwp.EventBreakpoint:
+			if bp := s.hitBreakpoint(e.RequestID); bp != nil && h.reason == "" {
+				h.thread, h.loc, h.bp = e.Thread, e.Location, bp
+			}
+		case jdwp.EventSingleStep:
+			h.thread, h.loc, h.reason = e.Thread, e.Location, "step"
+		case jdwp.EventException:
+			h.thread, h.loc, h.exc, h.reason = e.Thread, e.Location, e.Exception, "exception"
+		}
+	}
+
+	if h.reason == "" && h.bp != nil {
+		h.reason = "breakpoint"
+	}
+
+	return h
+}
+
+func (s *Session) handleStop(es *jdwp.EventSet) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	h := s.collectHit(es)
+	if h.reason == "" {
+		s.resume(es.SuspendPolicy, es.Events[0].Thread)
+
+		return
+	}
+
+	var condErr string
+
+	if h.reason == "breakpoint" && h.bp.cond != nil {
+		ok, err := s.evalCondition(h.thread, h.bp.cond)
+
+		switch {
+		case err != nil:
+			condErr = err.Error()
+		case !ok:
+			s.releasePins(h.thread)
+			s.resume(es.SuspendPolicy, h.thread)
+
+			return
+		}
+	}
+
+	s.clearStep(h.thread)
+
+	name, _ := s.conn.ThreadName(h.thread)
+	st := Stop{
+		Thread: ThreadID(h.thread), ThreadName: name, Reason: h.reason,
+		Location: s.location(h.loc), ConditionError: condErr,
+	}
+
+	if h.bp != nil {
+		st.Breakpoint = h.bp.id
+	}
+
+	if h.exc != 0 {
+		st.Exception = s.describeException(h.thread, h.exc)
+	}
+
+	if !st.Location.CFML {
+		st.Frame = s.firstCFMLFrame(h.thread)
+	}
+
+	s.dropStopped(h.thread)
+	s.stopped = append(s.stopped, &stopped{stop: st, thread: h.thread, policy: es.SuspendPolicy})
+	s.emit(Event{Kind: EventStopped, Stop: &st})
+}
+
+func (s *Session) firstCFMLFrame(th jdwp.ThreadID) int {
+	frames, err := s.conn.Frames(th, 0, -1)
+	if err != nil {
+		return 0
+	}
+
+	for i := range frames {
+		if IsCFMLPath(s.classSource(s.class(frames[i].Location.Class, ""))) {
+			return i
+		}
+	}
+
+	return 0
+}
+
+func (s *Session) describeException(th, exc jdwp.ObjectID) string {
+	name := "exception"
+
+	if rt, err := s.conn.ObjectType(exc); err == nil {
+		name = className(s.classSig(s.class(rt, "")))
+	}
+
+	msg, err := s.invoke(th, exc, "getMessage", "()Ljava/lang/String;")
+	if err == nil && !msg.IsNull() {
+		if text, err := s.conn.StringValue(msg.Obj); err == nil && text != "" {
+			return name + ": " + text
+		}
+	}
+
+	return name
+}
+
+func (s *Session) dropStopped(th jdwp.ThreadID) {
+	s.stopped = slices.DeleteFunc(s.stopped, func(st *stopped) bool { return st.thread == th })
+}
+
+func (s *Session) clearStep(th jdwp.ThreadID) {
+	if req, ok := s.stepReqs[th]; ok {
+		_ = s.conn.ClearEventRequest(jdwp.EventSingleStep, req)
+		delete(s.stepReqs, th)
+	}
+}
+
+func (s *Session) pin(th, obj jdwp.ObjectID) {
+	if obj == 0 {
+		return
+	}
+
+	if err := s.conn.DisableCollection(obj); err == nil {
+		s.pinned[th] = append(s.pinned[th], obj)
+	}
+}
+
+func (s *Session) releasePins(th jdwp.ThreadID) {
+	for _, o := range s.pinned[th] {
+		_ = s.conn.EnableCollection(o)
+	}
+
+	delete(s.pinned, th)
+}
+
+// held returns the stopped thread, or the most recent stop for thread 0.
+// The caller holds mu.
+func (s *Session) held(t ThreadID) (*stopped, error) {
+	if len(s.stopped) == 0 {
+		return nil, errNoThread
+	}
+
+	if t == 0 {
+		return s.stopped[len(s.stopped)-1], nil
+	}
+
+	for _, st := range s.stopped {
+		if st.thread == jdwp.ThreadID(t) {
+			return st, nil
+		}
+	}
+
+	return nil, errNotStopped
+}
+
+// resumeHeld lets a held thread run again. The caller holds mu.
+func (s *Session) resumeHeld(st *stopped) {
+	s.releasePins(st.thread)
+	s.dropStopped(st.thread)
+	s.resume(st.policy, st.thread)
+}
+
+// Stopped lists the threads the session holds, oldest first.
+func (s *Session) Stopped() []Stop {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]Stop, 0, len(s.stopped))
+	for _, st := range s.stopped {
+		out = append(out, st.stop)
+	}
+
+	return out
+}
+
+// Continue resumes a stopped thread (0: the most recent stop).
+func (s *Session) Continue(t ThreadID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.held(t)
+	if err != nil {
+		return err
+	}
+
+	s.resumeHeld(st)
+
+	return nil
+}
+
+// ContinueAll resumes every stopped thread and reports how many.
+func (s *Session) ContinueAll() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	n := len(s.stopped)
+	for len(s.stopped) > 0 {
+		s.resumeHeld(s.stopped[0])
+	}
+
+	return n
+}
+
+// StepKind is how far a step goes.
+type StepKind int32
+
+// Step kinds.
+const (
+	StepInto StepKind = jdwp.StepInto
+	StepOver StepKind = jdwp.StepOver
+	StepOut  StepKind = jdwp.StepOut
+)
+
+// Step resumes a stopped thread until it reaches another line. Unless
+// Options.JavaFrames is set it stops only in compiled CFML, so stepping into
+// a call goes to the called template or function, never into the runtime.
+func (s *Session) Step(t ThreadID, kind StepKind) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.held(t)
+	if err != nil {
+		return err
+	}
+
+	s.clearStep(st.thread)
+
+	mods := []jdwp.Modifier{jdwp.ModStep{Thread: st.thread, Size: jdwp.StepLine, Depth: int32(kind)}}
+	if !s.opts.JavaFrames {
+		mods = append(mods, jdwp.ModClassMatch{Pattern: "cf*"})
+	}
+
+	req, err := s.conn.SetEventRequest(jdwp.EventSingleStep, s.policy(), mods...)
+	if err != nil {
+		return err
+	}
+
+	s.stepReqs[st.thread] = req
+	s.resumeHeld(st)
+
+	return nil
+}
+
+// catchpoint is an exception catchpoint on one class: its exception
+// requests, one per loaded class of that name, and, when it was set before
+// the class loaded, the class-prepare request that waits for it.
+type catchpoint struct {
+	exReqs     []int32
+	prepareReq int32
+}
+
+// CatchException stops whenever a throwable of the named class, or of a
+// subclass, is thrown. A class the server has not loaded yet is caught from
+// when it loads.
+func (s *Session) CatchException(class string) error {
+	sig := "L" + strings.ReplaceAll(class, ".", "/") + ";"
+
+	cls, err := s.conn.ClassesBySignature(sig)
+	if err != nil {
+		return err
+	}
+
+	s.catchMu.Lock()
+	defer s.catchMu.Unlock()
+
+	if _, ok := s.catches[sig]; ok {
+		return fmt.Errorf("already stopping on %s", class)
+	}
+
+	cp := &catchpoint{}
+
+	for i := range cls {
+		if err := s.catchClass(cp, cls[i].ID); err != nil {
+			return err
+		}
+	}
+
+	if len(cls) == 0 {
+		cp.prepareReq, err = s.conn.SetEventRequest(jdwp.EventClassPrepare, jdwp.SuspendEventThread,
+			jdwp.ModClassMatch{Pattern: class})
+		if err != nil {
+			return err
+		}
+	}
+
+	s.catches[sig] = cp
+
+	return nil
+}
+
+// catchClass adds the exception request for one loaded class. The caller
+// holds catchMu.
+func (s *Session) catchClass(cp *catchpoint, id jdwp.ReferenceTypeID) error {
+	req, err := s.conn.SetEventRequest(jdwp.EventException, s.policy(),
+		jdwp.ModExceptionOnly{Class: id, Caught: true, Uncaught: true})
+	if err != nil {
+		return err
+	}
+
+	cp.exReqs = append(cp.exReqs, req)
+
+	return nil
+}
+
+// catchLoaded applies a waiting catchpoint to a class that has just loaded.
+func (s *Session) catchLoaded(sig string, id jdwp.ReferenceTypeID) {
+	s.catchMu.Lock()
+	defer s.catchMu.Unlock()
+
+	if cp := s.catches[sig]; cp != nil && cp.prepareReq != 0 {
+		_ = s.catchClass(cp, id)
+	}
+}
+
+// ClearCatches removes every exception catchpoint and reports how many.
+func (s *Session) ClearCatches() int {
+	s.catchMu.Lock()
+	defer s.catchMu.Unlock()
+
+	n := len(s.catches)
+
+	for sig, cp := range s.catches {
+		for _, req := range cp.exReqs {
+			_ = s.conn.ClearEventRequest(jdwp.EventException, req)
+		}
+
+		if cp.prepareReq != 0 {
+			_ = s.conn.ClearEventRequest(jdwp.EventClassPrepare, cp.prepareReq)
+		}
+
+		delete(s.catches, sig)
+	}
+
+	return n
+}
+
+// ThreadInfo is a live server thread.
+type ThreadInfo struct {
+	Name    string
+	ID      ThreadID
+	Stopped bool
+}
+
+// Threads lists every live thread in the server.
+func (s *Session) Threads() ([]ThreadInfo, error) {
+	ids, err := s.conn.AllThreads()
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	held := map[jdwp.ThreadID]bool{}
+
+	for _, st := range s.stopped {
+		held[st.thread] = true
+	}
+	s.mu.Unlock()
+
+	out := make([]ThreadInfo, 0, len(ids))
+
+	for _, id := range ids {
+		name, _ := s.conn.ThreadName(id)
+		out = append(out, ThreadInfo{ID: ThreadID(id), Name: name, Stopped: held[id]})
+	}
+
+	return out, nil
+}
+
+// Frame is one stack frame of a stopped thread.
+type Frame struct {
+	Location Location
+	Index    int
+}
+
+// Frames returns a stopped thread's stack, innermost first.
+func (s *Session) Frames(t ThreadID) ([]Frame, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.held(t)
+	if err != nil {
+		return nil, err
+	}
+
+	frames, err := s.conn.Frames(st.thread, 0, -1)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]Frame, 0, len(frames))
+	for i := range frames {
+		out = append(out, Frame{Index: i, Location: s.location(frames[i].Location)})
+	}
+
+	return out, nil
+}

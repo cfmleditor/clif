@@ -1,0 +1,321 @@
+//go:build !wasip1
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/cfmleditor/clif/internal/cfdebug"
+)
+
+// debugFlags are clif debug's options.
+type debugFlags struct {
+	addr   string
+	maps   []cfdebug.PathMap
+	roots  []string
+	breaks []string
+	opts   cfdebug.Options
+}
+
+func cmdDebug(args []string) {
+	fl := parseDebugFlags(args)
+
+	r := &debugREPL{out: os.Stdout, prompt: "(clif debug) "}
+	fl.opts.OnEvent = r.onEvent
+	fl.opts.PathMaps, fl.opts.SourceRoots = fl.maps, fl.roots
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	s, err := cfdebug.Attach(ctx, fl.addr, &fl.opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "clif debug: cannot attach to %s: %v\n%s", fl.addr, err, debugAttachHint)
+		os.Exit(1)
+	}
+
+	r.s = s
+	fmt.Fprintf(r.out, "Attached to %s at %s; %d compiled templates loaded.\n", s.VM(), fl.addr, s.CompiledTemplates())
+
+	for _, b := range fl.breaks {
+		r.exec("break " + b)
+	}
+
+	r.run(ctx, os.Stdin)
+	s.Detach()
+	fmt.Fprintln(r.out, "Detached; the server is running normally.")
+}
+
+const debugAttachHint = `
+Start ColdFusion with the JDWP agent, for example in cfusion/bin/jvm.config:
+  java.args=... -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005
+then restart it. (ColdFusion Administrator's Debugger Settings can set this up too.)
+`
+
+func parseDebugFlags(args []string) debugFlags {
+	fl := debugFlags{addr: "localhost:5005"}
+
+	var rest []string
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+
+		needValue := func() string {
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "%s needs a value\n\n%s", a, debugUsage)
+				os.Exit(1)
+			}
+
+			i++
+
+			return args[i]
+		}
+
+		switch a {
+		case "--map":
+			remote, local, ok := strings.Cut(needValue(), "=")
+			if !ok {
+				fmt.Fprintf(os.Stderr, "--map takes <server-path>=<local-path>\n\n%s", debugUsage)
+				os.Exit(1)
+			}
+
+			fl.maps = append(fl.maps, cfdebug.PathMap{Remote: remote, Local: local})
+		case "--src":
+			fl.roots = append(fl.roots, needValue())
+		case "--break", "-b":
+			fl.breaks = append(fl.breaks, needValue())
+		case "--suspend-all":
+			fl.opts.SuspendAll = true
+		case "--java":
+			fl.opts.JavaFrames = true
+		default:
+			rest = append(rest, positionalOr(a, debugUsage, 1))
+		}
+	}
+
+	if len(rest) > 1 {
+		fmt.Fprint(os.Stderr, debugUsage)
+		os.Exit(1)
+	}
+
+	if len(rest) == 1 {
+		fl.addr = debugAddr(rest[0])
+	}
+
+	return fl
+}
+
+// debugAddr accepts host:port or a bare port.
+func debugAddr(a string) string {
+	if _, err := strconv.Atoi(a); err == nil {
+		return "localhost:" + a
+	}
+
+	return a
+}
+
+// debugREPL is clif debug's command loop. It tracks a current thread and
+// frame, which stops set and commands read.
+type debugREPL struct {
+	out    io.Writer
+	s      *cfdebug.Session
+	prompt string
+	mu     sync.Mutex
+	thread cfdebug.ThreadID
+	frame  int
+	outMu  sync.Mutex
+	// running is set by a command that resumed the last stopped thread: the
+	// next prompt comes with the stop that ends the run, not before it.
+	running bool
+}
+
+func (r *debugREPL) printf(format string, a ...any) {
+	r.outMu.Lock()
+	defer r.outMu.Unlock()
+
+	fmt.Fprintf(r.out, format, a...)
+}
+
+func (r *debugREPL) onEvent(e cfdebug.Event) {
+	switch e.Kind {
+	case cfdebug.EventStopped:
+		r.mu.Lock()
+		r.thread, r.frame = e.Stop.Thread, e.Stop.Frame
+		r.mu.Unlock()
+
+		r.printf("\n%s%s", r.describeStop(e.Stop), r.prompt)
+	case cfdebug.EventBreakpointResolved, cfdebug.EventExited:
+		r.printf("\n%s\n%s", e.Message, r.prompt)
+	}
+}
+
+func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
+	var b strings.Builder
+
+	switch st.Reason {
+	case "breakpoint":
+		fmt.Fprintf(&b, "* Breakpoint %d", st.Breakpoint)
+	case "step":
+		b.WriteString("* Step")
+	default:
+		b.WriteString("* Exception")
+	}
+
+	fmt.Fprintf(&b, " in thread %q\n", st.ThreadName)
+
+	if st.ConditionError != "" {
+		fmt.Fprintf(&b, "  (stopped because the condition failed: %s)\n", st.ConditionError)
+	}
+
+	if st.Exception != "" {
+		fmt.Fprintf(&b, "  %s\n", st.Exception)
+	}
+
+	loc := st.Location
+
+	if st.Frame != 0 {
+		if frames, err := r.s.Frames(st.Thread); err == nil && st.Frame < len(frames) {
+			fmt.Fprintf(&b, "  thrown in %s; nearest CFML frame #%d:\n", loc, st.Frame)
+			loc = frames[st.Frame].Location
+		}
+	}
+
+	fmt.Fprintf(&b, "  at %s\n", loc)
+	b.WriteString(r.snippet(loc, loc.Line, 2))
+
+	return b.String()
+}
+
+// snippet shows source lines around line, marking it, when the file can be
+// found locally.
+func (r *debugREPL) snippet(loc cfdebug.Location, line, around int) string {
+	local := r.s.LocalPath(loc.Source)
+	if local == "" || line < 1 {
+		return ""
+	}
+
+	lines, err := r.s.SourceLines(local)
+	if err != nil {
+		return ""
+	}
+
+	var b strings.Builder
+
+	for n := max(1, line-around); n <= min(len(lines), line+around); n++ {
+		mark := "  "
+		if n == loc.Line {
+			mark = "=>"
+		}
+
+		fmt.Fprintf(&b, "  %s %4d  %s\n", mark, n, lines[n-1])
+	}
+
+	return b.String()
+}
+
+func (r *debugREPL) run(ctx context.Context, in io.Reader) {
+	lines := make(chan string)
+
+	go func() {
+		defer close(lines)
+
+		sc := bufio.NewScanner(in)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+
+	for {
+		if !r.takeRunning() {
+			r.printf("%s", r.prompt)
+		}
+
+		select {
+		case <-ctx.Done():
+			r.printf("\n")
+
+			return
+		case <-r.s.Done():
+			return
+		case line, ok := <-lines:
+			if !ok {
+				r.printf("\n")
+
+				return
+			}
+
+			if r.exec(line) {
+				return
+			}
+		}
+	}
+}
+
+func (r *debugREPL) takeRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	running := r.running
+	r.running = false
+
+	return running
+}
+
+// cur returns the current thread and frame.
+func (r *debugREPL) cur() (cfdebug.ThreadID, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.thread, r.frame
+}
+
+func (r *debugREPL) setCur(t cfdebug.ThreadID, frame int) {
+	r.mu.Lock()
+	r.thread, r.frame = t, frame
+	r.mu.Unlock()
+}
+
+type debugCommand struct {
+	run  func(r *debugREPL, arg string) error
+	help string
+}
+
+var errQuit = errors.New("quit")
+
+// exec runs one command line and reports whether the session should end.
+func (r *debugREPL) exec(line string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return false
+	}
+
+	name, arg, _ := strings.Cut(line, " ")
+	arg = strings.TrimSpace(arg)
+
+	cmd, ok := debugCommands()[strings.ToLower(name)]
+	if !ok {
+		r.printf("unknown command %q; type help\n", name)
+
+		return false
+	}
+
+	err := cmd.run(r, arg)
+	if errors.Is(err, errQuit) {
+		return true
+	}
+
+	if err != nil {
+		r.printf("%v\n", err)
+	}
+
+	return false
+}
