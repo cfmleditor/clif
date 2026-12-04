@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.5]
+
 ### Fixed
 
 - **Keep HTML entities inline in the formatter** (`isInlineNode` in `internal/formatter/element_formatter.go` now includes `entity`), preventing HTML character references such as `&amp;` and `&gt;` from breaking onto an unindented new line and dropping the following space (`cfmleditor/cfmleditor#201`).
