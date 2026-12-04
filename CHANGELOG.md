@@ -6,6 +6,10 @@
 
 - **Keep HTML entities inline in the formatter** (`isInlineNode` in `internal/formatter/element_formatter.go` now includes `entity`), preventing HTML character references such as `&amp;` and `&gt;` from breaking onto an unindented new line and dropping the following space (`cfmleditor/cfmleditor#201`).
 
+### Performance
+
+- **Parallelized `clif scan` across a bounded worker pool** (`cmd/clif/scan.go`) while preserving deterministic sorted output order.
+
 ## [0.8.4]
 
 ### Changed
