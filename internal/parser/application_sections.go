@@ -10,11 +10,24 @@ import (
 // Byte positions and newlines are retained in each projection. The method map
 // is case insensitive; duplicate declarations are withheld rather than selected.
 func ApplicationSections(content string) (constructor string, methods map[string]string) {
+	return ApplicationSelectedMethods(content, nil)
+}
+
+// ApplicationSelectedMethods is ApplicationSections restricted to the lowercase
+// method names in wanted (or all methods when wanted is nil). Avoiding
+// full-file projections for unneeded methods keeps startup scans over large
+// framework base classes (such as framework.one) from allocating O(M * N)
+// blanked copies.
+func ApplicationSelectedMethods(content string, wanted map[string]bool) (constructor string, methods map[string]string) {
 	constructor, sections := applicationScan(content)
 	methods = map[string]string{}
 	duplicate := map[string]bool{}
 
 	for _, sec := range sections {
+		if wanted != nil && !wanted[sec.name] {
+			continue
+		}
+
 		if _, exists := methods[sec.name]; exists || duplicate[sec.name] {
 			methods[sec.name] = ""
 			duplicate[sec.name] = true
