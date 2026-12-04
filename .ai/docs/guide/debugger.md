@@ -105,6 +105,43 @@ Objects the debugger is holding (invoke results, strings it created) are pinned 
 `releasePins`). A `Variable.Ref` is valid until its thread resumes, as a DAP
 `variablesReference` is.
 
+## The Debug Adapter Protocol server
+
+`clif debug --dap` speaks DAP on stdin/stdout (`internal/cfdap`) over the same `Session`,
+so any DAP client can drive it. stdout carries only the protocol; nothing else may print
+there. A launch configuration is an **attach** (there is no `launch`: the server is already
+running):
+
+```json
+{ "type": "clif", "request": "attach", "name": "ColdFusion",
+  "host": "localhost", "port": 5005,
+  "pathMappings": [{ "remoteRoot": "/app", "localRoot": "${workspaceFolder}" }],
+  "sourceRoots": [], "suspendAll": false, "javaFrames": false, "allThreads": false }
+```
+
+- **`initialized` follows `attach`**, not `initialize`: breakpoints can only be set once
+  the class scan is done, and the scan is part of attaching.
+- **Breakpoints** are replaced per file, as `setBreakpoints` demands (the file's earlier
+  ids are deleted first). The editor's local path is mapped to the server's through
+  `pathMappings`, else made relative to a `sourceRoots` entry, else sent whole. A template
+  the server has not compiled yet comes back `verified: false`, and a `breakpoint` event
+  flips it when it resolves. Conditions are the same `path op literal` form as the REPL.
+- **Exception breakpoints:** `custom` (`coldfusion.runtime.CustomException`, a `cfthrow`),
+  `throwable` (every `Throwable`, noisy) and `class`, whose condition is a Java class.
+- **Scopes** are the CF scopes (`variables`, `local`, `url`, ...), each read when expanded.
+  A scope the frame lacks comes back empty. Variable ids (`variablesReference`, `frameId`)
+  die when their thread resumes, as the session's `Ref`s do; a stale one is an error.
+  `evaluate` and `setVariable` take the same paths as the REPL's `print` and `set`.
+- **Threads:** only stopped threads are listed (a ColdFusion server has hundreds), unless
+  `allThreads` is set. **Frames:** the runtime's Java frames are left out unless
+  `javaFrames` is set.
+- **Not supported:** `pause` (a request stops at its next breakpoint), `launch`, data
+  breakpoints, log points, `source` requests (the editor reads the file; map the paths).
+- The tests (`internal/cfdap`) drive the adapter over pipes against a fake `debugger`.
+  It was also run against the real ColdFusion container: attach, a pending then resolved
+  breakpoint, stop, stack, scopes, `data` expanded, hover `evaluate`, `setVariable`,
+  `next`, `continue` and `disconnect` all behaved.
+
 ## Tests
 
 `session_test.go` runs a real JVM. `testdata/java` holds classes that play the classes
@@ -123,9 +160,8 @@ Edit the Java and the `.cfm` together, and keep them line for line:
 
 ## Not yet
 
-- A Debug Adapter Protocol server over the same `Session`, for the editor extensions.
-  The API was shaped for it: `Frames`, `Scope`, `Children` with `Variable.Ref`,
-  `Evaluate`, `SetValue`, and `Event`s for `stopped`, `breakpoint` and `exited`.
+- A DAP client in the editor extensions. The adapter exists (below); the extensions
+  still have to launch `clif debug --dap`.
 - Evaluating CFML expressions beyond paths (function calls, arithmetic). Conditions
   compare a path with a literal for that reason.
 - Watching a variable for changes, and hit counts as conditions.

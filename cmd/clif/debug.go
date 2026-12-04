@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/cfmleditor/clif/internal/cfdap"
 	"github.com/cfmleditor/clif/internal/cfdebug"
 )
 
@@ -25,10 +26,22 @@ type debugFlags struct {
 	roots  []string
 	breaks []string
 	opts   cfdebug.Options
+	dap    bool
 }
 
 func cmdDebug(args []string) {
 	fl := parseDebugFlags(args)
+
+	if fl.dap {
+		// stdout carries the protocol, so nothing else may write to it.
+		if err := cfdap.Serve(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "clif debug --dap: %v\n", err)
+			os.Exit(1)
+		}
+
+		return
+	}
+
 	if err := runDebug(&fl); err != nil {
 		fmt.Fprintf(os.Stderr, "clif debug: %v\n%s", err, debugAttachHint)
 		os.Exit(1)
@@ -106,6 +119,8 @@ func parseDebugFlags(args []string) debugFlags {
 			fl.opts.SuspendAll = true
 		case "--java":
 			fl.opts.JavaFrames = true
+		case "--dap":
+			fl.dap = true
 		default:
 			rest = append(rest, positionalOr(a, debugUsage, 1))
 		}

@@ -1,0 +1,524 @@
+// Package cfdap serves the Debug Adapter Protocol over a cfdebug.Session, so
+// an editor can debug CFML on a running Adobe ColdFusion server.
+//
+// The adapter speaks DAP on a reader and a writer (stdio, for `clif debug
+// --dap`). The editor sends `attach`; there is no `launch`, since the server
+// is already running.
+package cfdap
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/cfmleditor/clif/internal/cfdebug"
+)
+
+// debugger is the part of cfdebug.Session the adapter uses.
+type debugger interface {
+	SetBreakpoint(file string, line int, cond string) (cfdebug.BreakpointInfo, error)
+	Breakpoints() []cfdebug.BreakpointInfo
+	DeleteBreakpoint(id int) int
+	Threads() ([]cfdebug.ThreadInfo, error)
+	Frames(t cfdebug.ThreadID) ([]cfdebug.Frame, error)
+	Scope(t cfdebug.ThreadID, frame int, name string) (cfdebug.Variable, error)
+	Children(t cfdebug.ThreadID, ref uint64, limit int) ([]cfdebug.Variable, error)
+	Evaluate(t cfdebug.ThreadID, frame int, expr string) (cfdebug.Variable, error)
+	SetValue(t cfdebug.ThreadID, frame int, expr, value string) error
+	Continue(t cfdebug.ThreadID) error
+	ContinueAll() int
+	Step(t cfdebug.ThreadID, kind cfdebug.StepKind) error
+	CatchException(class string) error
+	ClearCatches() int
+	Stopped() []cfdebug.Stop
+	LocalPath(src string) string
+	Done() <-chan struct{}
+	Detach()
+}
+
+// attachFunc connects to the server; tests replace it.
+type attachFunc func(ctx context.Context, addr string, o *cfdebug.Options) (debugger, error)
+
+func realAttach(ctx context.Context, addr string, o *cfdebug.Options) (debugger, error) {
+	s, err := cfdebug.Attach(ctx, addr, o)
+	if err != nil {
+		return nil, err
+	}
+
+	return s, nil
+}
+
+// Server is one DAP session.
+type Server struct {
+	attach attachFunc
+	out    io.Writer
+	dbg    debugger
+	// handles maps DAP's integer ids (frames, scopes, variable containers)
+	// to what they stand for. A thread's entries die when it resumes.
+	handles map[int]*handle
+	// remote-to-local mapping for breakpoints, from the attach arguments.
+	maps    []cfdebug.PathMap
+	roots   []string
+	bpFiles map[string][]int // DAP source path -> breakpoint ids
+	seq     int
+	next    int
+	mu      sync.Mutex // guards seq, handles, next, bpFiles, dbg
+	wmu     sync.Mutex // serialises writes
+	// allThreads lists every JVM thread; by default only stopped ones.
+	allThreads bool
+	javaFrames bool
+	exiting    bool
+}
+
+type handleKind int
+
+const (
+	hFrame handleKind = iota + 1
+	hScope
+	hObject
+)
+
+type handle struct {
+	scope  string // hScope
+	path   string // evaluate/set path of the container
+	thread cfdebug.ThreadID
+	ref    uint64 // hObject
+	frame  int
+	kind   handleKind
+}
+
+// New returns a server writing to out.
+func New(out io.Writer) *Server {
+	return &Server{
+		attach:  realAttach,
+		out:     out,
+		handles: map[int]*handle{},
+		bpFiles: map[string][]int{},
+		next:    1,
+	}
+}
+
+// Serve runs a DAP session until the client disconnects or in ends.
+func Serve(in io.Reader, out io.Writer) error {
+	return New(out).Run(in)
+}
+
+type request struct {
+	Command   string          `json:"command"`
+	Arguments json.RawMessage `json:"arguments"`
+	Seq       int             `json:"seq"`
+}
+
+type message struct {
+	Type    string `json:"type"`
+	Event   string `json:"event,omitempty"`
+	Command string `json:"command,omitempty"`
+	Message string `json:"message,omitempty"`
+	Body    any    `json:"body,omitempty"`
+	Seq     int    `json:"seq"`
+	ReqSeq  int    `json:"request_seq,omitempty"`
+	Success *bool  `json:"success,omitempty"`
+}
+
+func (s *Server) send(m *message) {
+	s.mu.Lock()
+	s.seq++
+	m.Seq = s.seq
+	s.mu.Unlock()
+
+	data, err := json.Marshal(m)
+	if err != nil {
+		return
+	}
+
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+
+	_, _ = fmt.Fprintf(s.out, "Content-Length: %d\r\n\r\n", len(data))
+	_, _ = s.out.Write(data)
+}
+
+func (s *Server) event(name string, body any) {
+	s.send(&message{Type: "event", Event: name, Body: body})
+}
+
+func (s *Server) reply(r *request, body any, err error) {
+	ok := err == nil
+	m := &message{Type: "response", ReqSeq: r.Seq, Command: r.Command, Success: &ok, Body: body}
+
+	if err != nil {
+		m.Message = err.Error()
+		m.Body = map[string]any{"error": map[string]any{"id": 1, "format": err.Error()}}
+	}
+
+	s.send(m)
+}
+
+func readMessage(br *bufio.Reader) ([]byte, error) {
+	n := -1
+
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			break
+		}
+
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, "Content-Length") {
+			n, err = strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if n < 0 || n > 64<<20 {
+		return nil, errors.New("bad Content-Length")
+	}
+
+	buf := make([]byte, n)
+	_, err := io.ReadFull(br, buf)
+
+	return buf, err
+}
+
+// Run handles requests until the client disconnects or in ends. It detaches
+// from the server on the way out.
+func (s *Server) Run(in io.Reader) error {
+	br := bufio.NewReader(in)
+
+	defer func() {
+		s.mu.Lock()
+		d := s.dbg
+		s.dbg = nil
+		s.mu.Unlock()
+
+		if d != nil {
+			d.Detach()
+		}
+	}()
+
+	for {
+		data, err := readMessage(br)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+
+			return err
+		}
+
+		var r request
+		if err := json.Unmarshal(data, &r); err != nil {
+			continue
+		}
+
+		s.handle(&r)
+
+		s.mu.Lock()
+		done := s.exiting
+		s.mu.Unlock()
+
+		if done {
+			return nil
+		}
+	}
+}
+
+// ---- requests ---------------------------------------------------------------
+
+type attachArgs struct {
+	Host         string `json:"host"`
+	Address      string `json:"address"`
+	PathMappings []struct {
+		RemoteRoot string `json:"remoteRoot"`
+		LocalRoot  string `json:"localRoot"`
+	} `json:"pathMappings"`
+	SourceRoots []string `json:"sourceRoots"`
+	Port        int      `json:"port"`
+	SuspendAll  bool     `json:"suspendAll"`
+	JavaFrames  bool     `json:"javaFrames"`
+	AllThreads  bool     `json:"allThreads"`
+}
+
+func (s *Server) handle(r *request) {
+	switch r.Command {
+	case "initialize":
+		s.reply(r, map[string]any{
+			"supportsConfigurationDoneRequest":      true,
+			"supportsConditionalBreakpoints":        true,
+			"supportsSetVariable":                   true,
+			"supportsEvaluateForHovers":             true,
+			"supportsExceptionFilterOptions":        true,
+			"supportsTerminateRequest":              false,
+			"supportsSingleThreadExecutionRequests": true,
+			"exceptionBreakpointFilters": []map[string]any{
+				{"filter": "custom", "label": "ColdFusion custom exceptions (cfthrow)", "default": false},
+				{"filter": "throwable", "label": "Every Java Throwable (noisy)", "default": false},
+				{
+					"filter": "class", "label": "Exception class", "default": false,
+					"supportsCondition": true, "conditionDescription": "Java class, e.g. java.lang.NullPointerException",
+				},
+			},
+		}, nil)
+	case "attach":
+		s.reply(r, nil, s.doAttach(r))
+
+		if s.session() != nil {
+			s.event("initialized", nil)
+		}
+	case "launch":
+		s.reply(r, nil, errors.New("clif debug attaches to a running server; use an attach configuration"))
+	case "configurationDone", "terminate":
+		s.reply(r, nil, nil)
+	case "disconnect":
+		s.reply(r, nil, nil)
+		s.mu.Lock()
+		s.exiting = true
+		s.mu.Unlock()
+	default:
+		s.dispatch(r)
+	}
+}
+
+func (s *Server) session() debugger {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.dbg
+}
+
+func (s *Server) doAttach(r *request) error {
+	if s.session() != nil {
+		return errors.New("already attached")
+	}
+
+	var a attachArgs
+	if len(r.Arguments) > 0 {
+		if err := json.Unmarshal(r.Arguments, &a); err != nil {
+			return err
+		}
+	}
+
+	host := cmpOr(a.Host, a.Address, "localhost")
+	port := a.Port
+
+	if port == 0 {
+		port = 5005
+	}
+
+	opts := &cfdebug.Options{
+		OnEvent:     s.onEvent,
+		SourceRoots: a.SourceRoots,
+		SuspendAll:  a.SuspendAll,
+		JavaFrames:  a.JavaFrames,
+	}
+
+	for _, m := range a.PathMappings {
+		opts.PathMaps = append(opts.PathMaps, cfdebug.PathMap{Remote: m.RemoteRoot, Local: m.LocalRoot})
+	}
+
+	d, err := s.attach(context.Background(), fmt.Sprintf("%s:%d", host, port), opts)
+	if err != nil {
+		return fmt.Errorf("cannot attach to %s:%d: %w", host, port, err)
+	}
+
+	s.mu.Lock()
+	s.dbg, s.maps, s.roots, s.allThreads, s.javaFrames = d, opts.PathMaps, a.SourceRoots, a.AllThreads, a.JavaFrames
+	s.mu.Unlock()
+
+	go func() {
+		<-d.Done()
+		s.mu.Lock()
+		gone := s.dbg != nil
+		s.mu.Unlock()
+
+		if gone {
+			s.event("terminated", nil)
+		}
+	}()
+
+	return nil
+}
+
+func cmpOr(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+
+	return ""
+}
+
+var errDetached = errors.New("not attached to a ColdFusion server; send an attach request first")
+
+func (s *Server) dispatch(r *request) {
+	d := s.session()
+	if d == nil {
+		s.reply(r, nil, errDetached)
+
+		return
+	}
+
+	var body any
+
+	var err error
+
+	switch r.Command {
+	case "setBreakpoints":
+		body, err = s.setBreakpoints(d, r)
+	case "setExceptionBreakpoints":
+		err = s.setExceptionBreakpoints(d, r)
+	case "threads":
+		body, err = s.threads(d)
+	case "stackTrace":
+		body, err = s.stackTrace(d, r)
+	case "scopes":
+		body, err = s.scopes(r)
+	case "variables":
+		body, err = s.variables(d, r)
+	case "evaluate":
+		body, err = s.evaluate(d, r)
+	case "setVariable":
+		body, err = s.setVariable(d, r)
+	case "continue", "next", "stepIn", "stepOut":
+		body, err = s.resume(d, r)
+	case "pause":
+		err = errors.New("pause is not supported: a request stops at its next breakpoint")
+	case "source":
+		err = errors.New("source is read from disk by the editor; add a pathMappings entry for the server's paths")
+	default:
+		err = fmt.Errorf("unsupported request %q", r.Command)
+	}
+
+	s.reply(r, body, err)
+}
+
+func decode(r *request, v any) error {
+	if len(r.Arguments) == 0 {
+		return nil
+	}
+
+	return json.Unmarshal(r.Arguments, v)
+}
+
+// toRemote turns an editor path into one that SourceMatches the server's:
+// through a path mapping, else relative to a source root.
+func (s *Server) toRemote(p string) string {
+	s.mu.Lock()
+	maps, roots := s.maps, s.roots
+	s.mu.Unlock()
+
+	slash := filepath.ToSlash(p)
+
+	for _, m := range maps {
+		local := strings.TrimSuffix(filepath.ToSlash(m.Local), "/")
+		if local != "" && strings.HasPrefix(strings.ToLower(slash), strings.ToLower(local)+"/") {
+			return strings.TrimSuffix(m.Remote, "/") + slash[len(local):]
+		}
+	}
+
+	for _, root := range roots {
+		rt := strings.TrimSuffix(filepath.ToSlash(root), "/")
+		if rt != "" && strings.HasPrefix(strings.ToLower(slash), strings.ToLower(rt)+"/") {
+			return slash[len(rt)+1:]
+		}
+	}
+
+	return slash
+}
+
+type bpJSON struct {
+	Line    int    `json:"line"`
+	Message string `json:"message,omitempty"`
+	ID      int    `json:"id,omitempty"`
+	Verify  bool   `json:"verified"`
+}
+
+func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
+	var a struct {
+		Source      struct{ Path, Name string }
+		Breakpoints []struct {
+			Condition string `json:"condition"`
+			Line      int    `json:"line"`
+		} `json:"breakpoints"`
+		Lines []int `json:"lines"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	file := cmpOr(a.Source.Path, a.Source.Name)
+	if file == "" {
+		return nil, errors.New("setBreakpoints needs source.path")
+	}
+
+	s.mu.Lock()
+	old := s.bpFiles[file]
+	delete(s.bpFiles, file)
+	s.mu.Unlock()
+
+	for _, id := range old {
+		d.DeleteBreakpoint(id)
+	}
+
+	var wants []want
+	for _, b := range a.Breakpoints {
+		wants = append(wants, want{line: b.Line, cond: b.Condition})
+	}
+
+	if len(a.Breakpoints) == 0 {
+		for _, l := range a.Lines {
+			wants = append(wants, want{line: l})
+		}
+	}
+
+	remote := s.toRemote(file)
+	out := make([]bpJSON, 0, len(wants))
+
+	var ids []int
+
+	for _, w := range wants {
+		bi, err := d.SetBreakpoint(remote, w.line, w.cond)
+		if err != nil {
+			out = append(out, bpJSON{Line: w.line, Message: err.Error()})
+
+			continue
+		}
+
+		ids = append(ids, bi.ID)
+		out = append(out, bpJSON{ID: bi.ID, Line: bi.ActualLine, Verify: len(bi.Sources) > 0, Message: pendingNote(&bi)})
+	}
+
+	s.mu.Lock()
+	s.bpFiles[file] = ids
+	s.mu.Unlock()
+
+	return map[string]any{"breakpoints": out}, nil
+}
+
+func pendingNote(bi *cfdebug.BreakpointInfo) string {
+	if len(bi.Sources) == 0 {
+		return "pending: the template has not been compiled by the server yet"
+	}
+
+	return ""
+}
+
+type want struct {
+	cond string
+	line int
+}

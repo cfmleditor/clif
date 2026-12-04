@@ -1,0 +1,497 @@
+package cfdap
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/cfmleditor/clif/internal/cfdebug"
+)
+
+type fakeDbg struct {
+	onEvent  func(cfdebug.Event)
+	done     chan struct{}
+	bps      []cfdebug.BreakpointInfo
+	deleted  []int
+	catches  []string
+	steps    []cfdebug.StepKind
+	sets     []string
+	detached atomic.Bool
+	mu       sync.Mutex
+}
+
+func (f *fakeDbg) SetBreakpoint(file string, line int, cond string) (cfdebug.BreakpointInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if cond == "bad" {
+		return cfdebug.BreakpointInfo{}, errors.New("bad condition")
+	}
+
+	bi := cfdebug.BreakpointInfo{ID: len(f.bps) + 1, File: file, Line: line, ActualLine: line, Condition: cond}
+	if strings.HasSuffix(file, "index.cfm") {
+		bi.Sources = []string{"/app/index.cfm"}
+	}
+
+	f.bps = append(f.bps, bi)
+
+	return bi, nil
+}
+
+func (f *fakeDbg) Breakpoints() []cfdebug.BreakpointInfo { return f.bps }
+
+func (f *fakeDbg) DeleteBreakpoint(id int) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.deleted = append(f.deleted, id)
+
+	return 1
+}
+
+func (f *fakeDbg) Threads() ([]cfdebug.ThreadInfo, error) {
+	return []cfdebug.ThreadInfo{{ID: 7, Name: "req", Stopped: true}, {ID: 8, Name: "idle"}}, nil
+}
+
+func (f *fakeDbg) Frames(cfdebug.ThreadID) ([]cfdebug.Frame, error) {
+	return []cfdebug.Frame{
+		{Index: 0, Location: cfdebug.Location{Source: "/app/index.cfm", Method: "runPage", Line: 3, CFML: true}},
+		{Index: 1, Location: cfdebug.Location{Class: "x.Y", Method: "z"}},
+	}, nil
+}
+
+func (f *fakeDbg) Scope(_ cfdebug.ThreadID, _ int, name string) (cfdebug.Variable, error) {
+	if name == "SESSION" {
+		return cfdebug.Variable{}, errors.New("not available")
+	}
+
+	return cfdebug.Variable{Name: name, Ref: 100, Len: 2}, nil
+}
+
+func (f *fakeDbg) Children(_ cfdebug.ThreadID, ref uint64, _ int) ([]cfdebug.Variable, error) {
+	if ref == 100 {
+		return []cfdebug.Variable{
+			{Name: "x", Value: "1", Type: "number", Len: -1},
+			{Name: "s", Value: "struct", Type: "struct", Ref: 200, Len: 1},
+		}, nil
+	}
+
+	return []cfdebug.Variable{{Name: "k", Value: `"v"`, Type: "string", Len: -1}}, nil
+}
+
+func (f *fakeDbg) Evaluate(_ cfdebug.ThreadID, _ int, expr string) (cfdebug.Variable, error) {
+	return cfdebug.Variable{Name: expr, Value: "42", Type: "number", Len: -1}, nil
+}
+
+func (f *fakeDbg) SetValue(_ cfdebug.ThreadID, _ int, expr, value string) error {
+	f.sets = append(f.sets, expr+"="+value)
+
+	return nil
+}
+
+func (f *fakeDbg) Continue(cfdebug.ThreadID) error { return nil }
+
+func (f *fakeDbg) ContinueAll() int { return 1 }
+
+func (f *fakeDbg) Step(_ cfdebug.ThreadID, k cfdebug.StepKind) error {
+	f.steps = append(f.steps, k)
+
+	return nil
+}
+
+func (f *fakeDbg) CatchException(c string) error {
+	f.catches = append(f.catches, c)
+
+	return nil
+}
+
+func (f *fakeDbg) ClearCatches() int {
+	f.catches = nil
+
+	return 0
+}
+
+func (f *fakeDbg) Stopped() []cfdebug.Stop {
+	return []cfdebug.Stop{{Thread: 7, Location: cfdebug.Location{Source: "/app/index.cfm", Line: 3}}}
+}
+
+func (f *fakeDbg) LocalPath(src string) string {
+	if src == "/app/index.cfm" {
+		return "/home/me/proj/index.cfm"
+	}
+
+	return ""
+}
+
+func (f *fakeDbg) Done() <-chan struct{} { return f.done }
+func (f *fakeDbg) Detach()               { f.detached.Store(true) }
+
+// client drives a Server over pipes.
+type client struct {
+	t    *testing.T
+	in   io.WriteCloser
+	out  *bufio.Reader
+	seq  int
+	evts []map[string]any
+}
+
+func (c *client) send(cmd string, args any) map[string]any {
+	c.t.Helper()
+	c.seq++
+
+	data, err := json.Marshal(map[string]any{"seq": c.seq, "type": "request", "command": cmd, "arguments": args})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+
+	if _, err := fmt.Fprintf(c.in, "Content-Length: %d\r\n\r\n%s", len(data), data); err != nil {
+		c.t.Fatal(err)
+	}
+
+	for {
+		m := c.read()
+		if m["type"] == "response" {
+			return m
+		}
+
+		c.evts = append(c.evts, m)
+	}
+}
+
+func (c *client) read() map[string]any {
+	c.t.Helper()
+
+	type res struct {
+		m   map[string]any
+		err error
+	}
+
+	ch := make(chan res, 1)
+
+	go func() {
+		b, err := readMessage(c.out)
+		if err != nil {
+			ch <- res{err: err}
+
+			return
+		}
+
+		var m map[string]any
+
+		ch <- res{m: m, err: json.Unmarshal(b, &m)}
+	}()
+
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			c.t.Fatal(r.err)
+		}
+
+		return r.m
+	case <-time.After(5 * time.Second):
+		c.t.Fatal("timed out waiting for the adapter")
+	}
+
+	return nil
+}
+
+// event waits for an event of a name.
+func (c *client) event(name string) map[string]any {
+	c.t.Helper()
+
+	for i, e := range c.evts {
+		if e["event"] == name {
+			c.evts = append(c.evts[:i], c.evts[i+1:]...)
+
+			b, _ := e["body"].(map[string]any)
+
+			return b
+		}
+	}
+
+	for {
+		m := c.read()
+		if m["event"] == name {
+			b, _ := m["body"].(map[string]any)
+
+			return b
+		}
+
+		c.evts = append(c.evts, m)
+	}
+}
+
+func start(t *testing.T) (*client, *fakeDbg) {
+	t.Helper()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	fake := &fakeDbg{done: make(chan struct{})}
+	srv := New(outW)
+	srv.attach = func(_ context.Context, _ string, o *cfdebug.Options) (debugger, error) {
+		fake.onEvent = o.OnEvent
+
+		return fake, nil
+	}
+
+	go func() {
+		_ = srv.Run(inR)
+		_ = outW.Close()
+	}()
+
+	t.Cleanup(func() { _ = inW.Close() })
+
+	return &client{t: t, in: inW, out: bufio.NewReader(outR)}, fake
+}
+
+// arr and obj are checked type assertions for decoded JSON.
+func arr(t *testing.T, v any) []any {
+	t.Helper()
+
+	a, isArr := v.([]any)
+	if !isArr {
+		t.Fatalf("not an array: %v", v)
+	}
+
+	return a
+}
+
+func obj(t *testing.T, v any) map[string]any {
+	t.Helper()
+
+	m, isObj := v.(map[string]any)
+	if !isObj {
+		t.Fatalf("not an object: %v", v)
+	}
+
+	return m
+}
+
+func failed(m map[string]any) bool { return m["success"] == nil || m["success"] == any(false) }
+
+func body(m map[string]any) map[string]any {
+	b, _ := m["body"].(map[string]any)
+
+	return b
+}
+
+func ok(t *testing.T, m map[string]any) {
+	t.Helper()
+
+	if failed(m) {
+		t.Fatalf("request failed: %v", m["message"])
+	}
+}
+
+func TestSessionFlow(t *testing.T) {
+	c, fake := start(t)
+
+	caps := body(c.send("initialize", map[string]any{"adapterID": "clif"}))
+	if caps["supportsConditionalBreakpoints"] != any(true) || caps["supportsSetVariable"] != any(true) {
+		t.Fatalf("capabilities: %v", caps)
+	}
+
+	if m := c.send("setBreakpoints", map[string]any{}); !failed(m) {
+		t.Fatal("setBreakpoints before attach should fail")
+	}
+
+	ok(t, c.send("attach", map[string]any{
+		"port": 5005, "pathMappings": []map[string]string{{"remoteRoot": "/app", "localRoot": "/home/me/proj"}},
+	}))
+	c.event("initialized")
+
+	// Local paths reach the session as the server's.
+	r := c.send("setBreakpoints", map[string]any{
+		"source":      map[string]any{"path": "/home/me/proj/index.cfm"},
+		"breakpoints": []map[string]any{{"line": 3}, {"line": 9, "condition": "bad"}},
+	})
+	ok(t, r)
+
+	bps := arr(t, body(r)["breakpoints"])
+	if len(bps) != 2 || obj(t, bps[0])["verified"] != any(true) || obj(t, bps[1])["verified"] != any(false) {
+		t.Fatalf("breakpoints: %v", bps)
+	}
+
+	if fake.bps[0].File != "/app/index.cfm" {
+		t.Fatalf("remote path = %q", fake.bps[0].File)
+	}
+
+	// Setting the file's breakpoints again replaces the old ones.
+	ok(t, c.send("setBreakpoints", map[string]any{
+		"source": map[string]any{"path": "/home/me/proj/index.cfm"}, "breakpoints": []map[string]any{{"line": 4}},
+	}))
+
+	if len(fake.deleted) != 1 || fake.deleted[0] != 1 {
+		t.Fatalf("deleted = %v", fake.deleted)
+	}
+
+	ok(t, c.send("setExceptionBreakpoints", map[string]any{
+		"filters": []string{"custom"}, "filterOptions": []map[string]any{{"filterId": "class", "condition": "java.lang.Foo"}},
+	}))
+
+	if len(fake.catches) != 2 || fake.catches[1] != "java.lang.Foo" {
+		t.Fatalf("catches = %v", fake.catches)
+	}
+
+	ok(t, c.send("configurationDone", nil))
+
+	go fake.onEvent(cfdebug.Event{Kind: cfdebug.EventStopped, Stop: &cfdebug.Stop{
+		Thread: 7, ThreadName: "req", Reason: "breakpoint", Breakpoint: 2,
+	}})
+
+	st := c.event("stopped")
+	if st["reason"] != "breakpoint" || st["threadId"] != any(float64(7)) {
+		t.Fatalf("stopped: %v", st)
+	}
+
+	th := arr(t, body(c.send("threads", nil))["threads"])
+	if len(th) != 1 {
+		t.Fatalf("only stopped threads are listed: %v", th)
+	}
+
+	frames := arr(t, body(c.send("stackTrace", map[string]any{"threadId": 7}))["stackFrames"])
+	f0 := obj(t, frames[0])
+
+	if f0["line"] != any(float64(3)) || obj(t, f0["source"])["path"] != "/home/me/proj/index.cfm" {
+		t.Fatalf("frame 0: %v", f0)
+	}
+
+	if len(frames) != 1 {
+		t.Fatalf("Java frames are hidden unless javaFrames is set: %v", frames)
+	}
+
+	scopes := arr(t, body(c.send("scopes", map[string]any{"frameId": f0["id"]}))["scopes"])
+
+	var varsRef any
+
+	for _, s := range scopes {
+		if obj(t, s)["name"] == "variables" {
+			varsRef = obj(t, s)["variablesReference"]
+		}
+	}
+
+	vars := arr(t, body(c.send("variables", map[string]any{"variablesReference": varsRef}))["variables"])
+	if len(vars) != 2 {
+		t.Fatalf("variables: %v", vars)
+	}
+
+	sv := obj(t, vars[1])
+	if sv["evaluateName"] != "VARIABLES.s" || sv["variablesReference"] == any(float64(0)) {
+		t.Fatalf("struct variable: %v", sv)
+	}
+
+	inner := arr(t, body(c.send("variables", map[string]any{"variablesReference": sv["variablesReference"]}))["variables"])
+	if len(inner) != 1 {
+		t.Fatalf("inner: %v", inner)
+	}
+
+	// A scope the frame lacks is empty, not an error.
+	for _, s := range scopes {
+		if obj(t, s)["name"] == "session" {
+			ok(t, c.send("variables", map[string]any{"variablesReference": obj(t, s)["variablesReference"]}))
+		}
+	}
+
+	ok(t, c.send("setVariable", map[string]any{"variablesReference": sv["variablesReference"], "name": "k", "value": "w"}))
+
+	if len(fake.sets) != 1 || fake.sets[0] != "VARIABLES.s.k=w" {
+		t.Fatalf("sets = %v", fake.sets)
+	}
+
+	ev := body(c.send("evaluate", map[string]any{"expression": "x + 1", "frameId": f0["id"], "context": "repl"}))
+	if ev["result"] != "42" {
+		t.Fatalf("evaluate: %v", ev)
+	}
+
+	ok(t, c.send("next", map[string]any{"threadId": 7}))
+	ok(t, c.send("stepIn", map[string]any{"threadId": 7}))
+	ok(t, c.send("stepOut", map[string]any{"threadId": 7}))
+
+	if len(fake.steps) != 3 || fake.steps[0] != cfdebug.StepOver || fake.steps[1] != cfdebug.StepInto || fake.steps[2] != cfdebug.StepOut {
+		t.Fatalf("steps = %v", fake.steps)
+	}
+
+	// Resuming made the thread's ids stale.
+	if m := c.send("variables", map[string]any{"variablesReference": varsRef}); !failed(m) {
+		t.Fatal("a stale reference should fail")
+	}
+
+	ok(t, c.send("disconnect", nil))
+
+	if !fake.detached.Load() {
+		// Run detaches as it returns; give it a moment.
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	if !fake.detached.Load() {
+		t.Fatal("disconnect should detach")
+	}
+}
+
+func TestPendingBreakpointResolves(t *testing.T) {
+	c, fake := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{}))
+	c.event("initialized")
+
+	r := c.send("setBreakpoints", map[string]any{
+		"source": map[string]any{"path": "/x/later.cfm"}, "breakpoints": []map[string]any{{"line": 2}},
+	})
+	if obj(t, arr(t, body(r)["breakpoints"])[0])["verified"] != any(false) {
+		t.Fatal("a template not yet compiled is unverified")
+	}
+
+	go fake.onEvent(cfdebug.Event{
+		Kind: cfdebug.EventBreakpointResolved, Message: "Breakpoint 1 resolved",
+		Breakpoint: &cfdebug.BreakpointInfo{ID: 1, Line: 2, ActualLine: 2, Sources: []string{"/x/later.cfm"}},
+	})
+
+	ev := c.event("breakpoint")
+	if obj(t, ev["breakpoint"])["verified"] != any(true) {
+		t.Fatalf("breakpoint event: %v", ev)
+	}
+}
+
+func TestTerminatedWhenTheServerGoes(t *testing.T) {
+	c, fake := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{}))
+	c.event("initialized")
+	close(fake.done)
+	c.event("terminated")
+}
+
+func TestLaunchIsRefused(t *testing.T) {
+	c, _ := start(t)
+
+	if m := c.send("launch", map[string]any{}); !failed(m) {
+		t.Fatal("launch should fail: there is nothing to launch")
+	}
+}
+
+func TestToRemote(t *testing.T) {
+	s := New(io.Discard)
+	s.maps = []cfdebug.PathMap{{Remote: "/app", Local: "/home/me/proj"}}
+	s.roots = []string{"/home/me/other"}
+
+	for in, want := range map[string]string{
+		"/home/me/proj/a/b.cfm": "/app/a/b.cfm",
+		"/home/me/Proj/a.cfm":   "/app/a.cfm",
+		"/home/me/other/c.cfm":  "c.cfm",
+		"/elsewhere/d.cfm":      "/elsewhere/d.cfm",
+	} {
+		if got := s.toRemote(in); got != want {
+			t.Errorf("toRemote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

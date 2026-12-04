@@ -1,0 +1,488 @@
+package cfdap
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/cfdebug"
+)
+
+func (s *Server) setExceptionBreakpoints(d debugger, r *request) error {
+	var a struct {
+		Filters       []string `json:"filters"`
+		FilterOptions []struct {
+			FilterID  string `json:"filterId"`
+			Condition string `json:"condition"`
+		} `json:"filterOptions"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return err
+	}
+
+	d.ClearCatches()
+
+	var classes []string
+
+	for _, f := range a.Filters {
+		switch f {
+		case "custom":
+			classes = append(classes, "coldfusion.runtime.CustomException")
+		case "throwable":
+			classes = append(classes, "java.lang.Throwable")
+		}
+	}
+
+	for _, o := range a.FilterOptions {
+		switch o.FilterID {
+		case "custom":
+			classes = append(classes, "coldfusion.runtime.CustomException")
+		case "throwable":
+			classes = append(classes, "java.lang.Throwable")
+		case "class":
+			if c := strings.TrimSpace(o.Condition); c != "" {
+				classes = append(classes, c)
+			}
+		}
+	}
+
+	var errs []string
+
+	for _, c := range classes {
+		if err := d.CatchException(c); err != nil {
+			errs = append(errs, c+": "+err.Error())
+		}
+	}
+
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+
+	return nil
+}
+
+func (s *Server) threads(d debugger) (any, error) {
+	all, err := d.Threads()
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	every := s.allThreads
+	s.mu.Unlock()
+
+	out := []map[string]any{}
+
+	for _, t := range all {
+		if every || t.Stopped {
+			out = append(out, map[string]any{"id": t.ID, "name": t.Name})
+		}
+	}
+
+	return map[string]any{"threads": out}, nil
+}
+
+func (s *Server) alloc(h *handle) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	id := s.next
+	s.next++
+	s.handles[id] = h
+
+	return id
+}
+
+func (s *Server) lookup(id int) (*handle, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	h := s.handles[id]
+	if h == nil {
+		return nil, errors.New("that reference is stale: the thread has resumed since")
+	}
+
+	return h, nil
+}
+
+// forget drops what a resumed thread's ids stood for.
+func (s *Server) forget(t cfdebug.ThreadID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for id, h := range s.handles {
+		if h.thread == t {
+			delete(s.handles, id)
+		}
+	}
+}
+
+func (s *Server) stackTrace(d debugger, r *request) (any, error) {
+	var a struct {
+		ThreadID uint64 `json:"threadId"`
+		Levels   int    `json:"levels"`
+		Start    int    `json:"startFrame"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	t := cfdebug.ThreadID(a.ThreadID)
+
+	frames, err := d.Frames(t)
+	if err != nil {
+		return nil, err
+	}
+
+	// A frame id is stable while the thread stays stopped, so a client
+	// asking again gets ids that still resolve.
+	s.forgetFrames(t)
+
+	s.mu.Lock()
+	java := s.javaFrames
+	s.mu.Unlock()
+
+	out := []map[string]any{}
+	shown := 0
+
+	for i := range frames {
+		// The runtime's own frames are noise unless asked for.
+		if !java && !frames[i].Location.CFML {
+			continue
+		}
+
+		shown++
+
+		if shown <= a.Start || (a.Levels > 0 && len(out) >= a.Levels) {
+			continue
+		}
+
+		loc := frames[i].Location
+		f := map[string]any{
+			"id":     s.alloc(&handle{kind: hFrame, thread: t, frame: frames[i].Index}),
+			"name":   frameName(loc),
+			"line":   max(loc.Line, 1),
+			"column": 1,
+		}
+
+		if loc.CFML {
+			src := map[string]any{"name": filepath.Base(filepath.ToSlash(loc.Source))}
+
+			if local := d.LocalPath(loc.Source); local != "" {
+				src["path"] = local
+			} else {
+				src["path"] = loc.Source
+				src["presentationHint"] = "deemphasize"
+			}
+
+			f["source"] = src
+		} else {
+			f["presentationHint"] = "subtle"
+		}
+
+		out = append(out, f)
+	}
+
+	return map[string]any{"stackFrames": out, "totalFrames": shown}, nil
+}
+
+func (s *Server) forgetFrames(t cfdebug.ThreadID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for id, h := range s.handles {
+		if h.thread == t && h.kind == hFrame {
+			delete(s.handles, id)
+		}
+	}
+}
+
+func frameName(l cfdebug.Location) string {
+	switch {
+	case l.CFML && l.Method != "" && !strings.HasPrefix(l.Method, "runPage") && l.Method != "runFunction":
+		return l.Method
+	case l.CFML:
+		return filepath.Base(filepath.ToSlash(l.Source))
+	case l.Class != "":
+		return l.Class + "." + l.Method
+	}
+
+	return "?"
+}
+
+func (s *Server) scopes(r *request) (any, error) {
+	var a struct {
+		FrameID int `json:"frameId"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	f, err := s.lookup(a.FrameID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]map[string]any, 0, len(cfdebug.Scopes))
+
+	for _, name := range cfdebug.Scopes {
+		out = append(out, map[string]any{
+			"name": strings.ToLower(name), "expensive": false,
+			"variablesReference": s.alloc(&handle{kind: hScope, thread: f.thread, frame: f.frame, scope: name, path: name}),
+		})
+	}
+
+	return map[string]any{"scopes": out}, nil
+}
+
+func (s *Server) variables(d debugger, r *request) (any, error) {
+	var a struct {
+		Ref   int `json:"variablesReference"`
+		Count int `json:"count"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	h, err := s.lookup(a.Ref)
+	if err != nil {
+		return nil, err
+	}
+
+	var kids []cfdebug.Variable
+
+	switch h.kind {
+	case hScope:
+		v, err := d.Scope(h.thread, h.frame, h.scope)
+		if err != nil {
+			// A scope the frame does not have is empty, not an error.
+			return map[string]any{"variables": []any{}}, nil //nolint:nilerr // a missing scope is empty
+		}
+
+		if v.Ref != 0 {
+			kids, err = d.Children(h.thread, v.Ref, a.Count)
+			if err != nil {
+				return nil, err
+			}
+		}
+	case hObject:
+		kids, err = d.Children(h.thread, h.ref, a.Count)
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("not a variable container")
+	}
+
+	out := make([]map[string]any, 0, len(kids))
+	for i := range kids {
+		out = append(out, s.variable(h, &kids[i]))
+	}
+
+	return map[string]any{"variables": out}, nil
+}
+
+// childPath extends a container's path with a child's name.
+func childPath(parent, name string) string {
+	if strings.HasPrefix(name, "[") {
+		return parent + name
+	}
+
+	return parent + "." + name
+}
+
+func (s *Server) variable(parent *handle, v *cfdebug.Variable) map[string]any {
+	path := childPath(parent.path, v.Name)
+	m := map[string]any{"name": v.Name, "value": v.Value, "type": v.Type, "evaluateName": path}
+
+	if v.Ref != 0 {
+		m["variablesReference"] = s.alloc(&handle{kind: hObject, thread: parent.thread, frame: parent.frame, ref: v.Ref, path: path})
+	} else {
+		m["variablesReference"] = 0
+	}
+
+	if v.Len >= 0 && v.Ref != 0 {
+		m["indexedVariables"] = 0
+		m["namedVariables"] = v.Len
+	}
+
+	return m
+}
+
+// stoppedFrame finds the frame an evaluate without a frameId means: the
+// innermost frame of the most recent stop.
+func (s *Server) stoppedFrame(d debugger) (cfdebug.ThreadID, int, error) {
+	st := d.Stopped()
+	if len(st) == 0 {
+		return 0, 0, errors.New("no thread is stopped")
+	}
+
+	last := st[len(st)-1]
+
+	return last.Thread, last.Frame, nil
+}
+
+func (s *Server) evaluate(d debugger, r *request) (any, error) {
+	var a struct {
+		Expression string `json:"expression"`
+		FrameID    int    `json:"frameId"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	var (
+		t     cfdebug.ThreadID
+		frame int
+	)
+
+	if a.FrameID != 0 {
+		f, err := s.lookup(a.FrameID)
+		if err != nil {
+			return nil, err
+		}
+
+		t, frame = f.thread, f.frame
+	} else {
+		var err error
+		if t, frame, err = s.stoppedFrame(d); err != nil {
+			return nil, err
+		}
+	}
+
+	expr := strings.TrimSpace(a.Expression)
+
+	v, err := d.Evaluate(t, frame, expr)
+	if err != nil {
+		return nil, err
+	}
+
+	body := map[string]any{"result": v.Value, "type": v.Type, "variablesReference": 0}
+	if v.Ref != 0 {
+		body["variablesReference"] = s.alloc(&handle{kind: hObject, thread: t, frame: frame, ref: v.Ref, path: expr})
+	}
+
+	return body, nil
+}
+
+func (s *Server) setVariable(d debugger, r *request) (any, error) {
+	var a struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+		Ref   int    `json:"variablesReference"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	h, err := s.lookup(a.Ref)
+	if err != nil {
+		return nil, err
+	}
+
+	path := childPath(h.path, a.Name)
+
+	if err := d.SetValue(h.thread, h.frame, path, a.Value); err != nil {
+		return nil, err
+	}
+
+	v, err := d.Evaluate(h.thread, h.frame, path)
+	if err != nil {
+		return map[string]any{"value": a.Value}, nil //nolint:nilerr // the set worked; only the read-back did not
+	}
+
+	body := map[string]any{"value": v.Value, "type": v.Type, "variablesReference": 0}
+	if v.Ref != 0 {
+		body["variablesReference"] = s.alloc(&handle{kind: hObject, thread: h.thread, frame: h.frame, ref: v.Ref, path: path})
+	}
+
+	return body, nil
+}
+
+func (s *Server) resume(d debugger, r *request) (any, error) {
+	var a struct {
+		ThreadID     uint64 `json:"threadId"`
+		SingleThread bool   `json:"singleThread"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	t := cfdebug.ThreadID(a.ThreadID)
+	s.forget(t)
+
+	switch r.Command {
+	case "continue":
+		if a.ThreadID == 0 {
+			d.ContinueAll()
+		} else if err := d.Continue(t); err != nil {
+			return nil, err
+		}
+
+		return map[string]any{"allThreadsContinued": false}, nil
+	case "next":
+		return nil, d.Step(t, cfdebug.StepOver)
+	case "stepIn":
+		return nil, d.Step(t, cfdebug.StepInto)
+	case "stepOut":
+		return nil, d.Step(t, cfdebug.StepOut)
+	}
+
+	return nil, fmt.Errorf("unsupported request %q", r.Command)
+}
+
+// onEvent turns a session event into a DAP event.
+func (s *Server) onEvent(e cfdebug.Event) {
+	switch e.Kind {
+	case cfdebug.EventStopped:
+		st := e.Stop
+		s.forget(st.Thread)
+
+		body := map[string]any{
+			"threadId": st.Thread, "allThreadsStopped": false,
+			"description": "Paused in " + st.ThreadName,
+		}
+
+		switch st.Reason {
+		case "breakpoint":
+			body["reason"] = "breakpoint"
+			body["hitBreakpointIds"] = []int{st.Breakpoint}
+		case "step":
+			body["reason"] = "step"
+		default:
+			body["reason"] = "exception"
+			body["text"] = st.Exception
+		}
+
+		if st.ConditionError != "" {
+			body["text"] = "condition failed: " + st.ConditionError
+		}
+
+		s.event("stopped", body)
+	case cfdebug.EventBreakpointResolved:
+		if bi := e.Breakpoint; bi != nil {
+			s.event("breakpoint", map[string]any{"reason": "changed", "breakpoint": bpJSON{
+				ID: bi.ID, Line: bi.ActualLine, Verify: len(bi.Sources) > 0, Message: pendingNote(bi),
+			}})
+		}
+
+		s.output(e.Message)
+	case cfdebug.EventExited:
+		s.output(e.Message)
+		s.event("terminated", nil)
+	}
+}
+
+func (s *Server) output(text string) {
+	if text != "" {
+		s.event("output", map[string]any{"category": "console", "output": text + "\n"})
+	}
+}
