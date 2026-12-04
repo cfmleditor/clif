@@ -31,6 +31,31 @@ none. Values are read by invoking methods in the stopped thread (`invoke`): `ent
 `toArray`, `size`, `get`, `toString`. CF structs and arrays are `Map`s and `List`s, and
 struct keys are matched ignoring case, as CFML does.
 
+## Verified on a real server (Adobe ColdFusion 2025, JDK 21)
+
+Run against a live ColdFusion container with `jvm.config` carrying
+`-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005`. Breakpoints,
+`bt`, `list`, `url`/`form`/`cgi` reads, `dump`, `set`, conditions, stepping across an
+include and into a CFC function, `out`, and a catchpoint on `CustomException` all work.
+Four things the fixture could not show:
+
+- **`SymTab_findBuiltinScope` answers only the built-in scopes** (URL, FORM, CGI, COOKIE,
+  REQUEST, SERVER, CLIENT). `VARIABLES` is the page context's `SymTab_varScope` field and
+  page-level `LOCAL` its `localScopeContainer`; `scope` falls back to those fields.
+- **The line tables are not in pc order.** Each template's ends with a `line 1` entry for
+  its first instructions (pc 13 in a small template), and a statement's own entry follows
+  its sub-expression entries. The VM takes a line's range from the table entry after it,
+  so a JDWP line step begun on such a line runs to the end of the method: `next` from
+  line 1 of an include left the include, skipping line 2. Into and over steps therefore go
+  one instruction at a time (`armStep`) and `stepAgain` stops when clif's own sorted lookup
+  gives a different line; a method's first instructions have no line and are stepped past.
+- **A variable range in the LocalVariableTable can name a slot that holds another type**,
+  and one such slot fails the whole `StackFrame.GetValues` with `TYPE_MISMATCH`. `locals`
+  falls back to one slot at a time and drops those the VM refuses.
+- **Attaching reads every loaded class** (about 14,000 commands on a server with 8,900
+  classes, several seconds), and breakpoints given with `--break` are set only after that.
+  A request made before the "resolved" line is not stopped.
+
 ## Locking, and why class loads never take `mu`
 
 `Session` has four locks, taken in this order: `mu` (stopped threads, steps, anything

@@ -352,10 +352,38 @@ func (s *Session) scope(th jdwp.ThreadID, frame int, name string) (jdwp.Value, e
 	}
 
 	if v.IsNull() {
+		// findBuiltinScope answers only for the built-in scopes (URL, FORM, CGI, ...).
+		// The page's own scopes are fields of the page context.
+		if f, ok := map[string]string{"VARIABLES": "SymTab_varScope", "LOCAL": "localScopeContainer"}[name]; ok {
+			if fv, ok := s.objectField(pc, f); ok {
+				return fv, nil
+			}
+		}
+
 		return jdwp.Value{}, fmt.Errorf("the %s scope is not available here", name)
 	}
 
 	return v, nil
+}
+
+// objectField reads a non-null object field of obj by name.
+func (s *Session) objectField(obj jdwp.ObjectID, name string) (jdwp.Value, bool) {
+	rt, err := s.conn.ObjectType(obj)
+	if err != nil {
+		return jdwp.Value{}, false
+	}
+
+	f := s.findField(s.class(rt, ""), name)
+	if f == nil {
+		return jdwp.Value{}, false
+	}
+
+	vals, err := s.conn.ObjectValues(obj, []jdwp.FieldID{f.ID})
+	if err != nil || len(vals) == 0 || vals[0].IsNull() {
+		return jdwp.Value{}, false
+	}
+
+	return vals[0], true
 }
 
 var errNoPageContext = errors.New("no ColdFusion page context on this thread's stack " +
@@ -599,7 +627,25 @@ func (s *Session) slotVariables(th jdwp.ThreadID, f *jdwp.Frame, reqs []jdwp.Slo
 
 	vals, err := s.conn.FrameValues(th, f.ID, reqs)
 	if err != nil {
-		return nil, err
+		// One unreadable slot fails the whole request: ColdFusion's classes carry
+		// variable ranges javac would not, so a slot can be in range yet unset or
+		// of another type. Ask for each alone and skip those the VM refuses.
+		out := make([]Variable, 0, len(reqs))
+
+		for i, r := range reqs {
+			one, err1 := s.conn.FrameValues(th, f.ID, []jdwp.SlotReq{r})
+			if err1 != nil || len(one) != 1 {
+				continue
+			}
+
+			out = append(out, s.describe(th, names[i], one[0]))
+		}
+
+		if len(out) == 0 {
+			return nil, err
+		}
+
+		return out, nil
 	}
 
 	out := make([]Variable, 0, len(vals))

@@ -122,6 +122,8 @@ type Session struct {
 	mu       sync.Mutex
 	stopped  []*stopped
 	stepReqs map[jdwp.ThreadID]int32
+	// stepFrom is where each thread's step began; see stepAgain.
+	stepFrom map[jdwp.ThreadID]stepOrigin
 	pinned   map[jdwp.ThreadID][]jdwp.ObjectID
 
 	// catchMu guards the exception catchpoints, by class signature.
@@ -176,7 +178,7 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 
 	s := &Session{
 		conn: conn, opts: o,
-		stepReqs: map[jdwp.ThreadID]int32{}, catches: map[string]*catchpoint{},
+		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, catches: map[string]*catchpoint{},
 		pinned:  map[jdwp.ThreadID][]jdwp.ObjectID{},
 		reqToBP: map[int32]*breakpoint{}, cfClasses: map[jdwp.ReferenceTypeID]*classInfo{},
 		classes: map[jdwp.ReferenceTypeID]*classInfo{}, srcCache: map[string][]string{},

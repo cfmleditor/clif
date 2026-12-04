@@ -152,7 +152,14 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		}
 	}
 
+	if h.reason == "step" && s.stepAgain(h.thread, s.location(h.loc)) {
+		s.resume(es.SuspendPolicy, h.thread)
+
+		return
+	}
+
 	s.clearStep(h.thread)
+	delete(s.stepFrom, h.thread)
 
 	name, _ := s.conn.ThreadName(h.thread)
 	st := Stop{
@@ -328,9 +335,39 @@ func (s *Session) Step(t ThreadID, kind StepKind) error {
 		return err
 	}
 
-	s.clearStep(st.thread)
+	if err := s.armStep(st.thread, kind); err != nil {
+		return err
+	}
 
-	mods := []jdwp.Modifier{jdwp.ModStep{Thread: st.thread, Size: jdwp.StepLine, Depth: int32(kind)}}
+	s.stepFrom[st.thread] = stepOrigin{kind: kind, loc: st.stop.Location}
+	s.resumeHeld(st)
+
+	return nil
+}
+
+// stepOrigin is where a step began.
+type stepOrigin struct {
+	kind StepKind
+	loc  Location
+}
+
+// armStep installs the single-step request for a thread, replacing any.
+//
+// Into and over steps go an instruction at a time and stepAgain finds where
+// the line changes. The VM's own line step cannot be used: ColdFusion's line
+// tables are not in pc order (each template's ends with a "line 1" entry for
+// its first instructions), the VM takes the range of a line from the entry
+// after it in the table, and a step begun on such a line runs to the end of
+// the method, skipping the rest of an include or function.
+func (s *Session) armStep(th jdwp.ThreadID, kind StepKind) error {
+	s.clearStep(th)
+
+	size := int32(jdwp.StepMin)
+	if kind == StepOut {
+		size = jdwp.StepLine
+	}
+
+	mods := []jdwp.Modifier{jdwp.ModStep{Thread: th, Size: size, Depth: int32(kind)}}
 	if !s.opts.JavaFrames {
 		mods = append(mods, jdwp.ModClassMatch{Pattern: "cf*"})
 	}
@@ -340,10 +377,27 @@ func (s *Session) Step(t ThreadID, kind StepKind) error {
 		return err
 	}
 
-	s.stepReqs[st.thread] = req
-	s.resumeHeld(st)
+	s.stepReqs[th] = req
 
 	return nil
+}
+
+// stepAgain reports whether a step has not yet reached a new line, and if so
+// arms the next instruction. A location with no line (a method's first
+// instructions) and one on the line the step began on both count as not yet.
+func (s *Session) stepAgain(th jdwp.ThreadID, loc Location) bool {
+	o, ok := s.stepFrom[th]
+	if !ok || o.kind == StepOut || !loc.CFML {
+		return false
+	}
+
+	same := loc.Line == 0 || (loc.Line == o.loc.Line && loc.Source == o.loc.Source &&
+		loc.Class == o.loc.Class && loc.Method == o.loc.Method)
+	if !same {
+		return false
+	}
+
+	return s.armStep(th, o.kind) == nil
 }
 
 // catchpoint is an exception catchpoint on one class: its exception
