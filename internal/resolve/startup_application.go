@@ -166,6 +166,15 @@ func (r *Resolver) startupSources(file, content string) []startupSource {
 	return []startupSource{{file, constructor}}
 }
 
+var startupLifecycleMethods = map[string]bool{
+	"onapplicationstart": true,
+	"onsessionstart":     true,
+	"onrequeststart":     true,
+	"setupapplication":   true,
+	"setupsession":       true,
+	"setuprequest":       true,
+}
+
 // Literal constructor includes can declare the selected lifecycle method in
 // a separate template. They retain that template as the declaration origin.
 // Includes inside declarations or guarded constructor blocks supply no methods.
@@ -193,7 +202,7 @@ func (r *Resolver) applicationDeclarations(file, content string, read func(strin
 
 		seen[pathKey(file)] = true
 
-		constructor, declared := parser.ApplicationSections(content)
+		constructor, declared := parser.ApplicationSelectedMethods(content, startupLifecycleMethods)
 		for name, body := range declared {
 			if _, exists := methods[name]; exists {
 				body = ""

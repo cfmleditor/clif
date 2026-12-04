@@ -9,6 +9,7 @@
 ### Performance
 
 - **Parallelized `clif scan` across a bounded worker pool** (`cmd/clif/scan.go`) while preserving deterministic sorted output order.
+- **Projected only lifecycle methods during `Application.cfc` startup scans** (`parser.ApplicationSelectedMethods` in `internal/parser/application_sections.go`, used by `internal/resolve/startup_application.go`), avoiding full-file blanked copies for every non-lifecycle method on large base classes such as `framework.one` (~2× faster `clif unresolved` indexing on `~/corpus`, -44s CPU).
 
 ## [0.8.4]
 
