@@ -225,9 +225,16 @@ func (s *Session) describeObject(th jdwp.ObjectID, out *Variable) {
 		return
 	case kindScalar:
 		out.Value, _ = s.text(th, out.val)
+		out.Value = wholeNumber(out.Type, out.Value)
 
 		return
 	case kindObject:
+	}
+
+	if s.isQuery(ci) {
+		s.describeQuery(th, out)
+
+		return
 	}
 
 	text, err := s.text(th, out.val)
@@ -236,6 +243,18 @@ func (s *Session) describeObject(th jdwp.ObjectID, out *Variable) {
 	}
 
 	out.Value, out.Ref = truncate(text, 200), uint64(obj)
+}
+
+// wholeNumber drops the ".0" Java prints after a whole double, since CFML
+// numbers are untyped and 4 is how its author wrote it.
+func wholeNumber(typ, text string) string {
+	if typ == "Double" || typ == "Float" || typ == "java.lang.Double" || typ == "java.lang.Float" {
+		if t, ok := strings.CutSuffix(text, ".0"); ok {
+			return t
+		}
+	}
+
+	return text
 }
 
 func truncate(text string, n int) string {
@@ -293,6 +312,10 @@ func (s *Session) children(th jdwp.ObjectID, v jdwp.Value, limit int) ([]Variabl
 	case kindScalar:
 		return nil, nil
 	case kindObject:
+	}
+
+	if s.isQuery(ci) {
+		return s.queryChildren(th, v.Obj, limit)
 	}
 
 	return s.fieldChildren(th, v.Obj, ci, limit)

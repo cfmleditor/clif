@@ -162,3 +162,19 @@ func TestIsCFMLPath(t *testing.T) {
 		}
 	}
 }
+
+func TestWholeNumber(t *testing.T) {
+	cases := []struct{ typ, in, want string }{
+		{"Double", "4.0", "4"},
+		{"java.lang.Double", "1.0", "1"},
+		{"Double", "4.5", "4.5"},
+		{"Double", "1.0E10", "1.0E10"},
+		{"BigDecimal", "4.0", "4.0"},
+		{"Integer", "7", "7"},
+	}
+	for _, c := range cases {
+		if got := wholeNumber(c.typ, c.in); got != c.want {
+			t.Errorf("wholeNumber(%q, %q) = %q, want %q", c.typ, c.in, got, c.want)
+		}
+	}
+}

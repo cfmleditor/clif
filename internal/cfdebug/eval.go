@@ -341,6 +341,21 @@ func (s *Session) scope(th jdwp.ThreadID, frame int, name string) (jdwp.Value, e
 		return jdwp.Value{}, err
 	}
 
+	if name == "THIS" {
+		// A component's own scope is the THIS key of its VARIABLES scope.
+		vars, err := s.scope(th, frame, "VARIABLES")
+		if err != nil {
+			return jdwp.Value{}, err
+		}
+
+		v, found, err := s.lookupKey(th, vars, "THIS")
+		if err != nil || !found || v.IsNull() {
+			return jdwp.Value{}, errors.New("the THIS scope is not available here (not inside a component?)")
+		}
+
+		return v, nil
+	}
+
 	str, err := s.newString(th, name)
 	if err != nil {
 		return jdwp.Value{}, err

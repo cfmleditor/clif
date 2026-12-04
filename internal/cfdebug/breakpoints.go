@@ -17,6 +17,7 @@ type breakpoint struct {
 	id     int
 	line   int
 	actual int
+	exact  bool // some class has code on the line itself
 	hits   int
 }
 
@@ -83,9 +84,13 @@ func (s *Session) SetBreakpoint(file string, line int, cond string) (BreakpointI
 	}
 	s.bps = append(s.bps, bp)
 
-	for _, ci := range s.cfClasses {
-		if SourceMatches(ci.source, file) {
-			s.resolveIn(bp, ci)
+	// Classes with code on the line itself first, so a class that would move
+	// the breakpoint to a later line is skipped once one has it.
+	for pass := range 2 {
+		for _, ci := range s.cfClasses {
+			if SourceMatches(ci.source, file) && (pass == 1 || len(s.exactLocations(ci, line)) > 0) {
+				s.resolveIn(bp, ci)
+			}
 		}
 	}
 
@@ -162,6 +167,12 @@ func (s *Session) resolveIn(bp *breakpoint, ci *classInfo) {
 	locs, actual := s.findLocations(ci, bp.line)
 	added := 0
 
+	// A line with code of its own beats one moved to the next line that has some:
+	// a component's constructor spans lines whose code is in its functions.
+	if actual != bp.line && bp.exact {
+		return
+	}
+
 	for _, loc := range locs {
 		if _, ok := bp.locs[loc]; ok {
 			continue
@@ -183,6 +194,8 @@ func (s *Session) resolveIn(bp *breakpoint, ci *classInfo) {
 
 	if actual != bp.line {
 		bp.actual = actual
+	} else {
+		bp.actual, bp.exact = 0, true
 	}
 
 	isNew := !bp.srcs[ci.source]
