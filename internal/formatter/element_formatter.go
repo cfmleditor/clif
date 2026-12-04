@@ -229,12 +229,20 @@ func (f *Formatter) hasBlockChild(nodes []*sitter.Node) bool {
 // formatInlineRun emits a run of inline nodes on a single line: the text
 // trimmed, then collapsed to HTML whitespace rules by writeText.
 func (f *Formatter) formatInlineRun(nodes []*sitter.Node) {
-	var combined strings.Builder
-	for _, n := range nodes {
-		combined.WriteString(f.text(n))
+	if len(nodes) == 0 {
+		return
 	}
 
-	trimmed := trimSpace(combined.String())
+	// Slice the contiguous source span across the run rather than concatenating
+	// f.text(n) per node: tree-sitter leaves whitespace between adjacent inline
+	// nodes (such as a hash_expression followed by an entity on the next line)
+	// in trivia outside either node, and concatenating f.text(n) would drop it.
+	start, end := nodes[0].StartByte(), nodes[len(nodes)-1].EndByte()
+	if end < start || int(end) > len(f.src) {
+		return
+	}
+
+	trimmed := trimSpace(string(f.src[start:end]))
 	if trimmed == "" {
 		return
 	}
@@ -270,14 +278,14 @@ func (f *Formatter) formatBodyRuns(nodes []*sitter.Node) {
 }
 
 // isInlineNode returns true for nodes that represent inline content
-// (text, hash expressions) rather than block-level elements.
+// (text, HTML entities, hash expressions) rather than block-level elements.
 //
-// hash_empty is the escaped literal "##". Left out, it counted as block-level
-// and ended the run it sat in, so `a ##b` was broken into "a" and "##b" with
-// the second line unindented.
+// hash_empty ("##") and entity ("&amp;", "&gt;", ...) are separate CST nodes
+// in the grammar. Left out, they counted as block-level and ended the run they
+// sat in, breaking `a &amp; b` into "a\n&amp;b" with no indent.
 func (f *Formatter) isInlineNode(n *sitter.Node) bool {
 	switch n.Kind() {
-	case "html_text", "text", "hash_expression", "hash_single", "hash_empty", "implicit_end_tag":
+	case "html_text", "text", "entity", "hash_expression", "hash_single", "hash_empty", "implicit_end_tag":
 		return true
 	}
 
