@@ -17,7 +17,8 @@ type breakpoint struct {
 	id     int
 	line   int
 	actual int
-	exact  bool // some class has code on the line itself
+	exact  bool                   // some class has code on the line itself
+	moved  map[jdwp.Location]bool // locations set on a later line than asked
 	hits   int
 }
 
@@ -165,12 +166,27 @@ func (s *Session) registerCFClass(id jdwp.ReferenceTypeID) {
 // resolution. The caller holds bpMu.
 func (s *Session) resolveIn(bp *breakpoint, ci *classInfo) {
 	locs, actual := s.findLocations(ci, bp.line)
-	added := 0
+	added, retracted := 0, false
 
 	// A line with code of its own beats one moved to the next line that has some:
 	// a component's constructor spans lines whose code is in its functions.
 	if actual != bp.line && bp.exact {
 		return
+	}
+
+	// Code on the line itself turns up after the breakpoint was moved (a
+	// cfthread body or a function compiles when first run): take the moved
+	// locations back, or the request would stop on a line nobody asked for.
+	if actual == bp.line && len(locs) > 0 && len(bp.moved) > 0 {
+		for loc := range bp.moved {
+			if req, ok := bp.locs[loc]; ok {
+				_ = s.conn.ClearEventRequest(jdwp.EventBreakpoint, req)
+				delete(s.reqToBP, req)
+				delete(bp.locs, loc)
+			}
+		}
+
+		bp.moved, retracted = nil, true
 	}
 
 	for _, loc := range locs {
@@ -186,6 +202,14 @@ func (s *Session) resolveIn(bp *breakpoint, ci *classInfo) {
 		bp.locs[loc] = req
 		s.reqToBP[req] = bp
 		added++
+
+		if actual != bp.line {
+			if bp.moved == nil {
+				bp.moved = map[jdwp.Location]bool{}
+			}
+
+			bp.moved[loc] = true
+		}
 	}
 
 	if added == 0 {
@@ -198,7 +222,7 @@ func (s *Session) resolveIn(bp *breakpoint, ci *classInfo) {
 		bp.actual, bp.exact = 0, true
 	}
 
-	isNew := !bp.srcs[ci.source]
+	isNew := !bp.srcs[ci.source] || retracted
 	bp.srcs[ci.source] = true
 
 	if isNew {

@@ -15,7 +15,7 @@ import (
 // Scopes are the CF scopes Scope and expressions know by name.
 var Scopes = []string{
 	"VARIABLES", "LOCAL", "ARGUMENTS", "THIS", "URL", "FORM", "CGI", "COOKIE",
-	"REQUEST", "SESSION", "APPLICATION", "SERVER", "CLIENT", "ATTRIBUTES", "CALLER",
+	"REQUEST", "SESSION", "APPLICATION", "SERVER", "CLIENT", "ATTRIBUTES", "CALLER", "THISTAG", "THREAD",
 }
 
 // unscopedOrder is where CFML looks for an unscoped variable.
@@ -341,19 +341,23 @@ func (s *Session) scope(th jdwp.ThreadID, frame int, name string) (jdwp.Value, e
 		return jdwp.Value{}, err
 	}
 
-	if name == "THIS" {
-		// A component's own scope is the THIS key of its VARIABLES scope.
-		vars, err := s.scope(th, frame, "VARIABLES")
-		if err != nil {
-			return jdwp.Value{}, err
+	switch name {
+	case "THIS", "ATTRIBUTES", "CALLER", "THISTAG", "THREAD":
+		// A component's own scope, and a custom tag's attributes, caller and
+		// thistag, are keys of the VARIABLES scope of the page that has them; a
+		// cfthread body gets its attributes and thread scope as arguments.
+		for _, holder := range []string{"VARIABLES", "ARGUMENTS"} {
+			h, err := s.scope(th, frame, holder)
+			if err != nil {
+				continue
+			}
+
+			if v, found, err := s.lookupKey(th, h, name); err == nil && found && !v.IsNull() {
+				return v, nil
+			}
 		}
 
-		v, found, err := s.lookupKey(th, vars, "THIS")
-		if err != nil || !found || v.IsNull() {
-			return jdwp.Value{}, errors.New("the THIS scope is not available here (not inside a component?)")
-		}
-
-		return v, nil
+		return jdwp.Value{}, fmt.Errorf("the %s scope is not available here", name)
 	}
 
 	str, err := s.newString(th, name)
@@ -423,6 +427,10 @@ func (s *Session) pageContext(th jdwp.ThreadID, frame int) (jdwp.ObjectID, error
 		cands = append(cands, s.frameArgs(th, &frames[i])...)
 
 		for _, c := range cands {
+			if c.IsNull() || !c.IsObject() {
+				continue
+			}
+
 			if pc := s.asPageContext(c.Obj); pc != 0 {
 				return pc, nil
 			}

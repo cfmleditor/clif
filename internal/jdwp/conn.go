@@ -23,6 +23,12 @@ const headerLen = 11
 // ErrClosed is returned once the connection to the VM is gone.
 var ErrClosed = errors.New("jdwp: connection closed")
 
+// ErrNullObject is returned for a command given a null object reference,
+// which is never sent: some JVMs (OpenJDK 21's libjdwp on aarch64 among them)
+// answer one with a segmentation fault, taking the server down, rather than
+// with INVALID_OBJECT.
+var ErrNullObject = errors.New("jdwp: null object reference")
+
 type reply struct {
 	err  error
 	data []byte

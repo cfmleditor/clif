@@ -63,6 +63,19 @@ Four things the fixture could not show:
 - **A query is not a map or list.** `coldfusion.sql.QueryTable` keeps `col_names` and a
   `list` of rows whose `rowData` holds the cells, and `query.go` shows it as a table.
 
+- **A null object reference crashes the JVM.** `ObjectReference.ReferenceType` with object
+  ID 0 killed OpenJDK 21's libjdwp (aarch64) with a SIGSEGV in the JDWP listener thread,
+  and the whole ColdFusion server with it, instead of answering `INVALID_OBJECT`. clif
+  hit it by asking what class a null argument of a frame was. `Conn` now refuses every
+  command given a null object (`ErrNullObject`, `TestNullObjectsAreNeverSent`), and
+  `pageContext` skips null arguments. Any new command that takes an object ID must keep
+  that rule.
+- **Custom tags and `cfthread` bodies.** A tag's `attributes`, `caller` and `thistag` are
+  keys of its VARIABLES scope; a thread body gets `attributes` among its arguments. `scope`
+  looks in both, VARIABLES first.
+- **Only one debugger may be attached**, and a stale clif holding the connection makes the
+  next attach wait or fail. Kill it before attaching again.
+
 ## Locking, and why class loads never take `mu`
 
 `Session` has four locks, taken in this order: `mu` (stopped threads, steps, anything

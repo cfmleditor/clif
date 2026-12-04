@@ -327,6 +327,10 @@ func (c *Conn) VariableTable(rt ReferenceTypeID, m MethodID) ([]VarInfo, error) 
 
 // ObjectType returns the runtime type of an object.
 func (c *Conn) ObjectType(obj ObjectID) (ReferenceTypeID, error) {
+	if obj == 0 {
+		return 0, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(obj)
 
@@ -343,6 +347,10 @@ func (c *Conn) ObjectType(obj ObjectID) (ReferenceTypeID, error) {
 
 // ObjectValues reads instance fields.
 func (c *Conn) ObjectValues(obj ObjectID, fields []FieldID) ([]Value, error) {
+	if obj == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(obj)
 	e.i32(conv.Int32(len(fields)))
@@ -372,6 +380,10 @@ type Invocation struct {
 // InvokeMethod runs an instance method in a thread suspended by an event.
 // It returns the result and, if the method threw, the exception.
 func (c *Conn) InvokeMethod(inv *Invocation) (Value, ObjectID, error) {
+	if inv.Object == 0 || inv.Thread == 0 {
+		return Value{}, 0, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(inv.Object)
 	e.obj(inv.Thread)
@@ -398,6 +410,10 @@ func (c *Conn) InvokeMethod(inv *Invocation) (Value, ObjectID, error) {
 }
 
 func (c *Conn) objectCmd(set, cmd byte, name string, obj ObjectID) (*decoder, error) {
+	if obj == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(obj)
 
@@ -514,6 +530,10 @@ func (c *Conn) ArrayLength(a ObjectID) (int, error) {
 
 // ArrayValues reads a range of an array.
 func (c *Conn) ArrayValues(a ObjectID, first, length int) ([]Value, error) {
+	if a == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(a)
 	e.i32(conv.Int32(first))

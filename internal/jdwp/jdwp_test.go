@@ -3,6 +3,7 @@ package jdwp
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -232,5 +233,50 @@ func TestConnFailsPendingCallsWhenTheVMGoes(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a pending call hung after the connection closed")
+	}
+}
+
+// A null object reference is never sent: OpenJDK 21's libjdwp on aarch64
+// segfaults on one, taking the whole server down.
+func TestNullObjectsAreNeverSent(t *testing.T) {
+	sent := make(chan [2]byte, 8)
+
+	addr := fakeVM(t, func(set, cmd byte, _ []byte) (uint16, []byte) {
+		if set == 1 && cmd == 7 {
+			return 0, i32s(8, 8, 8, 8, 8)
+		}
+
+		sent <- [2]byte{set, cmd}
+
+		return 0, nil
+	}, nil)
+
+	c, err := Dial(t.Context(), addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = c.Close() }()
+
+	_, errType := c.ObjectType(0)
+	_, errVals := c.ObjectValues(0, []FieldID{1})
+	_, errStr := c.StringValue(0)
+	_, errLen := c.ArrayLength(0)
+	_, errArr := c.ArrayValues(0, 0, 1)
+	_, _, errInv := c.InvokeMethod(&Invocation{Thread: 1})
+
+	for name, err := range map[string]error{
+		"ObjectType": errType, "ObjectValues": errVals, "StringValue": errStr,
+		"ArrayLength": errLen, "ArrayValues": errArr, "InvokeMethod": errInv,
+	} {
+		if !errors.Is(err, ErrNullObject) {
+			t.Errorf("%s(null) = %v, want ErrNullObject", name, err)
+		}
+	}
+
+	select {
+	case m := <-sent:
+		t.Errorf("a command reached the VM: set %d cmd %d", m[0], m[1])
+	default:
 	}
 }
