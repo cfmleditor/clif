@@ -52,9 +52,16 @@ Four things the fixture could not show:
 - **A variable range in the LocalVariableTable can name a slot that holds another type**,
   and one such slot fails the whole `StackFrame.GetValues` with `TYPE_MISMATCH`. `locals`
   falls back to one slot at a time and drops those the VM refuses.
-- **Attaching reads every loaded class** (about 14,000 commands on a server with 8,900
-  classes, several seconds), and breakpoints given with `--break` are set only after that.
-  A request made before the "resolved" line is not stopped.
+- **Attaching reads every loaded class**: about 14,000 commands for a server holding 8,900
+  classes. They go out through 16 workers (`watchClasses`), which took attaching from 8s to
+  2s over a Docker port. `--break` breakpoints are set after that, so a request made before
+  the "resolved" line is not stopped.
+- **A CFC's pseudo-constructor spans the lines of its functions**, so a line inside a
+  function with no code of its own looked like a line to move forward. `SetBreakpoint`
+  resolves in classes with code on the line first, and a class that would move it is
+  skipped once one has it.
+- **A query is not a map or list.** `coldfusion.sql.QueryTable` keeps `col_names` and a
+  `list` of rows whose `rowData` holds the cells, and `query.go` shows it as a table.
 
 ## Locking, and why class loads never take `mu`
 

@@ -141,7 +141,7 @@ type Session struct {
 	classes map[jdwp.ReferenceTypeID]*classInfo
 
 	srcMu    sync.Mutex
-	srcCache map[string][]string
+	srcCache map[string]srcCopy
 
 	// invoking is the thread a method is being invoked on, if any: events
 	// that thread raises meanwhile are resumed, not reported.
@@ -181,7 +181,7 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, catches: map[string]*catchpoint{},
 		pinned:  map[jdwp.ThreadID][]jdwp.ObjectID{},
 		reqToBP: map[int32]*breakpoint{}, cfClasses: map[jdwp.ReferenceTypeID]*classInfo{},
-		classes: map[jdwp.ReferenceTypeID]*classInfo{}, srcCache: map[string][]string{},
+		classes: map[jdwp.ReferenceTypeID]*classInfo{}, srcCache: map[string]srcCopy{},
 		emitWake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
 
@@ -217,16 +217,37 @@ func (s *Session) watchClasses() error {
 		return err
 	}
 
+	// Each class costs a round trip or two to the server, and a server that
+	// has compiled thousands of templates holds thousands of classes: ask for
+	// them in parallel, which the connection allows.
+	var wg sync.WaitGroup
+
+	work := make(chan *jdwp.ClassEntry)
+
+	for range attachWorkers {
+		wg.Go(func() {
+			for c := range work {
+				s.class(c.ID, c.Signature)
+				s.registerCFClass(c.ID)
+			}
+		})
+	}
+
 	for i := range classes {
 		c := &classes[i]
 		if strings.HasPrefix(c.Signature, "Lcf") && c.Status&jdwp.ClassStatusPrepared != 0 {
-			s.class(c.ID, c.Signature)
-			s.registerCFClass(c.ID)
+			work <- c
 		}
 	}
 
+	close(work)
+	wg.Wait()
+
 	return nil
 }
+
+// attachWorkers is how many classes are read at once on attaching.
+const attachWorkers = 16
 
 // VM names the server's JVM.
 func (s *Session) VM() string { return s.vm }

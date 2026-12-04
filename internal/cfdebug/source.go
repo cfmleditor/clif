@@ -57,14 +57,32 @@ func isFile(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+type srcStamp struct {
+	size int64
+	mod  int64
+}
+
+type srcCopy struct {
+	stamp srcStamp
+	lines []string
+}
+
 // SourceLines returns a local file's lines, cached. The file is read through
 // vfs.ReadRegular, as every file clif reads is.
 func (s *Session) SourceLines(local string) ([]string, error) {
 	s.srcMu.Lock()
 	defer s.srcMu.Unlock()
 
-	if lines, ok := s.srcCache[local]; ok {
-		return lines, nil
+	// A template is edited while it is being debugged: a cached copy counts only
+	// while the file is as it was (same size and modification time).
+	var stamp srcStamp
+
+	if fi, err := os.Stat(local); err == nil {
+		stamp = srcStamp{size: fi.Size(), mod: fi.ModTime().UnixNano()}
+	}
+
+	if c, ok := s.srcCache[local]; ok && c.stamp == stamp {
+		return c.lines, nil
 	}
 
 	data, err := vfs.ReadRegular(local)
@@ -81,7 +99,7 @@ func (s *Session) SourceLines(local string) ([]string, error) {
 		lines = append(lines, sc.Text())
 	}
 
-	s.srcCache[local] = lines
+	s.srcCache[local] = srcCopy{stamp: stamp, lines: lines}
 
 	return lines, sc.Err()
 }
