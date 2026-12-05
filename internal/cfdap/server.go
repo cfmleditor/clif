@@ -537,6 +537,10 @@ func (s *Server) toRemote(p string) string {
 		}
 
 		lSegs := splitCleanSegs(localClean)
+		if len(lSegs) == 0 && !strings.HasPrefix(slash, "/") {
+			continue
+		}
+
 		if matchSegPrefixFold(pSegs, lSegs) {
 			remote := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(m.Remote), "\\", "/"), "/")
 			rest := strings.Join(pSegs[len(lSegs):], "/")
@@ -560,6 +564,10 @@ func (s *Server) toRemote(p string) string {
 		}
 
 		rSegs := splitCleanSegs(rtClean)
+		if len(rSegs) == 0 && !strings.HasPrefix(slash, "/") {
+			continue
+		}
+
 		if matchSegPrefixFold(pSegs, rSegs) {
 			return strings.Join(pSegs[len(rSegs):], "/")
 		}

@@ -208,17 +208,9 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 
 	// If ctx is canceled during the initial attach handshake (Version,
 	// AllClasses, worker pool), close conn so in-flight JDWP calls abort.
-	attachDone := make(chan struct{})
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-attachDone:
-		}
-	}()
-
-	defer close(attachDone)
+	// Using context.AfterFunc avoids racing with the caller's defer cancel().
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	if v, err := conn.Version(); err == nil {
 		s.vm = strings.TrimSpace(v.VMName + " " + v.VMVersion)
@@ -235,6 +227,16 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 		s.finish()
 
 		return nil, err
+	}
+
+	if !stop() {
+		s.detaching.Store(true)
+
+		_ = conn.Close()
+
+		s.finish()
+
+		return nil, ctx.Err()
 	}
 
 	return s, nil

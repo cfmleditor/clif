@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,6 +46,7 @@ type breakpoint struct {
 	id, line, actual int
 	dapID            int
 	verified         bool
+	deleted          bool
 }
 
 // Session is one attachment to an adapter.
@@ -149,7 +151,11 @@ func (s *Session) handshake(ctx context.Context, initialized <-chan struct{}) er
 		return err
 	}
 
-	host, port, _ := strings.Cut(s.opts.Addr, ":")
+	host, port, err := net.SplitHostPort(s.opts.Addr)
+	if err != nil {
+		host, port, _ = strings.Cut(s.opts.Addr, ":")
+	}
+
 	args := map[string]any{
 		"type": "cfml", "request": "attach", "name": "clif",
 		"hostName": host, "secret": s.opts.Secret,
@@ -343,6 +349,11 @@ func (s *Session) stopped(reason *string, text, desc string, t cfdebug.ThreadID,
 	}
 
 	s.dropLocked(t, false)
+
+	if err == nil {
+		s.frames[t] = frames
+	}
+
 	s.stops = append(s.stops, st)
 	s.mu.Unlock()
 
@@ -658,8 +669,12 @@ func (s *Session) sendBreakpoints(path string) error {
 			break
 		}
 
+		if bp.deleted {
+			continue
+		}
+
 		r := out.Breakpoints[i]
-		if bp.dapID != 0 && bp.dapID != r.ID {
+		if bp.dapID != 0 && bp.dapID != r.ID && s.bpsByDAPID[bp.dapID] == bp {
 			delete(s.bpsByDAPID, bp.dapID)
 		}
 
@@ -729,8 +744,10 @@ func (s *Session) DeleteBreakpoint(id int) int {
 		if id == 0 || bp.id == id {
 			n++
 
+			bp.deleted = true
 			paths[bp.path] = true
-			if bp.dapID != 0 {
+
+			if bp.dapID != 0 && s.bpsByDAPID[bp.dapID] == bp {
 				delete(s.bpsByDAPID, bp.dapID)
 			}
 		} else {

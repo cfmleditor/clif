@@ -93,3 +93,17 @@ func TestRewriteAttachHandlesNullArguments(t *testing.T) {
 		t.Fatalf("rewriteAttach(null arguments) = %s, want pathTransforms", out)
 	}
 }
+
+func TestChildPathQuotesNonIdentifierKeys(t *testing.T) {
+	if got := childPath("FORM", "first-name"); got != `FORM["first-name"]` {
+		t.Fatalf("childPath(first-name) = %q", got)
+	}
+
+	if got := childPath("VARIABLES", "a.b"); got != `VARIABLES["a.b"]` {
+		t.Fatalf("childPath(a.b) = %q", got)
+	}
+
+	if got := childPath("VARIABLES", "user"); got != "VARIABLES.user" {
+		t.Fatalf("childPath(user) = %q", got)
+	}
+}

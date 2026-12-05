@@ -57,6 +57,42 @@ func TestCompareCFDoesNotTreatNaNAsEqualToNumber(t *testing.T) {
 	}
 }
 
+func TestSMAPOverlappingRanges(t *testing.T) {
+	text := "SMAP\nfoo.java\nCFML\n*S CFML\n*F\n+ 1 index.cfm\n/app/index.cfm\n*L\n10,20:100,1\n50,1:105,1\n*E\n"
+
+	sm := parseSMAP(text)
+	if sm == nil {
+		t.Fatal("parseSMAP returned nil")
+	}
+
+	if got := sm.inputLine(110); got != 20 {
+		t.Fatalf("inputLine(110) = %d, want 20", got)
+	}
+}
+
+func TestParseConditionValidatesSingleTokenPath(t *testing.T) {
+	if _, err := ParseCondition("x==5"); err == nil {
+		t.Fatal("expected error for invalid single-token condition x==5")
+	}
+}
+
+func TestParseBracketHandlesQuotedSpecialChars(t *testing.T) {
+	segs, err := parsePath(`form["a]b\"c"]`)
+	if err != nil {
+		t.Fatalf("parsePath failed: %v", err)
+	}
+
+	if len(segs) != 2 || !segs[1].quoted || segs[1].name != `a]b"c` {
+		t.Fatalf("segs = %+v", segs)
+	}
+}
+
+func TestLocalPathRejectsDotDotTraversal(t *testing.T) {
+	if got := localPath("../../etc/passwd", []PathMap{{Remote: "/", Local: "/tmp"}}, []string{"/tmp"}); got != "" {
+		t.Fatalf("localPath traversal returned %q, want empty", got)
+	}
+}
+
 func TestArgTypesMalformedTrailingArrayBracketDoesNotPanic(_ *testing.T) {
 	_ = argTypes("([)V")
 	_ = argTypes("(Ljava/lang/String)V")

@@ -371,7 +371,7 @@ func (s *Session) findEntry(th, m jdwp.ObjectID, key string) (jdwp.Value, bool, 
 		return jdwp.Value{}, false, err
 	}
 
-	vals, err := s.conn.ArrayValues(arr.Obj, 0, min(n, 1<<20))
+	vals, err := s.conn.ArrayValues(arr.Obj, 0, min(n, maxShown))
 	if err != nil {
 		return jdwp.Value{}, false, err
 	}
