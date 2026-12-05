@@ -3,7 +3,7 @@ package cfdap
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
+	posixpath "path"
 	"strconv"
 	"strings"
 	"unicode"
@@ -236,7 +236,7 @@ func (s *Server) stackTrace(d debugger, r *request) (any, error) {
 		}
 
 		if loc.CFML {
-			src := map[string]any{"name": filepath.Base(filepath.ToSlash(loc.Source))}
+			src := map[string]any{"name": remoteBase(loc.Source)}
 
 			if local := d.LocalPath(loc.Source); local != "" {
 				src["path"] = local
@@ -278,12 +278,16 @@ func frameName(l cfdebug.Location) string {
 	case l.CFML && l.Method != "" && !strings.HasPrefix(l.Method, "runPage") && l.Method != "runFunction":
 		return l.Method
 	case l.CFML:
-		return filepath.Base(filepath.ToSlash(l.Source))
+		return remoteBase(l.Source)
 	case l.Class != "":
 		return l.Class + "." + l.Method
 	}
 
 	return "?"
+}
+
+func remoteBase(src string) string {
+	return posixpath.Base(strings.ReplaceAll(src, "\\", "/"))
 }
 
 func (s *Server) scopes(r *request) (any, error) {
