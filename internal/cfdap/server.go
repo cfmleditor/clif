@@ -75,6 +75,7 @@ type Server struct {
 	// allThreads lists every JVM thread; by default only stopped ones.
 	// jdwp, when set, is the JDWP address every attach uses, whatever the
 	// request says: the adapter is then serving one server, over TCP.
+	trace      *tracer
 	jdwp       string
 	allThreads bool
 	javaFrames bool
@@ -107,6 +108,7 @@ func New(out io.Writer) *Server {
 		handles: map[int]*handle{},
 		bpFiles: map[string][]int{},
 		next:    1,
+		trace:   newTracer(),
 	}
 }
 
@@ -158,6 +160,8 @@ func (s *Server) send(m *message) {
 	if err != nil {
 		return
 	}
+
+	s.trace.line("->", string(data))
 
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
@@ -239,6 +243,8 @@ func (s *Server) Run(in io.Reader) error {
 
 			return err
 		}
+
+		s.trace.line("<-", string(data))
 
 		var r request
 		if err := json.Unmarshal(data, &r); err != nil {

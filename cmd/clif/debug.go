@@ -259,6 +259,8 @@ func parseDebugFlags(args []string) debugFlags {
 			fl.secret = needValue()
 		case "--connect":
 			fl.connect = needValue()
+		case "--trace":
+			cfdap.TracePath = needValue()
 		case "--dap":
 			fl.dap = true
 		default:

@@ -80,6 +80,8 @@ behind an SSH tunnel, never on production.
   --listen <host:port>      with --dap: serve one DAP client on this TCP address
                             (not stdio), attached to the JDWP address given
                             as the positional argument. Keep it on localhost
+  --trace <file>            with --dap: append every DAP message to this file, to see what
+                            an editor sends (or set CLIF_DAP_TRACE; secrets are hidden)
   --dap                     speak the Debug Adapter Protocol on stdin/stdout instead
                             of showing a prompt, for an editor's debug extension. The
                             editor's attach request carries host, port, pathMappings

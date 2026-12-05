@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -578,5 +580,29 @@ func TestPauseWithoutAKnownThreadPausesTheRunningRequests(t *testing.T) {
 
 	if len(fake.paused) != 1 || fake.paused[0] != 9 {
 		t.Fatalf("paused = %v", fake.paused)
+	}
+}
+
+func TestTraceRecordsBothDirectionsAndHidesSecrets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trace.log")
+	t.Setenv("CLIF_DAP_TRACE", path)
+
+	c, _ := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{"port": 5005, "secret": "hunter2"}))
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := string(data)
+	if !strings.Contains(got, " <- ") || !strings.Contains(got, " -> ") || !strings.Contains(got, `"command":"attach"`) {
+		t.Fatalf("trace = %s", got)
+	}
+
+	if strings.Contains(got, "hunter2") || !strings.Contains(got, `"secret":"***"`) {
+		t.Fatalf("secret not hidden: %s", got)
 	}
 }
