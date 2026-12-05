@@ -245,6 +245,8 @@ func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
 		fmt.Fprintf(&b, "* Breakpoint %d", st.Breakpoint)
 	case "step":
 		b.WriteString("* Step")
+	case "pause":
+		b.WriteString("* Paused")
 	default:
 		b.WriteString("* Exception")
 	}
@@ -263,7 +265,12 @@ func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
 
 	if st.Frame != 0 {
 		if frames, err := r.s.Frames(st.Thread); err == nil && st.Frame < len(frames) {
-			fmt.Fprintf(&b, "  thrown in %s; nearest CFML frame #%d:\n", loc, st.Frame)
+			verb := "thrown in"
+			if st.Reason == "pause" {
+				verb = "stopped in"
+			}
+
+			fmt.Fprintf(&b, "  %s %s; nearest CFML frame #%d:\n", verb, loc, st.Frame)
 			loc = frames[st.Frame].Location
 		}
 	}

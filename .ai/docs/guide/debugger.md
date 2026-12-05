@@ -165,15 +165,44 @@ running):
   A scope the frame lacks comes back empty. Variable ids (`variablesReference`, `frameId`)
   die when their thread resumes, as the session's `Ref`s do; a stale one is an error.
   `evaluate` and `setVariable` take the same paths as the REPL's `print` and `set`.
-- **Threads:** only stopped threads are listed (a ColdFusion server has hundreds), unless
+- **Threads:** the stopped threads and the busy pool workers (request, scheduler and
+  executor threads, `isWorker`) are listed, not the hundreds a server holds, unless
   `allThreads` is set. **Frames:** the runtime's Java frames are left out unless
   `javaFrames` is set.
-- **Not supported:** `pause` (a request stops at its next breakpoint), `launch`, data
-  breakpoints, log points, `source` requests (the editor reads the file; map the paths).
+- **Pause** (`pause`, and `pause` at the prompt) stops a running request; see below.
+- **Not supported:** `launch`, data breakpoints, log points, `source` requests (the editor
+  reads the file; map the paths).
 - The tests (`internal/cfdap`) drive the adapter over pipes against a fake `debugger`.
   It was also run against the real ColdFusion container: attach, a pending then resolved
   breakpoint, stop, stack, scopes, `data` expanded, hover `evaluate`, `setVariable`,
   `next`, `continue` and `disconnect` all behaved.
+
+## Pausing a running request
+
+`Session.Pause` stops a request that is running (DAP `pause`, `pause` at the prompt). It is
+not a limit of JDWP that it was missing, and it is not a plain thread suspend, because
+**HotSpot runs debugger-invoked methods only on a thread stopped by an event**, and reading
+any CF value invokes methods in the server (`get`, `size`, `toString`). A thread suspended
+with `ThreadReference.Suspend` shows its stack but every value read fails, which this code
+once reported as "variable is undefined".
+
+So `Pause` suspends the thread, arms a single-step, and resumes it: the thread stops at its
+next bytecode (at once if it is running; when the call returns if it is blocked in one) as a
+step event, which `handleStop` reports as reason `pause`. The stop is shown at the nearest
+CFML frame (`Stop.Frame`), as for an exception thrown in the runtime. A thread running no
+CFML is let go with an error.
+
+If the thread has not reached an event after `pauseGrace` (3s, a long `sleep` or a slow
+database call), it is suspended where it stands instead (`holdPaused`, `stopped.limited`):
+the stack and the frames can be read, and any value read says so (`errLimited`) until a
+step or continue lets it reach a real stop. The first `next` from there arms a step, so it
+becomes inspectable once the call returns.
+
+`Threads` marks a thread `Running` when its JDWP status is running, sleeping or on a
+monitor and its name is a pool worker's (`isWorker`); a parked pool thread is idle. A bare
+`pause` at the prompt prefers `-exec-` request threads, since a Quartz worker can look busy
+for a moment. Verified on the real server with a 60-iteration `sleep` loop and a single
+12-second `sleep`.
 
 ## Tests
 

@@ -1,9 +1,11 @@
 package cfdebug
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cfmleditor/clif/internal/jdwp"
 )
@@ -130,6 +132,14 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	defer s.mu.Unlock()
 
 	h := s.collectHit(es)
+
+	// A step event on a thread being paused is the pause arriving.
+	if h.reason == "step" && s.pausing[h.thread] {
+		delete(s.pausing, h.thread)
+
+		h.reason = "pause"
+	}
+
 	if h.reason == "" {
 		s.resume(es.SuspendPolicy, es.Events[0].Thread)
 
@@ -263,6 +273,21 @@ func (s *Session) held(t ThreadID) (*stopped, error) {
 	}
 
 	return nil, errNotStopped
+}
+
+// heldLive is held, for what must run code in the thread: not a thread
+// that was paused without an event (errLimited).
+func (s *Session) heldLive(t ThreadID) (*stopped, error) {
+	st, err := s.held(t)
+	if err != nil {
+		return nil, err
+	}
+
+	if st.limited {
+		return nil, errLimited
+	}
+
+	return st, nil
 }
 
 // resumeHeld lets a held thread run again. The caller holds mu.
@@ -540,6 +565,10 @@ type ThreadInfo struct {
 	Name    string
 	ID      ThreadID
 	Stopped bool
+	// Running is set for a thread that is doing something (running, sleeping
+	// or waiting for a monitor), not parked idle: for a server's thread pool,
+	// the requests being served. Those are the threads Pause can stop.
+	Running bool
 }
 
 // Threads lists every live thread in the server.
@@ -561,10 +590,152 @@ func (s *Session) Threads() ([]ThreadInfo, error) {
 
 	for _, id := range ids {
 		name, _ := s.conn.ThreadName(id)
-		out = append(out, ThreadInfo{ID: ThreadID(id), Name: name, Stopped: held[id]})
+		st, _, _ := s.conn.ThreadStatus(id)
+		out = append(out, ThreadInfo{
+			ID: ThreadID(id), Name: name, Stopped: held[id],
+			// JDWP: 1 running, 2 sleeping, 3 monitor; 4 is waiting or parked, which
+			// is what an idle pool thread is doing.
+			Running: !held[id] && (st == 1 || st == 2 || st == 3) && isWorker(name),
+		})
 	}
 
 	return out, nil
+}
+
+// isWorker reports whether a thread's name is a pool worker's: a Tomcat
+// request thread (http-nio-8500-exec-3), a scheduler's (DefaultQuartzScheduler_
+// Worker-2) or an executor's (pool-4-thread-1). The server's own threads (the
+// poller, the acceptor, signal and reference handlers) are not CFML, and a
+// client can still reach any thread by name when it lists them all.
+func isWorker(name string) bool {
+	return strings.Contains(name, "-exec-") || strings.Contains(name, "Worker-") ||
+		(strings.HasPrefix(name, "pool-") && strings.Contains(name, "-thread-"))
+}
+
+// pauseGrace is how long a paused thread gets to reach a debugger event
+// before it is suspended where it stands.
+var pauseGrace = 3 * time.Second
+
+var errLimited = errors.New("this thread was paused inside a blocking call, so values cannot be read yet; " +
+	"step (next, step, out) or continue, and it stops where they can")
+
+// Pause stops a running thread, reported as stopped at the nearest CFML frame
+// (a request caught in ColdFusion's runtime, say waiting on a database, shows
+// the template line that called in). A thread running no CFML at all is let
+// go again with an error.
+//
+// The thread is stopped by a debugger event, the way a breakpoint does it,
+// because only an event-stopped thread can have methods run in it, which
+// reading a value needs: a single-step is armed and the thread runs to its
+// next bytecode, which is at once for code that is running and when the call
+// returns for a thread blocked in one. If it has not got there after
+// pauseGrace it is suspended where it is instead: its stack can be read but
+// not its values, until a step lets it reach an event (errLimited). The line
+// shown may be a statement or two past where the thread was when Pause was
+// called.
+func (s *Session) Pause(t ThreadID) error {
+	if t == 0 {
+		return errors.New("name the thread to pause: threads shows the running requests")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	th := jdwp.ThreadID(t)
+
+	for _, st := range s.stopped {
+		if st.thread == th {
+			return errors.New("that thread is already stopped")
+		}
+	}
+
+	// A step in progress ends here.
+	s.clearStep(th)
+	delete(s.stepFrom, th)
+
+	if err := s.conn.SuspendThread(th); err != nil {
+		return fmt.Errorf("cannot suspend the thread: %w", err)
+	}
+
+	frames, err := s.conn.Frames(th, 0, -1)
+	if err != nil || len(frames) == 0 {
+		_ = s.conn.ResumeThread(th)
+
+		return errors.New("the thread has no frames to stop in")
+	}
+
+	if _, ok := s.nearestCFML(frames); !ok {
+		_ = s.conn.ResumeThread(th)
+
+		return errors.New("that thread is not running CFML")
+	}
+
+	if err := s.armStep(th, StepInto); err != nil {
+		// No event to wait for: stop it where it is.
+		s.holdPaused(th, frames)
+
+		return nil
+	}
+
+	s.pausing[th] = true
+
+	_ = s.conn.ResumeThread(th)
+
+	time.AfterFunc(pauseGrace, func() { s.pauseTimedOut(th) })
+
+	return nil
+}
+
+// nearestCFML finds the innermost frame in a CFML template.
+func (s *Session) nearestCFML(frames []jdwp.Frame) (int, bool) {
+	for i := range frames {
+		if IsCFMLPath(s.classSource(s.class(frames[i].Location.Class, ""))) {
+			return i, true
+		}
+	}
+
+	return 0, false
+}
+
+// pauseTimedOut suspends a thread that never reached its step event.
+func (s *Session) pauseTimedOut(th jdwp.ThreadID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.pausing[th] {
+		return // it stopped, or was let go, meanwhile
+	}
+
+	delete(s.pausing, th)
+	s.clearStep(th)
+	delete(s.stepFrom, th)
+
+	if s.conn.SuspendThread(th) != nil {
+		return
+	}
+
+	frames, err := s.conn.Frames(th, 0, -1)
+	if err != nil || len(frames) == 0 {
+		_ = s.conn.ResumeThread(th)
+
+		return
+	}
+
+	s.holdPaused(th, frames)
+}
+
+// holdPaused records a thread suspended with ThreadReference.Suspend as
+// stopped. The caller holds mu and has suspended it once.
+func (s *Session) holdPaused(th jdwp.ThreadID, frames []jdwp.Frame) {
+	idx, _ := s.nearestCFML(frames)
+	name, _ := s.conn.ThreadName(th)
+	st := Stop{
+		Thread: ThreadID(th), ThreadName: name, Reason: "pause",
+		Location: s.location(frames[0].Location), Frame: idx,
+	}
+
+	s.stopped = append(s.stopped, &stopped{stop: st, thread: th, policy: jdwp.SuspendEventThread, limited: true})
+	s.emit(Event{Kind: EventStopped, Stop: &st})
 }
 
 // Frame is one stack frame of a stopped thread.

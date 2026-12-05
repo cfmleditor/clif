@@ -128,7 +128,9 @@ type Session struct {
 	stepReqs map[jdwp.ThreadID]int32
 	// stepFrom is where each thread's step began; see stepAgain.
 	stepFrom map[jdwp.ThreadID]stepOrigin
-	pinned   map[jdwp.ThreadID][]jdwp.ObjectID
+	// pausing holds the threads Pause has set running to a step event.
+	pausing map[jdwp.ThreadID]bool
+	pinned  map[jdwp.ThreadID][]jdwp.ObjectID
 
 	// catchMu guards the exception catchpoints, by class signature.
 	catchMu sync.Mutex
@@ -163,9 +165,12 @@ type Session struct {
 }
 
 type stopped struct {
-	stop   Stop
-	thread jdwp.ThreadID
-	policy byte
+	stop Stop
+	// limited marks a thread suspended without an event (a Pause that timed
+	// out): no method can be run in it, so no value can be read.
+	thread  jdwp.ThreadID
+	policy  byte
+	limited bool
 }
 
 // Attach connects to a ColdFusion server's JDWP port, such as
@@ -189,7 +194,7 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 
 	s := &Session{
 		conn: conn, opts: o,
-		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, catches: map[string]*catchpoint{},
+		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, pausing: map[jdwp.ThreadID]bool{}, catches: map[string]*catchpoint{},
 		pinned:  map[jdwp.ThreadID][]jdwp.ObjectID{},
 		reqToBP: map[int32]*breakpoint{}, cfClasses: map[jdwp.ReferenceTypeID]*classInfo{},
 		classes: map[jdwp.ReferenceTypeID]*classInfo{}, srcCache: map[string]srcCopy{},

@@ -49,3 +49,21 @@ func TestDeclaredEngine(t *testing.T) {
 		t.Fatal("DeclaredEngine")
 	}
 }
+
+func TestIsWorker(t *testing.T) {
+	for name, want := range map[string]bool{
+		"http-nio-8500-exec-3":                         true,
+		"ajp-nio-127.0.0.1-8124-exec-1":                true,
+		"DefaultQuartzScheduler_Worker-2":              true,
+		"pool-11-thread-1":                             true,
+		"http-nio-8500-Poller":                         false,
+		"http-nio-8500-Acceptor":                       false,
+		"Signal Dispatcher":                            false,
+		"Reference Handler":                            false,
+		"DefaultQuartzScheduler_QuartzSchedulerThread": false,
+	} {
+		if got := isWorker(name); got != want {
+			t.Errorf("isWorker(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

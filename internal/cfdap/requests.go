@@ -76,12 +76,26 @@ func (s *Server) threads(d debugger) (any, error) {
 	out := []map[string]any{}
 
 	for _, t := range all {
-		if every || t.Stopped {
+		// The stopped ones, and the running ones a Pause can stop: the
+		// requests being served, not the pool's idle threads.
+		if every || t.Stopped || t.Running {
 			out = append(out, map[string]any{"id": t.ID, "name": t.Name})
 		}
 	}
 
 	return map[string]any{"threads": out}, nil
+}
+
+func (s *Server) pause(d debugger, r *request) error {
+	var a struct {
+		ThreadID uint64 `json:"threadId"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return err
+	}
+
+	return d.Pause(cfdebug.ThreadID(a.ThreadID))
 }
 
 func (s *Server) alloc(h *handle) int {
@@ -457,6 +471,8 @@ func (s *Server) onEvent(e cfdebug.Event) {
 			body["hitBreakpointIds"] = []int{st.Breakpoint}
 		case "step":
 			body["reason"] = "step"
+		case "pause":
+			body["reason"] = "pause"
 		default:
 			body["reason"] = "exception"
 			body["text"] = st.Exception

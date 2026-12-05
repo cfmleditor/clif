@@ -19,10 +19,11 @@ func debugCommands() map[string]debugCommand {
 		"delete":      {(*debugREPL).cmdDelete, "delete <id>|all     remove breakpoints"},
 		"breakpoints": {(*debugREPL).cmdBreakpoints, "breakpoints         list breakpoints"},
 		"continue":    {(*debugREPL).cmdContinue, "continue [all]      resume the current (or every) stopped thread"},
+		"pause":       {(*debugREPL).cmdPause, "pause [name|id]     stop a running request where it is (no argument: the only running one)"},
 		"next":        {stepCommand(cfdebug.StepOver), "next                step over to the next line"},
 		"step":        {stepCommand(cfdebug.StepInto), "step                step into a call (an include, a function, a component)"},
 		"out":         {stepCommand(cfdebug.StepOut), "out                 run until the current function returns"},
-		"threads":     {(*debugREPL).cmdThreads, "threads [all]       list stopped threads (or every thread)"},
+		"threads":     {(*debugREPL).cmdThreads, "threads [all]       list stopped threads (all: every thread; * stopped, > running)"},
 		"thread":      {(*debugREPL).cmdThread, "thread <n>          switch to stopped thread n"},
 		"bt":          {(*debugREPL).cmdBacktrace, "bt [all]            CFML stack trace (all: Java frames too)"},
 		"frame":       {(*debugREPL).cmdFrame, "frame <n>           select a frame"},
@@ -216,6 +217,70 @@ func stepCommand(kind cfdebug.StepKind) func(*debugREPL, string) error {
 	}
 }
 
+// cmdPause stops a running request: the thread named (or numbered), or the
+// only one running.
+func (r *debugREPL) cmdPause(arg string) error {
+	ts, err := r.s.Threads()
+	if err != nil {
+		return err
+	}
+
+	var running []cfdebug.ThreadInfo
+
+	for _, t := range ts {
+		if t.Running {
+			running = append(running, t)
+		}
+	}
+
+	arg = strings.TrimSpace(arg)
+
+	var pick []cfdebug.ThreadInfo
+
+	for _, t := range running {
+		if arg == "" || strings.Contains(strings.ToLower(t.Name), strings.ToLower(arg)) || strconv.FormatUint(uint64(t.ID), 10) == arg {
+			pick = append(pick, t)
+		}
+	}
+
+	// With no name, the requests being served come first: a scheduler worker
+	// can look busy for a moment, and is still there to name.
+	if arg == "" && len(pick) > 1 {
+		var reqs []cfdebug.ThreadInfo
+
+		for _, t := range pick {
+			if strings.Contains(t.Name, "-exec-") {
+				reqs = append(reqs, t)
+			}
+		}
+
+		if len(reqs) > 0 {
+			pick = reqs
+		}
+	}
+
+	switch len(pick) {
+	case 0:
+		return errors.New("no running request matches; threads all shows what is running (marked >)")
+	case 1:
+		if err := r.s.Pause(pick[0].ID); err != nil {
+			return err
+		}
+
+		r.printf("Pausing %s\n", pick[0].Name)
+
+		return nil
+	}
+
+	r.printf("%d threads are running; say which to pause:\n", len(pick))
+
+	for _, t := range pick {
+		r.printf("  %s  (%d)\n", t.Name, t.ID)
+	}
+
+	return nil
+}
+
 func (r *debugREPL) cmdThreads(arg string) error {
 	if arg == "all" {
 		ts, err := r.s.Threads()
@@ -225,8 +290,12 @@ func (r *debugREPL) cmdThreads(arg string) error {
 
 		for _, t := range ts {
 			mark := " "
-			if t.Stopped {
+
+			switch {
+			case t.Stopped:
 				mark = "*"
+			case t.Running:
+				mark = ">"
 			}
 
 			r.printf("%s %s\n", mark, t.Name)

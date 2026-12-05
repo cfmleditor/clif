@@ -25,6 +25,7 @@ type fakeDbg struct {
 	catches  []string
 	steps    []cfdebug.StepKind
 	sets     []string
+	paused   []cfdebug.ThreadID
 	detached atomic.Bool
 	mu       sync.Mutex
 }
@@ -59,7 +60,9 @@ func (f *fakeDbg) DeleteBreakpoint(id int) int {
 }
 
 func (f *fakeDbg) Threads() ([]cfdebug.ThreadInfo, error) {
-	return []cfdebug.ThreadInfo{{ID: 7, Name: "req", Stopped: true}, {ID: 8, Name: "idle"}}, nil
+	return []cfdebug.ThreadInfo{
+		{ID: 7, Name: "req", Stopped: true}, {ID: 8, Name: "idle"}, {ID: 9, Name: "busy", Running: true},
+	}, nil
 }
 
 func (f *fakeDbg) Frames(cfdebug.ThreadID) ([]cfdebug.Frame, error) {
@@ -101,6 +104,12 @@ func (f *fakeDbg) SetValue(_ cfdebug.ThreadID, _ int, expr, value string) error 
 func (f *fakeDbg) Continue(cfdebug.ThreadID) error { return nil }
 
 func (f *fakeDbg) ContinueAll() int { return 1 }
+
+func (f *fakeDbg) Pause(t cfdebug.ThreadID) error {
+	f.paused = append(f.paused, t)
+
+	return nil
+}
 
 func (f *fakeDbg) Step(_ cfdebug.ThreadID, k cfdebug.StepKind) error {
 	f.steps = append(f.steps, k)
@@ -354,8 +363,14 @@ func TestSessionFlow(t *testing.T) {
 	}
 
 	th := arr(t, body(c.send("threads", nil))["threads"])
-	if len(th) != 1 {
-		t.Fatalf("only stopped threads are listed: %v", th)
+	if len(th) != 2 {
+		t.Fatalf("the stopped and the running threads are listed, not the idle: %v", th)
+	}
+
+	ok(t, c.send("pause", map[string]any{"threadId": 9}))
+
+	if len(fake.paused) != 1 || fake.paused[0] != 9 {
+		t.Fatalf("paused = %v", fake.paused)
 	}
 
 	frames := arr(t, body(c.send("stackTrace", map[string]any{"threadId": 7}))["stackFrames"])

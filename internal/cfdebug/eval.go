@@ -117,7 +117,7 @@ func (s *Session) Evaluate(t ThreadID, frame int, expr string) (Variable, error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	st, err := s.held(t)
+	st, err := s.heldLive(t)
 	if err != nil {
 		return Variable{}, err
 	}
@@ -309,7 +309,7 @@ func (s *Session) Scope(t ThreadID, frame int, name string) (Variable, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	st, err := s.held(t)
+	st, err := s.heldLive(t)
 	if err != nil {
 		return Variable{}, err
 	}
@@ -578,7 +578,7 @@ func (s *Session) Locals(t ThreadID, frame int) ([]Variable, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	st, err := s.held(t)
+	st, err := s.heldLive(t)
 	if err != nil {
 		return nil, err
 	}
@@ -686,7 +686,7 @@ func (s *Session) SetValue(t ThreadID, frame int, expr, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	st, err := s.held(t)
+	st, err := s.heldLive(t)
 	if err != nil {
 		return err
 	}

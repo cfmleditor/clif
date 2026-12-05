@@ -280,7 +280,7 @@ func (s *Session) Children(t ThreadID, ref uint64, limit int) ([]Variable, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	st, err := s.held(t)
+	st, err := s.heldLive(t)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +451,7 @@ func (s *Session) Dump(t ThreadID, v *Variable, depth int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	st, err := s.held(t)
+	st, err := s.heldLive(t)
 	if err != nil {
 		return "", err
 	}

@@ -33,6 +33,7 @@ type debugger interface {
 	Evaluate(t cfdebug.ThreadID, frame int, expr string) (cfdebug.Variable, error)
 	SetValue(t cfdebug.ThreadID, frame int, expr, value string) error
 	Continue(t cfdebug.ThreadID) error
+	Pause(t cfdebug.ThreadID) error
 	ContinueAll() int
 	Step(t cfdebug.ThreadID, kind cfdebug.StepKind) error
 	CatchException(class string) error
@@ -410,7 +411,7 @@ func (s *Server) dispatch(r *request) {
 	case "continue", "next", "stepIn", "stepOut":
 		body, err = s.resume(d, r)
 	case "pause":
-		err = errors.New("pause is not supported: a request stops at its next breakpoint")
+		err = s.pause(d, r)
 	case "source":
 		err = errors.New("source is read from disk by the editor; add a pathMappings entry for the server's paths")
 	default:
