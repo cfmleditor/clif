@@ -132,7 +132,7 @@ type Session struct {
 	stepFrom map[jdwp.ThreadID]stepOrigin
 	// pausing holds the threads Pause has set running to a step event.
 	pausing map[jdwp.ThreadID]bool
-	pinned  map[jdwp.ThreadID][]jdwp.ObjectID
+	pinned  map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}
 
 	// catchMu guards the exception catchpoints, by class signature.
 	catchMu sync.Mutex
@@ -200,11 +200,25 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 	s := &Session{
 		conn: conn, opts: o,
 		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, pausing: map[jdwp.ThreadID]bool{}, catches: map[string]*catchpoint{},
-		pinned:  map[jdwp.ThreadID][]jdwp.ObjectID{},
+		pinned:  map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}{},
 		reqToBP: map[int32]*breakpoint{}, cfClasses: map[jdwp.ReferenceTypeID]*classInfo{},
 		classes: map[jdwp.ReferenceTypeID]*classInfo{}, srcCache: map[string]srcCopy{},
 		emitWake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
+
+	// If ctx is canceled during the initial attach handshake (Version,
+	// AllClasses, worker pool), close conn so in-flight JDWP calls abort.
+	attachDone := make(chan struct{})
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-attachDone:
+		}
+	}()
+
+	defer close(attachDone)
 
 	if v, err := conn.Version(); err == nil {
 		s.vm = strings.TrimSpace(v.VMName + " " + v.VMVersion)
@@ -212,7 +226,7 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 
 	go s.emitLoop()
 
-	if err := s.watchClasses(); err != nil {
+	if err := s.watchClasses(ctx); err != nil {
 		// Nobody is told of the connection closing: Attach reports the error.
 		s.detaching.Store(true)
 
@@ -229,7 +243,7 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 // watchClasses asks to hear of every class ColdFusion compiles from here on,
 // then registers those already loaded. The request comes first so no class
 // can load unseen between the two; registering one twice is harmless.
-func (s *Session) watchClasses() error {
+func (s *Session) watchClasses(ctx context.Context) error {
 	_, err := s.conn.SetEventRequest(jdwp.EventClassPrepare, jdwp.SuspendEventThread,
 		jdwp.ModClassMatch{Pattern: "cf*"})
 	if err != nil {
@@ -274,6 +288,10 @@ func (s *Session) watchClasses() error {
 	}
 
 	for i := range classes {
+		if ctx.Err() != nil {
+			break
+		}
+
 		c := &classes[i]
 		if strings.HasPrefix(c.Signature, "Lcf") && c.Status&jdwp.ClassStatusPrepared != 0 {
 			work <- c
@@ -283,7 +301,7 @@ func (s *Session) watchClasses() error {
 	close(work)
 	wg.Wait()
 
-	return nil
+	return ctx.Err()
 }
 
 // attachWorkers is how many classes are read at once on attaching.
@@ -307,19 +325,10 @@ func (s *Session) Detach() {
 		return
 	}
 
-	// An evaluation that never returns holds mu; waiting for it would keep
-	// every thread suspended. Skip the pins then: Dispose frees them.
-	if s.mu.TryLock() {
-		for th := range s.pinned {
-			s.releasePins(th)
-		}
-
-		s.mu.Unlock()
-	}
-
-	// Dispose resumes what the session suspended. It gets a few seconds: a
-	// server too stuck to answer is let go by closing the connection, which
-	// ends the debug session on its side all the same.
+	// Dispose releases all debugger-held pins and resumes what the session
+	// suspended. It gets a few seconds: a server too stuck to answer is let
+	// go by closing the connection, which ends the debug session on its side
+	// all the same.
 	disposed := make(chan struct{})
 
 	go func() {

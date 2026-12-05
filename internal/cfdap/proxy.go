@@ -131,11 +131,15 @@ func Proxy(in io.Reader, out io.Writer, addr string) error {
 
 	select {
 	case err := <-toServer:
-		// Close conn and wait for the server-to-client reader to exit so it
-		// cannot write to out after Proxy returns.
+		// Close conn and wait briefly for the server-to-client reader to exit
+		// so it cannot write to out after Proxy returns, without hanging
+		// forever if out itself is stalled.
 		_ = conn.Close()
 
-		<-toClientDone
+		select {
+		case <-toClientDone:
+		case <-time.After(2 * time.Second):
+		}
 
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -145,6 +149,10 @@ func Proxy(in io.Reader, out io.Writer, addr string) error {
 	case err := <-toClient:
 		// The server went away mid-session.
 		_ = writeFrame(out, []byte(`{"seq":1,"type":"event","event":"terminated"}`))
+
+		if c, ok := in.(io.Closer); ok {
+			_ = c.Close()
+		}
 
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -214,6 +222,10 @@ func rewriteAttach(body []byte) []byte {
 	if len(m["arguments"]) > 0 {
 		if json.Unmarshal(m["arguments"], &args) != nil {
 			return body
+		}
+
+		if args == nil {
+			args = map[string]json.RawMessage{}
 		}
 	}
 

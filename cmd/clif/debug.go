@@ -450,13 +450,26 @@ func (r *debugREPL) snippet(loc cfdebug.Location, line, around int) string {
 
 func (r *debugREPL) run(ctx context.Context, in io.Reader) {
 	lines := make(chan string)
+	done := make(chan struct{})
+
+	defer close(done)
 
 	go func() {
 		defer close(lines)
 
 		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+
 		for sc.Scan() {
-			lines <- sc.Text()
+			select {
+			case lines <- sc.Text():
+			case <-done:
+				return
+			}
+		}
+
+		if err := sc.Err(); err != nil {
+			r.printf("input error: %v\n", err)
 		}
 	}()
 

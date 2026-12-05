@@ -221,7 +221,10 @@ func splitPath(expr string) []string {
 	return segs
 }
 
-const maxDumpDepth = 8
+const (
+	maxDumpDepth = 8
+	maxDumpNodes = 2000
+)
 
 // Dump renders a variable and, to depth levels, what it holds.
 func (s *Session) Dump(t cfdebug.ThreadID, v *cfdebug.Variable, depth int) (string, error) {
@@ -233,12 +236,22 @@ func (s *Session) Dump(t cfdebug.ThreadID, v *cfdebug.Variable, depth int) (stri
 
 	var b strings.Builder
 
-	s.dump(&b, t, v, depth, "", map[uint64]bool{})
+	budget := maxDumpNodes
+
+	s.dump(&b, t, v, depth, "", map[uint64]bool{}, &budget)
 
 	return b.String(), nil
 }
 
-func (s *Session) dump(b *strings.Builder, t cfdebug.ThreadID, v *cfdebug.Variable, depth int, indent string, seen map[uint64]bool) {
+func (s *Session) dump(b *strings.Builder, t cfdebug.ThreadID, v *cfdebug.Variable, depth int, indent string, seen map[uint64]bool, budget *int) {
+	if *budget <= 0 {
+		fmt.Fprintf(b, "%s… <truncated>\n", indent)
+
+		return
+	}
+
+	*budget--
+
 	if v.Ref == 0 || depth <= 0 {
 		fmt.Fprintf(b, "%s%s = %s\n", indent, v.Name, v.Value)
 
@@ -265,6 +278,12 @@ func (s *Session) dump(b *strings.Builder, t cfdebug.ThreadID, v *cfdebug.Variab
 	}
 
 	for i := range kids {
-		s.dump(b, t, &kids[i], depth-1, indent+"  ", seen)
+		if *budget <= 0 {
+			fmt.Fprintf(b, "%s  … <truncated>\n", indent)
+
+			return
+		}
+
+		s.dump(b, t, &kids[i], depth-1, indent+"  ", seen, budget)
 	}
 }

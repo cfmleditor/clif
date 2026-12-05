@@ -160,9 +160,22 @@ func (s *Server) forget(t cfdebug.ThreadID) {
 
 	for id, h := range s.handles {
 		if h.thread == t {
+			if h.kind == hFrame {
+				delete(s.frameHandles, frameKey{thread: h.thread, frame: h.frame})
+			}
+
 			delete(s.handles, id)
 		}
 	}
+}
+
+// forgetAll drops every handle across all threads (used by ContinueAll).
+func (s *Server) forgetAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	clear(s.handles)
+	clear(s.frameHandles)
 }
 
 func (s *Server) stackTrace(d debugger, r *request) (any, error) {
@@ -237,15 +250,15 @@ func (s *Server) frameHandle(t cfdebug.ThreadID, frame int) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for id, h := range s.handles {
-		if h.kind == hFrame && h.thread == t && h.frame == frame {
-			return id
-		}
+	key := frameKey{thread: t, frame: frame}
+	if id, ok := s.frameHandles[key]; ok {
+		return id
 	}
 
 	id := s.next
 	s.next++
 	s.handles[id] = &handle{kind: hFrame, thread: t, frame: frame}
+	s.frameHandles[key] = id
 
 	return id
 }
@@ -467,7 +480,11 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 	}
 
 	t := cfdebug.ThreadID(a.ThreadID)
-	s.forget(t)
+	if r.Command == "continue" && a.ThreadID == 0 {
+		s.forgetAll()
+	} else {
+		s.forget(t)
+	}
 
 	switch r.Command {
 	case "continue":

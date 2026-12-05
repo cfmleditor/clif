@@ -214,8 +214,10 @@ func (c *Client) readLoop() {
 		}
 
 		var m incoming
-		if json.Unmarshal(data, &m) != nil {
-			continue
+		if err := json.Unmarshal(data, &m); err != nil {
+			c.fail(fmt.Errorf("invalid DAP message: %w", err))
+
+			return
 		}
 
 		switch m.Type {

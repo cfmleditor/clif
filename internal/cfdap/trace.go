@@ -119,6 +119,10 @@ func (t *tracer) line(dir, text string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	if t.w == nil {
+		return
+	}
+
 	_, _ = io.WriteString(t.w, time.Now().Format("15:04:05.000")+" "+dir+" "+text+"\n")
 }
 
@@ -133,4 +137,6 @@ func (t *tracer) Close() {
 	if c, ok := t.w.(io.Closer); ok {
 		_ = c.Close()
 	}
+
+	t.w = nil
 }

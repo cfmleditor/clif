@@ -553,3 +553,9 @@ func TestClearingTheLastBreakpointSendsAnEmptyList(t *testing.T) {
 		t.Fatalf("the last setBreakpoints = %s, want an empty list (not null)", raw)
 	}
 }
+
+func TestAttachNilOptionsReturnsError(t *testing.T) {
+	if _, err := Attach(context.Background(), nil); err == nil {
+		t.Fatal("expected error for nil options")
+	}
+}

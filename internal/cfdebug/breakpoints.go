@@ -85,13 +85,26 @@ func (s *Session) SetBreakpoint(file string, line int, cond string) (BreakpointI
 	}
 	s.bps = append(s.bps, bp)
 
-	// Classes with code on the line itself first, so a class that would move
-	// the breakpoint to a later line is skipped once one has it.
-	for pass := range 2 {
-		for _, ci := range s.cfClasses {
-			if SourceMatches(ci.source, file) && (pass == 1 || len(s.exactLocations(ci, line)) > 0) {
-				s.resolveIn(bp, ci)
-			}
+	// Collect matching classes once; apply classes with exact line hits first
+	// so classes that would move the breakpoint to a later line are skipped
+	// once any class has code on the requested line.
+	var fallback []*classInfo
+
+	for _, ci := range s.cfClasses {
+		if !SourceMatches(ci.source, file) {
+			continue
+		}
+
+		if locs := s.exactLocations(ci, line); len(locs) > 0 {
+			s.resolveLocs(bp, ci, locs, line)
+		} else {
+			fallback = append(fallback, ci)
+		}
+	}
+
+	if !bp.exact {
+		for _, ci := range fallback {
+			s.resolveIn(bp, ci)
 		}
 	}
 
@@ -166,6 +179,10 @@ func (s *Session) registerCFClass(id jdwp.ReferenceTypeID) {
 // resolution. The caller holds bpMu.
 func (s *Session) resolveIn(bp *breakpoint, ci *classInfo) {
 	locs, actual := s.findLocations(ci, bp.line)
+	s.resolveLocs(bp, ci, locs, actual)
+}
+
+func (s *Session) resolveLocs(bp *breakpoint, ci *classInfo, locs []jdwp.Location, actual int) {
 	added, retracted := 0, false
 
 	// A line with code of its own beats one moved to the next line that has some:

@@ -299,18 +299,32 @@ func (s *Session) indexArray(arr jdwp.ObjectID, seg segment) (jdwp.Value, error)
 
 // lookupKey finds a key in a map ignoring case, as CFML struct keys are.
 func (s *Session) lookupKey(th jdwp.ThreadID, m jdwp.Value, key string) (jdwp.Value, bool, error) {
-	es, err := s.entries(th, m.Obj, 1<<20)
-	if err != nil {
-		return jdwp.Value{}, false, err
+	// Fast path: direct Map.get on exact and upper-case spellings (CFML
+	// Structs/Scopes are case-insensitive or upper-cased). Only fall back to
+	// scanning entrySet when a direct lookup returns null/miss.
+	upper := strings.ToUpper(key)
+	candidates := []string{key}
+
+	if upper != key {
+		candidates = append(candidates, upper)
 	}
 
-	for _, e := range es {
-		if strings.EqualFold(e.key, key) {
-			return e.value, true, nil
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+
+		ks, err := s.newString(th, candidate)
+		if err != nil {
+			break
+		}
+
+		if val, err := s.invoke(th, m.Obj, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", ks); err == nil && !val.IsNull() {
+			return val, true, nil
 		}
 	}
 
-	return jdwp.Value{}, false, nil
+	return s.findEntry(th, m.Obj, key)
 }
 
 // Scope reads a CF scope in a stopped thread's frame.
