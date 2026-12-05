@@ -74,6 +74,7 @@ type Server struct {
 	// allThreads lists every JVM thread; by default only stopped ones.
 	allThreads bool
 	javaFrames bool
+	engine     cfdebug.Engine
 	exiting    bool
 }
 
@@ -106,8 +107,14 @@ func New(out io.Writer) *Server {
 }
 
 // Serve runs a DAP session until the client disconnects or in ends.
-func Serve(in io.Reader, out io.Writer) error {
-	return New(out).Run(in)
+//
+// engine is the CFML engine the project declares (cfmlEngine in .clif.json),
+// or "" when it does not; an attach request's own "cfmlEngine" overrides it.
+func Serve(in io.Reader, out io.Writer, engine string) error {
+	srv := New(out)
+	srv.engine = cfdebug.DeclaredEngine(engine)
+
+	return srv.Run(in)
 }
 
 type request struct {
@@ -250,6 +257,8 @@ type attachArgs struct {
 	SuspendAll  bool     `json:"suspendAll"`
 	JavaFrames  bool     `json:"javaFrames"`
 	AllThreads  bool     `json:"allThreads"`
+	// CFMLEngine overrides the project's declared engine.
+	CFMLEngine string `json:"cfmlEngine"`
 }
 
 func (s *Server) handle(r *request) {
@@ -323,6 +332,11 @@ func (s *Server) doAttach(r *request) error {
 		SourceRoots: a.SourceRoots,
 		SuspendAll:  a.SuspendAll,
 		JavaFrames:  a.JavaFrames,
+		Engine:      s.engine,
+	}
+
+	if a.CFMLEngine != "" {
+		opts.Engine = cfdebug.DeclaredEngine(a.CFMLEngine)
 	}
 
 	for _, m := range a.PathMappings {

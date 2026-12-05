@@ -105,6 +105,27 @@ Objects the debugger is holding (invoke results, strings it created) are pinned 
 `releasePins`). A `Variable.Ref` is valid until its thread resumes, as a DAP
 `variablesReference` is.
 
+## The CFML engine
+
+The debugger is **Adobe ColdFusion only**: it reads ColdFusion's compiled classes, its page
+context and its scope fields. Lucee has its own debugger, so it is not a target here, and
+BoxLang is not supported. The debugger is therefore conditional on the engine:
+
+- `cfmlEngine` in `.clif.json` (`adobe` or `lucee`; `coldfusion`, `acf` and `railo` are
+  accepted) declares it, and `--engine` overrides it. Unset means unspecified.
+- A declared Lucee is refused **before any connection** is made, with a pointer to Lucee's
+  own debugger.
+- On attaching, the class list identifies the engine (`coldfusion.runtime.*`,
+  `lucee.runtime.*`, which load at startup, before any request). A Lucee server, or one that
+  is not the declared engine, ends the attach with a message. An engine that cannot be
+  told is allowed through.
+- A DAP attach request may carry `cfmlEngine` to override the config's.
+- An editor integration should offer this debugger only for projects whose `cfmlEngine` is
+  `adobe` or unset, and leave Lucee projects to Lucee's debugger.
+
+The adapter runs as its own process (`clif debug --dap`), separate from the language server;
+the config file is all they share.
+
 ## The Debug Adapter Protocol server
 
 `clif debug --dap` speaks DAP on stdin/stdout (`internal/cfdap`) over the same `Session`,

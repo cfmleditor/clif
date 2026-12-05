@@ -52,6 +52,10 @@ type Options struct {
 	SuspendAll bool
 	// JavaFrames lets steps stop in non-CFML code too.
 	JavaFrames bool
+	// Engine is the engine the project declares (cfmlEngine in .clif.json),
+	// or EngineUnknown. Attach refuses an engine the debugger does not
+	// support, and a server whose engine differs from the declared one.
+	Engine Engine
 }
 
 // EventKind says what an Event reports.
@@ -154,6 +158,7 @@ type Session struct {
 	done      chan struct{}
 	doneOnce  sync.Once
 	vm        string
+	engine    Engine
 	detaching atomic.Bool
 }
 
@@ -167,6 +172,12 @@ type stopped struct {
 // "localhost:5005".
 func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 	o := *opts
+
+	// A project that declares another engine needs no connection to be told no.
+	if err := CheckEngine(o.Engine, EngineUnknown); err != nil {
+		return nil, err
+	}
+
 	if o.DialTimeout <= 0 {
 		o.DialTimeout = 10 * time.Second
 	}
@@ -217,6 +228,20 @@ func (s *Session) watchClasses() error {
 		return err
 	}
 
+	// The class list says which engine this is. Only Adobe ColdFusion's
+	// classes can be debugged, so another engine ends the attach here.
+	for i := range classes {
+		if e := engineOf(classes[i].Signature); e != EngineUnknown {
+			s.engine = e
+
+			break
+		}
+	}
+
+	if err := CheckEngine(s.opts.Engine, s.engine); err != nil {
+		return err
+	}
+
 	// Each class costs a round trip or two to the server, and a server that
 	// has compiled thousands of templates holds thousands of classes: ask for
 	// them in parallel, which the connection allows.
@@ -248,6 +273,9 @@ func (s *Session) watchClasses() error {
 
 // attachWorkers is how many classes are read at once on attaching.
 const attachWorkers = 16
+
+// Engine is the CFML engine detected on the server, or EngineUnknown.
+func (s *Session) Engine() Engine { return s.engine }
 
 // VM names the server's JVM.
 func (s *Session) VM() string { return s.vm }

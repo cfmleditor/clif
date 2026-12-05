@@ -17,6 +17,8 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cfdap"
 	"github.com/cfmleditor/clif/internal/cfdebug"
+	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/daemon"
 )
 
 // debugFlags are clif debug's options.
@@ -26,15 +28,46 @@ type debugFlags struct {
 	roots  []string
 	breaks []string
 	opts   cfdebug.Options
+	engine string
 	dap    bool
+}
+
+// projectEngine is the cfmlEngine the .clif.json above the working directory
+// declares, or "".
+func projectEngine() string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+
+	cfg, _ := daemon.FindConfig(cwd)
+	if cfg == nil {
+		return ""
+	}
+
+	return cfg.Resolved().CFMLEngine
 }
 
 func cmdDebug(args []string) {
 	fl := parseDebugFlags(args)
 
+	// The project's cfmlEngine, unless --engine says otherwise. Debugging is
+	// engine-specific: a project on another engine is told so before any
+	// connection is made.
+	if fl.engine == "" {
+		fl.engine = projectEngine()
+	}
+
+	fl.opts.Engine = cfdebug.DeclaredEngine(fl.engine)
+
+	if err := cfdebug.CheckEngine(fl.opts.Engine, cfdebug.EngineUnknown); err != nil {
+		fmt.Fprintf(os.Stderr, "clif debug: %v\n", err)
+		os.Exit(1)
+	}
+
 	if fl.dap {
 		// stdout carries the protocol, so nothing else may write to it.
-		if err := cfdap.Serve(os.Stdin, os.Stdout); err != nil {
+		if err := cfdap.Serve(os.Stdin, os.Stdout, fl.engine); err != nil {
 			fmt.Fprintf(os.Stderr, "clif debug --dap: %v\n", err)
 			os.Exit(1)
 		}
@@ -119,6 +152,14 @@ func parseDebugFlags(args []string) debugFlags {
 			fl.opts.SuspendAll = true
 		case "--java":
 			fl.opts.JavaFrames = true
+		case "--engine":
+			e, ok := config.NormalizeCFMLEngine(needValue())
+			if !ok || e == "" {
+				fmt.Fprintf(os.Stderr, "--engine takes adobe or lucee\n\n%s", debugUsage)
+				os.Exit(1)
+			}
+
+			fl.engine = e
 		case "--dap":
 			fl.dap = true
 		default:

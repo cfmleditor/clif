@@ -66,6 +66,10 @@ behind an SSH tunnel, never on production.
   --src <dir>               look for templates under dir by their trailing path
   --suspend-all             suspend the whole server on a stop, not just the request
   --java                    let steps stop in Java code as well as CFML
+  --engine <name>           the CFML engine: adobe or lucee. Defaults to
+                            cfmlEngine in .clif.json, else it is detected on attaching.
+                            Only Adobe ColdFusion is debugged here; Lucee has its
+                            own debugger, and is refused with a message
   --dap                     speak the Debug Adapter Protocol on stdin/stdout instead
                             of showing a prompt, for an editor's debug extension. The
                             editor's attach request carries host, port, pathMappings

@@ -18,6 +18,7 @@ import (
 
 type fakeDbg struct {
 	onEvent  func(cfdebug.Event)
+	opts     *cfdebug.Options
 	done     chan struct{}
 	bps      []cfdebug.BreakpointInfo
 	deleted  []int
@@ -237,7 +238,7 @@ func start(t *testing.T) (*client, *fakeDbg) {
 	fake := &fakeDbg{done: make(chan struct{})}
 	srv := New(outW)
 	srv.attach = func(_ context.Context, _ string, o *cfdebug.Options) (debugger, error) {
-		fake.onEvent = o.OnEvent
+		fake.onEvent, fake.opts = o.OnEvent, o
 
 		return fake, nil
 	}
@@ -493,5 +494,42 @@ func TestToRemote(t *testing.T) {
 		if got := s.toRemote(in); got != want {
 			t.Errorf("toRemote(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestEngineReachesTheSession(t *testing.T) {
+	c, fake := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{"cfmlEngine": "lucee"}))
+
+	if fake.opts.Engine != cfdebug.EngineLucee {
+		t.Fatalf("attach engine = %q: the request's cfmlEngine should reach cfdebug.Attach, which refuses it", fake.opts.Engine)
+	}
+}
+
+func TestDeclaredEngineIsTheDefault(t *testing.T) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+
+	var got cfdebug.Engine
+
+	srv := New(outW)
+	srv.engine = cfdebug.EngineAdobe
+	srv.attach = func(_ context.Context, _ string, o *cfdebug.Options) (debugger, error) {
+		got = o.Engine
+
+		return &fakeDbg{done: make(chan struct{})}, nil
+	}
+
+	go func() { _ = srv.Run(inR) }()
+
+	t.Cleanup(func() { _ = inW.Close() })
+
+	c := &client{t: t, in: inW, out: bufio.NewReader(outR)}
+	ok(t, c.send("attach", map[string]any{}))
+
+	if got != cfdebug.EngineAdobe {
+		t.Fatalf("engine = %q, want the project's", got)
 	}
 }

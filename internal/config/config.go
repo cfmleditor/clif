@@ -44,10 +44,13 @@ type JSON struct {
 	// CallerInferenceLimits optionally bounds batch caller-based argument inference.
 	CallerInferenceLimits *CallerInferenceLimits `json:"callerInferenceLimits,omitempty"`
 	WorkspaceName         string                 `json:"workspaceName"`
-	WorkspacePaths        []string               `json:"workspacePaths"`
-	WorkspaceIndexGlobs   []string               `json:"workspaceIndexGlobs"`
-	Mappings              map[string]string      `json:"mappings"`
-	ExpressionMappings    map[string]string      `json:"expressionMappings"`
+	// CFMLEngine names the CFML engine the project runs on: "adobe" or "lucee". Unset means unspecified, and engine-specific tools
+	// (clif debug) then detect it from the server they connect to.
+	CFMLEngine          string            `json:"cfmlEngine"`
+	WorkspacePaths      []string          `json:"workspacePaths"`
+	WorkspaceIndexGlobs []string          `json:"workspaceIndexGlobs"`
+	Mappings            map[string]string `json:"mappings"`
+	ExpressionMappings  map[string]string `json:"expressionMappings"`
 	// StartupFiles names templates that set up shared-scope variables for the
 	// whole workspace — a bootstrap included by every application, say.
 	// Their REQUEST, SESSION, APPLICATION and SERVER assignments type a
@@ -435,6 +438,29 @@ func JavaStubResolver(javaStubsPath string) Resolver {
 		Matcher: parser.JavaClass(),
 		Resolve: javaStubsPath + ".$1",
 		Prefix:  "createObject",
+	}
+}
+
+// The CFML engines cfmlEngine names. BoxLang is not supported.
+const (
+	EngineAdobe = "adobe"
+	EngineLucee = "lucee"
+)
+
+// NormalizeCFMLEngine lowercases and trims a cfmlEngine value (accepting the
+// common spellings: "coldfusion", "acf", "adobe coldfusion") and reports
+// whether it names a known engine. The empty string is valid and means
+// unspecified.
+func NormalizeCFMLEngine(name string) (string, bool) {
+	switch n := strings.ToLower(strings.TrimSpace(name)); n {
+	case "":
+		return "", true
+	case EngineAdobe, "acf", "coldfusion", "adobe coldfusion", "adobe-coldfusion":
+		return EngineAdobe, true
+	case EngineLucee, "railo":
+		return EngineLucee, true
+	default:
+		return n, false
 	}
 }
 
@@ -866,6 +892,9 @@ type Resolved struct {
 	Linting                  bool
 	LintMinSeverity          string
 	LintEngine               string
+	// CFMLEngine is cfmlEngine normalized: "adobe", "lucee", or ""
+	// when unset or not a known engine name.
+	CFMLEngine               string
 	LintIncludes             []string
 	LintRules                map[string]string
 	LintParameters           map[string]any
@@ -969,6 +998,10 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 	}
 
 	r.CustomTagPaths = ResolveCustomTagPaths(cfg.CustomTagPaths, dir)
+
+	if eng, ok := NormalizeCFMLEngine(cfg.CFMLEngine); ok {
+		r.CFMLEngine = eng
+	}
 
 	if cfg.Linting != nil {
 		r.Linting = BoolDefault(cfg.Linting.Enabled, false)
@@ -1172,6 +1205,10 @@ func Merge(base, over *JSON) *JSON {
 
 	if over.WorkspaceName != "" {
 		out.WorkspaceName = over.WorkspaceName
+	}
+
+	if over.CFMLEngine != "" {
+		out.CFMLEngine = over.CFMLEngine
 	}
 
 	if len(over.WorkspacePaths) > 0 {
