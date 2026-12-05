@@ -649,6 +649,21 @@ func (p *exprParser) call(name string) (*expr, error) {
 
 // ---- evaluation -------------------------------------------------------------
 
+// missingError is a key a struct lacks or an index an array does not reach.
+type missingError struct{ msg string }
+
+func (e *missingError) Error() string { return e.msg }
+
+// isMissing reports whether err is a value that is not there (an undefined
+// name, a missing key, an index past the end), as isNull and ?: read it.
+func isMissing(err error) bool {
+	var undef *undefinedError
+
+	var miss *missingError
+
+	return errors.As(err, &undef) || errors.As(err, &miss)
+}
+
 // undefinedError is a name that no scope holds.
 type undefinedError struct{ name string }
 
@@ -894,8 +909,7 @@ func (ev *evaluator) binary(e *expr) (cfVal, error) {
 	case "elvis":
 		v, err := ev.eval(e.args[0])
 
-		var undef *undefinedError
-		if errors.As(err, &undef) || err == nil && v.kind == cfNull {
+		if isMissing(err) || err == nil && v.kind == cfNull {
 			return ev.eval(e.args[1])
 		}
 
@@ -927,8 +941,9 @@ func (ev *evaluator) binary(e *expr) (cfVal, error) {
 	if err != nil {
 		// A bare word on the right of a comparison is the text itself when no
 		// variable has that name (`msg contains boom`).
+		// A dotted word too (`file eq report.pdf`): no variable has the name.
 		var undef *undefinedError
-		if _, isCompare := compareOps[e.op]; (isCompare || e.op == "ncontains") && e.args[1].bare() && errors.As(err, &undef) {
+		if _, isCompare := compareOps[e.op]; (isCompare || e.op == "ncontains") && e.args[1].static() && errors.As(err, &undef) {
 			r, err = strVal(e.args[1].raw), nil
 		}
 
@@ -1089,8 +1104,7 @@ func (ev *evaluator) isDefined(e *expr) (cfVal, error) {
 
 	v, err := ev.eval(arg)
 	if err != nil {
-		var undef *undefinedError
-		if e.op == "isnull" && errors.As(err, &undef) || e.op == "isdefined" {
+		if e.op == "isnull" && isMissing(err) || e.op == "isdefined" {
 			return boolVal(e.op == "isnull"), nil
 		}
 
@@ -1358,6 +1372,15 @@ func (s *Session) interpolate(th jdwp.ThreadID, frame int, msg string) string {
 			continue
 		}
 
+		// {{ is a literal {.
+		if i+1 < len(msg) && msg[i+1] == '{' {
+			out.WriteByte('{')
+
+			i++
+
+			continue
+		}
+
 		end := matchBrace(msg, i)
 		if end < 0 {
 			out.WriteString(msg[i:])
@@ -1365,7 +1388,12 @@ func (s *Session) interpolate(th jdwp.ThreadID, frame int, msg string) string {
 			break
 		}
 
-		out.WriteString(ev.render(msg[i+1 : end]))
+		// Braces that do not hold an expression (JSON-like text, {}) are text.
+		if _, err := parseExpr(msg[i+1 : end]); err != nil {
+			out.WriteString(msg[i : end+1])
+		} else {
+			out.WriteString(ev.render(msg[i+1 : end]))
+		}
 
 		i = end
 	}

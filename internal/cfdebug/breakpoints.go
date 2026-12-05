@@ -373,6 +373,7 @@ func parseHitCondition(text string) (*hitCondition, error) {
 		return nil, nil
 	}
 
+	typed := text
 	op := "=="
 
 	for _, c := range []string{"==", ">=", "<=", ">", "<", "%", "="} {
@@ -389,7 +390,7 @@ func parseHitCondition(text string) (*hitCondition, error) {
 
 	n, err := strconv.Atoi(text)
 	if err != nil || n < 1 || n > 1e9 {
-		return nil, fmt.Errorf("hit condition %q: expected a count such as 5, >= 5 or %% 3", text)
+		return nil, fmt.Errorf("hit condition %q: expected a count such as 5, >= 5 or %% 3", typed)
 	}
 
 	return &hitCondition{op: op, n: n}, nil

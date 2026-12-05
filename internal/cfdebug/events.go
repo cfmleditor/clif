@@ -223,16 +223,6 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		return
 	}
 
-	if h.reason == "step" && len(s.watches) > 0 {
-		if _, ok := s.watchOut[h.thread]; !ok {
-			// The user's own step landed: a watched write inside it was let go
-			// by watchMutation, so look for it here.
-			if w, detail := s.watchChanged(h.thread); w != nil {
-				h.watch, h.detail, h.reason = w, detail, "data breakpoint"
-			}
-		}
-	}
-
 	if h.reason == "step" {
 		if _, ok := s.watchOut[h.thread]; ok {
 			if h.watch, h.detail = s.watchStep(es, &h); h.watch == nil {
@@ -289,6 +279,14 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 
 	s.clearStep(h.thread)
 	delete(s.stepFrom, h.thread)
+
+	// The user's own step has landed (a watch's step-out became a stop above):
+	// a watched write inside it was let go by watchMutation, so look for it.
+	if h.reason == "step" && len(s.watches) > 0 {
+		if w, detail := s.watchChanged(h.thread); w != nil {
+			h.watch, h.detail, h.reason = w, detail, "data breakpoint"
+		}
+	}
 
 	name, _ := s.conn.ThreadName(h.thread)
 	st := Stop{
@@ -396,7 +394,9 @@ func (s *Session) pin(th, obj jdwp.ObjectID) {
 
 func (s *Session) releasePins(th jdwp.ThreadID) {
 	for o := range s.pinned[th] {
-		_ = s.conn.EnableCollection(o)
+		if s.watchPins[o] == 0 {
+			_ = s.conn.EnableCollection(o)
+		}
 	}
 
 	delete(s.pinned, th)

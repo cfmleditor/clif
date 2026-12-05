@@ -294,7 +294,7 @@ func (s *Session) member(th jdwp.ThreadID, v jdwp.Value, seg segment) (jdwp.Valu
 
 		val, found, err := s.lookupKey(th, v, seg.name)
 		if err == nil && !found {
-			err = fmt.Errorf("key %s does not exist", seg.name)
+			err = &missingError{fmt.Sprintf("key %s does not exist", seg.name)}
 		}
 
 		return val, err
@@ -304,7 +304,7 @@ func (s *Session) member(th jdwp.ThreadID, v jdwp.Value, seg segment) (jdwp.Valu
 		}
 
 		if seg.index < 1 || seg.index > s.size(th, v.Obj) {
-			return jdwp.Value{}, fmt.Errorf("index %d is out of range", seg.index)
+			return jdwp.Value{}, &missingError{fmt.Sprintf("index %d is out of range", seg.index)}
 		}
 
 		return s.invoke(th, v.Obj, "get", "(I)", jdwp.IntValue(conv.Int32(seg.index-1)))

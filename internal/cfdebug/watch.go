@@ -252,15 +252,43 @@ func (s *Session) installWatch(w *watch) error {
 		return errors.New("a data breakpoint watches a struct or an array, not " + className(s.classSig(ci)))
 	}
 
-	_ = s.conn.DisableCollection(w.parent)
+	s.holdWatch(w.parent)
 
 	if s.watchEntries(w, w.parent, isMutator) == 0 {
-		_ = s.conn.EnableCollection(w.parent)
+		s.dropWatch(w.parent)
 
 		return errors.New("found no method of " + className(s.classSig(ci)) + " to watch")
 	}
 
 	return nil
+}
+
+// holdWatch pins obj for a watch. JDWP's pin is not counted, so the session
+// counts: two watches on one scope pin it once and the last to go releases it,
+// and a thread's own pin (releasePins) never lets go of a watched object.
+func (s *Session) holdWatch(obj jdwp.ObjectID) {
+	if s.watchPins == nil {
+		s.watchPins = map[jdwp.ObjectID]int{}
+	}
+
+	if s.watchPins[obj] == 0 {
+		_ = s.conn.DisableCollection(obj)
+	}
+
+	s.watchPins[obj]++
+}
+
+func (s *Session) dropWatch(obj jdwp.ObjectID) {
+	if s.watchPins[obj] == 0 {
+		return
+	}
+
+	s.watchPins[obj]--
+
+	if s.watchPins[obj] == 0 {
+		delete(s.watchPins, obj)
+		_ = s.conn.EnableCollection(obj)
+	}
 }
 
 // watchEntries puts an entry breakpoint, limited to obj, on each method of
@@ -333,10 +361,10 @@ func (s *Session) watchVariable(th jdwp.ThreadID, w *watch) {
 		return
 	}
 
-	_ = s.conn.DisableCollection(v.Obj)
+	s.holdWatch(v.Obj)
 
 	if s.watchEntries(w, v.Obj, isVariableSetter) == 0 {
-		_ = s.conn.EnableCollection(v.Obj)
+		s.dropWatch(v.Obj)
 
 		return
 	}
@@ -386,10 +414,10 @@ func (s *Session) DeleteWatch(id int) int {
 			delete(s.watchReqs, req)
 		}
 
-		_ = s.conn.EnableCollection(w.parent)
+		s.dropWatch(w.parent)
 
 		if w.varObj != 0 {
-			_ = s.conn.EnableCollection(w.varObj)
+			s.dropWatch(w.varObj)
 		}
 
 		n++

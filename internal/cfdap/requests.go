@@ -396,6 +396,11 @@ func (s *Server) stackTrace(d debugger, r *request) (any, error) {
 		return nil, err
 	}
 
+	// The stand-in thread has no stack: nothing it names is stopped.
+	if a.ThreadID == anyRequest {
+		return map[string]any{"stackFrames": []any{}, "totalFrames": 0}, nil
+	}
+
 	t := cfdebug.ThreadID(a.ThreadID)
 
 	frames, err := d.Frames(t)
@@ -709,6 +714,16 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 	}
 
 	t := cfdebug.ThreadID(a.ThreadID)
+
+	// The stand-in thread stands for every request: continuing it continues
+	// them all, and there is nothing of it to step.
+	if a.ThreadID == anyRequest {
+		if r.Command != "continue" {
+			return nil, errors.New("no request is stopped to " + r.Command)
+		}
+
+		a.ThreadID = 0
+	}
 
 	switch r.Command {
 	case "continue":

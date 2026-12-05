@@ -140,6 +140,7 @@ type Session struct {
 	// mutation of a watched container. See watch.go.
 	watches   []*watch
 	watchReqs map[int32]*watch
+	watchPins map[jdwp.ObjectID]int
 	watchOut  map[jdwp.ThreadID]time.Time
 
 	// catchMu guards the exception catchpoints, by class signature.

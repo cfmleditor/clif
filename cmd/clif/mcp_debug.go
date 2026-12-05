@@ -528,7 +528,7 @@ func (d *mcpDebug) setBreak(s cfdebug.Debugger, a *debugArgs) (any, error) {
 
 	res := breakpointList([]cfdebug.BreakpointInfo{bi})[0]
 	if len(bi.Sources) == 0 {
-		res["note"] = "pending: set once the server compiles that template (the first request for it)"
+		res["note"] = "pending: set once the server compiles that template or component (the first request for it)"
 	}
 
 	return res, nil

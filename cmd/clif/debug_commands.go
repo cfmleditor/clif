@@ -168,6 +168,8 @@ func (r *debugREPL) cmdBreak(arg string) error {
 
 		if len(bi.Sources) == 0 {
 			r.printf("Breakpoint %d on function %s, pending until its component is compiled\n", bi.ID, spec)
+		} else {
+			r.printf("Breakpoint %d on function %s at %s:%d\n", bi.ID, spec, bi.File, bi.ActualLine)
 		}
 
 		return nil

@@ -122,7 +122,7 @@ func TestLogpointWritesAndDoesNotStop(t *testing.T) {
 		}
 	}
 
-	if !strings.HasPrefix(logs[0], "id=1 total=7 who=Ada, dev <variable nosuch is undefined> <") {
+	if !strings.HasPrefix(logs[0], "id=1 total=7 who=Ada, dev <variable nosuch is undefined> {1 +}") {
 		t.Errorf("first message = %q", logs[0])
 	}
 
@@ -173,5 +173,38 @@ func TestSetKeepsNumbersThatDoNotPrintBackAsTyped(t *testing.T) {
 
 	if f, ok := cfmlNumber("42"); !ok || strconv.FormatFloat(f, 'f', -1, 64) != "42" {
 		t.Error("42 should be a number")
+	}
+}
+
+func TestHitConditionErrorQuotesWhatWasTyped(t *testing.T) {
+	_, err := parseHitCondition(">= x")
+	if err == nil || !strings.Contains(err.Error(), `">= x"`) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestLogMessagesTakeBracesThatAreNotExpressions(t *testing.T) {
+	h := attach(t)
+	h.breakAt("index.cfm", 24, "")
+	h.waitStop()
+
+	s := h.s
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.heldLive(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for in, want := range map[string]string{
+		`state {a: 1} total={total}`: `state {a: 1} total=6`,
+		`literal {{ and {}`:          `literal { and {}`,
+		`n={total + 1}`:              `n=7`,
+	} {
+		if got := s.interpolate(st.thread, 0, in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
 	}
 }
