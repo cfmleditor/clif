@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// TracePath, when set, names a file every DAP message is appended to, one line
+// TracePath names a file every DAP message is appended to when it is set, one line
 // each ("<-" from the client, "->" to it), with a time. It is how to see what
 // an editor actually sends: set it with `clif debug --dap --trace FILE` or the
 // CLIF_DAP_TRACE environment variable (an editor's launch config rarely gives
