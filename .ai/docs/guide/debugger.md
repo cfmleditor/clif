@@ -259,3 +259,23 @@ Edit the Java and the `.cfm` together, and keep them line for line:
 - Evaluating CFML expressions beyond paths (function calls, arithmetic). Conditions
   compare a path with a literal for that reason.
 - Watching a variable for changes, and hit counts as conditions.
+
+## Live tests
+
+`internal/cfdap/live_test.go` drives the adapter against a real Adobe ColdFusion: breakpoint,
+stack, values, set value, step, continue, Pause with no thread id, and disconnect while
+stopped. They skip unless told where the server is, so CI (which has none) passes:
+
+```
+CLIF_TEST_JDWP=127.0.0.1:5005 CLIF_TEST_URL=http://localhost:8500/clifdbg \
+CLIF_TEST_REMOTE=/app/clifdbg go test ./internal/cfdap -run Live -v
+```
+
+The server must serve `testdata/livedebug` at that URL (`CLIF_TEST_REMOTE` is where it sees
+that directory). One debugger can attach to a JVM at a time, so detach other tools first.
+
+To enable JDWP on ColdFusion, add `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005`
+to `java.args` in `cfusion/bin/jvm.config` (or ColdFusion Administrator > Server Settings > Java
+and JVM > JVM Arguments) and restart. `suspend=n` is required; `*:5005` is needed in a container,
+since a bare port listens on localhost only. JDWP has no authentication: publish it on
+127.0.0.1 only and keep it out of shared or production servers.

@@ -153,6 +153,8 @@ type client struct {
 	out  *bufio.Reader
 	seq  int
 	evts []map[string]any
+	// wait is how long to wait for the adapter; the live tests set it longer.
+	wait time.Duration
 }
 
 func (c *client) send(cmd string, args any) map[string]any {
@@ -208,7 +210,7 @@ func (c *client) read() map[string]any {
 		}
 
 		return r.m
-	case <-time.After(5 * time.Second):
+	case <-time.After(cmpWait(c.wait)):
 		c.t.Fatal("timed out waiting for the adapter")
 	}
 
@@ -605,4 +607,12 @@ func TestTraceRecordsBothDirectionsAndHidesSecrets(t *testing.T) {
 	if strings.Contains(got, "hunter2") || !strings.Contains(got, `"secret":"***"`) {
 		t.Fatalf("secret not hidden: %s", got)
 	}
+}
+
+func cmpWait(d time.Duration) time.Duration {
+	if d == 0 {
+		return 5 * time.Second
+	}
+
+	return d
 }
