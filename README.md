@@ -844,6 +844,64 @@ edge the map does not have, so on a workspace resolving around half its call sit
 "nothing calls this" means rather less than it looks like it does. That is also why
 the unreferenced list is described as candidates rather than as dead code.
 
+## Debugging CFML on ColdFusion
+
+`clif debug` is a debugger for CFML running on Adobe ColdFusion: breakpoints on
+template lines, stepping, stack traces in CFML terms, and the CF scopes. It
+attaches to the server's JVM over JDWP, the Java debug protocol ColdFusion
+Builder's line debugger also uses, since ColdFusion compiles every template to
+JVM bytecode that keeps the template's path and line numbers.
+
+Start ColdFusion with the JDWP agent, in `cfusion/bin/jvm.config`'s `java.args`
+(ColdFusion Administrator's Debugger Settings can add it too), and restart it:
+
+```
+-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005
+```
+
+**Whoever can connect to that port can run code in the server.** Keep it on
+localhost, or reach a remote server over an SSH tunnel
+(`ssh -L 5005:127.0.0.1:5005 cfserver`); never enable it on production.
+
+```
+$ clif debug --map /var/www=$HOME/src/site --break index.cfm:42 5005
+Attached to OpenJDK 64-Bit Server VM 17.0.9 at localhost:5005; 312 compiled templates loaded.
+Breakpoint 1 resolved at /var/www/index.cfm:42
+(clif debug)
+* Breakpoint 1 in thread "ajp-nio-8018-exec-3"
+  at /var/www/index.cfm:42
+       41  <cfset user = userService.get(url.id)>
+  =>   42  <cfif user.isActive()>
+(clif debug) print url.id
+url.id = "17"
+(clif debug) dump user 1
+```
+
+- **Breakpoints** name a template by its path, or any trailing part of it
+  (`index.cfm`, `admin/index.cfm`), case-insensitively, as `file:line`, with an
+  optional condition: `break cart.cfc:88 if arguments.qty gt 10` (operators `eq`,
+  `neq`, `gt`, `lt`, `gte`, `lte`, `contains`, or `==`, `!=`, `>`, ...). One set before
+  its template is compiled waits for it, and a recompiled template gets its
+  breakpoints again.
+- **Only the request that hits a breakpoint stops**; the server goes on serving
+  others (`--suspend-all` stops everything). Several stopped requests are listed by
+  `threads` and chosen with `thread <n>`.
+- **Stepping** (`next`, `step`, `out`) stays in CFML: `step` on a `<cfinclude>` or a
+  function call goes to the template or function, never into the ColdFusion
+  runtime (`--java` lets it).
+- **Expressions** are CFML paths: `print variables.user.name`, `print
+  local.items[1]`, `print form["first-name"]`; an unscoped name is looked up in the
+  order CFML uses. `dump`, `scopes`, and `set <expr> = <value>` to change one.
+- **Exceptions:** `catch coldfusion.runtime.CustomException` stops where one is
+  thrown (any Java class, and its subclasses), at the nearest CFML frame.
+- `--map <server>=<local>` and `--src <dir>` find templates' source on your machine,
+  for `list` and the lines shown at a stop.
+- `quit`, Ctrl-C or the end of input detaches: every breakpoint is cleared and every
+  stopped request resumes.
+
+`help` at the prompt lists the commands. The debugger is built as a library
+(`internal/cfdebug`) apart from this prompt, so an editor can drive it too.
+
 ## Configuration
 
 Place a `.clif.json` file in your project root to enable daemon mode and configure workspace indexing.

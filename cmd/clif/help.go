@@ -36,6 +36,7 @@ func subcommands() map[string]subcommand {
 		"suppressions":    {cmdSuppressions, suppressionsUsage},
 		"hook":            {cmdHook, hookUsage},
 		"explain":         {cmdExplain, explainUsage},
+		"debug":           {cmdDebug, debugUsage},
 	}
 }
 
@@ -46,6 +47,48 @@ func wantsHelp(args []string) bool {
 		return a == "-h" || a == "--help"
 	})
 }
+
+const debugUsage = `usage: clif debug [options] [[host:]port]
+
+Debug CFML running on Adobe ColdFusion: attach to the server's JVM over
+JDWP (default localhost:5005), set breakpoints on template lines, step,
+and read the CF scopes. Detaching (quit, Ctrl-C, end of input) clears every
+breakpoint and resumes every thread.
+
+The server must run with the JDWP agent, e.g. in cfusion/bin/jvm.config:
+  -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005
+JDWP lets whoever connects run code in the server: keep it on localhost or
+behind an SSH tunnel, never on production.
+
+  --break, -b <file>:<line>[ if <cond>]
+                            set a breakpoint on attaching (repeatable)
+  --map <server>=<local>    map a server path prefix to a local one, to show source
+  --src <dir>               look for templates under dir by their trailing path
+  --suspend-all             suspend the whole server on a stop, not just the request
+  --java                    let steps stop in Java code as well as CFML
+  --engine <name>           the CFML engine: adobe or lucee. Defaults to
+                            cfmlEngine in .clif.json, else it is detected on attaching.
+                            Adobe ColdFusion is debugged over JDWP. For lucee, clif
+                            talks DAP to Lucee's own debugger (its Extension
+                            Debugger): at the prompt, or with --dap as a proxy for
+                            an editor
+  --connect <host:port>     lucee: where its debugger listens (default
+                            localhost:10000); either part may be left out
+  --secret <s>              lucee: the debugger's LUCEE_DAP_SECRET (or set that
+                            variable). With --dap the attach request's own secret
+                            is used
+  --listen <host:port>      with --dap: serve one DAP client on this TCP address
+                            (not stdio), attached to the JDWP address given
+                            as the positional argument. Keep it on localhost
+  --trace <file>            with --dap: append every DAP message to this file, to see what
+                            an editor sends (or set CLIF_DAP_TRACE; secrets are hidden)
+  --dap                     speak the Debug Adapter Protocol on stdin/stdout instead
+                            of showing a prompt, for an editor's debug extension. The
+                            editor's attach request carries host, port, pathMappings
+                            and sourceRoots; the other options here do not apply
+
+Type help at the (clif debug) prompt for its commands.
+`
 
 const parseUsage = `usage: clif parse <file-or-dir> [...]
 

@@ -237,9 +237,10 @@ The binary is an LSP server by default; `os.Args[1]` selects a subcommand
 | `refs` | `refs [--mermaid] <component-or-function> <dir> [...]` — find references |
 | `deps` | `deps [--mermaid] <dir-or-file> [...]` — transitive dependency graph, built through `deps.Build` so the CLI and `clif.exportDeps` answer alike |
 | `graph` | `graph [--level function\|call\|file\|package] [--format text\|json\|jsonl\|dot\|mermaid\|html] [--db <file>] [--out <f>] [--live\|--detached\|--from <id>] [--under <p>] <dir> [...]` — whole-project code map |
-| `mcp` | `mcp [--db <file>] [--root <dir>] [--allow-lint] [--map-only] [--no-explain]` — serve the workspace over MCP on stdio: unresolved, refs and explain from source, the map's tools with `--db`, CFLint with `--allow-lint`. Writes nothing: the map is opened read-only (`store.OpenReadOnly`), and every path a tool is given must lie under `--root` (or the map's root, or the working directory) after symlinks |
+| `mcp` | `mcp [--db <file>] [--root <dir>] [--allow-lint] [--allow-debug] [--map-only] [--no-explain]` — serve the workspace over MCP on stdio: unresolved, refs and explain from source, the map's tools with `--db`, CFLint with `--allow-lint`, a step debugger for a running server with `--allow-debug`. Writes nothing: the map is opened read-only (`store.OpenReadOnly`), and every path a tool is given must lie under `--root` (or the map's root, or the working directory) after symlinks |
 | `explain` | `explain [--root <dir>] [--no-infer-args] <file> <line> [call-substring]` — trace how a call site resolved, and what the unresolved report does with it |
 | `unresolved-diff` | `unresolved-diff [--show <n>] [--root <dir>] <before.json> <after.json>` — compare two `unresolved --json` runs finding by finding, the removed and added grouped by reason. How to judge a resolution change: run the old and the new build over a corpus, save each `--json`, diff them (`make resolution-report BASELINE=… SHOW=5` does the same through `unresolved.Diff`) |
+| `debug` | `debug [--map <server>=<local>] [--src <dir>] [--break <file>:<line>] [--suspend-all] [--java] [--engine adobe\|lucee] [--dap [--listen <addr>] [--trace <file>]] [--connect <host:port>] [--secret <s>] [[host:]port]` — interactive CFML debugger for a running server: Adobe ColdFusion over JDWP (`cmd/clif/debug*.go` over `internal/cfdebug`), Lucee through its own DAP debugger; `--dap` serves the Debug Adapter Protocol to an editor; see [`debugger.md`](.ai/docs/guide/debugger.md) |
 | `version`, `help` | |
 
 `cmd/cfparse` is a separate debug binary for parser development (timing + `-cpuprofile`).
@@ -351,6 +352,11 @@ Editor document change
 | `internal/lex` | Byte classes and small string helpers several packages had each written for themselves (`IsIdent`, `IsWord`, `SkipSpace`, `LowerASCII`, `HasPrefixFold`, `ContainsFold`, `UTF16Len`, and the `Wild` backtracking matcher behind `placeholderGlob` and `wildPattern`); imports only the standard library (`strings`, `slices`, `unicode/utf8`), so the parser may use it. Only definitions that were byte-for-byte alike are here: a package whose rule differs keeps its own under a name that says how, and each helper's test holds it to every definition it replaced |
 | `internal/testutil` | Helpers the packages' tests share (`Testdata`); production code does not import it |
 | `internal/conv` | Range-checked integer conversions (`Uint32`, `Uint32FromUint`, `Int32`) for LSP line and column numbers; imports only `math` |
+| `internal/jdwp` | Java Debug Wire Protocol client (standard library and `internal/conv` only): handshake, reply routing by packet id, an unbounded event queue, and the commands the debugger needs. Values decode at their wire width with `encoding/binary`, never by narrowing conversions |
+| `internal/cfdap` | The Debug Adapter Protocol server in front of `cfdebug` (what VS Code and Zed run), the Lucee byte proxy (`proxy.go`), the message trace (`trace.go`) and the live tests against a real ColdFusion (`live_test.go`, skipped without `CLIF_TEST_JDWP`) |
+| `internal/dapclient` | A DAP client: Content-Length framing, request/response matching, an ordered event queue |
+| `internal/cfdebug/dapsession` | `cfdebug.Debugger` over DAP, so the prompt and the MCP `debug` tool can drive Lucee's own debugger |
+| `internal/cfdebug` | The CFML debugger behind `clif debug`, frontend-neutral (no printing; events go to `Options.OnEvent`): template-line breakpoints mapped to ColdFusion's compiled classes, CFML-only stepping, CF scopes through the page context, expressions, conditions, catchpoints. Read [`debugger.md`](.ai/docs/guide/debugger.md) before changing its locking |
 | `internal/confine` | Keeps a write, or an MCP tool's path, inside given roots after resolving symlinks (a link at the final name and a linked directory above it). A link that stays inside is followed; one that leaves is refused |
 
 
@@ -370,6 +376,7 @@ enforces and a mistake someone already made.
 | [`text-and-includes.md`](.ai/docs/guide/text-and-includes.md) | `#...#` in text, `cfinclude` scope, included-template and Mura/ColdBox argument rules |
 | [`resolvers.md`](.ai/docs/guide/resolvers.md) | `internal/resolve`, `componentResolvers`, framework presets and stubs, expression mappings, `noFollow`, triaging unresolved calls, Java stubs |
 | [`testing.md`](.ai/docs/guide/testing.md) | writing tests, and what `make lint` demands and why |
+| [`debugger.md`](.ai/docs/guide/debugger.md) | `internal/jdwp`, `internal/cfdebug`, `clif debug`: what ColdFusion's compiled classes look like, the lock order and why class loads never take `mu`, and the JVM fixture its tests run |
 | [`verification.md`](.ai/docs/guide/verification.md) | before you call a change done: mutation checks, corpus diffs, benchmarks, scaling tests |
 
 Research, plans and audits stay in `.ai/docs/`.
@@ -382,6 +389,8 @@ the user-facing view and all `formatting` defaults.
 | Field | Purpose |
 |---|---|
 | `workspaceName` | Required for daemon mode; derives the socket path |
+| `cfmlEngine` | `adobe` or `lucee` (aliases coldfusion/acf/railo); engine-specific tools (`clif debug`) take it as declared and refuse the other engine's server |
+| `debugger` | `remoteRoot` (where this directory is on the server) and `pathMappings` (further server roots) for `clif debug`'s breakpoints and source; see [`debugger.md`](.ai/docs/guide/debugger.md) |
 | `workspacePaths`, `workspaceIndexGlobs` | Which roots / `.cfc` files to index |
 | `mappings` | Virtual dot-path root → directory. A workspace folder implies one of its own name (`Resolver.inFolderNamed`, `cfpath.InFolderNamed`), tried after every mapping and relative lookup, so explicit entries are needed only for roots that are not a folder's name |
 | `startupFiles` | Templates whose shared-scope assignments (`REQUEST.`, `SESSION.`, `APPLICATION.`, `SERVER.`) type a variable for the whole workspace; a leading `/` is a template path resolved like a `cfinclude`. The same lookup reads the templates the governing `Application.cfc` includes with no config (`internal/resolve/startup.go`), and is the last step in `receiverComponent`. It types the RHS itself rather than re-entering `canResolveCall`, so its recursion has its own visited set and its answer is deterministic under the parallel scan |

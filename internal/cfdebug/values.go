@@ -1,0 +1,491 @@
+package cfdebug
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/jdwp"
+)
+
+// Variable is a value in the server, described for display. A struct, an
+// array or a Java object can be expanded: Ref is non-zero and Children lists
+// what it holds. A Ref is valid until its thread resumes.
+type Variable struct {
+	Name  string
+	Value string
+	// Type is "string", "number", "boolean", "null", "struct", "array", or
+	// a Java class name.
+	Type string
+	val  jdwp.Value
+	Ref  uint64
+	// Len counts a struct's keys or an array's elements, -1 otherwise.
+	Len int
+}
+
+type valueKind int
+
+const (
+	kindObject valueKind = iota
+	kindMap
+	kindList
+	kindScalar
+)
+
+// maxShown caps the entries a single expansion reads.
+const maxShown = 500
+
+var scalarTypes = []string{
+	"Ljava/lang/Number;", "Ljava/lang/Boolean;", "Ljava/lang/Character;",
+	"Ljava/lang/CharSequence;", "Ljava/util/Date;", "Ljava/time/temporal/Temporal;",
+	"Ljava/util/UUID;",
+}
+
+func (s *Session) kindOf(ci *classInfo) valueKind {
+	sup := s.supertypes(ci)
+
+	switch {
+	case sup["Ljava/util/Map;"]:
+		return kindMap
+	case sup["Ljava/util/List;"]:
+		return kindList
+	}
+
+	for _, t := range scalarTypes {
+		if sup[t] {
+			return kindScalar
+		}
+	}
+
+	return kindObject
+}
+
+// invoke runs an instance method on obj in a stopped thread. Results are
+// kept from garbage collection until the thread resumes.
+func (s *Session) invoke(th, obj jdwp.ObjectID, name, sigPrefix string, args ...jdwp.Value) (jdwp.Value, error) {
+	rt, err := s.conn.ObjectType(obj)
+	if err != nil {
+		return jdwp.Value{}, err
+	}
+
+	ci := s.class(rt, "")
+
+	owner, m := s.findMethod(ci, name, sigPrefix)
+	if m == nil {
+		return jdwp.Value{}, fmt.Errorf("%s has no method %s", className(s.classSig(ci)), name)
+	}
+
+	s.invoking.Store(uint64(th))
+	ret, exc, err := s.conn.InvokeMethod(&jdwp.Invocation{
+		Object: obj, Thread: th, Class: owner.id, Method: m.ID, Args: args,
+		Options: jdwp.InvokeSingleThreaded,
+	})
+	s.invoking.Store(0)
+
+	if err != nil {
+		return jdwp.Value{}, err
+	}
+
+	if exc != 0 {
+		s.pin(th, exc)
+
+		erc, _ := s.conn.ObjectType(exc)
+
+		return jdwp.Value{}, fmt.Errorf("%s() threw %s", name, className(s.classSig(s.class(erc, ""))))
+	}
+
+	if ret.IsObject() {
+		s.pin(th, ret.Obj)
+	}
+
+	return ret, nil
+}
+
+func (s *Session) newString(th jdwp.ObjectID, text string) (jdwp.Value, error) {
+	id, err := s.conn.CreateString(text)
+	if err != nil {
+		return jdwp.Value{}, err
+	}
+
+	s.pin(th, id)
+
+	return jdwp.ObjectValue(jdwp.TagString, id), nil
+}
+
+// text returns a value as CFML would print it: a string's characters, a
+// number's digits, an object's toString().
+func (s *Session) text(th jdwp.ObjectID, v jdwp.Value) (string, error) {
+	switch {
+	case !v.IsObject():
+		return v.PrimitiveString(), nil
+	case v.IsNull():
+		return "", nil
+	case v.Tag == jdwp.TagString:
+		return s.conn.StringValue(v.Obj)
+	}
+
+	r, err := s.invoke(th, v.Obj, "toString", "()Ljava/lang/String;")
+	if err != nil {
+		return "", err
+	}
+
+	if r.IsNull() {
+		return "", nil
+	}
+
+	return s.conn.StringValue(r.Obj)
+}
+
+func (s *Session) size(th, obj jdwp.ObjectID) int {
+	r, err := s.invoke(th, obj, "size", "()I")
+	if err != nil {
+		return -1
+	}
+
+	n, ok := r.Int32()
+	if !ok {
+		return -1
+	}
+
+	return int(n)
+}
+
+// describe summarises a value.
+func (s *Session) describe(th jdwp.ObjectID, name string, v jdwp.Value) Variable {
+	out := Variable{Name: name, val: v, Len: -1}
+
+	switch {
+	case !v.IsObject():
+		out.Value = v.PrimitiveString()
+		out.Type = primType(v.Tag)
+
+		return out
+	case v.IsNull():
+		out.Type, out.Value = "null", "[null]"
+
+		return out
+	case v.Tag == jdwp.TagString:
+		text, err := s.conn.StringValue(v.Obj)
+		out.Type, out.Value = "string", strconv.Quote(text)
+
+		if err != nil {
+			out.Value = "<" + err.Error() + ">"
+		}
+
+		return out
+	}
+
+	s.describeObject(th, &out)
+
+	return out
+}
+
+func primType(tag byte) string {
+	switch tag {
+	case jdwp.TagBoolean:
+		return "boolean"
+	case jdwp.TagChar:
+		return "char"
+	}
+
+	return "number"
+}
+
+func (s *Session) describeObject(th jdwp.ObjectID, out *Variable) {
+	obj := out.val.Obj
+
+	rt, err := s.conn.ObjectType(obj)
+	if err != nil {
+		out.Type, out.Value = "object", "<"+err.Error()+">"
+
+		return
+	}
+
+	ci := s.class(rt, "")
+	sig := s.classSig(ci)
+	out.Type = className(sig)
+
+	if strings.HasPrefix(sig, "[") {
+		n, _ := s.conn.ArrayLength(obj)
+		out.Value, out.Ref, out.Len = fmt.Sprintf("%s[%d]", className(sig[1:]), n), uint64(obj), n
+
+		return
+	}
+
+	// A function (UDF) is a class named for its template and, after $func, its
+	// own name: cfkernel2ecfc242478162$funcGETCORE.
+	if _, name, ok := strings.Cut(out.Type, "$func"); ok && name != "" {
+		out.Type, out.Value = "function", "function "+strings.TrimPrefix(name, "_")
+
+		return
+	}
+
+	switch s.kindOf(ci) {
+	case kindMap:
+		out.Len = s.size(th, obj)
+		out.Type, out.Value, out.Ref = "struct", fmt.Sprintf("struct [%d keys]", out.Len), uint64(obj)
+
+		return
+	case kindList:
+		out.Len = s.size(th, obj)
+		out.Type, out.Value, out.Ref = "array", fmt.Sprintf("array [%d]", out.Len), uint64(obj)
+
+		return
+	case kindScalar:
+		out.Value, _ = s.text(th, out.val)
+		out.Value = wholeNumber(out.Type, out.Value)
+
+		return
+	case kindObject:
+	}
+
+	if s.isQuery(ci) {
+		s.describeQuery(th, out)
+
+		return
+	}
+
+	text, err := s.text(th, out.val)
+	if err != nil {
+		text = out.Type
+	}
+
+	out.Value, out.Ref = truncate(text, 200), uint64(obj)
+}
+
+// wholeNumber drops the ".0" Java prints after a whole double, since CFML
+// numbers are untyped and 4 is how its author wrote it.
+func wholeNumber(typ, text string) string {
+	if typ == "Double" || typ == "Float" || typ == "java.lang.Double" || typ == "java.lang.Float" {
+		if t, ok := strings.CutSuffix(text, ".0"); ok {
+			return t
+		}
+	}
+
+	return text
+}
+
+func truncate(text string, n int) string {
+	if r := []rune(text); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+
+	return text
+}
+
+// Children lists what an expandable Variable holds: a struct's keys, an
+// array's elements (named [1], [2], ... as CFML indexes them), or a Java
+// object's fields. At most limit entries are read (0: a default cap).
+func (s *Session) Children(t ThreadID, ref uint64, limit int) ([]Variable, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.heldLive(t)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.children(st.thread, jdwp.ObjectValue(jdwp.TagObject, jdwp.ObjectID(ref)), limit)
+}
+
+func (s *Session) children(th jdwp.ObjectID, v jdwp.Value, limit int) ([]Variable, error) {
+	if limit <= 0 || limit > maxShown {
+		limit = maxShown
+	}
+
+	if v.IsNull() || !v.IsObject() {
+		return nil, nil
+	}
+
+	rt, err := s.conn.ObjectType(v.Obj)
+	if err != nil {
+		return nil, err
+	}
+
+	ci := s.class(rt, "")
+	if sig := s.classSig(ci); strings.HasPrefix(sig, "[") {
+		return s.arrayChildren(th, v.Obj, limit)
+	}
+
+	switch s.kindOf(ci) {
+	case kindMap:
+		return s.mapChildren(th, v.Obj, limit)
+	case kindList:
+		arr, err := s.invoke(th, v.Obj, "toArray", "()[Ljava/lang/Object;")
+		if err != nil {
+			return nil, err
+		}
+
+		return s.arrayChildren(th, arr.Obj, limit)
+	case kindScalar:
+		return nil, nil
+	case kindObject:
+	}
+
+	if s.isQuery(ci) {
+		return s.queryChildren(th, v.Obj, limit)
+	}
+
+	return s.fieldChildren(th, v.Obj, ci, limit)
+}
+
+func (s *Session) arrayChildren(th, arr jdwp.ObjectID, limit int) ([]Variable, error) {
+	n, err := s.conn.ArrayLength(arr)
+	if err != nil {
+		return nil, err
+	}
+
+	vals, err := s.conn.ArrayValues(arr, 0, min(n, limit))
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]Variable, 0, len(vals))
+	for i, v := range vals {
+		out = append(out, s.describe(th, fmt.Sprintf("[%d]", i+1), v))
+	}
+
+	return out, nil
+}
+
+type entry struct {
+	key   string
+	value jdwp.Value
+}
+
+// entries reads a java.util.Map's entries, at most limit of them.
+func (s *Session) entries(th, m jdwp.ObjectID, limit int) ([]entry, error) {
+	set, err := s.invoke(th, m, "entrySet", "()Ljava/util/Set;")
+	if err != nil {
+		return nil, err
+	}
+
+	arr, err := s.invoke(th, set.Obj, "toArray", "()[Ljava/lang/Object;")
+	if err != nil {
+		return nil, err
+	}
+
+	n, err := s.conn.ArrayLength(arr.Obj)
+	if err != nil {
+		return nil, err
+	}
+
+	vals, err := s.conn.ArrayValues(arr.Obj, 0, min(n, limit))
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]entry, 0, len(vals))
+
+	for _, e := range vals {
+		k, err := s.invoke(th, e.Obj, "getKey", "()Ljava/lang/Object;")
+		if err != nil {
+			return nil, err
+		}
+
+		val, err := s.invoke(th, e.Obj, "getValue", "()Ljava/lang/Object;")
+		if err != nil {
+			return nil, err
+		}
+
+		key, _ := s.text(th, k)
+		out = append(out, entry{key: key, value: val})
+	}
+
+	return out, nil
+}
+
+func (s *Session) mapChildren(th, m jdwp.ObjectID, limit int) ([]Variable, error) {
+	es, err := s.entries(th, m, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]Variable, 0, len(es))
+	for _, e := range es {
+		out = append(out, s.describe(th, e.key, e.value))
+	}
+
+	return out, nil
+}
+
+func (s *Session) fieldChildren(th, obj jdwp.ObjectID, ci *classInfo, limit int) ([]Variable, error) {
+	var out []Variable
+
+	for _, c := range s.hierarchy(ci) {
+		var ids []jdwp.FieldID
+
+		var names []string
+
+		for _, f := range s.fields(c) {
+			if f.Mod&jdwp.ModStatic == 0 {
+				ids = append(ids, f.ID)
+				names = append(names, f.Name)
+			}
+		}
+
+		if len(ids) == 0 {
+			continue
+		}
+
+		vals, err := s.conn.ObjectValues(obj, ids)
+		if err != nil {
+			return out, err
+		}
+
+		for i, v := range vals {
+			if len(out) >= limit {
+				return out, nil
+			}
+
+			out = append(out, s.describe(th, names[i], v))
+		}
+	}
+
+	return out, nil
+}
+
+// Dump renders a Variable and, to depth levels, what it holds, indented,
+// in the spirit of <cfdump>.
+func (s *Session) Dump(t ThreadID, v *Variable, depth int) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.heldLive(t)
+	if err != nil {
+		return "", err
+	}
+
+	var b strings.Builder
+
+	s.dump(&b, st.thread, v, depth, "")
+
+	return b.String(), nil
+}
+
+func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth int, indent string) {
+	fmt.Fprintf(b, "%s%s = %s", indent, v.Name, v.Value)
+
+	if v.Ref == 0 || depth <= 0 {
+		b.WriteString("\n")
+
+		return
+	}
+
+	b.WriteString("\n")
+
+	kids, err := s.children(th, v.val, 0)
+	if err != nil {
+		fmt.Fprintf(b, "%s  <%v>\n", indent, err)
+
+		return
+	}
+
+	for i := range kids {
+		s.dump(b, th, &kids[i], depth-1, indent+"  ")
+	}
+
+	if v.Len > len(kids) {
+		fmt.Fprintf(b, "%s  … %d more\n", indent, v.Len-len(kids))
+	}
+}

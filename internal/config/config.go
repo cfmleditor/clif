@@ -44,10 +44,16 @@ type JSON struct {
 	// CallerInferenceLimits optionally bounds batch caller-based argument inference.
 	CallerInferenceLimits *CallerInferenceLimits `json:"callerInferenceLimits,omitempty"`
 	WorkspaceName         string                 `json:"workspaceName"`
-	WorkspacePaths        []string               `json:"workspacePaths"`
-	WorkspaceIndexGlobs   []string               `json:"workspaceIndexGlobs"`
-	Mappings              map[string]string      `json:"mappings"`
-	ExpressionMappings    map[string]string      `json:"expressionMappings"`
+	// CFMLEngine names the CFML engine the project runs on: "adobe" or "lucee". Unset means unspecified, and engine-specific tools
+	// (clif debug) then detect it from the server they connect to.
+	CFMLEngine string `json:"cfmlEngine"`
+	// Debugger holds what clif debug needs to know about where this project
+	// lives on the server it debugs. See DebuggerConfig.
+	Debugger            *DebuggerConfig   `json:"debugger,omitempty"`
+	WorkspacePaths      []string          `json:"workspacePaths"`
+	WorkspaceIndexGlobs []string          `json:"workspaceIndexGlobs"`
+	Mappings            map[string]string `json:"mappings"`
+	ExpressionMappings  map[string]string `json:"expressionMappings"`
 	// StartupFiles names templates that set up shared-scope variables for the
 	// whole workspace — a bootstrap included by every application, say.
 	// Their REQUEST, SESSION, APPLICATION and SERVER assignments type a
@@ -435,6 +441,54 @@ func JavaStubResolver(javaStubsPath string) Resolver {
 		Matcher: parser.JavaClass(),
 		Resolve: javaStubsPath + ".$1",
 		Prefix:  "createObject",
+	}
+}
+
+// DebuggerConfig is the "debugger" block: where the project is on the server
+// being debugged, so breakpoints and source line up without each editor's
+// launch configuration repeating it. A path mapping an attach request carries
+// is tried first.
+type DebuggerConfig struct {
+	// RemoteRoot is where the directory holding .clif.json is on the server,
+	// e.g. "/app" for a project mounted there in a container.
+	RemoteRoot string `json:"remoteRoot,omitempty"`
+	// PathMappings are further roots, such as a CF mapping that points outside
+	// the project. A relative LocalRoot is relative to .clif.json's directory.
+	PathMappings []DebuggerPathMapping `json:"pathMappings,omitempty"`
+}
+
+// DebuggerPathMapping maps a directory on the server to one on this machine.
+type DebuggerPathMapping struct {
+	RemoteRoot string `json:"remoteRoot"`
+	LocalRoot  string `json:"localRoot"`
+}
+
+// PathMap is a resolved DebuggerPathMapping.
+type PathMap struct {
+	Remote string
+	Local  string
+}
+
+// The CFML engines cfmlEngine names. BoxLang is not supported.
+const (
+	EngineAdobe = "adobe"
+	EngineLucee = "lucee"
+)
+
+// NormalizeCFMLEngine lowercases and trims a cfmlEngine value (accepting the
+// common spellings: "coldfusion", "acf", "adobe coldfusion") and reports
+// whether it names a known engine. The empty string is valid and means
+// unspecified.
+func NormalizeCFMLEngine(name string) (string, bool) {
+	switch n := strings.ToLower(strings.TrimSpace(name)); n {
+	case "":
+		return "", true
+	case EngineAdobe, "acf", "coldfusion", "adobe coldfusion", "adobe-coldfusion":
+		return EngineAdobe, true
+	case EngineLucee, "railo":
+		return EngineLucee, true
+	default:
+		return n, false
 	}
 }
 
@@ -866,6 +920,12 @@ type Resolved struct {
 	Linting                  bool
 	LintMinSeverity          string
 	LintEngine               string
+	// CFMLEngine is cfmlEngine normalized: "adobe", "lucee", or ""
+	// when unset or not a known engine name.
+	CFMLEngine string
+	// DebuggerPathMaps are the debugger block's mappings, most specific first,
+	// with local paths absolute.
+	DebuggerPathMaps         []PathMap
 	LintIncludes             []string
 	LintRules                map[string]string
 	LintParameters           map[string]any
@@ -969,6 +1029,12 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 	}
 
 	r.CustomTagPaths = ResolveCustomTagPaths(cfg.CustomTagPaths, dir)
+
+	if eng, ok := NormalizeCFMLEngine(cfg.CFMLEngine); ok {
+		r.CFMLEngine = eng
+	}
+
+	r.DebuggerPathMaps = resolveDebuggerMaps(cfg.Debugger, dir)
 
 	if cfg.Linting != nil {
 		r.Linting = BoolDefault(cfg.Linting.Enabled, false)
@@ -1172,6 +1238,14 @@ func Merge(base, over *JSON) *JSON {
 
 	if over.WorkspaceName != "" {
 		out.WorkspaceName = over.WorkspaceName
+	}
+
+	if over.CFMLEngine != "" {
+		out.CFMLEngine = over.CFMLEngine
+	}
+
+	if over.Debugger != nil {
+		out.Debugger = over.Debugger
 	}
 
 	if len(over.WorkspacePaths) > 0 {
@@ -1493,6 +1567,35 @@ func mergeFrameworks(base, over []string) []string {
 		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, f) }) {
 			out = append(out, f)
 		}
+	}
+
+	return out
+}
+
+// resolveDebuggerMaps lists the explicit mappings first, then the project
+// root's, so a more specific root wins over the one that contains it.
+func resolveDebuggerMaps(d *DebuggerConfig, dir string) []PathMap {
+	if d == nil {
+		return nil
+	}
+
+	var out []PathMap
+
+	for _, m := range d.PathMappings {
+		if m.RemoteRoot == "" || m.LocalRoot == "" {
+			continue
+		}
+
+		local := m.LocalRoot
+		if !filepath.IsAbs(local) {
+			local = filepath.Join(dir, local)
+		}
+
+		out = append(out, PathMap{Remote: m.RemoteRoot, Local: filepath.Clean(local)})
+	}
+
+	if d.RemoteRoot != "" {
+		out = append(out, PathMap{Remote: d.RemoteRoot, Local: dir})
 	}
 
 	return out
