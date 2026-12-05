@@ -118,10 +118,16 @@ server inside Lucee), and BoxLang is not supported. What clif does is conditiona
   message through untouched, and rewrites only the client's `attach` request into Lucee's
   terms (`host` -> `hostName`, `pathMappings` -> `pathTransforms`; `secret` and `logLevel`
   pass through; clif's own keys are dropped). If the connection fails, the first request is
-  answered with the reason, so the editor shows it. **Unverified:** Lucee's docs do not
-  state the wire framing (Content-Length, as DAP usually is, is assumed) or where the secret
-  travels (taken to be the attach arguments, as its VS Code launch options show); this has
-  been tested only against a fake server, not a Lucee.
+  answered with the reason, so the editor shows it. **Verified against Lucee 7.1.3 with
+  Extension Debugger 3.0.0.8:** the docs do not state the wire framing or where the secret
+  travels, and both assumptions held (Content-Length framing; `secret` in the attach
+  arguments). The proxy, the prompt (breakpoint, stack, values, set, pause, detach) and the
+  MCP tool were all run against it. How Lucee differs from the Adobe path: its `stopped`
+  events carry no breakpoint id (the prompt says "Breakpoint" without a number); `setVariable`
+  evaluates the value as CFML, so the client quotes a bare word (`cfmlLiteral`); `next` from
+  a breakpoint line in a loop stopped on the same line again; it has no LOCAL or ARGUMENTS
+  scope outside a function; and it has no JVM locals, class listing or Java catchpoints
+  (`ErrUnsupported`).
 - Without `--dap` (the prompt), a declared Lucee is refused before any connection.
 - On attaching to an Adobe session, the class list identifies the engine
   (`coldfusion.runtime.*`, `lucee.runtime.*`, loaded at startup). A Lucee server, or one that
@@ -304,3 +310,26 @@ prompt, the MCP tool (from the MCP root's config) and the Lucee proxy, which use
 when the editor sent none. The adapter finds the config from its working directory, which VS
 Code and Zed set to the workspace folder. Checked live: with the block present, an attach with
 no mappings verifies and stops at a breakpoint; without it the breakpoint stays pending.
+
+## Running Lucee for the live tests
+
+Lucee 7.1+ has the Extension Debugger (`org.lucee:debugger-extension`). A container that can
+reach Maven installs it itself with `LUCEE_EXTENSIONS=org.lucee:debugger-extension`; one behind
+a TLS-intercepting proxy cannot (a PKIX error in `deploy.log`), so download the `.lex` from
+Maven Central and copy it into `/opt/lucee/server/lucee-server/deploy/`, then restart the
+container, since the extension starts the DAP server at startup:
+
+```
+docker run -d --name clif-lucee -p 127.0.0.1:8888:8888 -p 127.0.0.1:10000:10000 \
+  -e LUCEE_DAP_SECRET=clif-test -e LUCEE_DAP_HOST=0.0.0.0 -e LUCEE_DAP_PORT=10000 \
+  -v "$PWD/testdata/livedebug:/var/www/livedebug:ro" lucee/lucee:7.1.3.240-RC
+```
+
+```
+CLIF_TEST_LUCEE_DAP=127.0.0.1:10000 CLIF_TEST_LUCEE_SECRET=clif-test \
+CLIF_TEST_LUCEE_URL=http://localhost:8888/livedebug CLIF_TEST_LUCEE_REMOTE=/var/www/livedebug \
+go test ./internal/cfdebug/dapsession -run Live -v
+```
+
+`LUCEE_DAP_HOST=0.0.0.0` is needed in a container (the default is localhost); the debugger has
+no more authentication than its secret, so publish the port on 127.0.0.1 only.
