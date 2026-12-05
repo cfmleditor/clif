@@ -73,6 +73,9 @@ type Server struct {
 	mu      sync.Mutex // guards seq, handles, next, bpFiles, dbg
 	wmu     sync.Mutex // serialises writes
 	// allThreads lists every JVM thread; by default only stopped ones.
+	// jdwp, when set, is the JDWP address every attach uses, whatever the
+	// request says: the adapter is then serving one server, over TCP.
+	jdwp       string
 	allThreads bool
 	javaFrames bool
 	engine     cfdebug.Engine
@@ -105,6 +108,16 @@ func New(out io.Writer) *Server {
 		bpFiles: map[string][]int{},
 		next:    1,
 	}
+}
+
+// ServeConn runs one DAP session over a connection (a client that dialled in),
+// attaching every request to the JDWP address jdwp.
+func ServeConn(conn io.ReadWriter, jdwp, engine string) error {
+	srv := New(conn)
+	srv.jdwp = jdwp
+	srv.engine = cfdebug.DeclaredEngine(engine)
+
+	return srv.Run(conn)
 }
 
 // Serve runs a DAP session until the client disconnects or in ends.
@@ -253,6 +266,13 @@ type attachArgs struct {
 		RemoteRoot string `json:"remoteRoot"`
 		LocalRoot  string `json:"localRoot"`
 	} `json:"pathMappings"`
+	// PathTransforms and HostName are Lucee's spellings of PathMappings and
+	// Host, accepted so one launch configuration serves either engine.
+	PathTransforms []struct {
+		IDEPrefix    string `json:"idePrefix"`
+		ServerPrefix string `json:"serverPrefix"`
+	} `json:"pathTransforms"`
+	HostName    string   `json:"hostName"`
 	SourceRoots []string `json:"sourceRoots"`
 	Port        int      `json:"port"`
 	SuspendAll  bool     `json:"suspendAll"`
@@ -321,7 +341,7 @@ func (s *Server) doAttach(r *request) error {
 		}
 	}
 
-	host := cmpOr(a.Host, a.Address, "localhost")
+	host := cmpOr(a.Host, a.HostName, a.Address, "localhost")
 	port := a.Port
 
 	if port == 0 {
@@ -344,7 +364,16 @@ func (s *Server) doAttach(r *request) error {
 		opts.PathMaps = append(opts.PathMaps, cfdebug.PathMap{Remote: m.RemoteRoot, Local: m.LocalRoot})
 	}
 
-	d, err := s.attach(context.Background(), fmt.Sprintf("%s:%d", host, port), opts)
+	for _, m := range a.PathTransforms {
+		opts.PathMaps = append(opts.PathMaps, cfdebug.PathMap{Remote: m.ServerPrefix, Local: m.IDEPrefix})
+	}
+
+	addr := fmt.Sprintf("%s:%d", host, port)
+	if s.jdwp != "" {
+		addr = s.jdwp
+	}
+
+	d, err := s.attach(context.Background(), addr, opts)
 	if err != nil {
 		return fmt.Errorf("cannot attach to %s:%d: %w", host, port, err)
 	}

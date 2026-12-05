@@ -548,3 +548,17 @@ func TestDeclaredEngineIsTheDefault(t *testing.T) {
 		t.Fatalf("engine = %q, want the project's", got)
 	}
 }
+
+func TestLuceeSpellingsOfAttachAreAccepted(t *testing.T) {
+	c, fake := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{
+		"hostName": "cf.test", "secret": "x",
+		"pathTransforms": []map[string]string{{"idePrefix": "/home/me/proj", "serverPrefix": "/app"}},
+	}))
+
+	if len(fake.opts.PathMaps) != 1 || fake.opts.PathMaps[0].Remote != "/app" || fake.opts.PathMaps[0].Local != "/home/me/proj" {
+		t.Fatalf("path maps = %+v", fake.opts.PathMaps)
+	}
+}

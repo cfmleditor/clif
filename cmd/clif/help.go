@@ -68,13 +68,18 @@ behind an SSH tunnel, never on production.
   --java                    let steps stop in Java code as well as CFML
   --engine <name>           the CFML engine: adobe or lucee. Defaults to
                             cfmlEngine in .clif.json, else it is detected on attaching.
-                            Adobe ColdFusion is debugged here. For lucee, --dap
-                            proxies the editor to Lucee's own debugger (its
-                            Extension Debugger); without --dap it is refused
-  --connect <host:port>     with --dap and lucee: where Lucee's debugger listens
-                            (default localhost:10000). Either part may be left out.
-                            The attach request's host, port and secret are used
-                            as Lucee names them (hostName, port, secret)
+                            Adobe ColdFusion is debugged over JDWP. For lucee, clif
+                            talks DAP to Lucee's own debugger (its Extension
+                            Debugger): at the prompt, or with --dap as a proxy for
+                            an editor
+  --connect <host:port>     lucee: where its debugger listens (default
+                            localhost:10000); either part may be left out
+  --secret <s>              lucee: the debugger's LUCEE_DAP_SECRET (or set that
+                            variable). With --dap the attach request's own secret
+                            is used
+  --listen <host:port>      with --dap: serve one DAP client on this TCP address
+                            (not stdio), attached to the JDWP address given
+                            as the positional argument. Keep it on localhost
   --dap                     speak the Debug Adapter Protocol on stdin/stdout instead
                             of showing a prompt, for an editor's debug extension. The
                             editor's attach request carries host, port, pathMappings

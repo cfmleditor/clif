@@ -18,6 +18,12 @@ func (s *Session) LocalPath(src string) string {
 	return localPath(src, s.opts.PathMaps, s.opts.SourceRoots)
 }
 
+// ResolveLocal is LocalPath without a session, for a debugger of another
+// engine: it finds src on this machine through path maps and source roots.
+func ResolveLocal(src string, maps []PathMap, roots []string) string {
+	return localPath(src, maps, roots)
+}
+
 func localPath(src string, maps []PathMap, roots []string) string {
 	if src == "" {
 		return ""
@@ -85,6 +91,18 @@ func (s *Session) SourceLines(local string) ([]string, error) {
 		return c.lines, nil
 	}
 
+	lines, err := ReadSourceLines(local)
+	if err != nil {
+		return nil, err
+	}
+
+	s.srcCache[local] = srcCopy{stamp: stamp, lines: lines}
+
+	return lines, nil
+}
+
+// ReadSourceLines reads a local file's lines, through vfs.ReadRegular.
+func ReadSourceLines(local string) ([]string, error) {
 	data, err := vfs.ReadRegular(local)
 	if err != nil {
 		return nil, err
@@ -98,8 +116,6 @@ func (s *Session) SourceLines(local string) ([]string, error) {
 	for sc.Scan() {
 		lines = append(lines, sc.Text())
 	}
-
-	s.srcCache[local] = srcCopy{stamp: stamp, lines: lines}
 
 	return lines, sc.Err()
 }

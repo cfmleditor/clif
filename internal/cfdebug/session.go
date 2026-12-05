@@ -66,6 +66,8 @@ const (
 	EventStopped EventKind = iota + 1
 	EventBreakpointResolved
 	EventExited
+	// EventMessage is text from the debugger or the server for the user.
+	EventMessage
 )
 
 // Event is something that happened in the server.

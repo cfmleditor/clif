@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cfdap"
 	"github.com/cfmleditor/clif/internal/cfdebug"
+	"github.com/cfmleditor/clif/internal/cfdebug/dapsession"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/daemon"
 )
@@ -31,6 +33,8 @@ type debugFlags struct {
 	engine string
 	// connect is Lucee's debugger, "host:port", either part optional.
 	connect string
+	secret  string
+	listen  string
 	dap     bool
 }
 
@@ -72,9 +76,21 @@ func cmdDebug(args []string) {
 		return
 	}
 
-	if err := cfdebug.CheckEngine(fl.opts.Engine, cfdebug.EngineUnknown); err != nil {
-		fmt.Fprintf(os.Stderr, "clif debug: %v\n", err)
-		os.Exit(1)
+	// Lucee at the prompt is a DAP client to its own debugger, below.
+	if fl.opts.Engine != cfdebug.EngineLucee {
+		if err := cfdebug.CheckEngine(fl.opts.Engine, cfdebug.EngineUnknown); err != nil {
+			fmt.Fprintf(os.Stderr, "clif debug: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	if fl.dap && fl.listen != "" {
+		if err := listenDAP(&fl); err != nil {
+			fmt.Fprintf(os.Stderr, "clif debug --dap --listen: %v\n", err)
+			os.Exit(1)
+		}
+
+		return
 	}
 
 	if fl.dap {
@@ -88,9 +104,41 @@ func cmdDebug(args []string) {
 	}
 
 	if err := runDebug(&fl); err != nil {
-		fmt.Fprintf(os.Stderr, "clif debug: %v\n%s", err, debugAttachHint)
+		hint := debugAttachHint
+		if fl.opts.Engine == cfdebug.EngineLucee {
+			hint = debugLuceeHint
+		}
+
+		fmt.Fprintf(os.Stderr, "clif debug: %v\n%s", err, hint)
 		os.Exit(1)
 	}
+}
+
+// listenDAP serves DAP on a TCP address to one client, attached to the JDWP
+// address given as the positional argument (default localhost:5005). It is how
+// a client that dials a debug adapter, as Lucee's is dialled, reaches clif's
+// own. The adapter lets whoever connects run code in the server, as JDWP does:
+// keep the address on localhost.
+func listenDAP(fl *debugFlags) error {
+	var lc net.ListenConfig
+
+	ln, err := lc.Listen(context.Background(), "tcp", fl.listen)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = ln.Close() }()
+
+	fmt.Fprintf(os.Stderr, "clif debug: DAP on %s, attaching to JDWP at %s\n", ln.Addr(), fl.addr)
+
+	conn, err := ln.Accept()
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	return cfdap.ServeConn(conn, fl.addr, fl.engine)
 }
 
 // runDebug attaches, runs the prompt until it ends, and detaches. It fills
@@ -103,13 +151,40 @@ func runDebug(fl *debugFlags) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	s, err := cfdebug.Attach(ctx, fl.addr, &fl.opts)
+	var (
+		s    cfdebug.Debugger
+		addr = fl.addr
+		err  error
+	)
+
+	if fl.opts.Engine == cfdebug.EngineLucee {
+		addr = cfdap.LuceeAddr(fl.connect)
+
+		secret := fl.secret
+		if secret == "" {
+			secret = os.Getenv("LUCEE_DAP_SECRET")
+		}
+
+		s, err = dapsession.Attach(ctx, &dapsession.Options{
+			Addr: addr, Secret: secret, PathMaps: fl.maps, SourceRoots: fl.roots,
+			OnEvent: r.onEvent, Engine: cfdebug.EngineLucee,
+		})
+	} else {
+		s, err = cfdebug.Attach(ctx, addr, &fl.opts)
+	}
+
 	if err != nil {
-		return fmt.Errorf("cannot attach to %s: %w", fl.addr, err)
+		return fmt.Errorf("cannot attach to %s: %w", addr, err)
 	}
 
 	r.s = s
-	r.printf("Attached to %s at %s; %d compiled templates loaded.\n", s.VM(), fl.addr, s.CompiledTemplates())
+	r.printf("Attached to %s at %s", s.VM(), addr)
+
+	if n := s.CompiledTemplates(); n > 0 {
+		r.printf("; %d compiled templates loaded", n)
+	}
+
+	r.printf(".\n")
 
 	for _, b := range fl.breaks {
 		r.exec("break " + b)
@@ -121,6 +196,12 @@ func runDebug(fl *debugFlags) error {
 
 	return nil
 }
+
+const debugLuceeHint = `
+Lucee's debugger must be installed and listening (Lucee 7.1+: the Extension Debugger, with
+LUCEE_DAP_SECRET set and LUCEE_DAP_PORT, default 10000). Pass the secret with --secret or
+LUCEE_DAP_SECRET, and the address with --connect host:port.
+`
 
 const debugAttachHint = `
 Start ColdFusion with the JDWP agent, for example in cfusion/bin/jvm.config:
@@ -172,6 +253,10 @@ func parseDebugFlags(args []string) debugFlags {
 			}
 
 			fl.engine = e
+		case "--listen":
+			fl.listen = needValue()
+		case "--secret":
+			fl.secret = needValue()
 		case "--connect":
 			fl.connect = needValue()
 		case "--dap":
@@ -206,7 +291,7 @@ func debugAddr(a string) string {
 // frame, which stops set and commands read.
 type debugREPL struct {
 	out    io.Writer
-	s      *cfdebug.Session
+	s      cfdebug.Debugger
 	prompt string
 	mu     sync.Mutex
 	thread cfdebug.ThreadID
@@ -232,7 +317,7 @@ func (r *debugREPL) onEvent(e cfdebug.Event) {
 		r.mu.Unlock()
 
 		r.printf("\n%s%s", r.describeStop(e.Stop), r.prompt)
-	case cfdebug.EventBreakpointResolved, cfdebug.EventExited:
+	case cfdebug.EventBreakpointResolved, cfdebug.EventExited, cfdebug.EventMessage:
 		r.printf("\n%s\n%s", e.Message, r.prompt)
 	}
 }

@@ -491,6 +491,8 @@ func (s *Server) onEvent(e cfdebug.Event) {
 		}
 
 		s.output(e.Message)
+	case cfdebug.EventMessage:
+		s.output(e.Message)
 	case cfdebug.EventExited:
 		s.output(e.Message)
 		s.event("terminated", nil)
