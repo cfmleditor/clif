@@ -844,13 +844,15 @@ edge the map does not have, so on a workspace resolving around half its call sit
 "nothing calls this" means rather less than it looks like it does. That is also why
 the unreferenced list is described as candidates rather than as dead code.
 
-## Debugging CFML on ColdFusion
+## Debugging CFML
 
-`clif debug` is a debugger for CFML running on Adobe ColdFusion: breakpoints on
-template lines, stepping, stack traces in CFML terms, and the CF scopes. It
-attaches to the server's JVM over JDWP, the Java debug protocol ColdFusion
-Builder's line debugger also uses, since ColdFusion compiles every template to
-JVM bytecode that keeps the template's path and line numbers.
+`clif debug` is a debugger for CFML running on Adobe ColdFusion or Lucee: breakpoints on
+template lines, stepping, stack traces in CFML terms, and the CF scopes. On Adobe
+ColdFusion it attaches to the server's JVM over JDWP (the Java debug protocol ColdFusion
+Builder's line debugger also uses, since ColdFusion compiles every template to JVM
+bytecode that keeps the template's path and line numbers). On Lucee 7.1+ it talks to
+Lucee's Extension Debugger over DAP (`clif debug --engine lucee --connect localhost:10000`
+with `--secret` or `LUCEE_DAP_SECRET`).
 
 Start ColdFusion with the JDWP agent, in `cfusion/bin/jvm.config`'s `java.args`
 (ColdFusion Administrator's Debugger Settings can add it too), and restart it:
@@ -894,13 +896,23 @@ url.id = "17"
   order CFML uses. `dump`, `scopes`, and `set <expr> = <value>` to change one.
 - **Exceptions:** `catch coldfusion.runtime.CustomException` stops where one is
   thrown (any Java class, and its subclasses), at the nearest CFML frame.
+- **Pause** (`pause`) stops a running request on its next CFML line.
+- **Editor DAP adapter:** `clif debug --dap` speaks the Debug Adapter Protocol on
+  stdin/stdout (used by `cfmleditor` in VS Code and `zed-cfml` in Zed), proxying to
+  Lucee's Extension Debugger when `cfmlEngine` is `"lucee"`. `--listen <addr>` serves
+  DAP on TCP, and `--trace <file>` (or `CLIF_DAP_TRACE`) logs DAP traffic with secrets
+  redacted.
+- **MCP integration:** `clif mcp --allow-debug` exposes a `debug` tool so an AI assistant
+  can attach (to loopback hosts), set breakpoints, step, and inspect scopes. It is opt-in
+  because it stops requests and mutates variables in a running server.
 - `--map <server>=<local>` and `--src <dir>` find templates' source on your machine,
-  for `list` and the lines shown at a stop.
+  for `list` and the lines shown at a stop (also configurable once in `.clif.json`'s
+  `debugger` block).
 - `quit`, Ctrl-C or the end of input detaches: every breakpoint is cleared and every
   stopped request resumes.
 
-`help` at the prompt lists the commands. The debugger is built as a library
-(`internal/cfdebug`) apart from this prompt, so an editor can drive it too.
+`help` at the prompt lists the commands. See `.ai/docs/guide/debugger.md` for engine setup
+and architecture details.
 
 ## Configuration
 
@@ -941,6 +953,8 @@ The same settings can also be supplied by your editor as LSP `initializationOpti
 | `references` | No | `textDocument/references` support, off by default. See below. |
 | `features` | No | Per-capability switches. All feature switches (`documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes`, `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, and `semanticTokens`) default to `true`; set any switch to `false` to opt out. See below. |
 | `check` | No | What `clif check` runs in CI and what fails it. See [Checks for CI](#checks-for-ci). |
+| `cfmlEngine` | No | Target CFML engine (`"adobe"` or `"lucee"`). Used by `clif debug` and the DAP adapter to choose JDWP vs. Lucee's Extension Debugger and refuse mismatches. |
+| `debugger` | No | Default debugger path mappings (`remoteRoot` and `pathMappings`) so `clif debug` and editors need not repeat them per launch config. |
 | `debug` | No | Enable debug logging (`zap.NewDevelopment`). Outputs verbose logs to stderr. |
 
 ### Mappings

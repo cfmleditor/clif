@@ -128,7 +128,6 @@ server inside Lucee), and BoxLang is not supported. What clif does is conditiona
   a breakpoint line in a loop stopped on the same line again; it has no LOCAL or ARGUMENTS
   scope outside a function; and it has no JVM locals, class listing or Java catchpoints
   (`ErrUnsupported`).
-- Without `--dap` (the prompt), a declared Lucee is refused before any connection.
 - On attaching to an Adobe session, the class list identifies the engine
   (`coldfusion.runtime.*`, `lucee.runtime.*`, loaded at startup). A Lucee server, or one that
   is not the declared engine, ends the attach with a message. An engine that cannot be told
@@ -260,8 +259,6 @@ Edit the Java and the `.cfm` together, and keep them line for line:
 
 ## Not yet
 
-- A DAP client in the editor extensions. The adapter exists (below); the extensions
-  still have to launch `clif debug --dap`.
 - Evaluating CFML expressions beyond paths (function calls, arithmetic). Conditions
   compare a path with a literal for that reason.
 - Watching a variable for changes, and hit counts as conditions.

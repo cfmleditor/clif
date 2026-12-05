@@ -51,6 +51,24 @@ func TestDebugToolRefusesToAttachToNothing(t *testing.T) {
 	}
 }
 
+func TestDebugToolRejectsNonLoopbackHost(t *testing.T) {
+	call, closeDebug := newMCPDebug(t.TempDir())
+	defer closeDebug()
+
+	for _, host := range []string{"10.0.0.1", "192.168.1.5", "example.com", "0.0.0.0", "::"} {
+		_, err := call(json.RawMessage(`{"action":"attach","engine":"adobe","host":"` + host + `","port":5005}`))
+		if err == nil || !strings.Contains(err.Error(), "non-loopback") {
+			t.Errorf("host %q: got err = %v, want non-loopback error", host, err)
+		}
+	}
+
+	for _, host := range []string{"localhost", "LOCALHOST", "127.0.0.1", "127.0.0.2", "::1", "[::1]"} {
+		if !isLoopbackHost(host) {
+			t.Errorf("isLoopbackHost(%q) = false, want true", host)
+		}
+	}
+}
+
 func TestEngineNameForTheTool(t *testing.T) {
 	if engineName(cfdebug.EngineLucee) != "lucee" || engineName(cfdebug.EngineAdobe) != "adobe" || engineName(cfdebug.EngineUnknown) != "adobe" {
 		t.Fatal("engineName")
