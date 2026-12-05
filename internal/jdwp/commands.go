@@ -555,6 +555,10 @@ func (c *Conn) ArrayValues(a ObjectID, first, length int) ([]Value, error) {
 	tag := d.u8()
 	n := d.count()
 
+	if d.err != nil {
+		return nil, d.err
+	}
+
 	if !IsObjectTag(tag) && primSize(tag) == 0 {
 		return nil, fmt.Errorf("jdwp: invalid array element tag %d", tag)
 	}

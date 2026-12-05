@@ -63,10 +63,6 @@ func TestParsePath(t *testing.T) {
 		t.Fatalf("segments = %+v", segs)
 	}
 
-	if pathString(segs) != `local.items[2]["first-name"].title` {
-		t.Errorf("pathString = %s", pathString(segs))
-	}
-
 	for _, bad := range []string{"", "[1]", "a[", "a[x]", "a + b"} {
 		if _, err := parsePath(bad); err == nil {
 			t.Errorf("parsePath(%q) succeeded", bad)

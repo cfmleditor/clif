@@ -14,6 +14,7 @@ type smap struct {
 	files   map[int]string
 	primary string
 	lines   []smapLine
+	maxEnd  []int64 // prefix max of exclusive output line end for O(log S) overlapping search
 	pfile   int
 	sorted  bool
 }
@@ -73,6 +74,23 @@ func parseSMAP(text string) *smap {
 	})
 
 	sm.lines = primary
+	sm.maxEnd = make([]int64, len(primary))
+
+	var hi int64
+
+	for i, l := range primary {
+		end := int64(l.out) + 1
+		if l.inc > 0 {
+			end = int64(l.out) + int64(l.rep)*int64(l.inc)
+		}
+
+		if end > hi {
+			hi = end
+		}
+
+		sm.maxEnd[i] = hi
+	}
+
 	sm.sorted = true
 
 	return sm
@@ -163,15 +181,14 @@ func (sm *smap) inputLine(out int) int {
 		return sm.lines[i].out > out
 	})
 
-	// Walk backwards from idx-1 in case an earlier range spans across out.
+	// Walk backwards from idx-1 while any earlier range could still cover out.
 	for i := idx - 1; i >= 0; i-- {
-		l := sm.lines[i]
-		if line := matchSMAPLine(l, out); line > 0 {
-			return line
+		if sm.maxEnd[i] <= int64(out) {
+			break
 		}
 
-		if l.inc > 0 {
-			break
+		if line := matchSMAPLine(sm.lines[i], out); line > 0 {
+			return line
 		}
 	}
 

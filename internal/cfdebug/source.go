@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -33,6 +34,10 @@ func localPath(src string, maps []PathMap, roots []string) string {
 	srcClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(src), "\\", "/"))
 	srcSegs := splitPathSegs(srcClean)
 
+	if slices.Contains(srcSegs, "..") {
+		return ""
+	}
+
 	for _, m := range maps {
 		remClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(m.Remote), "\\", "/"))
 		if remClean == "." || remClean == "" {
@@ -40,6 +45,10 @@ func localPath(src string, maps []PathMap, roots []string) string {
 		}
 
 		remSegs := splitPathSegs(remClean)
+		if len(remSegs) == 0 && !strings.HasPrefix(srcClean, "/") {
+			continue
+		}
+
 		if matchPrefixFold(srcSegs, remSegs) {
 			rest := filepath.Join(srcSegs[len(remSegs):]...)
 			if p := filepath.Join(m.Local, rest); isFile(p) {

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/cfmleditor/clif/internal/cfdebug"
 )
@@ -50,7 +52,15 @@ func (s *Server) setExceptionBreakpoints(d debugger, r *request) error {
 
 	var errs []string
 
+	seen := map[string]bool{}
+
 	for _, c := range classes {
+		if seen[c] {
+			continue
+		}
+
+		seen[c] = true
+
 		if err := d.CatchException(c); err != nil {
 			errs = append(errs, c+": "+err.Error())
 		}
@@ -356,7 +366,25 @@ func childPath(parent, name string) string {
 		return parent + name
 	}
 
-	return parent + "." + name
+	if isPlainIdent(name) {
+		return parent + "." + name
+	}
+
+	return parent + "[" + strconv.Quote(name) + "]"
+}
+
+func isPlainIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (s *Server) variable(parent *handle, v *cfdebug.Variable) map[string]any {
@@ -480,27 +508,47 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 	}
 
 	t := cfdebug.ThreadID(a.ThreadID)
-	if r.Command == "continue" && a.ThreadID == 0 {
-		s.forgetAll()
-	} else {
-		s.forget(t)
-	}
 
 	switch r.Command {
 	case "continue":
 		if a.ThreadID == 0 {
+			s.forgetAll()
 			d.ContinueAll()
-		} else if err := d.Continue(t); err != nil {
+
+			return map[string]any{"allThreadsContinued": true}, nil
+		}
+
+		if err := d.Continue(t); err != nil {
 			return nil, err
 		}
 
+		s.forget(t)
+
 		return map[string]any{"allThreadsContinued": false}, nil
 	case "next":
-		return nil, d.Step(t, cfdebug.StepOver)
+		if err := d.Step(t, cfdebug.StepOver); err != nil {
+			return nil, err
+		}
+
+		s.forget(t)
+
+		return nil, nil
 	case "stepIn":
-		return nil, d.Step(t, cfdebug.StepInto)
+		if err := d.Step(t, cfdebug.StepInto); err != nil {
+			return nil, err
+		}
+
+		s.forget(t)
+
+		return nil, nil
 	case "stepOut":
-		return nil, d.Step(t, cfdebug.StepOut)
+		if err := d.Step(t, cfdebug.StepOut); err != nil {
+			return nil, err
+		}
+
+		s.forget(t)
+
+		return nil, nil
 	}
 
 	return nil, fmt.Errorf("unsupported request %q", r.Command)

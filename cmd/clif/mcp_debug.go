@@ -162,7 +162,7 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 
 	maps = append(maps, projectPathMaps(d.root)...)
 
-	host := a.Host
+	host := normalizeHost(a.Host)
 	if host == "" {
 		host = "localhost"
 	}
@@ -232,11 +232,20 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 	return map[string]any{"attached": true, "server": s.VM(), "address": addr, "engine": engineName(engine)}, nil
 }
 
+func normalizeHost(host string) string {
+	h := strings.TrimSpace(host)
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+
+	return strings.TrimSpace(h)
+}
+
 // isLoopbackHost reports whether host names the local machine (localhost or a
 // loopback IP literal). MCP debug attach restricts targets to loopback so an
 // untrusted prompt cannot pivot the debugger to remote hosts on the network.
 func isLoopbackHost(host string) bool {
-	h := strings.TrimSpace(strings.Trim(host, "[]"))
+	h := normalizeHost(host)
 	if strings.EqualFold(h, "localhost") {
 		return true
 	}

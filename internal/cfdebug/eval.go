@@ -75,6 +75,48 @@ func isIdentByte(c byte) bool {
 }
 
 func parseBracket(expr string, i int) (segment, int, error) {
+	j := i + 1
+	for j < len(expr) && (expr[j] == ' ' || expr[j] == '\t') {
+		j++
+	}
+
+	if j < len(expr) && (expr[j] == '"' || expr[j] == '\'') {
+		q := expr[j]
+		k := j + 1
+
+		for k < len(expr) && expr[k] != q {
+			if q == '"' && expr[k] == '\\' && k+1 < len(expr) {
+				k++
+			}
+
+			k++
+		}
+
+		if k >= len(expr) {
+			return segment{}, 0, fmt.Errorf("unclosed quote in %q", expr)
+		}
+
+		raw := expr[j : k+1]
+		name := expr[j+1 : k]
+
+		if q == '"' {
+			if u, err := strconv.Unquote(raw); err == nil {
+				name = u
+			}
+		}
+
+		end := k + 1
+		for end < len(expr) && (expr[end] == ' ' || expr[end] == '\t') {
+			end++
+		}
+
+		if end >= len(expr) || expr[end] != ']' {
+			return segment{}, 0, fmt.Errorf("unclosed [ in %q", expr)
+		}
+
+		return segment{name: name, quoted: true}, end + 1, nil
+	}
+
 	end := strings.IndexByte(expr[i:], ']')
 	if end < 0 {
 		return segment{}, 0, fmt.Errorf("unclosed [ in %q", expr)
@@ -82,10 +124,6 @@ func parseBracket(expr string, i int) (segment, int, error) {
 
 	inner := strings.TrimSpace(expr[i+1 : i+end])
 	next := i + end + 1
-
-	if len(inner) >= 2 && (inner[0] == '"' || inner[0] == '\'') && inner[len(inner)-1] == inner[0] {
-		return segment{name: inner[1 : len(inner)-1], quoted: true}, next, nil
-	}
 
 	n, err := strconv.Atoi(inner)
 	if err != nil {
@@ -137,6 +175,10 @@ func (s *Session) evalPath(th jdwp.ThreadID, frame int, expr string) (jdwp.Value
 		return jdwp.Value{}, err
 	}
 
+	return s.evalSegs(th, frame, segs)
+}
+
+func (s *Session) evalSegs(th jdwp.ThreadID, frame int, segs []segment) (jdwp.Value, error) {
 	v, rest, err := s.evalRoot(th, frame, segs)
 	if err != nil {
 		return jdwp.Value{}, err
@@ -321,6 +363,14 @@ func (s *Session) lookupKey(th jdwp.ThreadID, m jdwp.Value, key string) (jdwp.Va
 
 		if val, err := s.invoke(th, m.Obj, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", ks); err == nil && !val.IsNull() {
 			return val, true, nil
+		}
+	}
+
+	// ColdFusion's own Scope/Struct maps are case-insensitive on Map.get; if
+	// direct lookup missed, scanning entrySet will not find it either.
+	if rt, err := s.conn.ObjectType(m.Obj); err == nil {
+		if strings.HasPrefix(s.classSig(s.class(rt, "")), "Lcoldfusion/runtime/") {
+			return jdwp.Value{}, false, nil
 		}
 	}
 
@@ -737,33 +787,12 @@ func (s *Session) SetValue(t ThreadID, frame int, expr, value string) error {
 		segs = append([]segment{{name: "VARIABLES"}}, segs...)
 	}
 
-	parent, err := s.evalPath(st.thread, frame, pathString(segs[:len(segs)-1]))
+	parent, err := s.evalSegs(st.thread, frame, segs[:len(segs)-1])
 	if err != nil {
 		return err
 	}
 
 	return s.assign(st.thread, parent, segs[len(segs)-1], value)
-}
-
-func pathString(segs []segment) string {
-	var b strings.Builder
-
-	for i, seg := range segs {
-		switch {
-		case seg.isIndex:
-			fmt.Fprintf(&b, "[%d]", seg.index)
-		case seg.quoted:
-			fmt.Fprintf(&b, "[%q]", seg.name)
-		default:
-			if i > 0 {
-				b.WriteByte('.')
-			}
-
-			b.WriteString(seg.name)
-		}
-	}
-
-	return b.String()
 }
 
 func (s *Session) assign(th jdwp.ThreadID, parent jdwp.Value, last segment, value string) error {
@@ -838,6 +867,10 @@ func ParseCondition(text string) (*Condition, error) {
 	}
 
 	if len(f) == 1 {
+		if _, err := parsePath(f[0]); err != nil {
+			return nil, err
+		}
+
 		return &Condition{Expr: f[0]}, nil
 	}
 

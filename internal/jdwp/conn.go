@@ -65,17 +65,9 @@ func Dial(ctx context.Context, addr string, timeout time.Duration) (*Conn, error
 	}
 
 	// Cancel the handshake / IDSizes exchange promptly if ctx is canceled.
-	dialDone := make(chan struct{})
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = nc.Close()
-		case <-dialDone:
-		}
-	}()
-
-	defer close(dialDone)
+	// Using context.AfterFunc avoids a goroutine racing with caller defer cancel().
+	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
+	defer stop()
 
 	if err := doHandshake(nc, timeout); err != nil {
 		_ = nc.Close()
@@ -97,6 +89,12 @@ func Dial(ctx context.Context, addr string, timeout time.Duration) (*Conn, error
 		_ = c.Close()
 
 		return nil, err
+	}
+
+	if !stop() {
+		_ = c.Close()
+
+		return nil, ctx.Err()
 	}
 
 	return c, nil

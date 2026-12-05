@@ -256,6 +256,15 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		st.Frame = s.firstCFMLFrame(h.thread)
 	}
 
+	// If this thread was already held (e.g. pauseTimedOut suspended it while
+	// this step event was queued), release the earlier suspension so the JVM
+	// suspend count stays 1 and Continue fully resumes the thread.
+	for _, prev := range s.stopped {
+		if prev.thread == h.thread {
+			s.resume(prev.policy, prev.thread)
+		}
+	}
+
 	s.dropStopped(h.thread)
 	s.stopped = append(s.stopped, &stopped{stop: st, thread: h.thread, policy: es.SuspendPolicy})
 	s.emit(Event{Kind: EventStopped, Stop: &st})
@@ -577,6 +586,10 @@ func (s *Session) CatchException(class string) error {
 
 	for i := range cls {
 		if err := s.catchClass(cp, cls[i].ID); err != nil {
+			for _, req := range cp.exReqs {
+				_ = s.conn.ClearEventRequest(jdwp.EventException, req)
+			}
+
 			return err
 		}
 	}
@@ -800,6 +813,12 @@ func (s *Session) pauseTimedOut(th jdwp.ThreadID) {
 
 	frames, err := s.conn.Frames(th, 0, -1)
 	if err != nil || len(frames) == 0 {
+		_ = s.conn.ResumeThread(th)
+
+		return
+	}
+
+	if _, ok := s.nearestCFML(frames); !ok {
 		_ = s.conn.ResumeThread(th)
 
 		return
