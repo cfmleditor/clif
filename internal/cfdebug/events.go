@@ -162,6 +162,10 @@ type hit struct {
 	loc    jdwp.Location
 	thread jdwp.ThreadID
 	exc    jdwp.ObjectID
+	// mutation is a watched container's method being entered; see watch.go.
+	mutation bool
+	watch    *watch
+	detail   string
 }
 
 func (s *Session) collectHit(es *jdwp.EventSet) hit {
@@ -174,6 +178,12 @@ func (s *Session) collectHit(es *jdwp.EventSet) hit {
 		case jdwp.EventClassPrepare:
 			s.classPrepared(e)
 		case jdwp.EventBreakpoint:
+			if _, ok := s.watchReqs[e.RequestID]; ok {
+				h.thread, h.loc, h.mutation = e.Thread, e.Location, true
+
+				break
+			}
+
 			if bp := s.hitBreakpoint(e.RequestID); bp != nil && h.reason == "" {
 				h.thread, h.loc, h.bp = e.Thread, e.Location, bp
 			}
@@ -207,6 +217,22 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		}
 	}
 
+	if h.mutation && h.reason == "" {
+		s.watchMutation(es, h.thread)
+
+		return
+	}
+
+	if h.reason == "step" {
+		if _, ok := s.watchOut[h.thread]; ok {
+			if h.watch, h.detail = s.watchStep(es, &h); h.watch == nil {
+				return
+			}
+
+			h.reason = "data breakpoint"
+		}
+	}
+
 	if h.reason == "" {
 		s.resume(es.SuspendPolicy, es.Events[0].Thread)
 
@@ -229,6 +255,22 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		}
 	}
 
+	// A hit condition counts the times the condition held; a logpoint writes
+	// its message and lets the request go on. A condition that failed to
+	// evaluate stops regardless, so the error is seen.
+	if h.reason == "breakpoint" && condErr == "" {
+		if stop, msg := s.passHit(h.bp); !stop || msg != "" {
+			if stop && msg != "" {
+				s.emit(Event{Kind: EventMessage, Message: s.interpolate(h.thread, 0, msg)})
+			}
+
+			s.releasePins(h.thread)
+			s.resume(es.SuspendPolicy, h.thread)
+
+			return
+		}
+	}
+
 	if h.reason == "step" && s.stepAgain(h.thread, h.loc) {
 		s.resume(es.SuspendPolicy, h.thread)
 
@@ -237,6 +279,14 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 
 	s.clearStep(h.thread)
 	delete(s.stepFrom, h.thread)
+
+	// The user's own step has landed (a watch's step-out became a stop above):
+	// a watched write inside it was let go by watchMutation, so look for it.
+	if h.reason == "step" && len(s.watches) > 0 {
+		if w, detail := s.watchChanged(h.thread); w != nil {
+			h.watch, h.detail, h.reason = w, detail, "data breakpoint"
+		}
+	}
 
 	name, _ := s.conn.ThreadName(h.thread)
 	st := Stop{
@@ -248,8 +298,13 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		st.Breakpoint = h.bp.id
 	}
 
+	if h.watch != nil {
+		st.Breakpoint, st.Detail = h.watch.id, h.detail
+	}
+
 	if h.exc != 0 {
 		st.Exception = s.describeException(h.thread, h.exc)
+		s.pin(h.thread, h.exc)
 	}
 
 	if !st.Location.CFML {
@@ -266,7 +321,7 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	}
 
 	s.dropStopped(h.thread)
-	s.stopped = append(s.stopped, &stopped{stop: st, thread: h.thread, policy: es.SuspendPolicy})
+	s.stopped = append(s.stopped, &stopped{stop: st, thread: h.thread, policy: es.SuspendPolicy, exc: h.exc})
 	s.emit(Event{Kind: EventStopped, Stop: &st})
 }
 
@@ -311,6 +366,10 @@ func (s *Session) clearStep(th jdwp.ThreadID) {
 		_ = s.conn.ClearEventRequest(jdwp.EventSingleStep, req)
 		delete(s.stepReqs, th)
 	}
+
+	// A step that is gone (a stop, a user step, a resume) is no step out of a
+	// mutation either; armWatchOut puts the mark back when it re-arms.
+	delete(s.watchOut, th)
 }
 
 func (s *Session) pin(th, obj jdwp.ObjectID) {
@@ -335,7 +394,9 @@ func (s *Session) pin(th, obj jdwp.ObjectID) {
 
 func (s *Session) releasePins(th jdwp.ThreadID) {
 	for o := range s.pinned[th] {
-		_ = s.conn.EnableCollection(o)
+		if s.watchPins[o] == 0 {
+			_ = s.conn.EnableCollection(o)
+		}
 	}
 
 	delete(s.pinned, th)

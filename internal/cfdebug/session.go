@@ -100,12 +100,14 @@ func (l Location) String() string {
 // Stop describes a thread the session has suspended.
 type Stop struct {
 	ThreadName     string
-	Reason         string // "breakpoint", "step" or "exception"
+	Reason         string // "breakpoint", "step", "exception", "pause" or "data breakpoint"
 	Exception      string
 	ConditionError string
 	Location       Location
 	Thread         ThreadID
 	Breakpoint     int
+	// Detail says more about the stop: what a data breakpoint saw change.
+	Detail string
 	// Frame is the frame to show first: 0, or the nearest CFML frame when
 	// the thread stopped in Java code (an exception thrown in the runtime).
 	Frame int
@@ -133,6 +135,13 @@ type Session struct {
 	// pausing holds the threads Pause has set running to a step event.
 	pausing map[jdwp.ThreadID]bool
 	pinned  map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}
+	// watches are the data breakpoints; watchReqs maps each JDWP request one
+	// installed to it, and watchOut holds the threads stepping out of a
+	// mutation of a watched container. See watch.go.
+	watches   []*watch
+	watchReqs map[int32]*watch
+	watchPins map[jdwp.ObjectID]int
+	watchOut  map[jdwp.ThreadID]time.Time
 
 	// catchMu guards the exception catchpoints, by class signature.
 	catchMu sync.Mutex
@@ -173,6 +182,8 @@ type stopped struct {
 	thread  jdwp.ThreadID
 	policy  byte
 	limited bool
+	// exc is the exception object a catchpoint stopped on, pinned while held.
+	exc jdwp.ObjectID
 }
 
 // Attach connects to a ColdFusion server's JDWP port, such as
@@ -199,7 +210,7 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 
 	s := &Session{
 		conn: conn, opts: o,
-		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, pausing: map[jdwp.ThreadID]bool{}, catches: map[string]*catchpoint{},
+		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, pausing: map[jdwp.ThreadID]bool{}, watchReqs: map[int32]*watch{}, watchOut: map[jdwp.ThreadID]time.Time{}, catches: map[string]*catchpoint{},
 		pinned:  map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}{},
 		reqToBP: map[int32]*breakpoint{}, cfClasses: map[jdwp.ReferenceTypeID]*classInfo{},
 		classes: map[jdwp.ReferenceTypeID]*classInfo{}, srcCache: map[string]srcCopy{},

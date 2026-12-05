@@ -47,8 +47,9 @@ func compileFixture(t *testing.T) string {
 	}
 
 	for class, src := range map[string]string{
-		"cfindex2ecfm1234567": serverRoot + "/index.cfm",
-		"cfutils2ecfm7654321": serverRoot + "/lib/utils.cfm",
+		"cfindex2ecfm1234567":              serverRoot + "/index.cfm",
+		"cfutils2ecfm7654321":              serverRoot + "/lib/utils.cfm",
+		"cfwidget2ecfc1111111$funcGETNAME": serverRoot + "/models/Widget.cfc",
 	} {
 		path := filepath.Join(out, class+".class")
 
@@ -467,4 +468,47 @@ func TestDetachResumesTheServer(t *testing.T) {
 	again.s = s2
 	again.breakAt("index.cfm", 18, "")
 	wantAt(t, again.waitStop(), "index.cfm", 18)
+}
+
+// TestSetValueKeepsTypes sets values the way a CFML literal would hold them:
+// a number is a Double, true a Boolean, and a quoted number stays a string.
+func TestSetValueKeepsTypes(t *testing.T) {
+	h := attach(t)
+	h.breakAt("index.cfm", 24, "")
+	h.waitStop()
+
+	for _, c := range []struct{ value, typ, shown string }{
+		{"42", "java.lang.Double", "42"},
+		{"-1.5", "java.lang.Double", "-1.5"},
+		{"true", "java.lang.Boolean", "true"},
+		{"FALSE", "java.lang.Boolean", "false"},
+		{`"42"`, "string", `"42"`},
+		{"'it''s'", "string", `"it's"`},
+		{"hello", "string", `"hello"`},
+		{"0x10", "string", `"0x10"`},
+		{"1_000", "string", `"1_000"`},
+		{"NaN", "string", `"NaN"`},
+	} {
+		if err := h.s.SetValue(0, 0, "probe", c.value); err != nil {
+			t.Fatalf("set %s: %v", c.value, err)
+		}
+
+		v, err := h.s.Evaluate(0, 0, "variables.probe")
+		if err != nil {
+			t.Fatalf("evaluate after set %s: %v", c.value, err)
+		}
+
+		if v.Type != c.typ || v.Value != c.shown {
+			t.Errorf("set %s: %s %s, want %s %s", c.value, v.Type, v.Value, c.typ, c.shown)
+		}
+	}
+
+	// The same rule applies to an array element.
+	if err := h.s.SetValue(0, 0, "user.roles[2]", "7"); err != nil {
+		t.Fatal(err)
+	}
+
+	if v, err := h.s.Evaluate(0, 0, "user.roles[2]"); err != nil || v.Type != "java.lang.Double" || v.Value != "7" {
+		t.Errorf("array element = %+v, %v", v, err)
+	}
 }

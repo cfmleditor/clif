@@ -73,6 +73,195 @@ func (s *Server) setExceptionBreakpoints(d debugger, r *request) error {
 	return nil
 }
 
+// anyRequest is the id of the thread threads lists when no request is running.
+// A JVM's own object ids are small and count up from 1, so this cannot be one.
+const anyRequest = 1 << 62
+
+// dataBreakpointInfo says whether a variable can be watched, and gives the id
+// setDataBreakpoints takes back: its thread, frame and path. A scope's
+// variable or a struct's key can; a scope as a whole cannot.
+func (s *Server) dataBreakpointInfo(r *request) (any, error) {
+	var a struct {
+		Name string `json:"name"`
+		Ref  int    `json:"variablesReference"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	no := func(why string) (any, error) {
+		return map[string]any{"dataId": nil, "description": why, "accessTypes": []string{}}, nil
+	}
+
+	if a.Ref == 0 {
+		return no("select a variable in the Variables view to watch it")
+	}
+
+	h, err := s.lookup(a.Ref)
+	if err != nil {
+		return no(err.Error())
+	}
+
+	if h.kind != hScope && h.kind != hObject {
+		return no("only a struct's key or an array's element can be watched")
+	}
+
+	path := childPath(h.path, a.Name)
+
+	return map[string]any{
+		"dataId":      fmt.Sprintf("%d:%d:%s", h.thread, h.frame, path),
+		"description": path,
+		"accessTypes": []string{"write"},
+		"canPersist":  false,
+	}, nil
+}
+
+// setDataBreakpoints replaces every data breakpoint. The request is made
+// while a thread is stopped, which is where a watch is read from.
+func (s *Server) setDataBreakpoints(d debugger, r *request) (any, error) {
+	var a struct {
+		Breakpoints []struct {
+			DataID       string `json:"dataId"`
+			Condition    string `json:"condition"`
+			HitCondition string `json:"hitCondition"`
+		} `json:"breakpoints"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	// A watch already set for a dataId is kept as it is: the stop its id names
+	// may be gone, and it could not be set again. Only the ones no longer asked
+	// for are removed, after the new ones are in.
+	s.mu.Lock()
+	have := s.watchIDs
+	s.mu.Unlock()
+
+	next := map[string]int{}
+	out := make([]bpJSON, 0, len(a.Breakpoints))
+
+	for _, b := range a.Breakpoints {
+		key := b.DataID + "\x00" + b.Condition + "\x00" + b.HitCondition
+
+		if id, ok := next[key]; ok { // the same variable listed twice
+			out = append(out, bpJSON{ID: id, Verify: true})
+
+			continue
+		}
+
+		if id, ok := have[key]; ok {
+			next[key] = id
+			out = append(out, bpJSON{ID: id, Verify: true})
+
+			continue
+		}
+
+		thread, frame, path, ok := splitDataID(b.DataID)
+		if !ok {
+			out = append(out, bpJSON{Message: "not a variable this debugger can watch"})
+
+			continue
+		}
+
+		w, err := d.SetWatch(thread, frame, path, cfdebug.BreakpointOptions{Condition: b.Condition, HitCondition: b.HitCondition})
+		if err != nil {
+			out = append(out, bpJSON{Message: err.Error()})
+
+			continue
+		}
+
+		next[key] = w.ID
+		out = append(out, bpJSON{ID: w.ID, Verify: true})
+	}
+
+	kept := map[int]bool{}
+	for _, id := range next {
+		kept[id] = true
+	}
+
+	for _, id := range have {
+		if !kept[id] {
+			d.DeleteWatch(id)
+		}
+	}
+
+	s.mu.Lock()
+	s.watchIDs = next
+	s.mu.Unlock()
+
+	return map[string]any{"breakpoints": out}, nil
+}
+
+// splitDataID reads "<thread>:<frame>:<path>".
+func splitDataID(id string) (cfdebug.ThreadID, int, string, bool) {
+	t, rest, ok := strings.Cut(id, ":")
+	if !ok {
+		return 0, 0, "", false
+	}
+
+	f, path, ok := strings.Cut(rest, ":")
+	if !ok || path == "" {
+		return 0, 0, "", false
+	}
+
+	thread, err := strconv.ParseUint(t, 10, 64)
+	if err != nil {
+		return 0, 0, "", false
+	}
+
+	frame, err := strconv.Atoi(f)
+	if err != nil {
+		return 0, 0, "", false
+	}
+
+	return cfdebug.ThreadID(thread), frame, path, true
+}
+
+// exceptionInfo describes the exception the thread is stopped on.
+func (s *Server) exceptionInfo(d debugger, r *request) (any, error) {
+	var a struct {
+		ThreadID uint64 `json:"threadId"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	det, err := d.ExceptionInfo(cfdebug.ThreadID(a.ThreadID))
+	if err != nil {
+		return nil, err
+	}
+
+	return map[string]any{
+		"exceptionId": det.Type, "description": det.Message, "breakMode": "always",
+		"details": exceptionJSON(&det),
+	}, nil
+}
+
+func exceptionJSON(d *cfdebug.ExceptionDetails) map[string]any {
+	short := d.Type
+	if i := strings.LastIndex(short, "."); i >= 0 {
+		short = short[i+1:]
+	}
+
+	m := map[string]any{
+		"message": d.Message, "typeName": short, "fullTypeName": d.Type, "stackTrace": d.Stack,
+	}
+
+	if len(d.Causes) > 0 {
+		inner := make([]map[string]any, 0, len(d.Causes))
+		for i := range d.Causes {
+			inner = append(inner, exceptionJSON(&d.Causes[i]))
+		}
+
+		m["innerException"] = inner
+	}
+
+	return m
+}
+
 func (s *Server) threads(d debugger) (any, error) {
 	all, err := d.Threads()
 	if err != nil {
@@ -93,6 +282,14 @@ func (s *Server) threads(d debugger) (any, error) {
 		}
 	}
 
+	// An editor pauses the threads it knows of, and asks for them only now and
+	// then, not while the program runs. With none listed, VS Code's Pause has
+	// nothing to send. This stand-in is a thread to pause: pause finds it is
+	// no real thread and stops every running request instead.
+	if len(out) == 0 {
+		out = append(out, map[string]any{"id": anyRequest, "name": "ColdFusion requests (Pause stops a running one)"})
+	}
+
 	return map[string]any{"threads": out}, nil
 }
 
@@ -111,7 +308,7 @@ func (s *Server) pause(d debugger, r *request) error {
 	// running request is.
 	var first error
 
-	if a.ThreadID != 0 {
+	if a.ThreadID != 0 && a.ThreadID != anyRequest {
 		if first = d.Pause(cfdebug.ThreadID(a.ThreadID)); first == nil {
 			return nil
 		}
@@ -197,6 +394,11 @@ func (s *Server) stackTrace(d debugger, r *request) (any, error) {
 
 	if err := decode(r, &a); err != nil {
 		return nil, err
+	}
+
+	// The stand-in thread has no stack: nothing it names is stopped.
+	if a.ThreadID == anyRequest {
+		return map[string]any{"stackFrames": []any{}, "totalFrames": 0}, nil
 	}
 
 	t := cfdebug.ThreadID(a.ThreadID)
@@ -513,6 +715,16 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 
 	t := cfdebug.ThreadID(a.ThreadID)
 
+	// The stand-in thread stands for every request: continuing it continues
+	// them all, and there is nothing of it to step.
+	if a.ThreadID == anyRequest {
+		if r.Command != "continue" {
+			return nil, errors.New("no request is stopped to " + r.Command)
+		}
+
+		a.ThreadID = 0
+	}
+
 	switch r.Command {
 	case "continue":
 		if a.ThreadID == 0 {
@@ -578,6 +790,10 @@ func (s *Server) onEvent(e cfdebug.Event) {
 			body["reason"] = "step"
 		case "pause":
 			body["reason"] = "pause"
+		case "data breakpoint":
+			body["reason"] = "data breakpoint"
+			body["hitBreakpointIds"] = []int{st.Breakpoint}
+			body["text"] = st.Detail
 		default:
 			body["reason"] = "exception"
 			body["text"] = st.Exception

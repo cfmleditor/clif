@@ -2,6 +2,7 @@ package cfdebug
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -569,4 +570,95 @@ func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth 
 	if v.Len > len(kids) {
 		fmt.Fprintf(b, "%s  … %d more\n", indent, v.Len-len(kids))
 	}
+}
+
+// literalValue turns the text of a `set` into the value CFML would hold for
+// it: a quoted string is a String (without the quotes), true and false a
+// Boolean, a number a Double (what Adobe ColdFusion keeps a number as), and
+// anything else the text itself as a String.
+func (s *Session) literalValue(th jdwp.ThreadID, text string) (jdwp.Value, error) {
+	text = strings.TrimSpace(text)
+
+	if len(text) >= 2 && (text[0] == '"' || text[0] == '\'') && text[len(text)-1] == text[0] {
+		return s.newString(th, unquoteCFML(text))
+	}
+
+	switch strings.ToLower(text) {
+	case "true":
+		return s.box(th, "Ljava/lang/Boolean;", "(Z)", jdwp.BooleanValue(true))
+	case "false":
+		return s.box(th, "Ljava/lang/Boolean;", "(Z)", jdwp.BooleanValue(false))
+	}
+
+	// Only a number that prints back as typed is one: 007, +5, 1e5 and 1.50 are
+	// kept as the text they were (a zip code, a code), quote-free.
+	if f, ok := cfmlNumber(text); ok && strconv.FormatFloat(f, 'f', -1, 64) == text {
+		return s.box(th, "Ljava/lang/Double;", "(D)", jdwp.DoubleValue(f))
+	}
+
+	return s.newString(th, text)
+}
+
+// unquoteCFML strips the quotes of a CFML string literal and un-doubles a
+// quote inside it (`"say ""hi"""`).
+func unquoteCFML(lit string) string {
+	q := string(lit[0])
+
+	return strings.ReplaceAll(lit[1:len(lit)-1], q+q, q)
+}
+
+// cfmlNumber reads a decimal number as CFML writes one. It refuses what
+// strconv would take but CFML would not read as a number: hex, "inf", "nan",
+// digit separators.
+func cfmlNumber(text string) (float64, bool) {
+	if text == "" || strings.Trim(text, "0123456789+-.eE") != "" {
+		return 0, false
+	}
+
+	f, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+
+	return f, true
+}
+
+// box calls a static valueOf on a wrapper class (Double, Boolean) in the
+// stopped thread, which is how a primitive becomes the object a CF struct
+// holds.
+func (s *Session) box(th jdwp.ThreadID, sig, argSig string, arg jdwp.Value) (jdwp.Value, error) {
+	classes, err := s.conn.ClassesBySignature(sig)
+	if err != nil || len(classes) == 0 {
+		return jdwp.Value{}, fmt.Errorf("%s is not loaded in the server", className(sig))
+	}
+
+	ci := s.class(classes[0].ID, sig)
+
+	owner, m := s.findMethod(ci, "valueOf", argSig)
+	if m == nil {
+		return jdwp.Value{}, fmt.Errorf("%s has no valueOf%s", className(sig), argSig)
+	}
+
+	s.invoking.Store(uint64(th))
+	ret, exc, err := s.conn.InvokeStatic(&jdwp.Invocation{
+		Thread: th, Class: owner.id, Method: m.ID, Args: []jdwp.Value{arg},
+		Options: jdwp.InvokeSingleThreaded,
+	})
+	s.invoking.Store(0)
+
+	if err != nil {
+		return jdwp.Value{}, err
+	}
+
+	if exc != 0 {
+		s.pin(th, exc)
+
+		return jdwp.Value{}, fmt.Errorf("%s.valueOf threw", className(sig))
+	}
+
+	if ret.IsObject() {
+		s.pin(th, ret.Obj)
+	}
+
+	return ret, nil
 }
