@@ -3,6 +3,7 @@ package cfdebug
 import (
 	"path"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -336,17 +337,17 @@ func (s *Session) lineAt(ci *classInfo, loc jdwp.Location) int {
 
 	s.classSource(ci) // loads the SMAP, if any
 
-	line := 0
+	lines := s.lines(ci, m)
 
-	for _, e := range s.lines(ci, m) {
-		if e.Index > loc.Index {
-			break
-		}
-
-		line = toCFLine(ci, e.Line)
+	// lines is sorted by Index; binary search for the last entry <= loc.Index.
+	idx := sort.Search(len(lines), func(i int) bool {
+		return lines[i].Index > loc.Index
+	})
+	if idx == 0 {
+		return 0
 	}
 
-	return line
+	return toCFLine(ci, lines[idx-1].Line)
 }
 
 // findLocations returns the locations to break at for a source line in one

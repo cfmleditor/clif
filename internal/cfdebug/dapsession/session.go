@@ -52,15 +52,18 @@ type Session struct {
 	c    *dapclient.Client
 	opts Options
 	// mu guards everything below; no call to the adapter is made holding it.
-	mu      sync.Mutex
-	bps     []*breakpoint
-	nextBP  int
-	stops   []*cfdebug.Stop
-	frames  map[cfdebug.ThreadID][]frame
-	srcLine map[string][]string
-	done    chan struct{}
-	once    sync.Once
-	closed  bool
+	mu         sync.Mutex
+	bps        []*breakpoint
+	bpsByPath  map[string][]*breakpoint
+	bpsByDAPID map[int]*breakpoint
+	nextBP     int
+	stops      []*cfdebug.Stop
+	frames     map[cfdebug.ThreadID][]frame
+	srcLine    map[string][]string
+	emitMu     sync.Mutex
+	done       chan struct{}
+	once       sync.Once
+	closed     bool
 
 	detaching atomic.Bool
 }
@@ -74,14 +77,22 @@ var _ cfdebug.Debugger = (*Session)(nil)
 
 // Attach connects to the adapter, attaches, and runs the handshake.
 func Attach(ctx context.Context, o *Options) (*Session, error) {
+	if o == nil {
+		return nil, errors.New("dapsession: options required")
+	}
+
 	opts := *o
 	if opts.Timeout <= 0 {
 		opts.Timeout = 15 * time.Second
 	}
 
 	s := &Session{
-		opts: opts, frames: map[cfdebug.ThreadID][]frame{}, done: make(chan struct{}),
-		srcLine: map[string][]string{},
+		opts:       opts,
+		bpsByPath:  map[string][]*breakpoint{},
+		bpsByDAPID: map[int]*breakpoint{},
+		frames:     map[cfdebug.ThreadID][]frame{},
+		done:       make(chan struct{}),
+		srcLine:    map[string][]string{},
 	}
 
 	initialized := make(chan struct{}, 1)
@@ -203,7 +214,9 @@ func atoi(s string) int {
 
 func (s *Session) emit(e cfdebug.Event) {
 	if s.opts.OnEvent != nil {
+		s.emitMu.Lock()
 		s.opts.OnEvent(e)
+		s.emitMu.Unlock()
 	}
 }
 
@@ -277,13 +290,20 @@ func (s *Session) onEvent(e dapclient.Event) {
 }
 
 func (s *Session) dropLocked(t cfdebug.ThreadID, all bool) {
+	if all {
+		clear(s.frames)
+		s.stops = s.stops[:0]
+
+		return
+	}
+
+	delete(s.frames, t)
+
 	keep := s.stops[:0]
 
 	for _, st := range s.stops {
-		if !all && st.Thread != t {
+		if st.Thread != t {
 			keep = append(keep, st)
-		} else {
-			delete(s.frames, st.Thread)
 		}
 	}
 
@@ -312,11 +332,13 @@ func (s *Session) stopped(reason *string, text, desc string, t cfdebug.ThreadID,
 	s.mu.Lock()
 
 	for _, h := range hits {
-		for _, bp := range s.bps {
-			if bp.dapID == h && h != 0 {
-				st.Breakpoint = bp.id
-				bp.verified = true
-			}
+		if h == 0 {
+			continue
+		}
+
+		if bp, ok := s.bpsByDAPID[h]; ok {
+			st.Breakpoint = bp.id
+			bp.verified = true
 		}
 	}
 
@@ -564,6 +586,7 @@ func (s *Session) SetBreakpoint(file string, line int, cond string) (cfdebug.Bre
 	s.nextBP++
 	bp := &breakpoint{id: s.nextBP, file: file, path: path, line: line, cond: cond}
 	s.bps = append(s.bps, bp)
+	s.bpsByPath[path] = append(s.bpsByPath[path], bp)
 	s.mu.Unlock()
 
 	if err := s.sendBreakpoints(path); err != nil {
@@ -594,23 +617,21 @@ func (s *Session) info(bp *breakpoint) cfdebug.BreakpointInfo {
 func (s *Session) sendBreakpoints(path string) error {
 	s.mu.Lock()
 
-	var mine []*breakpoint
+	list := s.bpsByPath[path]
+	mine := make([]*breakpoint, len(list))
+	copy(mine, list)
 
 	// Never nil: an empty list is how a file's breakpoints are cleared, and
 	// Lucee ignores a null one.
-	specs := []map[string]any{}
+	specs := make([]map[string]any, 0, len(mine))
 
-	for _, bp := range s.bps {
-		if bp.path == path {
-			mine = append(mine, bp)
-
-			spec := map[string]any{"line": bp.line}
-			if bp.cond != "" {
-				spec["condition"] = bp.cond
-			}
-
-			specs = append(specs, spec)
+	for _, bp := range mine {
+		spec := map[string]any{"line": bp.line}
+		if bp.cond != "" {
+			spec["condition"] = bp.cond
 		}
+
+		specs = append(specs, spec)
 	}
 	s.mu.Unlock()
 
@@ -638,7 +659,14 @@ func (s *Session) sendBreakpoints(path string) error {
 		}
 
 		r := out.Breakpoints[i]
+		if bp.dapID != 0 && bp.dapID != r.ID {
+			delete(s.bpsByDAPID, bp.dapID)
+		}
+
 		bp.dapID, bp.verified = r.ID, r.Verified
+		if r.ID != 0 {
+			s.bpsByDAPID[r.ID] = bp
+		}
 
 		if r.Line > 0 {
 			bp.actual = r.Line
@@ -653,8 +681,8 @@ func (s *Session) breakpointChanged(dapID, line int, verified bool) {
 
 	var info *cfdebug.BreakpointInfo
 
-	for _, bp := range s.bps {
-		if bp.dapID == dapID && dapID != 0 {
+	if dapID != 0 {
+		if bp, ok := s.bpsByDAPID[dapID]; ok {
 			bp.verified = verified
 
 			if line > 0 {
@@ -702,12 +730,37 @@ func (s *Session) DeleteBreakpoint(id int) int {
 			n++
 
 			paths[bp.path] = true
+			if bp.dapID != 0 {
+				delete(s.bpsByDAPID, bp.dapID)
+			}
 		} else {
 			keep = append(keep, bp)
 		}
 	}
 
 	s.bps = keep
+
+	for p := range paths {
+		if id == 0 {
+			delete(s.bpsByPath, p)
+
+			continue
+		}
+
+		filtered := s.bpsByPath[p][:0]
+		for _, bp := range s.bpsByPath[p] {
+			if bp.id != id {
+				filtered = append(filtered, bp)
+			}
+		}
+
+		if len(filtered) == 0 {
+			delete(s.bpsByPath, p)
+		} else {
+			s.bpsByPath[p] = filtered
+		}
+	}
+
 	s.mu.Unlock()
 
 	for p := range paths {

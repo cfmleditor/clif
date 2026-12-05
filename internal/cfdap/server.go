@@ -64,15 +64,17 @@ type Server struct {
 	dbg    debugger
 	// handles maps DAP's integer ids (frames, scopes, variable containers)
 	// to what they stand for. A thread's entries die when it resumes.
-	handles map[int]*handle
+	handles      map[int]*handle
+	frameHandles map[frameKey]int
 	// remote-to-local mapping for breakpoints, from the attach arguments.
 	maps    []cfdebug.PathMap
 	roots   []string
 	bpFiles map[string][]int // DAP source path -> breakpoint ids
 	seq     int
 	next    int
-	mu      sync.Mutex // guards seq, handles, next, bpFiles, dbg
+	mu      sync.Mutex // guards seq, handles, frameHandles, next, bpFiles, dbg
 	wmu     sync.Mutex // serialises writes
+	wg      sync.WaitGroup
 	// allThreads lists every JVM thread; by default only stopped ones.
 	// jdwp, when set, is the JDWP address every attach uses, whatever the
 	// request says: the adapter is then serving one server, over TCP.
@@ -101,15 +103,21 @@ type handle struct {
 	kind   handleKind
 }
 
+type frameKey struct {
+	thread cfdebug.ThreadID
+	frame  int
+}
+
 // New returns a server writing to out.
 func New(out io.Writer) *Server {
 	return &Server{
-		attach:  realAttach,
-		out:     out,
-		handles: map[int]*handle{},
-		bpFiles: map[string][]int{},
-		next:    1,
-		trace:   newTracer(),
+		attach:       realAttach,
+		out:          out,
+		handles:      map[int]*handle{},
+		frameHandles: map[frameKey]int{},
+		bpFiles:      map[string][]int{},
+		next:         1,
+		trace:        newTracer(),
 	}
 }
 
@@ -276,6 +284,7 @@ func (s *Server) Run(in io.Reader) error {
 			d.Detach()
 		}
 
+		s.wg.Wait()
 		s.trace.Close()
 	}()
 
@@ -435,7 +444,7 @@ func (s *Server) doAttach(r *request) error {
 	s.dbg, s.maps, s.roots, s.allThreads, s.javaFrames = d, opts.PathMaps, a.SourceRoots, a.AllThreads, a.JavaFrames
 	s.mu.Unlock()
 
-	go func() {
+	s.wg.Go(func() {
 		<-d.Done()
 		s.mu.Lock()
 		gone := s.dbg != nil
@@ -444,7 +453,7 @@ func (s *Server) doAttach(r *request) error {
 		if gone {
 			s.event("terminated", nil)
 		}
-	}()
+	})
 
 	return nil
 }

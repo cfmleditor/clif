@@ -284,3 +284,12 @@ func TestNullObjectsAreNeverSent(t *testing.T) {
 	default:
 	}
 }
+
+func TestDecoderRejectsUnknownTag(t *testing.T) {
+	d := &decoder{b: []byte{0x01, 0x02}, ids: &IDSizes{ObjectID: 8}}
+	_ = d.untagged(0xff)
+
+	if d.err == nil {
+		t.Fatal("expected error for unknown zero-width tag")
+	}
+}

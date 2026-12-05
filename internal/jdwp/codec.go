@@ -2,6 +2,7 @@ package jdwp
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 
 	"github.com/cfmleditor/clif/internal/conv"
@@ -193,7 +194,18 @@ func (d *decoder) untagged(tag byte) Value {
 	}
 
 	v := Value{Tag: tag}
+	if tag == TagVoid {
+		return v
+	}
+
 	n := primSize(tag)
+	if n == 0 {
+		if d.err == nil {
+			d.err = fmt.Errorf("jdwp: unknown value tag %d", tag)
+		}
+
+		return v
+	}
 
 	if d.need(n) {
 		copy(v.Raw[8-n:], d.b[d.p:d.p+n])

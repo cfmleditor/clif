@@ -64,6 +64,19 @@ func Dial(ctx context.Context, addr string, timeout time.Duration) (*Conn, error
 		return nil, err
 	}
 
+	// Cancel the handshake / IDSizes exchange promptly if ctx is canceled.
+	dialDone := make(chan struct{})
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = nc.Close()
+		case <-dialDone:
+		}
+	}()
+
+	defer close(dialDone)
+
 	if err := doHandshake(nc, timeout); err != nil {
 		_ = nc.Close()
 
@@ -77,7 +90,10 @@ func Dial(ctx context.Context, addr string, timeout time.Duration) (*Conn, error
 	}
 	go c.readLoop()
 
-	if err := c.loadIDSizes(); err != nil {
+	idCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	if err := c.loadIDSizes(idCtx); err != nil {
 		_ = c.Close()
 
 		return nil, err
@@ -265,7 +281,16 @@ func (c *Conn) shutdown() {
 
 func (c *Conn) enc() *encoder { return &encoder{ids: &c.ids} }
 
+const defaultCmdTimeout = 60 * time.Second
+
 func (c *Conn) cmd(set, cmd byte, name string, e *encoder) (*decoder, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultCmdTimeout)
+	defer cancel()
+
+	return c.cmdContext(ctx, set, cmd, name, e)
+}
+
+func (c *Conn) cmdContext(ctx context.Context, set, cmd byte, name string, e *encoder) (*decoder, error) {
 	var data []byte
 	if e != nil {
 		data = e.b
@@ -292,7 +317,12 @@ func (c *Conn) cmd(set, cmd byte, name string, e *encoder) (*decoder, error) {
 	pkt = append(pkt, data...)
 
 	c.wmu.Lock()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = c.nc.SetWriteDeadline(dl)
+	}
+
 	_, err := c.nc.Write(pkt)
+	_ = c.nc.SetWriteDeadline(time.Time{})
 	c.wmu.Unlock()
 
 	if err != nil {
@@ -303,7 +333,24 @@ func (c *Conn) cmd(set, cmd byte, name string, e *encoder) (*decoder, error) {
 		return nil, err
 	}
 
-	r := <-ch
+	var r reply
+
+	select {
+	case r = <-ch:
+	case <-c.closing:
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+
+		return nil, ErrClosed
+	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+
+		return nil, fmt.Errorf("jdwp %s: %w", name, ctx.Err())
+	}
+
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -315,8 +362,8 @@ func (c *Conn) cmd(set, cmd byte, name string, e *encoder) (*decoder, error) {
 	return &decoder{b: r.data, ids: &c.ids}, nil
 }
 
-func (c *Conn) loadIDSizes() error {
-	d, err := c.cmd(1, 7, "VM.IDSizes", nil)
+func (c *Conn) loadIDSizes(ctx context.Context) error {
+	d, err := c.cmdContext(ctx, 1, 7, "VM.IDSizes", nil)
 	if err != nil {
 		return err
 	}

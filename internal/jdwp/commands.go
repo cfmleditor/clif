@@ -1,6 +1,10 @@
 package jdwp
 
-import "github.com/cfmleditor/clif/internal/conv"
+import (
+	"fmt"
+
+	"github.com/cfmleditor/clif/internal/conv"
+)
 
 // ---- VirtualMachine (command set 1) ----------------------------------------
 
@@ -550,6 +554,11 @@ func (c *Conn) ArrayValues(a ObjectID, first, length int) ([]Value, error) {
 
 	tag := d.u8()
 	n := d.count()
+
+	if !IsObjectTag(tag) && primSize(tag) == 0 {
+		return nil, fmt.Errorf("jdwp: invalid array element tag %d", tag)
+	}
+
 	out := make([]Value, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {

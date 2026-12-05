@@ -11,6 +11,14 @@ import (
 )
 
 func (s *Session) eventLoop() {
+	defer func() { _ = s.conn.Close() }()
+
+	prepCh := startEventWorker(s.handleClassPrepare)
+	stopCh := startEventWorker(s.handleStop)
+
+	defer close(prepCh)
+	defer close(stopCh)
+
 	for es := range s.conn.Events() {
 		if len(es.Events) == 0 {
 			continue
@@ -26,7 +34,7 @@ func (s *Session) eventLoop() {
 		th := es.Events[0].Thread
 
 		if allClassPrepare(es) {
-			go s.handleClassPrepare(es)
+			prepCh <- es
 
 			continue
 		}
@@ -38,7 +46,7 @@ func (s *Session) eventLoop() {
 			continue
 		}
 
-		go s.handleStop(es)
+		stopCh <- es
 	}
 
 	if !s.detaching.Load() {
@@ -46,6 +54,62 @@ func (s *Session) eventLoop() {
 	}
 
 	s.finish()
+}
+
+// startEventWorker runs fn sequentially on queued EventSets using an unbounded
+// intermediate queue so eventLoop never blocks (and therefore can always
+// dispatch invoking-thread resumes without deadlocking) while bounding
+// concurrency to one worker goroutine per category.
+func startEventWorker(fn func(*jdwp.EventSet)) chan<- *jdwp.EventSet {
+	in := make(chan *jdwp.EventSet, 16)
+	out := make(chan *jdwp.EventSet)
+
+	go func() {
+		defer close(out)
+
+		var q []*jdwp.EventSet
+
+		for {
+			if len(q) == 0 {
+				es, ok := <-in
+				if !ok {
+					return
+				}
+
+				q = append(q, es)
+
+				continue
+			}
+
+			select {
+			case es, ok := <-in:
+				if !ok {
+					for _, item := range q {
+						out <- item
+					}
+
+					return
+				}
+
+				q = append(q, es)
+			case out <- q[0]:
+				q[0] = nil
+				q = q[1:]
+
+				if len(q) == 0 {
+					q = nil
+				}
+			}
+		}
+	}()
+
+	go func() {
+		for es := range out {
+			fn(es)
+		}
+	}()
+
+	return in
 }
 
 func vmGone(es *jdwp.EventSet) bool {
@@ -245,13 +309,23 @@ func (s *Session) pin(th, obj jdwp.ObjectID) {
 		return
 	}
 
+	set := s.pinned[th]
+	if _, ok := set[obj]; ok {
+		return
+	}
+
 	if err := s.conn.DisableCollection(obj); err == nil {
-		s.pinned[th] = append(s.pinned[th], obj)
+		if set == nil {
+			set = map[jdwp.ObjectID]struct{}{}
+			s.pinned[th] = set
+		}
+
+		set[obj] = struct{}{}
 	}
 }
 
 func (s *Session) releasePins(th jdwp.ThreadID) {
-	for _, o := range s.pinned[th] {
+	for o := range s.pinned[th] {
 		_ = s.conn.EnableCollection(o)
 	}
 
@@ -333,12 +407,15 @@ func (s *Session) ContinueAll() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	n := len(s.stopped)
-	for len(s.stopped) > 0 {
-		s.resumeHeld(s.stopped[0])
+	stopped := s.stopped
+	s.stopped = nil
+
+	for _, st := range stopped {
+		s.releasePins(st.thread)
+		s.resume(st.policy, st.thread)
 	}
 
-	return n
+	return len(stopped)
 }
 
 // StepKind is how far a step goes.

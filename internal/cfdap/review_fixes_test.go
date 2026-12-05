@@ -81,3 +81,15 @@ func TestToRemoteHandlesWindowsAndUnicode(t *testing.T) {
 		t.Fatalf("toRemote(unicode) = %q, want /app/index.cfm", got)
 	}
 }
+
+func TestRewriteAttachHandlesNullArguments(t *testing.T) {
+	prev := DefaultPathMaps
+	DefaultPathMaps = []cfdebug.PathMap{{Remote: "/app", Local: "/work"}}
+
+	t.Cleanup(func() { DefaultPathMaps = prev })
+
+	out := rewriteAttach([]byte(`{"seq":1,"type":"request","command":"attach","arguments":null}`))
+	if !strings.Contains(string(out), `"pathTransforms"`) {
+		t.Fatalf("rewriteAttach(null arguments) = %s, want pathTransforms", out)
+	}
+}

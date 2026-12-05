@@ -353,6 +353,49 @@ type entry struct {
 	value jdwp.Value
 }
 
+// findEntry scans a java.util.Map's entries for a case-insensitive key match,
+// stopping immediately when found instead of materializing every entry.
+func (s *Session) findEntry(th, m jdwp.ObjectID, key string) (jdwp.Value, bool, error) {
+	set, err := s.invoke(th, m, "entrySet", "()Ljava/util/Set;")
+	if err != nil {
+		return jdwp.Value{}, false, err
+	}
+
+	arr, err := s.invoke(th, set.Obj, "toArray", "()[Ljava/lang/Object;")
+	if err != nil {
+		return jdwp.Value{}, false, err
+	}
+
+	n, err := s.conn.ArrayLength(arr.Obj)
+	if err != nil {
+		return jdwp.Value{}, false, err
+	}
+
+	vals, err := s.conn.ArrayValues(arr.Obj, 0, min(n, 1<<20))
+	if err != nil {
+		return jdwp.Value{}, false, err
+	}
+
+	for _, e := range vals {
+		k, err := s.invoke(th, e.Obj, "getKey", "()Ljava/lang/Object;")
+		if err != nil {
+			return jdwp.Value{}, false, err
+		}
+
+		kstr, _ := s.text(th, k)
+		if strings.EqualFold(kstr, key) {
+			val, err := s.invoke(th, e.Obj, "getValue", "()Ljava/lang/Object;")
+			if err != nil {
+				return jdwp.Value{}, false, err
+			}
+
+			return val, true, nil
+		}
+	}
+
+	return jdwp.Value{}, false, nil
+}
+
 // entries reads a java.util.Map's entries, at most limit of them.
 func (s *Session) entries(th, m jdwp.ObjectID, limit int) ([]entry, error) {
 	set, err := s.invoke(th, m, "entrySet", "()Ljava/util/Set;")
@@ -466,12 +509,24 @@ func (s *Session) Dump(t ThreadID, v *Variable, depth int) (string, error) {
 
 	var b strings.Builder
 
-	s.dump(&b, st.thread, v, depth, "", map[jdwp.ObjectID]bool{})
+	budget := maxDumpNodes
+
+	s.dump(&b, st.thread, v, depth, "", map[jdwp.ObjectID]bool{}, &budget)
 
 	return b.String(), nil
 }
 
-func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth int, indent string, seen map[jdwp.ObjectID]bool) {
+const maxDumpNodes = 2000
+
+func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth int, indent string, seen map[jdwp.ObjectID]bool, budget *int) {
+	if *budget <= 0 {
+		fmt.Fprintf(b, "%s… <truncated>\n", indent)
+
+		return
+	}
+
+	*budget--
+
 	fmt.Fprintf(b, "%s%s = %s", indent, v.Name, v.Value)
 
 	if v.Ref == 0 || depth <= 0 {
@@ -502,7 +557,13 @@ func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth 
 	}
 
 	for i := range kids {
-		s.dump(b, th, &kids[i], depth-1, indent+"  ", seen)
+		if *budget <= 0 {
+			fmt.Fprintf(b, "%s  … <truncated>\n", indent)
+
+			return
+		}
+
+		s.dump(b, th, &kids[i], depth-1, indent+"  ", seen, budget)
 	}
 
 	if v.Len > len(kids) {

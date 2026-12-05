@@ -1,6 +1,8 @@
 package cfdebug
 
 import (
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -13,6 +15,7 @@ type smap struct {
 	primary string
 	lines   []smapLine
 	pfile   int
+	sorted  bool
 }
 
 // smapLine is one *L entry: input lines in..in+rep-1 of file map to output
@@ -51,6 +54,26 @@ func parseSMAP(text string) *smap {
 
 	sm.pfile = sm.lines[0].file
 	sm.primary = sm.files[sm.pfile]
+
+	// Retain only primary-file entries with positive repeat counts and sort by
+	// output line so inputLine can binary-search in O(log S).
+	primary := sm.lines[:0]
+	for _, l := range sm.lines {
+		if l.file == sm.pfile && l.rep > 0 {
+			primary = append(primary, l)
+		}
+	}
+
+	slices.SortStableFunc(primary, func(a, b smapLine) int {
+		if a.out != b.out {
+			return a.out - b.out
+		}
+
+		return 0
+	})
+
+	sm.lines = primary
+	sm.sorted = true
 
 	return sm
 }
@@ -121,23 +144,51 @@ func parseSMAPLine(r string, curFile int) (smapLine, bool) {
 
 // inputLine maps an output (Java) line back to a line of the primary file.
 func (sm *smap) inputLine(out int) int {
-	for _, l := range sm.lines {
-		if l.file != sm.pfile || l.rep <= 0 {
-			continue
-		}
-
-		if l.inc <= 0 {
-			if out == l.out {
-				return l.in
+	if !sm.sorted {
+		for _, l := range sm.lines {
+			if l.file != sm.pfile || l.rep <= 0 {
+				continue
 			}
 
-			continue
+			if line := matchSMAPLine(l, out); line > 0 {
+				return line
+			}
 		}
 
-		// O(1) arithmetic lookup avoids O(rep) loops on huge repeat counts.
-		if out >= l.out && int64(out-l.out) < int64(l.rep)*int64(l.inc) {
-			return l.in + (out-l.out)/l.inc
+		return 0
+	}
+
+	// Binary search for the last entry with l.out <= out.
+	idx := sort.Search(len(sm.lines), func(i int) bool {
+		return sm.lines[i].out > out
+	})
+
+	// Walk backwards from idx-1 in case an earlier range spans across out.
+	for i := idx - 1; i >= 0; i-- {
+		l := sm.lines[i]
+		if line := matchSMAPLine(l, out); line > 0 {
+			return line
 		}
+
+		if l.inc > 0 {
+			break
+		}
+	}
+
+	return 0
+}
+
+func matchSMAPLine(l smapLine, out int) int {
+	if l.inc <= 0 {
+		if out == l.out {
+			return l.in
+		}
+
+		return 0
+	}
+
+	if out >= l.out && int64(out-l.out) < int64(l.rep)*int64(l.inc) {
+		return l.in + (out-l.out)/l.inc
 	}
 
 	return 0

@@ -125,6 +125,11 @@ func (s *Session) SourceLines(local string) ([]string, error) {
 		return nil, err
 	}
 
+	const maxSrcCache = 256
+	if len(s.srcCache) >= maxSrcCache {
+		clear(s.srcCache)
+	}
+
 	s.srcCache[local] = srcCopy{stamp: stamp, lines: lines}
 
 	return lines, nil
