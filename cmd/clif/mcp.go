@@ -250,7 +250,7 @@ func mcpServer(f *mcpFlags, db *store.Store) *mcp.Server {
 	}
 
 	if f.allowDebug {
-		srv.Debug = newMCPDebug(root)
+		srv.Debug, srv.CloseDebug = newMCPDebug(root)
 	}
 
 	if !f.noExplain {
@@ -324,9 +324,17 @@ func cmdMCP(args []string) {
 		fmt.Fprintf(os.Stderr, "clif MCP server on stdio (no code map)\n")
 	}
 
+	if srv.CloseDebug != nil {
+		defer srv.CloseDebug()
+	}
+
 	if err := srv.Serve(os.Stdin, os.Stdout); err != nil {
-		// Drain any in-flight sync, close the daemon socket, and close the WAL DB
-		// before exiting, because os.Exit skips defers.
+		// Drain any in-flight sync, detach any live debug session, close the
+		// daemon socket, and close the WAL DB before exiting, because os.Exit skips defers.
+		if srv.CloseDebug != nil {
+			srv.CloseDebug()
+		}
+
 		if watcher != nil {
 			watcher.Stop()
 		}

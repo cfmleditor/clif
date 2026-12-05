@@ -44,12 +44,14 @@ type Conn struct {
 	// idsReady is closed once ids is known. An event can arrive before
 	// that (a VM started with suspend=y sends VMStart on attaching), and
 	// cannot be parsed until it is.
-	idsReady chan struct{}
-	ids      IDSizes
-	wmu      sync.Mutex
-	mu       sync.Mutex
-	seq      atomic.Uint32
-	closed   bool
+	idsReady  chan struct{}
+	closing   chan struct{}
+	closeOnce sync.Once
+	ids       IDSizes
+	wmu       sync.Mutex
+	mu        sync.Mutex
+	seq       atomic.Uint32
+	closed    bool
 }
 
 // Dial connects to a JVM started with
@@ -71,6 +73,7 @@ func Dial(ctx context.Context, addr string, timeout time.Duration) (*Conn, error
 	c := &Conn{
 		nc: nc, pending: map[uint32]chan reply{}, events: make(chan *EventSet),
 		idsReady: make(chan struct{}),
+		closing:  make(chan struct{}),
 	}
 	go c.readLoop()
 
@@ -109,8 +112,12 @@ func doHandshake(nc net.Conn, timeout time.Duration) error {
 // itself waiting for.
 func (c *Conn) Events() <-chan *EventSet { return c.events }
 
-// Close closes the socket.
-func (c *Conn) Close() error { return c.nc.Close() }
+// Close closes the socket and unblocks any queued event flush.
+func (c *Conn) Close() error {
+	c.closeOnce.Do(func() { close(c.closing) })
+
+	return c.nc.Close()
+}
 
 func (c *Conn) readLoop() {
 	in := make(chan []byte)
@@ -142,13 +149,15 @@ func (c *Conn) readLoop() {
 	}
 }
 
+const maxPacketLen = 64 << 20
+
 func (c *Conn) readPacket(hdr []byte) ([]byte, error) {
 	if _, err := io.ReadFull(c.nc, hdr); err != nil {
 		return nil, err
 	}
 
 	length := binary.BigEndian.Uint32(hdr[0:])
-	if length < headerLen {
+	if length < headerLen || length > maxPacketLen {
 		return nil, fmt.Errorf("jdwp: bad packet length %d", length)
 	}
 
@@ -212,7 +221,12 @@ func (c *Conn) pump(in <-chan []byte) {
 		case <-ready:
 			ready = nil
 		case send <- head:
+			q[0] = nil
 			q = q[1:]
+
+			if len(q) == 0 {
+				q = nil
+			}
 		}
 	}
 }
@@ -220,7 +234,13 @@ func (c *Conn) pump(in <-chan []byte) {
 // flush delivers what is queued and closes Events.
 func (c *Conn) flush(q []*EventSet) {
 	for _, e := range q {
-		c.events <- e
+		select {
+		case c.events <- e:
+		case <-c.closing:
+			close(c.events)
+
+			return
+		}
 	}
 
 	close(c.events)

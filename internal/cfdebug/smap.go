@@ -122,17 +122,21 @@ func parseSMAPLine(r string, curFile int) (smapLine, bool) {
 // inputLine maps an output (Java) line back to a line of the primary file.
 func (sm *smap) inputLine(out int) int {
 	for _, l := range sm.lines {
-		if l.file != sm.pfile {
+		if l.file != sm.pfile || l.rep <= 0 {
 			continue
 		}
 
-		span := max(l.inc, 1)
-
-		for i := range l.rep {
-			start := l.out + i*l.inc
-			if out >= start && out < start+span {
-				return l.in + i
+		if l.inc <= 0 {
+			if out == l.out {
+				return l.in
 			}
+
+			continue
+		}
+
+		// O(1) arithmetic lookup avoids O(rep) loops on huge repeat counts.
+		if out >= l.out && int64(out-l.out) < int64(l.rep)*int64(l.inc) {
+			return l.in + (out-l.out)/l.inc
 		}
 	}
 

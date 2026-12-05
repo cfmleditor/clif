@@ -13,7 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
+	"net"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,10 +156,11 @@ type message struct {
 }
 
 func (s *Server) send(m *message) {
-	s.mu.Lock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+
 	s.seq++
 	m.Seq = s.seq
-	s.mu.Unlock()
 
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -166,9 +168,6 @@ func (s *Server) send(m *message) {
 	}
 
 	s.trace.line("->", string(data))
-
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
 
 	_, _ = fmt.Fprintf(s.out, "Content-Length: %d\r\n\r\n", len(data))
 	_, _ = s.out.Write(data)
@@ -190,21 +189,55 @@ func (s *Server) reply(r *request, body any, err error) {
 	s.send(m)
 }
 
+const (
+	maxDAPHeaderLine = 8192
+	maxDAPHeaders    = 64
+	maxDAPBody       = 64 << 20
+)
+
+func readBoundedHeaderLine(br *bufio.Reader) (string, error) {
+	var buf []byte
+
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(buf)+len(frag) > maxDAPHeaderLine {
+			return "", errors.New("DAP header line too long")
+		}
+
+		buf = append(buf, frag...)
+
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			if err != nil {
+				return "", err
+			}
+
+			return strings.TrimRight(string(buf), "\r\n"), nil
+		}
+	}
+}
+
 func readMessage(br *bufio.Reader) ([]byte, error) {
 	n := -1
 
-	for {
-		line, err := br.ReadString('\n')
+	for count := 0; ; count++ {
+		if count >= maxDAPHeaders {
+			return nil, errors.New("too many DAP headers")
+		}
+
+		line, err := readBoundedHeaderLine(br)
 		if err != nil {
 			return nil, err
 		}
 
-		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			break
 		}
 
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, "Content-Length") {
+			if n >= 0 {
+				return nil, errors.New("duplicate Content-Length")
+			}
+
 			n, err = strconv.Atoi(strings.TrimSpace(v))
 			if err != nil {
 				return nil, err
@@ -212,14 +245,20 @@ func readMessage(br *bufio.Reader) ([]byte, error) {
 		}
 	}
 
-	if n < 0 || n > 64<<20 {
+	if n <= 0 || n > maxDAPBody {
 		return nil, errors.New("bad Content-Length")
 	}
 
-	buf := make([]byte, n)
-	_, err := io.ReadFull(br, buf)
+	buf, err := io.ReadAll(io.LimitReader(br, int64(n)))
+	if err != nil {
+		return nil, err
+	}
 
-	return buf, err
+	if len(buf) != n {
+		return nil, io.ErrUnexpectedEOF
+	}
+
+	return buf, nil
 }
 
 // Run handles requests until the client disconnects or in ends. It detaches
@@ -236,6 +275,8 @@ func (s *Server) Run(in io.Reader) error {
 		if d != nil {
 			d.Detach()
 		}
+
+		s.trace.Close()
 	}()
 
 	for {
@@ -380,14 +421,14 @@ func (s *Server) doAttach(r *request) error {
 
 	opts.PathMaps = append(opts.PathMaps, DefaultPathMaps...)
 
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	if s.jdwp != "" {
 		addr = s.jdwp
 	}
 
 	d, err := s.attach(context.Background(), addr, opts)
 	if err != nil {
-		return fmt.Errorf("cannot attach to %s:%d: %w", host, port, err)
+		return fmt.Errorf("cannot attach to %s: %w", addr, err)
 	}
 
 	s.mu.Lock()
@@ -477,23 +518,72 @@ func (s *Server) toRemote(p string) string {
 	maps, roots := s.maps, s.roots
 	s.mu.Unlock()
 
-	slash := filepath.ToSlash(p)
+	slash := path.Clean(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
+	pSegs := splitCleanSegs(slash)
 
 	for _, m := range maps {
-		local := strings.TrimSuffix(filepath.ToSlash(m.Local), "/")
-		if local != "" && strings.HasPrefix(strings.ToLower(slash), strings.ToLower(local)+"/") {
-			return strings.TrimSuffix(m.Remote, "/") + slash[len(local):]
+		localClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(m.Local), "\\", "/"))
+		if localClean == "." || localClean == "" {
+			continue
+		}
+
+		lSegs := splitCleanSegs(localClean)
+		if matchSegPrefixFold(pSegs, lSegs) {
+			remote := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(m.Remote), "\\", "/"), "/")
+			rest := strings.Join(pSegs[len(lSegs):], "/")
+
+			if rest == "" {
+				if remote == "" {
+					return "/"
+				}
+
+				return remote
+			}
+
+			return remote + "/" + rest
 		}
 	}
 
 	for _, root := range roots {
-		rt := strings.TrimSuffix(filepath.ToSlash(root), "/")
-		if rt != "" && strings.HasPrefix(strings.ToLower(slash), strings.ToLower(rt)+"/") {
-			return slash[len(rt)+1:]
+		rtClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(root), "\\", "/"))
+		if rtClean == "." || rtClean == "" {
+			continue
+		}
+
+		rSegs := splitCleanSegs(rtClean)
+		if matchSegPrefixFold(pSegs, rSegs) {
+			return strings.Join(pSegs[len(rSegs):], "/")
 		}
 	}
 
 	return slash
+}
+
+func splitCleanSegs(clean string) []string {
+	trimmed := strings.Trim(clean, "/")
+	if trimmed == "" || trimmed == "." {
+		return nil
+	}
+
+	return strings.Split(trimmed, "/")
+}
+
+func matchSegPrefixFold(segs, prefix []string) bool {
+	if len(prefix) > len(segs) {
+		return false
+	}
+
+	for i := range prefix {
+		if !strings.EqualFold(segs[i], prefix[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func bpFileKey(file string) string {
+	return strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(file), "\\", "/")))
 }
 
 type bpJSON struct {
@@ -522,9 +612,11 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 		return nil, errors.New("setBreakpoints needs source.path")
 	}
 
+	key := bpFileKey(file)
+
 	s.mu.Lock()
-	old := s.bpFiles[file]
-	delete(s.bpFiles, file)
+	old := s.bpFiles[key]
+	delete(s.bpFiles, key)
 	s.mu.Unlock()
 
 	for _, id := range old {
@@ -560,7 +652,7 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 	}
 
 	s.mu.Lock()
-	s.bpFiles[file] = ids
+	s.bpFiles[key] = ids
 	s.mu.Unlock()
 
 	return map[string]any{"breakpoints": out}, nil

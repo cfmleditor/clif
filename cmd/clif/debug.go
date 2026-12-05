@@ -46,7 +46,11 @@ func projectEngine() string {
 		return ""
 	}
 
-	cfg, _ := daemon.FindConfig(cwd)
+	return projectEngineAt(cwd)
+}
+
+func projectEngineAt(dir string) string {
+	cfg, _ := daemon.FindConfig(dir)
 	if cfg == nil {
 		return ""
 	}
@@ -205,7 +209,9 @@ func runDebug(fl *debugFlags) error {
 		return fmt.Errorf("cannot attach to %s: %w", addr, err)
 	}
 
+	r.mu.Lock()
 	r.s = s
+	r.mu.Unlock()
 	r.printf("Attached to %s at %s", s.VM(), addr)
 
 	if n := s.CompiledTemplates(); n > 0 {
@@ -332,6 +338,13 @@ type debugREPL struct {
 	running bool
 }
 
+func (r *debugREPL) session() cfdebug.Debugger {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.s
+}
+
 func (r *debugREPL) printf(format string, a ...any) {
 	r.outMu.Lock()
 	defer r.outMu.Unlock()
@@ -384,14 +397,16 @@ func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
 	loc := st.Location
 
 	if st.Frame != 0 {
-		if frames, err := r.s.Frames(st.Thread); err == nil && st.Frame < len(frames) {
-			verb := "thrown in"
-			if st.Reason == "pause" {
-				verb = "stopped in"
-			}
+		if s := r.session(); s != nil {
+			if frames, err := s.Frames(st.Thread); err == nil && st.Frame < len(frames) {
+				verb := "thrown in"
+				if st.Reason == "pause" {
+					verb = "stopped in"
+				}
 
-			fmt.Fprintf(&b, "  %s %s; nearest CFML frame #%d:\n", verb, loc, st.Frame)
-			loc = frames[st.Frame].Location
+				fmt.Fprintf(&b, "  %s %s; nearest CFML frame #%d:\n", verb, loc, st.Frame)
+				loc = frames[st.Frame].Location
+			}
 		}
 	}
 
@@ -404,12 +419,17 @@ func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
 // snippet shows source lines around line, marking it, when the file can be
 // found locally.
 func (r *debugREPL) snippet(loc cfdebug.Location, line, around int) string {
-	local := r.s.LocalPath(loc.Source)
+	s := r.session()
+	if s == nil {
+		return ""
+	}
+
+	local := s.LocalPath(loc.Source)
 	if local == "" || line < 1 {
 		return ""
 	}
 
-	lines, err := r.s.SourceLines(local)
+	lines, err := s.SourceLines(local)
 	if err != nil {
 		return ""
 	}

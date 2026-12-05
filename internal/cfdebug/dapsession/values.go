@@ -221,21 +221,41 @@ func splitPath(expr string) []string {
 	return segs
 }
 
+const maxDumpDepth = 8
+
 // Dump renders a variable and, to depth levels, what it holds.
 func (s *Session) Dump(t cfdebug.ThreadID, v *cfdebug.Variable, depth int) (string, error) {
+	if v == nil {
+		return "", nil
+	}
+
+	depth = min(depth, maxDumpDepth)
+
 	var b strings.Builder
 
-	s.dump(&b, t, v, depth, "")
+	s.dump(&b, t, v, depth, "", map[uint64]bool{})
 
 	return b.String(), nil
 }
 
-func (s *Session) dump(b *strings.Builder, t cfdebug.ThreadID, v *cfdebug.Variable, depth int, indent string) {
-	fmt.Fprintf(b, "%s%s = %s\n", indent, v.Name, v.Value)
-
+func (s *Session) dump(b *strings.Builder, t cfdebug.ThreadID, v *cfdebug.Variable, depth int, indent string, seen map[uint64]bool) {
 	if v.Ref == 0 || depth <= 0 {
+		fmt.Fprintf(b, "%s%s = %s\n", indent, v.Name, v.Value)
+
 		return
 	}
+
+	if seen[v.Ref] {
+		fmt.Fprintf(b, "%s%s = %s <cycle>\n", indent, v.Name, v.Value)
+
+		return
+	}
+
+	seen[v.Ref] = true
+
+	defer delete(seen, v.Ref)
+
+	fmt.Fprintf(b, "%s%s = %s\n", indent, v.Name, v.Value)
 
 	kids, err := s.Children(t, v.Ref, 0)
 	if err != nil {
@@ -245,6 +265,6 @@ func (s *Session) dump(b *strings.Builder, t cfdebug.ThreadID, v *cfdebug.Variab
 	}
 
 	for i := range kids {
-		s.dump(b, t, &kids[i], depth-1, indent+"  ")
+		s.dump(b, t, &kids[i], depth-1, indent+"  ", seen)
 	}
 }

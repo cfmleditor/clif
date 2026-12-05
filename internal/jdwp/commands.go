@@ -44,7 +44,7 @@ func (c *Conn) ClassesBySignature(sig string) ([]ClassEntry, error) {
 	}
 
 	n := d.count()
-	out := make([]ClassEntry, 0, n)
+	out := make([]ClassEntry, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, ClassEntry{Tag: d.u8(), ID: d.refType(), Signature: sig, Status: d.i32()})
@@ -61,7 +61,7 @@ func (c *Conn) AllClasses() ([]ClassEntry, error) {
 	}
 
 	n := d.count()
-	out := make([]ClassEntry, 0, n)
+	out := make([]ClassEntry, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, ClassEntry{Tag: d.u8(), ID: d.refType(), Signature: d.str(), Status: d.i32()})
@@ -168,7 +168,7 @@ func (c *Conn) Fields(rt ReferenceTypeID) ([]FieldInfo, error) {
 	}
 
 	n := d.count()
-	out := make([]FieldInfo, 0, n)
+	out := make([]FieldInfo, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, FieldInfo{ID: d.field(), Name: d.str(), Signature: d.str(), Mod: d.i32()})
@@ -196,7 +196,7 @@ func (c *Conn) Methods(rt ReferenceTypeID) ([]MethodInfo, error) {
 	}
 
 	n := d.count()
-	out := make([]MethodInfo, 0, n)
+	out := make([]MethodInfo, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, MethodInfo{ID: d.method(), Name: d.str(), Signature: d.str(), Mod: d.i32()})
@@ -234,7 +234,7 @@ func (c *Conn) Interfaces(rt ReferenceTypeID) ([]ReferenceTypeID, error) {
 	}
 
 	n := d.count()
-	out := make([]ReferenceTypeID, 0, n)
+	out := make([]ReferenceTypeID, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, d.refType())
@@ -281,7 +281,7 @@ func (c *Conn) LineTable(rt ReferenceTypeID, m MethodID) ([]LineEntry, error) {
 	d.u64() // end
 
 	n := d.count()
-	out := make([]LineEntry, 0, n)
+	out := make([]LineEntry, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, LineEntry{Index: d.u64(), Line: d.i32()})
@@ -314,7 +314,7 @@ func (c *Conn) VariableTable(rt ReferenceTypeID, m MethodID) ([]VarInfo, error) 
 	d.i32() // argument slot count
 
 	n := d.count()
-	out := make([]VarInfo, 0, n)
+	out := make([]VarInfo, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, VarInfo{Index: d.u64(), Name: d.str(), Signature: d.str(), Length: d.u32(), Slot: d.i32()})
@@ -509,7 +509,7 @@ func (c *Conn) Frames(t ThreadID, start, length int32) ([]Frame, error) {
 	}
 
 	n := d.count()
-	out := make([]Frame, 0, n)
+	out := make([]Frame, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, Frame{ID: d.frame(), Location: d.location()})
@@ -550,7 +550,7 @@ func (c *Conn) ArrayValues(a ObjectID, first, length int) ([]Value, error) {
 
 	tag := d.u8()
 	n := d.count()
-	out := make([]Value, 0, n)
+	out := make([]Value, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		if IsObjectTag(tag) {
@@ -711,7 +711,7 @@ func (c *Conn) ThisObject(t ThreadID, f FrameID) (Value, error) {
 
 func readValues(d *decoder) ([]Value, error) {
 	n := d.count()
-	out := make([]Value, 0, n)
+	out := make([]Value, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, d.value())
@@ -722,7 +722,7 @@ func readValues(d *decoder) ([]Value, error) {
 
 func readObjects(d *decoder) ([]ObjectID, error) {
 	n := d.count()
-	out := make([]ObjectID, 0, n)
+	out := make([]ObjectID, 0, d.capCount(n))
 
 	for i := 0; i < n && d.err == nil; i++ {
 		out = append(out, d.obj())

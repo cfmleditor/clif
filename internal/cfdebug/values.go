@@ -434,7 +434,7 @@ func (s *Session) fieldChildren(th, obj jdwp.ObjectID, ci *classInfo, limit int)
 		}
 
 		for i, v := range vals {
-			if len(out) >= limit {
+			if len(out) >= limit || i >= len(names) {
 				return out, nil
 			}
 
@@ -445,9 +445,17 @@ func (s *Session) fieldChildren(th, obj jdwp.ObjectID, ci *classInfo, limit int)
 	return out, nil
 }
 
+const maxDumpDepth = 8
+
 // Dump renders a Variable and, to depth levels, what it holds, indented,
 // in the spirit of <cfdump>.
 func (s *Session) Dump(t ThreadID, v *Variable, depth int) (string, error) {
+	if v == nil {
+		return "", nil
+	}
+
+	depth = min(depth, maxDumpDepth)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -458,18 +466,30 @@ func (s *Session) Dump(t ThreadID, v *Variable, depth int) (string, error) {
 
 	var b strings.Builder
 
-	s.dump(&b, st.thread, v, depth, "")
+	s.dump(&b, st.thread, v, depth, "", map[jdwp.ObjectID]bool{})
 
 	return b.String(), nil
 }
 
-func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth int, indent string) {
+func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth int, indent string, seen map[jdwp.ObjectID]bool) {
 	fmt.Fprintf(b, "%s%s = %s", indent, v.Name, v.Value)
 
 	if v.Ref == 0 || depth <= 0 {
 		b.WriteString("\n")
 
 		return
+	}
+
+	if v.val.Obj != 0 {
+		if seen[v.val.Obj] {
+			b.WriteString(" <cycle>\n")
+
+			return
+		}
+
+		seen[v.val.Obj] = true
+
+		defer delete(seen, v.val.Obj)
 	}
 
 	b.WriteString("\n")
@@ -482,7 +502,7 @@ func (s *Session) dump(b *strings.Builder, th jdwp.ObjectID, v *Variable, depth 
 	}
 
 	for i := range kids {
-		s.dump(b, th, &kids[i], depth-1, indent+"  ")
+		s.dump(b, th, &kids[i], depth-1, indent+"  ", seen)
 	}
 
 	if v.Len > len(kids) {

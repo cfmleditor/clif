@@ -482,7 +482,7 @@ func (s *Server) run(name string, raw json.RawMessage) (any, error) {
 
 	a.raw = raw
 
-	if len(raw) > 0 {
+	if len(raw) > 0 && name != "debug" {
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return nil, fmt.Errorf("bad arguments for %s: %w", name, err)
 		}

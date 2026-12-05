@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // TracePath names a file every DAP message is appended to when it is set, one line
@@ -16,16 +18,31 @@ import (
 // the adapter an argument, but the environment is inherited).
 var TracePath string
 
-// hideSecrets blanks the value of every "secret" field in a JSON message, so a
-// trace can be shared. It scans for the key rather than parsing, because a
+var secretJSONKeys = []string{
+	`"secret"`,
+	`"password"`,
+	`"token"`,
+	`"apikey"`,
+	`"authorization"`,
+	`"cookie"`,
+}
+
+// hideSecrets blanks the string value of sensitive JSON keys (case-insensitive)
+// so a trace can be shared. It scans for keys rather than parsing, because a
 // trace line must be written whatever the message holds.
 func hideSecrets(text string) string {
-	const key = `"secret"`
+	for _, key := range secretJSONKeys {
+		text = hideSecretKey(text, key)
+	}
 
+	return text
+}
+
+func hideSecretKey(text, key string) string {
 	var b strings.Builder
 
 	for {
-		i := strings.Index(text, key)
+		i := lex.IndexFoldFrom(text, key, 0)
 		if i < 0 {
 			b.WriteString(text)
 
@@ -35,13 +52,13 @@ func hideSecrets(text string) string {
 		b.WriteString(text[:i+len(key)])
 		text = text[i+len(key):]
 
-		// ':' then a string value, possibly after spaces.
-		rest := strings.TrimLeft(text, " \t")
+		// ':' then a string value, possibly across whitespace/newlines.
+		rest := strings.TrimLeft(text, " \t\r\n")
 		if !strings.HasPrefix(rest, ":") {
 			continue
 		}
 
-		rest = strings.TrimLeft(rest[1:], " \t")
+		rest = strings.TrimLeft(rest[1:], " \t\r\n")
 		if !strings.HasPrefix(rest, `"`) {
 			continue
 		}
@@ -103,4 +120,17 @@ func (t *tracer) line(dir, text string) {
 	defer t.mu.Unlock()
 
 	_, _ = io.WriteString(t.w, time.Now().Format("15:04:05.000")+" "+dir+" "+text+"\n")
+}
+
+func (t *tracer) Close() {
+	if t == nil {
+		return
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if c, ok := t.w.(io.Closer); ok {
+		_ = c.Close()
+	}
 }

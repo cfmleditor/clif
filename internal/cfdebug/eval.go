@@ -3,6 +3,7 @@ package cfdebug
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -259,6 +260,10 @@ func (s *Session) member(th jdwp.ThreadID, v jdwp.Value, seg segment) (jdwp.Valu
 		return jdwp.Value{}, err
 	}
 
+	if len(vals) == 0 {
+		return jdwp.Value{}, fmt.Errorf("missing value for field %s", f.Name)
+	}
+
 	return vals[0], nil
 }
 
@@ -283,6 +288,10 @@ func (s *Session) indexArray(arr jdwp.ObjectID, seg segment) (jdwp.Value, error)
 	vals, err := s.conn.ArrayValues(arr, seg.index-1, 1)
 	if err != nil {
 		return jdwp.Value{}, err
+	}
+
+	if len(vals) == 0 {
+		return jdwp.Value{}, fmt.Errorf("missing element %s", segLabel(seg))
 	}
 
 	return vals[0], nil
@@ -558,9 +567,15 @@ func argTypes(sig string) []string {
 			j++
 		}
 
-		if j < len(params) && params[j] == 'L' {
+		if j >= len(params) {
+			break
+		}
+
+		if params[j] == 'L' {
 			if k := strings.IndexByte(params[j:], ';'); k >= 0 {
 				j += k
+			} else {
+				j = len(params) - 1
 			}
 		}
 
@@ -615,7 +630,7 @@ func (s *Session) locals(th jdwp.ThreadID, frame int) ([]Variable, error) {
 	)
 
 	for _, v := range vars {
-		if f.Location.Index >= v.Index && f.Location.Index < v.Index+uint64(v.Length) {
+		if v.Signature != "" && f.Location.Index >= v.Index && f.Location.Index < v.Index+uint64(v.Length) {
 			reqs = append(reqs, jdwp.SlotReq{Slot: v.Slot, Tag: v.Signature[0]})
 			names = append(names, v.Name)
 		}
@@ -671,8 +686,12 @@ func (s *Session) slotVariables(th jdwp.ThreadID, f *jdwp.Frame, reqs []jdwp.Slo
 		return out, nil
 	}
 
-	out := make([]Variable, 0, len(vals))
+	out := make([]Variable, 0, min(len(vals), len(names)))
 	for i, v := range vals {
+		if i >= len(names) {
+			break
+		}
+
 		out = append(out, s.describe(th, names[i], v))
 	}
 
@@ -870,7 +889,7 @@ func compareCF(a, b string) int {
 	x, errA := strconv.ParseFloat(strings.TrimSpace(a), 64)
 	y, errB := strconv.ParseFloat(strings.TrimSpace(b), 64)
 
-	if errA == nil && errB == nil {
+	if errA == nil && errB == nil && !math.IsNaN(x) && !math.IsInf(x, 0) && !math.IsNaN(y) && !math.IsInf(y, 0) {
 		switch {
 		case x < y:
 			return -1

@@ -42,16 +42,24 @@ func IsCFMLPath(p string) bool {
 
 func (s *Session) class(id jdwp.ReferenceTypeID, sig string) *classInfo {
 	s.cmu.Lock()
-	defer s.cmu.Unlock()
 
 	ci := s.classes[id]
 	if ci == nil {
-		ci = &classInfo{id: id}
+		ci = &classInfo{id: id, sig: sig}
 		s.classes[id] = ci
+		s.cmu.Unlock()
+
+		return ci
 	}
 
-	if sig != "" && ci.sig == "" {
-		ci.sig = sig
+	s.cmu.Unlock()
+
+	if sig != "" {
+		ci.mu.Lock()
+		if ci.sig == "" {
+			ci.sig = sig
+		}
+		ci.mu.Unlock()
 	}
 
 	return ci

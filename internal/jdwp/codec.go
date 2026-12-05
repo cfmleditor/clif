@@ -78,13 +78,21 @@ func (d *decoder) need(n int) bool {
 		return false
 	}
 
-	if n < 0 || d.p+n > len(d.b) {
+	if n < 0 || n > len(d.b)-d.p {
 		d.err = io.ErrUnexpectedEOF
 
 		return false
 	}
 
 	return true
+}
+
+func (d *decoder) capCount(n int) int {
+	if n <= 0 {
+		return 0
+	}
+
+	return min(n, len(d.b)-d.p)
 }
 
 func (d *decoder) u8() byte {
