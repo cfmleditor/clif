@@ -287,6 +287,10 @@ func (s *Server) taskTools() []tool {
 		})
 	}
 
+	if s.Debug != nil {
+		list = append(list, debugTool)
+	}
+
 	if s.Outline != nil {
 		list = append(list, tool{
 			Name:  "get_outline",
@@ -417,6 +421,9 @@ func (s *Server) callTool(raw json.RawMessage) (any, *rpcError) {
 }
 
 type toolArgs struct {
+	// raw is the arguments as sent, for a tool that takes its own (debug).
+	raw json.RawMessage
+
 	Query           string   `json:"query"`
 	Kind            string   `json:"kind"`
 	File            string   `json:"file"`
@@ -467,10 +474,13 @@ var toolHandlers = map[string]toolHandler{
 	"check_structure":       (*Server).checkStructure,
 	"resolve_route":         (*Server).resolveRoute,
 	"check_format":          (*Server).checkFormat,
+	"debug":                 (*Server).debugAction,
 }
 
 func (s *Server) run(name string, raw json.RawMessage) (any, error) {
 	var a toolArgs
+
+	a.raw = raw
 
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {

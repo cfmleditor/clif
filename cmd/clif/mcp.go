@@ -14,7 +14,7 @@ import (
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
-const mcpUsage = `usage: clif mcp [--db <file>] [--watch] [--root <dir>] [--tools <list>] [--daemon] [--daemon-socket <path>] [--allow-lint] [--map-only] [--no-explain]
+const mcpUsage = `usage: clif mcp [--db <file>] [--watch] [--root <dir>] [--tools <list>] [--daemon] [--daemon-socket <path>] [--allow-lint] [--allow-debug] [--map-only] [--no-explain]
 
 Serve a CFML workspace over the Model Context Protocol on stdio, so an
 assistant can ask about the code instead of grepping for it. It writes nothing
@@ -38,6 +38,13 @@ With --allow-lint:
   lint                    CFLint's findings, as "cflint" reports them; starts a
                           CFLint process (carried by released builds)
 
+With --allow-debug:
+  debug                   step-debug a running server (Adobe ColdFusion, or Lucee
+                          through its own debugger): attach, breakpoints, wait for
+                          a stop, stack, values, step, continue, pause, detach.
+                          It stops requests and can set variables in a live
+                          server: offer it only against one you may debug
+
   --db <file>     the database written by "graph --db"
   --watch         auto-sync the --db code map in the background when CFML files
                   change on disk (debounced incremental rebuild; needs --db)
@@ -52,6 +59,7 @@ With --allow-lint:
   --daemon-socket <path>
                   explicit Unix socket path for --daemon
   --allow-lint    offer the lint tool
+  --allow-debug   offer the debug tool
   --map-only      offer only the map tools, and never read source (needs --db)
   --no-explain    do not offer explain_call
 
@@ -74,8 +82,8 @@ func fatalf(format string, args ...any) {
 }
 
 type mcpFlags struct {
-	db, root, tools, daemonSocket                string
-	allowLint, mapOnly, noExplain, watch, daemon bool
+	db, root, tools, daemonSocket                            string
+	allowLint, allowDebug, mapOnly, noExplain, watch, daemon bool
 }
 
 func parseMCPFlags(args []string) mcpFlags {
@@ -105,6 +113,8 @@ func parseMCPFlags(args []string) mcpFlags {
 			f.daemon = true
 		case "--allow-lint":
 			f.allowLint = true
+		case "--allow-debug":
+			f.allowDebug = true
 		case "--map-only":
 			f.mapOnly = true
 		case "--no-explain":
@@ -126,6 +136,10 @@ func parseMCPFlags(args []string) mcpFlags {
 
 	if f.mapOnly && f.allowLint {
 		fatalf("--map-only and --allow-lint cannot be used together\n\n%s", mcpUsage)
+	}
+
+	if f.mapOnly && f.allowDebug {
+		fatalf("--map-only and --allow-debug cannot be used together\n\n%s", mcpUsage)
 	}
 
 	return f
@@ -233,6 +247,10 @@ func mcpServer(f *mcpFlags, db *store.Store) *mcp.Server {
 
 	if f.allowLint {
 		srv.Lint = newMCPLinter(root)
+	}
+
+	if f.allowDebug {
+		srv.Debug = newMCPDebug(root)
 	}
 
 	if !f.noExplain {

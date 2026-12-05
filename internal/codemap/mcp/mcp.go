@@ -103,6 +103,11 @@ type Server struct {
 	CheckFormat   FormatChecker
 	ReadSnippet   SnippetReader
 	LiveExplore   LiveExplorer
+	// Debug drives a debugger attached to a running CFML server. It runs code's
+	// worth of trust (breakpoints, stepping, reading and setting variables in a
+	// live server), so a server offers it only when asked (--allow-debug). The
+	// arguments are the tool's own (see debugTool).
+	Debug         func(args json.RawMessage) (any, error)
 	SyncStatus    func() map[string]any
 	ConfigSummary func() (any, error)
 }

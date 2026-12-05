@@ -134,9 +134,33 @@ server inside Lucee), and BoxLang is not supported. What clif does is conditiona
 The adapter runs as its own process (`clif debug --dap`), separate from the language server;
 the config file is all they share.
 
-**Not covered by the proxy:** the prompt and MCP. They drive `cfdebug.Session` directly,
-which only Adobe has. Giving them Lucee means a DAP *client* in clif behind the same
-interface (see `debugger` in `internal/cfdap/server.go`).
+**The prompt and the MCP tool reach Lucee through a DAP client.** Both run on
+`cfdebug.Debugger` (`internal/cfdebug/debugger.go`), the surface a frontend needs of any
+engine's debugger. `*cfdebug.Session` is Adobe's, reading the JVM over JDWP;
+`dapsession.Session` (`internal/cfdebug/dapsession`, on the generic `internal/dapclient`) is
+Lucee's, speaking DAP to its Extension Debugger on `--connect` (default `localhost:10000`)
+with `--secret` or `LUCEE_DAP_SECRET`. What a DAP debugger lacks answers `ErrUnsupported`:
+JVM locals, compiled-class listing and Java-class catchpoints. A breakpoint is sent as the
+file's whole set (DAP replaces them per file); `set` walks the path to the container and
+uses `setVariable`. The attach carries `hostName`, `secret` and `pathTransforms`, which is
+how Lucee's own VS Code client spells it. `clif debug --dap` accepts those spellings as
+well as its own (`host`, `pathMappings`), so one launch configuration serves both.
+
+`clif debug --dap --listen host:port [jdwp-host:port]` serves clif's own adapter on TCP,
+attached to one JDWP address: the shape of Lucee's, which clients dial. It is how the DAP
+client was checked against the real ColdFusion server without a Lucee: the prompt with
+`--engine lucee --connect ...` into this listener passed a breakpoint, `bt`, `print`,
+`scopes`, `next`, `set` and `continue`. It lets whoever connects debug the server, as JDWP
+does; keep it on localhost.
+
+**The MCP `debug` tool** (`clif mcp --allow-debug`; off otherwise, because it stops
+requests and sets variables in a live server) drives either backend with one tool and an
+`action`: `attach`, `break`, `wait` (blocks until a request stops, with a timeout), `stack`,
+`source`, `eval`/`variables`, `set`, `next`/`step`/`out`/`continue`/`pause`, `detach`. One
+session is held between calls (`cmd/clif/mcp_debug.go`). A stop that has just been stepped
+answers with where it landed. Source snippets and `local_path` are only given for files
+inside the MCP root: the server names the paths it reports, and none of them may make the
+tool read outside the workspace.
 
 ## The Debug Adapter Protocol server
 
