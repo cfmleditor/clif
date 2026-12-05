@@ -167,6 +167,10 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 		host = "localhost"
 	}
 
+	if !isLoopbackHost(host) {
+		return nil, fmt.Errorf("refusing to attach to non-loopback host %q over MCP: use an SSH tunnel to localhost", host)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
@@ -226,6 +230,20 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 	d.mu.Unlock()
 
 	return map[string]any{"attached": true, "server": s.VM(), "address": addr, "engine": engineName(engine)}, nil
+}
+
+// isLoopbackHost reports whether host names the local machine (localhost or a
+// loopback IP literal). MCP debug attach restricts targets to loopback so an
+// untrusted prompt cannot pivot the debugger to remote hosts on the network.
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSpace(strings.Trim(host, "[]"))
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+
+	ip := net.ParseIP(h)
+
+	return ip != nil && ip.IsLoopback()
 }
 
 func engineName(e cfdebug.Engine) string {
