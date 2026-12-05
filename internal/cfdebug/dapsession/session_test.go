@@ -76,6 +76,13 @@ func (a *adapter) called(cmd string) bool {
 	return slices.Contains(a.calls, cmd)
 }
 
+func (a *adapter) rawArgsOf(cmd string) json.RawMessage {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.args[cmd]
+}
+
 func (a *adapter) argsOf(cmd string) map[string]any {
 	a.mu.Lock()
 	raw := a.args[cmd]
@@ -517,5 +524,32 @@ func TestAStopWithAnUnreadableStackIsStillReported(t *testing.T) {
 
 	if got := s.Stopped(); len(got) != 1 || got[0].Thread != 6 {
 		t.Fatalf("stopped = %+v", got)
+	}
+}
+
+func TestSetValuesAreSentAsCFMLLiterals(t *testing.T) {
+	for in, want := range map[string]string{
+		"changed": `"changed"`, "42": "42", "-1.5": "-1.5", "true": "true", `"already"`: `"already"`,
+		"it's": `"it's"`, `say "hi"`: `"say ""hi"""`, "a #b# c": `"a ##b## c"`,
+	} {
+		if got := cfmlLiteral(in); got != want {
+			t.Errorf("cfmlLiteral(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestClearingTheLastBreakpointSendsAnEmptyList(t *testing.T) {
+	s, a, _ := attach(t)
+
+	bp, err := s.SetBreakpoint("/home/me/app/index.cfm", 3, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.DeleteBreakpoint(bp.ID)
+
+	raw := string(a.rawArgsOf("setBreakpoints"))
+	if !strings.Contains(raw, `"breakpoints":[]`) {
+		t.Fatalf("the last setBreakpoints = %s, want an empty list (not null)", raw)
 	}
 }

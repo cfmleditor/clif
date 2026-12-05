@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/cfdebug"
@@ -154,8 +155,30 @@ func (s *Session) SetValue(t cfdebug.ThreadID, frame int, expr, value string) er
 	}
 
 	return s.call(context.Background(), "setVariable", map[string]any{
-		"variablesReference": cont.Ref, "name": segs[len(segs)-1], "value": value,
+		"variablesReference": cont.Ref, "name": segs[len(segs)-1], "value": cfmlLiteral(value),
 	}, nil)
+}
+
+// cfmlLiteral makes a typed value something Lucee's debugger can assign: it
+// evaluates the value as a CFML expression, where the prompt's "set x = hello"
+// means the string hello. A number, a boolean or a quoted string is left alone.
+func cfmlLiteral(v string) string {
+	v = strings.TrimSpace(v)
+
+	if _, err := strconv.ParseFloat(v, 64); err == nil {
+		return v
+	}
+
+	switch strings.ToLower(v) {
+	case "true", "false", "null":
+		return v
+	}
+
+	if n := len(v); n >= 2 && (v[0] == '"' && v[n-1] == '"' || v[0] == '\'' && v[n-1] == '\'') {
+		return v
+	}
+
+	return `"` + strings.NewReplacer(`"`, `""`, `#`, `##`).Replace(v) + `"`
 }
 
 func findChild(kids []cfdebug.Variable, name string) *cfdebug.Variable {

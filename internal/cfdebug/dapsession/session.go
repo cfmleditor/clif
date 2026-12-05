@@ -596,7 +596,9 @@ func (s *Session) sendBreakpoints(path string) error {
 
 	var mine []*breakpoint
 
-	var specs []map[string]any
+	// Never nil: an empty list is how a file's breakpoints are cleared, and
+	// Lucee ignores a null one.
+	specs := []map[string]any{}
 
 	for _, bp := range s.bps {
 		if bp.path == path {

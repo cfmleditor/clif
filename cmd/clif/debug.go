@@ -357,7 +357,12 @@ func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
 
 	switch st.Reason {
 	case "breakpoint":
-		fmt.Fprintf(&b, "* Breakpoint %d", st.Breakpoint)
+		// A debugger that does not say which breakpoint hit leaves the number 0.
+		if st.Breakpoint == 0 {
+			b.WriteString("* Breakpoint")
+		} else {
+			fmt.Fprintf(&b, "* Breakpoint %d", st.Breakpoint)
+		}
 	case "step":
 		b.WriteString("* Step")
 	case "pause":
