@@ -352,16 +352,21 @@ func (s *Session) lookupKey(th jdwp.ThreadID, m jdwp.Value, key string) (jdwp.Va
 	}
 
 	for _, candidate := range candidates {
-		if candidate == "" {
-			continue
-		}
-
 		ks, err := s.newString(th, candidate)
 		if err != nil {
 			break
 		}
 
-		if val, err := s.invoke(th, m.Obj, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", ks); err == nil && !val.IsNull() {
+		val, err := s.invoke(th, m.Obj, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", ks)
+		if err != nil {
+			continue
+		}
+
+		if !val.IsNull() {
+			return val, true, nil
+		}
+
+		if has, err := s.invoke(th, m.Obj, "containsKey", "(Ljava/lang/Object;)Z", ks); err == nil && has.Tag == jdwp.TagBoolean && has.Raw[7] != 0 {
 			return val, true, nil
 		}
 	}
