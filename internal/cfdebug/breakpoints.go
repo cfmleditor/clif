@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/cfmleditor/clif/internal/jdwp"
 )
@@ -19,7 +21,15 @@ type breakpoint struct {
 	actual int
 	exact  bool                   // some class has code on the line itself
 	moved  map[jdwp.Location]bool // locations set on a later line than asked
-	hits   int
+	hits   int                    // every time the code ran
+	passed int                    // the times the condition held
+	hit    *hitCondition
+	hitSrc string
+	logMsg string
+	// fn and comp make it a function breakpoint: the function's name, and the
+	// template path its component must end with (empty for any component).
+	fn   string
+	comp string
 }
 
 // BreakpointInfo describes a breakpoint.
@@ -33,12 +43,34 @@ type BreakpointInfo struct {
 	Line    int
 	// ActualLine differs from Line when Line had no code and the breakpoint
 	// moved to the next line that does.
-	ActualLine int
-	Hits       int
+	ActualLine   int
+	Hits         int
+	HitCondition string
+	// LogMessage is set on a logpoint.
+	LogMessage string
+	// Function is set on a function breakpoint: what was asked for, such as
+	// "User.getName". File and Line are where it resolved.
+	Function string
+}
+
+// fnSrc is the name a function breakpoint was set with.
+func (b *breakpoint) fnSrc() string {
+	if b.fn == "" {
+		return ""
+	}
+
+	if b.comp != "" {
+		return b.comp + ":" + b.fn
+	}
+
+	return b.fn
 }
 
 func (b *breakpoint) info() BreakpointInfo {
-	bi := BreakpointInfo{ID: b.id, File: b.file, Line: b.line, ActualLine: b.line, Hits: b.hits}
+	bi := BreakpointInfo{
+		ID: b.id, File: b.file, Line: b.line, ActualLine: b.line, Hits: b.hits,
+		HitCondition: b.hitSrc, LogMessage: b.logMsg, Function: b.fnSrc(),
+	}
 	if b.actual != 0 {
 		bi.ActualLine = b.actual
 	}
@@ -61,18 +93,29 @@ func (b *breakpoint) info() BreakpointInfo {
 // recompiled later. cond, if not empty, is a condition such as
 // `url.id eq 5` (see ParseCondition).
 func (s *Session) SetBreakpoint(file string, line int, cond string) (BreakpointInfo, error) {
+	return s.SetBreakpointWith(file, line, BreakpointOptions{Condition: cond})
+}
+
+// SetBreakpointWith is SetBreakpoint with a hit condition, a log message, or
+// both (see BreakpointOptions).
+func (s *Session) SetBreakpointWith(file string, line int, o BreakpointOptions) (BreakpointInfo, error) {
 	if file == "" || line < 1 {
 		return BreakpointInfo{}, errors.New("a breakpoint needs a template and a line number")
 	}
 
 	var c *Condition
 
-	if cond != "" {
+	if o.Condition != "" {
 		var err error
 
-		if c, err = ParseCondition(cond); err != nil {
+		if c, err = ParseCondition(o.Condition); err != nil {
 			return BreakpointInfo{}, err
 		}
+	}
+
+	hc, err := parseHitCondition(o.HitCondition)
+	if err != nil {
+		return BreakpointInfo{}, err
 	}
 
 	s.bpMu.Lock()
@@ -81,6 +124,7 @@ func (s *Session) SetBreakpoint(file string, line int, cond string) (BreakpointI
 	s.nextBP++
 	bp := &breakpoint{
 		id: s.nextBP, file: file, line: line, cond: c,
+		hit: hc, hitSrc: strings.TrimSpace(o.HitCondition), logMsg: o.LogMessage,
 		locs: map[jdwp.Location]int32{}, srcs: map[string]bool{},
 	}
 	s.bps = append(s.bps, bp)
@@ -169,7 +213,12 @@ func (s *Session) registerCFClass(id jdwp.ReferenceTypeID) {
 	s.cfClasses[id] = ci
 
 	for _, bp := range s.bps {
-		if SourceMatches(src, bp.file) {
+		switch {
+		case bp.fn != "":
+			if s.fnMatches(bp, ci) {
+				s.resolveFn(bp, ci)
+			}
+		case SourceMatches(src, bp.file):
 			s.resolveIn(bp, ci)
 		}
 	}
@@ -306,4 +355,235 @@ func (s *Session) CompiledClasses(filter string) []ClassInfo {
 	})
 
 	return out
+}
+
+// hitCondition decides, from how many times a breakpoint's condition has
+// held, whether this is the time to stop.
+type hitCondition struct {
+	op string // "==", ">=", ">", "<=", "<" or "%"
+	n  int
+}
+
+// parseHitCondition reads what an editor's hit count box takes: a number
+// (stop on that hit), a comparison with one (`>= 5`), or `% 3` for every
+// third. Empty means no hit condition.
+func parseHitCondition(text string) (*hitCondition, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, nil
+	}
+
+	op := "=="
+
+	for _, c := range []string{"==", ">=", "<=", ">", "<", "%", "="} {
+		if rest, ok := strings.CutPrefix(text, c); ok {
+			op, text = c, strings.TrimSpace(rest)
+
+			break
+		}
+	}
+
+	if op == "=" {
+		op = "=="
+	}
+
+	n, err := strconv.Atoi(text)
+	if err != nil || n < 1 || n > 1e9 {
+		return nil, fmt.Errorf("hit condition %q: expected a count such as 5, >= 5 or %% 3", text)
+	}
+
+	return &hitCondition{op: op, n: n}, nil
+}
+
+// matches reports whether the count-th time the condition held is a stop.
+func (h *hitCondition) matches(count int) bool {
+	switch h.op {
+	case ">=":
+		return count >= h.n
+	case ">":
+		return count > h.n
+	case "<=":
+		return count <= h.n
+	case "<":
+		return count < h.n
+	case "%":
+		return count%h.n == 0
+	}
+
+	return count == h.n
+}
+
+// passHit counts a time the breakpoint's condition held, and reports whether
+// its hit condition says to stop here.
+func (s *Session) passHit(bp *breakpoint) (stop bool, logMsg string) {
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+
+	bp.passed++
+
+	return bp.hit == nil || bp.hit.matches(bp.passed), bp.logMsg
+}
+
+// ---- function breakpoints ---------------------------------------------------
+
+// parseFunctionName reads what names a function: `getName`, `User.getName`,
+// `models.User.getName` or `models/User.cfc:getName`. It returns the
+// component's template path (empty when none was given) and the function.
+func parseFunctionName(name string) (comp, fn string, err error) {
+	name = strings.TrimSpace(name)
+
+	switch i := strings.LastIndex(name, ":"); {
+	case i >= 0:
+		comp, fn = strings.TrimSpace(name[:i]), strings.TrimSpace(name[i+1:])
+	case strings.Contains(name, "."):
+		j := strings.LastIndex(name, ".")
+		comp, fn = strings.TrimSpace(name[:j]), strings.TrimSpace(name[j+1:])
+	default:
+		fn = name
+	}
+
+	if fn == "" || strings.ContainsAny(fn, " \t/\\.:[]()") {
+		return "", "", fmt.Errorf("function breakpoint %q: expected getName, User.getName or models/User.cfc:getName", name)
+	}
+
+	if comp != "" && !IsCFMLPath(comp) {
+		comp = strings.ReplaceAll(comp, ".", "/") + ".cfc"
+	}
+
+	return comp, fn, nil
+}
+
+// SetFunctionBreakpoint breaks when a component's function is called, at its
+// first statement, whichever template calls it. name is the function alone
+// (every component's), `User.getName`, a component path and function
+// (`models.User.getName`), or a template and function (`models/User.cfc:getName`).
+// Like a line breakpoint it stays pending until the component is compiled.
+func (s *Session) SetFunctionBreakpoint(name string, o BreakpointOptions) (BreakpointInfo, error) {
+	comp, fn, err := parseFunctionName(name)
+	if err != nil {
+		return BreakpointInfo{}, err
+	}
+
+	var c *Condition
+
+	if o.Condition != "" {
+		if c, err = ParseCondition(o.Condition); err != nil {
+			return BreakpointInfo{}, err
+		}
+	}
+
+	hc, err := parseHitCondition(o.HitCondition)
+	if err != nil {
+		return BreakpointInfo{}, err
+	}
+
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+
+	s.nextBP++
+	bp := &breakpoint{
+		id: s.nextBP, fn: fn, comp: comp, cond: c,
+		hit: hc, hitSrc: strings.TrimSpace(o.HitCondition), logMsg: o.LogMessage,
+		locs: map[jdwp.Location]int32{}, srcs: map[string]bool{},
+	}
+	s.bps = append(s.bps, bp)
+
+	for _, ci := range s.cfClasses {
+		if s.fnMatches(bp, ci) {
+			s.resolveFn(bp, ci)
+		}
+	}
+
+	return bp.info(), nil
+}
+
+// fnMatches reports whether a compiled class is the function a breakpoint
+// names. ColdFusion names a function's class for its component and, after
+// $func, the function: cfUser2ecfc242478162$funcGETNAME.
+func (s *Session) fnMatches(bp *breakpoint, ci *classInfo) bool {
+	_, name, ok := strings.Cut(className(s.classSig(ci)), "$func")
+	if !ok || !strings.EqualFold(strings.TrimPrefix(name, "_"), bp.fn) {
+		return false
+	}
+
+	return bp.comp == "" || SourceMatches(ci.source, bp.comp)
+}
+
+// functionEntry is where a function's first statement is: the second line of
+// runFunction, the first being the declaration that binds the arguments.
+func (s *Session) functionEntry(ci *classInfo) (jdwp.Location, int, bool) {
+	for _, m := range s.methods(ci) {
+		if m.Name != "runFunction" {
+			continue
+		}
+
+		var lines []int
+
+		first := map[int]uint64{}
+
+		for _, e := range s.lines(ci, m) {
+			l := toCFLine(ci, e.Line)
+
+			idx, known := first[l]
+			if !known {
+				lines = append(lines, l)
+			}
+
+			if !known || e.Index < idx {
+				first[l] = e.Index
+			}
+		}
+
+		if len(lines) == 0 {
+			return jdwp.Location{}, 0, false
+		}
+
+		sort.Ints(lines)
+
+		line := lines[0]
+		if len(lines) > 1 {
+			line = lines[1]
+		}
+
+		return jdwp.Location{TypeTag: jdwp.TypeTagClass, Class: ci.id, Method: m.ID, Index: first[line]}, line, true
+	}
+
+	return jdwp.Location{}, 0, false
+}
+
+// resolveFn sets the JDWP breakpoint for a function breakpoint in one class.
+// The caller holds bpMu.
+func (s *Session) resolveFn(bp *breakpoint, ci *classInfo) {
+	loc, line, ok := s.functionEntry(ci)
+	if !ok {
+		return
+	}
+
+	if _, dup := bp.locs[loc]; dup {
+		return
+	}
+
+	req, err := s.conn.SetEventRequest(jdwp.EventBreakpoint, s.policy(), jdwp.ModLocationOnly{Loc: loc})
+	if err != nil {
+		return
+	}
+
+	bp.locs[loc] = req
+	s.reqToBP[req] = bp
+
+	if bp.file == "" {
+		bp.file, bp.line = ci.source, line
+	}
+
+	if bp.srcs[ci.source] {
+		return
+	}
+
+	bp.srcs[ci.source] = true
+
+	info := bp.info()
+	s.emit(Event{
+		Kind: EventBreakpointResolved, Breakpoint: &info,
+		Message: fmt.Sprintf("Breakpoint %d (function %s) resolved at %s:%d", bp.id, bp.fnSrc(), ci.source, line),
+	})
 }

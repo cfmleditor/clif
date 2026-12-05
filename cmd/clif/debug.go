@@ -380,6 +380,8 @@ func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
 		b.WriteString("* Step")
 	case "pause":
 		b.WriteString("* Paused")
+	case "data breakpoint":
+		fmt.Fprintf(&b, "* Data breakpoint %d", st.Breakpoint)
 	default:
 		b.WriteString("* Exception")
 	}
@@ -392,6 +394,10 @@ func (r *debugREPL) describeStop(st *cfdebug.Stop) string {
 
 	if st.Exception != "" {
 		fmt.Fprintf(&b, "  %s\n", st.Exception)
+	}
+
+	if st.Detail != "" {
+		fmt.Fprintf(&b, "  %s\n", st.Detail)
 	}
 
 	loc := st.Location

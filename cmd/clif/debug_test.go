@@ -50,3 +50,15 @@ func TestEveryDebugAliasNamesACommand(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitBreakOptions(t *testing.T) {
+	rest, o := splitBreakOptions("index.cfm:24 if total gt 1 hit >= 3 log total is {total}")
+	if rest != "index.cfm:24 if total gt 1" || o.HitCondition != ">= 3" || o.LogMessage != "total is {total}" {
+		t.Errorf("rest = %q, options = %+v", rest, o)
+	}
+
+	rest, o = splitBreakOptions("index.cfm:24")
+	if rest != "index.cfm:24" || o.HitCondition != "" || o.LogMessage != "" {
+		t.Errorf("rest = %q, options = %+v", rest, o)
+	}
+}

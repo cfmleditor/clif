@@ -24,7 +24,8 @@ import (
 
 // debugger is the part of cfdebug.Session the adapter uses.
 type debugger interface {
-	SetBreakpoint(file string, line int, cond string) (cfdebug.BreakpointInfo, error)
+	SetBreakpointWith(file string, line int, o cfdebug.BreakpointOptions) (cfdebug.BreakpointInfo, error)
+	SetFunctionBreakpoint(name string, o cfdebug.BreakpointOptions) (cfdebug.BreakpointInfo, error)
 	Breakpoints() []cfdebug.BreakpointInfo
 	DeleteBreakpoint(id int) int
 	Threads() ([]cfdebug.ThreadInfo, error)
@@ -39,6 +40,9 @@ type debugger interface {
 	Step(t cfdebug.ThreadID, kind cfdebug.StepKind) error
 	CatchException(class string) error
 	ClearCatches() int
+	ExceptionInfo(t cfdebug.ThreadID) (cfdebug.ExceptionDetails, error)
+	SetWatch(t cfdebug.ThreadID, frame int, expr string, o cfdebug.BreakpointOptions) (cfdebug.WatchInfo, error)
+	DeleteWatch(id int) int
 	Stopped() []cfdebug.Stop
 	LocalPath(src string) string
 	Done() <-chan struct{}
@@ -70,6 +74,8 @@ type Server struct {
 	maps    []cfdebug.PathMap
 	roots   []string
 	bpFiles map[string][]int // DAP source path -> breakpoint ids
+	fnBPs   []int            // the function breakpoints
+	watches []int            // the data breakpoints
 	seq     int
 	next    int
 	mu      sync.Mutex // guards seq, handles, frameHandles, next, bpFiles, dbg
@@ -348,7 +354,12 @@ func (s *Server) handle(r *request) {
 		s.reply(r, map[string]any{
 			"supportsConfigurationDoneRequest":      true,
 			"supportsConditionalBreakpoints":        true,
+			"supportsHitConditionalBreakpoints":     true,
+			"supportsFunctionBreakpoints":           true,
+			"supportsLogPoints":                     true,
 			"supportsSetVariable":                   true,
+			"supportsExceptionInfoRequest":          true,
+			"supportsDataBreakpoints":               true,
 			"supportsEvaluateForHovers":             true,
 			"supportsExceptionFilterOptions":        true,
 			"supportsTerminateRequest":              false,
@@ -485,6 +496,8 @@ func (s *Server) dispatch(r *request) {
 	switch r.Command {
 	case "setBreakpoints":
 		body, err = s.setBreakpoints(d, r)
+	case "setFunctionBreakpoints":
+		body, err = s.setFunctionBreakpoints(d, r)
 	case "setExceptionBreakpoints":
 		err = s.setExceptionBreakpoints(d, r)
 	case "threads":
@@ -499,6 +512,12 @@ func (s *Server) dispatch(r *request) {
 		body, err = s.evaluate(d, r)
 	case "setVariable":
 		body, err = s.setVariable(d, r)
+	case "exceptionInfo":
+		body, err = s.exceptionInfo(d, r)
+	case "dataBreakpointInfo":
+		body, err = s.dataBreakpointInfo(r)
+	case "setDataBreakpoints":
+		body, err = s.setDataBreakpoints(d, r)
 	case "continue", "next", "stepIn", "stepOut":
 		body, err = s.resume(d, r)
 	case "pause":
@@ -614,8 +633,10 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 	var a struct {
 		Source      struct{ Path, Name string }
 		Breakpoints []struct {
-			Condition string `json:"condition"`
-			Line      int    `json:"line"`
+			Condition    string `json:"condition"`
+			HitCondition string `json:"hitCondition"`
+			LogMessage   string `json:"logMessage"`
+			Line         int    `json:"line"`
 		} `json:"breakpoints"`
 		Lines []int `json:"lines"`
 	}
@@ -642,7 +663,7 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 
 	var wants []want
 	for _, b := range a.Breakpoints {
-		wants = append(wants, want{line: b.Line, cond: b.Condition})
+		wants = append(wants, want{line: b.Line, opts: cfdebug.BreakpointOptions{Condition: b.Condition, HitCondition: b.HitCondition, LogMessage: b.LogMessage}})
 	}
 
 	if len(a.Breakpoints) == 0 {
@@ -657,7 +678,7 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 	var ids []int
 
 	for _, w := range wants {
-		bi, err := d.SetBreakpoint(remote, w.line, w.cond)
+		bi, err := d.SetBreakpointWith(remote, w.line, w.opts)
 		if err != nil {
 			out = append(out, bpJSON{Line: w.line, Message: err.Error()})
 
@@ -675,6 +696,53 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 	return map[string]any{"breakpoints": out}, nil
 }
 
+// setFunctionBreakpoints replaces every function breakpoint, as the request
+// demands, each by name: getName, User.getName or models/User.cfc:getName.
+func (s *Server) setFunctionBreakpoints(d debugger, r *request) (any, error) {
+	var a struct {
+		Breakpoints []struct {
+			Name         string `json:"name"`
+			Condition    string `json:"condition"`
+			HitCondition string `json:"hitCondition"`
+		} `json:"breakpoints"`
+	}
+
+	if err := decode(r, &a); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	old := s.fnBPs
+	s.fnBPs = nil
+	s.mu.Unlock()
+
+	for _, id := range old {
+		d.DeleteBreakpoint(id)
+	}
+
+	out := make([]bpJSON, 0, len(a.Breakpoints))
+
+	var ids []int
+
+	for _, b := range a.Breakpoints {
+		bi, err := d.SetFunctionBreakpoint(b.Name, cfdebug.BreakpointOptions{Condition: b.Condition, HitCondition: b.HitCondition})
+		if err != nil {
+			out = append(out, bpJSON{Message: err.Error()})
+
+			continue
+		}
+
+		ids = append(ids, bi.ID)
+		out = append(out, bpJSON{ID: bi.ID, Line: bi.ActualLine, Verify: len(bi.Sources) > 0, Message: pendingNote(&bi)})
+	}
+
+	s.mu.Lock()
+	s.fnBPs = ids
+	s.mu.Unlock()
+
+	return map[string]any{"breakpoints": out}, nil
+}
+
 func pendingNote(bi *cfdebug.BreakpointInfo) string {
 	if len(bi.Sources) == 0 {
 		return "pending: the template has not been compiled by the server yet"
@@ -684,6 +752,6 @@ func pendingNote(bi *cfdebug.BreakpointInfo) string {
 }
 
 type want struct {
-	cond string
+	opts cfdebug.BreakpointOptions
 	line int
 }

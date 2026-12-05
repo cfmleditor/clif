@@ -160,6 +160,24 @@ func IntValue(i int32) Value {
 	return v
 }
 
+// DoubleValue makes a double value.
+func DoubleValue(f float64) Value {
+	v := Value{Tag: TagDouble}
+	copy(v.Raw[:], appendBE(nil, f))
+
+	return v
+}
+
+// BooleanValue makes a boolean value.
+func BooleanValue(b bool) Value {
+	v := Value{Tag: TagBoolean}
+	if b {
+		v.Raw[7] = 1
+	}
+
+	return v
+}
+
 func (v Value) bytes() []byte { return v.Raw[8-primSize(v.Tag):] }
 
 // decodeAs reads the primitive's bytes into out, which has the tag's width.

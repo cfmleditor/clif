@@ -161,12 +161,30 @@ func (s *Session) Evaluate(t ThreadID, frame int, expr string) (Variable, error)
 		return Variable{}, err
 	}
 
-	v, err := s.evalPath(st.thread, frame, expr)
+	e, err := parseExpr(expr)
 	if err != nil {
 		return Variable{}, err
 	}
 
-	return s.describe(st.thread, strings.TrimSpace(expr), v), nil
+	ev := s.evaluator(st.thread, frame)
+	name := strings.TrimSpace(expr)
+
+	// A path keeps its JVM value, so a struct or array stays expandable.
+	if e.kind == exPath {
+		v, err := ev.path(e)
+		if err != nil {
+			return Variable{}, err
+		}
+
+		return s.describe(st.thread, name, v), nil
+	}
+
+	v, err := ev.eval(e)
+	if err != nil {
+		return Variable{}, err
+	}
+
+	return ev.variable(name, v), nil
 }
 
 func (s *Session) evalPath(th jdwp.ThreadID, frame int, expr string) (jdwp.Value, error) {
@@ -220,7 +238,7 @@ func (s *Session) evalRoot(th jdwp.ThreadID, frame int, segs []segment) (jdwp.Va
 		}
 	}
 
-	return jdwp.Value{}, nil, fmt.Errorf("variable %s is undefined", first)
+	return jdwp.Value{}, nil, &undefinedError{name: first}
 }
 
 func (s *Session) jvmRoot(th jdwp.ThreadID, frame int, name string) (jdwp.Value, error) {
@@ -767,9 +785,10 @@ func (s *Session) slotVariables(th jdwp.ThreadID, f *jdwp.Frame, reqs []jdwp.Slo
 	return out, nil
 }
 
-// SetValue assigns a string to a variable: a struct key (`variables.x`,
+// SetValue assigns a value to a variable: a struct key (`variables.x`,
 // `url["id"]`) or an array element. An unscoped name is set in VARIABLES,
-// as CFML does. CFML is typeless, so a string serves for numbers too.
+// as CFML does. The value is read as a CFML literal: 5 is a number, true a
+// boolean, "5" (quoted) a string, and bare text a string (see literalValue).
 func (s *Session) SetValue(t ThreadID, frame int, expr, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -805,7 +824,7 @@ func (s *Session) assign(th jdwp.ThreadID, parent jdwp.Value, last segment, valu
 		return errors.New("can only set a key of a struct or an element of an array")
 	}
 
-	val, err := s.newString(th, value)
+	val, err := s.literalValue(th, value)
 	if err != nil {
 		return err
 	}
@@ -848,11 +867,16 @@ func (s *Session) assign(th jdwp.ThreadID, parent jdwp.Value, last segment, valu
 
 // ---- conditions -------------------------------------------------------------
 
-// Condition is a breakpoint condition: an expression compared with a literal.
+// Condition is a breakpoint condition: a CFML expression (see expr.go), such
+// as `url.id eq 5`, `arrayLen(items) gt 3 and user.name contains "Ada"`.
+// A condition of the simple shape `<path> <op> <value>` also fills Expr, Op
+// and Literal, which Holds judges from the path's text.
 type Condition struct {
 	Expr    string
 	Op      string
 	Literal string
+	src     string
+	ast     *expr
 }
 
 var condOps = map[string]string{
@@ -861,11 +885,75 @@ var condOps = map[string]string{
 	"<=": "lte", "lte": "lte", "contains": "contains",
 }
 
-// ParseCondition reads `<expr> <op> <literal>`, where op is a CFML operator
-// (eq, neq, gt, lt, gte, lte, contains) or its symbol (==, !=, >, <, >=, <=),
-// and the literal is a number or a string, quoted or not. A bare expression
-// is true when its value is truthy, as CFML judges one.
+// ParseCondition reads a CFML expression. Comparisons may be written as
+// operators (eq, neq, gt, lt, gte, lte, contains, is) or symbols (==, !=, >,
+// <, >=, <=), joined with and, or, not. A bare path is true when its value is
+// truthy, as CFML judges one; a bare word on the right of a comparison is the
+// text itself when no variable has that name (`msg contains boom`).
 func ParseCondition(text string) (*Condition, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, errors.New("empty condition")
+	}
+
+	e, perr := parseExpr(text)
+	if perr != nil {
+		// `name eq Ada Lovelace`: an unquoted value of several words.
+		if c, err := parseWordCondition(text); err == nil {
+			return c, nil
+		}
+
+		return nil, perr
+	}
+
+	c := &Condition{src: text, ast: e}
+	c.simpleShape()
+
+	return c, nil
+}
+
+// simpleShape fills Expr, Op and Literal when the condition is a path, or a
+// path compared with a literal.
+func (c *Condition) simpleShape() {
+	e := c.ast
+
+	if e.static() {
+		c.Expr = e.raw
+
+		return
+	}
+
+	if e.kind != exBinary || e.op == "ncontains" || e.op == "&" || condOpsNormal(e.op) == "" || !e.args[0].static() {
+		return
+	}
+
+	lit := e.args[1]
+
+	switch {
+	case lit.kind == exLit && lit.lit.kind == cfStr:
+		c.Literal = lit.lit.s
+	case lit.kind == exLit && lit.lit.kind == cfNum:
+		c.Literal = formatNum(lit.lit.n)
+	case lit.bare():
+		c.Literal = lit.raw
+	default:
+		return
+	}
+
+	c.Expr, c.Op = e.args[0].raw, e.op
+}
+
+// condOpsNormal returns op when it is a comparison Holds knows.
+func condOpsNormal(op string) string {
+	if _, ok := compareOps[op]; ok {
+		return op
+	}
+
+	return ""
+}
+
+// parseWordCondition reads `<path> <op> <value words>`.
+func parseWordCondition(text string) (*Condition, error) {
 	f := strings.Fields(text)
 	if len(f) == 0 {
 		return nil, errors.New("empty condition")
@@ -876,7 +964,7 @@ func ParseCondition(text string) (*Condition, error) {
 			return nil, err
 		}
 
-		return &Condition{Expr: f[0]}, nil
+		return &Condition{Expr: f[0], src: text}, nil
 	}
 
 	op, ok := condOps[strings.ToLower(f[1])]
@@ -893,16 +981,19 @@ func ParseCondition(text string) (*Condition, error) {
 		return nil, err
 	}
 
-	return &Condition{Expr: f[0], Op: op, Literal: lit}, nil
+	return &Condition{Expr: f[0], Op: op, Literal: lit, src: text}, nil
 }
 
 // String writes the condition as ParseCondition reads it.
 func (c *Condition) String() string {
-	if c.Op == "" {
+	switch {
+	case c.Op != "":
+		return fmt.Sprintf("%s %s %q", c.Expr, c.Op, c.Literal)
+	case c.Expr != "":
 		return c.Expr
 	}
 
-	return fmt.Sprintf("%s %s %q", c.Expr, c.Op, c.Literal)
+	return c.src
 }
 
 // Holds reports whether the condition is true of a value's text.
@@ -975,6 +1066,17 @@ func containsFold(s, sub string) bool {
 // evalCondition judges a breakpoint's condition in the stopped thread's top
 // frame. The caller holds mu.
 func (s *Session) evalCondition(th jdwp.ThreadID, c *Condition) (bool, error) {
+	if c.ast != nil {
+		ev := s.evaluator(th, 0)
+
+		v, err := ev.eval(c.ast)
+		if err != nil {
+			return false, fmt.Errorf("condition %s: %w", c, err)
+		}
+
+		return ev.truth(v), nil
+	}
+
 	v, err := s.evalPath(th, 0, c.Expr)
 	if err != nil {
 		return false, fmt.Errorf("condition %s: %w", c, err)

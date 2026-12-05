@@ -187,7 +187,9 @@ running):
   ids are deleted first). The editor's local path is mapped to the server's through
   `pathMappings`, else made relative to a `sourceRoots` entry, else sent whole. A template
   the server has not compiled yet comes back `verified: false`, and a `breakpoint` event
-  flips it when it resolves. Conditions are the same `path op literal` form as the REPL.
+  flips it when it resolves. Conditions, hit conditions and log messages are the same as the REPL's (see
+  "Expressions, hit counts and logpoints" below); `setFunctionBreakpoints` and `setDataBreakpoints`
+  are supported too.
 - **Exception breakpoints:** `custom` (`coldfusion.runtime.CustomException`, a `cfthrow`),
   `throwable` (every `Throwable`, noisy) and `class`, whose condition is a Java class.
 - **Scopes** are the CF scopes (`variables`, `local`, `url`, ...), each read when expanded.
@@ -199,8 +201,10 @@ running):
   `allThreads` is set. **Frames:** the runtime's Java frames are left out unless
   `javaFrames` is set.
 - **Pause** (`pause`, and `pause` at the prompt) stops a running request; see below.
-- **Not supported:** `launch`, data breakpoints, log points, `source` requests (the editor
-  reads the file; map the paths).
+- **`exceptionInfo`** answers for a thread stopped on a catchpoint: the exception's class, message,
+  Java stack trace (cut at 60 frames) and cause chain (`Session.ExceptionInfo`, `exception.go`). The
+  exception object is pinned while the thread is held.
+- **Not supported:** `launch`, `source` requests (the editor reads the file; map the paths).
 - The tests (`internal/cfdap`) drive the adapter over pipes against a fake `debugger`.
   It was also run against the real ColdFusion container: attach, a pending then resolved
   breakpoint, stop, stack, scopes, `data` expanded, hover `evaluate`, `setVariable`,
@@ -208,13 +212,16 @@ running):
 
 ## Pausing a running request
 
-**Known gap: VS Code's Pause button.** Pause works from the prompt, from MCP and from a
-scripted DAP client against the real server (including with no thread id). Clicking Pause in
-VS Code's debug toolbar did nothing when tried against the ColdFusion container, and the
-cause is not found: nothing captured what VS Code sent. Pause in Zed
-works against the same server and adapter, so the gap is specific to VS Code. Treat its
-Pause as unsupported until someone traces that DAP exchange. Breakpoints, stepping, variables, hover
-and set value work in VS Code.
+**VS Code's Pause button (fix in place, not yet confirmed in VS Code).** Pause works from the
+prompt, from MCP and from a scripted DAP client against the real server (including with no
+thread id). Clicking Pause in VS Code's debug toolbar did nothing when tried against the
+ColdFusion container, while Zed's worked against the same server and adapter. The likely
+cause: VS Code pauses the threads it knows of, and asks for them only now and then, not while a
+program runs; with no request running or stopped `threads` answered `[]`, so there was nothing
+to send a `pause` for. `threads` now lists a stand-in thread (`anyRequest`, an id no JVM object
+has) when it would otherwise be empty, and a `pause` naming it, or any thread that cannot be
+paused, stops every running request (the adapter's fallback). Unit-tested; **check it in VS Code**
+(`--trace` shows what it sends) before removing this note.
 
 `Session.Pause` stops a request that is running (DAP `pause`, `pause` at the prompt). It is
 not a limit of JDWP that it was missing, and it is not a plain thread suspend, because
@@ -257,11 +264,53 @@ The fixture lives under `internal/cfdebug/testdata`, not the repository's `testd
 Edit the Java and the `.cfm` together, and keep them line for line:
 `paste <(nl -ba java/cfindex2ecfm1234567.java) www/index.cfm` shows the pairs.
 
+## Expressions, hit counts and logpoints
+
+A breakpoint's condition, the `{...}` parts of a log message, `eval`/`print` and the debug console all
+take a **CFML expression** (`expr.go`), read from the stopped frame: paths into the scopes
+(`user.roles[i + 1]`, `form["first-name"]`, `$this`), numbers, strings (`'it''s'`), `true`/`false`/`null`,
+arithmetic (`+ - * / ^ mod % \`), `&` concatenation, comparison (`eq neq gt gte lt lte contains`,
+`is`, `is not`, `does not contain`, or `== != > >= < <=`), and `and or xor not` (or `&& || !`). A set of
+functions is computed here from what the paths hold, not called in the server: `len arrayLen structCount
+arrayIsEmpty structIsEmpty structKeyExists isDefined isNull isNumeric isBoolean isArray isStruct lcase
+ucase trim left right mid find findNoCase listLen abs ceiling floor int round min max val`. Any other
+function is refused with that list: running arbitrary CFML would run code in the server. A path alone
+keeps its JVM value, so a struct stays expandable; a computed value does not. A bare word on the right of
+a comparison is the text itself when no variable has that name (`msg contains boom`), and a condition that
+is not an expression but was one before (`name eq Ada Lovelace`) is still read as `path op words`.
+
+- **Hit conditions** count the times the condition held (not every pass): `5` stops on the fifth,
+  `>= 5`, `> 5`, `< 5`, `<= 5`, `== 5`, or `% 3` for every third (`parseHitCondition`).
+- **Logpoints** write their message to the debug console (an `EventMessage`) and let the request go on;
+  each `{expr}` is filled from the frame, and one that cannot be read shows why in place. A logpoint has
+  its condition and hit condition too. The prompt's `break f:3 if x hit 5 log {x}` and the MCP tool's
+  `hit_condition` and `log_message` set them; on Lucee they pass to its debugger, which judges them.
+- **Function breakpoints** stop at the first statement of a component's function, wherever it is called
+  from: `getName`, `User.getName`, `models.User.getName` or `models/User.cfc:getName`. ColdFusion compiles a
+  function to its own class (`cfUser2ecfc<hash>$funcGETNAME`) with a `runFunction` method whose first line
+  is the declaration that binds the arguments, so the breakpoint goes on the second line. Like a line
+  breakpoint it is pending until the component is compiled. Prompt: `break function User.getName`; MCP:
+  `break` with `function`. Adobe only.
+- **Data breakpoints** (`watch`, DAP `setDataBreakpoints`, "Break on Value Change") stop where a variable
+  changes. JDWP cannot watch the inside of a Map and CF keeps every variable in one, so a watch is on the
+  *container* (`watch.go`): entry breakpoints on its mutating methods (`put`, `remove`, `add`, …), each
+  limited to that one object (JDWP's `InstanceOnly` modifier). When one is reached the thread steps out of
+  the call, back into CFML, and the key is read again from the container; if it differs the thread stops
+  there, on the line that changed it, with reason `data breakpoint`. Nothing runs between writes, and writes
+  to other objects are never seen. It is set while a request is stopped, and is for that container
+  instance: a `variables` watch ends with its request, a `session` or `application` one lasts as long as
+  the server keeps that struct. A key that does not exist yet stops when it is set. Adobe only.
+- **`set`** reads its value as a CFML literal: `5` becomes a `Double` (what ColdFusion stores a number as),
+  `true` a `Boolean`, `"5"` (quoted) or bare text a `String`. It used to store a string for everything.
+  Setting goes through `Double.valueOf` / `Boolean.valueOf`, called as static methods (`Conn.InvokeStatic`).
+
 ## Not yet
 
-- Evaluating CFML expressions beyond paths (function calls, arithmetic). Conditions
-  compare a path with a literal for that reason.
-- Watching a variable for changes, and hit counts as conditions.
+- A function call in an expression that is not in the list above (it would have to run in the server).
+- Watching the *inside* of a value, such as a change deep in a struct held under a watched key: a watch
+  sees the key's displayed value (`struct [3 keys]`), so a change that does not alter it is missed.
+- Function and data breakpoints on Lucee (its debugger takes a file and line; `ErrUnsupported`).
+- BoxLang.
 
 ## Live tests
 

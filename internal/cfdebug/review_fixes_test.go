@@ -71,8 +71,12 @@ func TestSMAPOverlappingRanges(t *testing.T) {
 }
 
 func TestParseConditionValidatesSingleTokenPath(t *testing.T) {
-	if _, err := ParseCondition("x==5"); err == nil {
-		t.Fatal("expected error for invalid single-token condition x==5")
+	// x==5 is a comparison with no spaces, which an expression allows; a
+	// token that is neither a path nor an expression is still refused.
+	for _, bad := range []string{"x==", "x[", "a b", "x==5)"} {
+		if _, err := ParseCondition(bad); err == nil {
+			t.Fatalf("ParseCondition(%q) succeeded", bad)
+		}
 	}
 }
 

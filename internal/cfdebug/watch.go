@@ -1,0 +1,499 @@
+package cfdebug
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/cfmleditor/clif/internal/jdwp"
+)
+
+// Data breakpoints: stop when a variable's value changes.
+//
+// JDWP cannot watch the inside of a Map, and ColdFusion keeps every variable
+// in one. So a watch is set on the container that holds the variable (the
+// struct, or the scope), not on the variable: breakpoints are put on the
+// entry of the container's mutating methods (put, remove, add, …), each
+// limited to that one object. When one is reached the thread steps out of the
+// call, back into CFML, and the watched key is read again; if it changed, the
+// thread stops there, on the line that changed it. Nothing runs between
+// writes to the container, and writes to any other object are never seen.
+//
+// A scope holds each variable in a coldfusion.runtime.Variable, and <cfset x>
+// calls set() on that wrapper rather than putting into the scope, so once the
+// key exists the wrapper gets the same entry breakpoints on its set methods
+// (watchVariable). The container's stay, for the key being created or removed.
+//
+// A watch is therefore for one container instance: a `variables` watch ends
+// with the request that owns it, a `session` or `application` one lasts until
+// the server drops that scope.
+
+type watch struct {
+	cond *Condition
+	hit  *hitCondition
+	// parent is the container, kept from collection while the watch stands.
+	parent jdwp.ObjectID
+	seg    segment // the watched key or index in the container
+	expr   string
+	// last is the value as shown the last time it was read, and has says it
+	// existed.
+	last   string
+	hitSrc string
+	reqs   []int32
+	// varObj is the key's coldfusion.runtime.Variable, once it exists and the
+	// container has one to give (a scope).
+	varObj jdwp.ObjectID
+	id     int
+	passed int
+	has    bool
+}
+
+// WatchInfo describes a data breakpoint.
+type WatchInfo struct {
+	Expr         string
+	Value        string // the value when last read; empty while the key does not exist
+	HitCondition string
+	ID           int
+	Changes      int // the times it stopped a request
+}
+
+// Watcher is the part of a debugger that can stop on a variable changing.
+// The Adobe session has it; another engine's debugger may not.
+type Watcher interface {
+	SetWatch(t ThreadID, frame int, expr string, o BreakpointOptions) (WatchInfo, error)
+	DeleteWatch(id int) int
+	Watches() []WatchInfo
+}
+
+var _ Watcher = (*Session)(nil)
+
+// isMutator reports whether a method of a Map, a List or a scope changes it. A
+// scope writes through bind, bindInternal, createVariable, putInternal and the
+// like; matching a stray read (bind on an existing name) only costs a step.
+func isMutator(name string) bool {
+	if mutators[name] {
+		return true
+	}
+
+	for _, p := range []string{"put", "bind", "unbind", "create", "replace", "clear", "remove", "add"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isVariableSetter reports whether a method of coldfusion.runtime.Variable
+// changes the value it holds.
+func isVariableSetter(name string) bool {
+	return (strings.HasPrefix(name, "set") && name != "setAccessModifier" && name != "setContainer") || name == "reset"
+}
+
+// mutators are the methods of a Map or List that change it.
+var mutators = map[string]bool{
+	"put": true, "putAll": true, "putIfAbsent": true, "remove": true, "clear": true,
+	"compute": true, "computeIfAbsent": true, "computeIfPresent": true, "merge": true,
+	"replace": true, "replaceAll": true, "set": true, "add": true, "addAll": true,
+	"removeAll": true, "retainAll": true, "removeIf": true, "sort": true,
+	"addFirst": true, "addLast": true, "removeFirst": true, "removeLast": true,
+}
+
+const (
+	modNative = 0x0100
+	// maxWatchRequests bounds the entry breakpoints one watch installs.
+	maxWatchRequests = 40
+	// watchStale is how long a thread may be stepping out of a mutation
+	// before the next one is treated as a new one.
+	watchStale = 10 * time.Second
+)
+
+// SetWatch stops the request when a variable's value changes: a struct key,
+// an array element or a scope's variable (`variables.total`, `user.roles[2]`;
+// an unscoped name is in VARIABLES). t is the stopped thread (0: the latest)
+// and frame the frame the path is read in; the container it names is the one
+// watched. The key need not exist yet: it stops when it is created.
+func (s *Session) SetWatch(t ThreadID, frame int, expr string, o BreakpointOptions) (WatchInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.heldLive(t)
+	if err != nil {
+		return WatchInfo{}, fmt.Errorf("a data breakpoint is set while a request is stopped: %w", err)
+	}
+
+	e, err := parseExpr(expr)
+	if err != nil {
+		return WatchInfo{}, err
+	}
+
+	if e.kind != exPath {
+		return WatchInfo{}, errors.New("a data breakpoint watches a variable, such as variables.total or user.roles[2]")
+	}
+
+	w, err := s.newWatch(st.thread, frame, e, o)
+	if err != nil {
+		return WatchInfo{}, err
+	}
+
+	s.nextWatch++
+	w.id = s.nextWatch
+	w.expr = expr
+
+	if err := s.installWatch(w); err != nil {
+		return WatchInfo{}, err
+	}
+
+	s.watchVariable(st.thread, w)
+
+	s.watches = append(s.watches, w)
+
+	return w.info(0), nil
+}
+
+// newWatch finds the container and key a path names and reads the value now.
+func (s *Session) newWatch(th jdwp.ThreadID, frame int, e *expr, o BreakpointOptions) (*watch, error) {
+	parts := e.parts
+	if len(parts) == 1 && !IsScope(parts[0].seg.name) {
+		parts = append([]pathPart{{seg: segment{name: "VARIABLES"}}}, parts...)
+	}
+
+	if len(parts) < 2 {
+		return nil, errors.New("watch a variable inside the scope, such as variables.total, not the whole scope")
+	}
+
+	ev := s.evaluator(th, frame)
+
+	parent, err := ev.path(&expr{kind: exPath, parts: parts[:len(parts)-1]})
+	if err != nil {
+		return nil, err
+	}
+
+	if parent.IsNull() || !parent.IsObject() || parent.Tag == jdwp.TagString {
+		return nil, errors.New("a data breakpoint watches a key of a struct or an element of an array")
+	}
+
+	seg := parts[len(parts)-1].seg
+
+	if dyn := parts[len(parts)-1].dyn; dyn != nil {
+		if seg, err = ev.dynamicSegment(dyn); err != nil {
+			return nil, err
+		}
+	}
+
+	w := &watch{parent: parent.Obj, seg: seg}
+
+	if w.cond, err = conditionFor(o.Condition); err != nil {
+		return nil, err
+	}
+
+	if w.hit, err = parseHitCondition(o.HitCondition); err != nil {
+		return nil, err
+	}
+
+	w.hitSrc = o.HitCondition
+	w.last, w.has = s.readWatched(th, w)
+
+	return w, nil
+}
+
+func conditionFor(text string) (*Condition, error) {
+	if text == "" {
+		return nil, nil
+	}
+
+	return ParseCondition(text)
+}
+
+// dynamicSegment resolves a computed [index] or [key].
+func (ev *evaluator) dynamicSegment(dyn *expr) (segment, error) {
+	k, err := ev.eval(dyn)
+	if err != nil {
+		return segment{}, err
+	}
+
+	if k.kind == cfNum {
+		return segment{index: floatToInt(k.n), isIndex: true}, nil
+	}
+
+	return segment{name: ev.text(k), quoted: true}, nil
+}
+
+// readWatched reads the watched key from its container, as it would be
+// shown, and whether it exists. It reads the container itself, never a path,
+// so which frame the thread stopped in does not matter.
+func (s *Session) readWatched(th jdwp.ThreadID, w *watch) (string, bool) {
+	v, err := s.member(th, jdwp.ObjectValue(jdwp.TagObject, w.parent), w.seg)
+	if err != nil {
+		return "", false
+	}
+
+	return s.describe(th, "", v).Value, true
+}
+
+// installWatch pins the container and puts the entry breakpoints on it.
+func (s *Session) installWatch(w *watch) error {
+	rt, err := s.conn.ObjectType(w.parent)
+	if err != nil {
+		return err
+	}
+
+	ci := s.class(rt, "")
+	if k := s.kindOf(ci); k != kindMap && k != kindList {
+		return errors.New("a data breakpoint watches a struct or an array, not " + className(s.classSig(ci)))
+	}
+
+	_ = s.conn.DisableCollection(w.parent)
+
+	if s.watchEntries(w, w.parent, isMutator) == 0 {
+		_ = s.conn.EnableCollection(w.parent)
+
+		return errors.New("found no method of " + className(s.classSig(ci)) + " to watch")
+	}
+
+	return nil
+}
+
+// watchEntries puts an entry breakpoint, limited to obj, on each method of
+// obj's class and its superclasses that pick accepts, and returns how many.
+func (s *Session) watchEntries(w *watch, obj jdwp.ObjectID, pick func(string) bool) int {
+	rt, err := s.conn.ObjectType(obj)
+	if err != nil {
+		return 0
+	}
+
+	added := 0
+
+	for _, c := range s.hierarchy(s.class(rt, "")) {
+		if className(s.classSig(c)) == "java.lang.Object" {
+			continue
+		}
+
+		for _, m := range s.methods(c) {
+			if !pick(m.Name) || m.Mod&(jdwp.ModAbstract|modNative) != 0 || len(w.reqs) >= maxWatchRequests {
+				continue
+			}
+
+			lines := s.lines(c, m)
+			if len(lines) == 0 {
+				continue
+			}
+
+			loc := jdwp.Location{TypeTag: jdwp.TypeTagClass, Class: c.id, Method: m.ID, Index: lines[0].Index}
+
+			req, err := s.conn.SetEventRequest(jdwp.EventBreakpoint, s.policy(),
+				jdwp.ModLocationOnly{Loc: loc}, jdwp.ModInstanceOnly{Obj: obj})
+			if err != nil {
+				continue
+			}
+
+			w.reqs = append(w.reqs, req)
+			s.watchReqs[req] = w
+			added++
+		}
+	}
+
+	return added
+}
+
+// watchVariable finds the coldfusion.runtime.Variable a scope keeps the key
+// in, if it has one yet, and watches its setters. It is tried when the watch
+// is set and after every write to the container, since the wrapper does not
+// exist until the key is first bound. The caller holds mu.
+func (s *Session) watchVariable(th jdwp.ThreadID, w *watch) {
+	if w.varObj != 0 || w.seg.isIndex {
+		return
+	}
+
+	rt, err := s.conn.ObjectType(w.parent)
+	if err != nil {
+		return
+	}
+
+	if _, m := s.findMethod(s.class(rt, ""), "findVariable", "(Ljava/lang/String;)"); m == nil {
+		return
+	}
+
+	key, err := s.newString(th, strings.ToUpper(w.seg.name))
+	if err != nil {
+		return
+	}
+
+	v, err := s.invoke(th, w.parent, "findVariable", "(Ljava/lang/String;)", key)
+	if err != nil || v.IsNull() {
+		return
+	}
+
+	_ = s.conn.DisableCollection(v.Obj)
+
+	if s.watchEntries(w, v.Obj, isVariableSetter) == 0 {
+		_ = s.conn.EnableCollection(v.Obj)
+
+		return
+	}
+
+	w.varObj = v.Obj
+}
+
+func (w *watch) info(changes int) WatchInfo {
+	v := w.last
+	if !w.has {
+		v = ""
+	}
+
+	return WatchInfo{ID: w.id, Expr: w.expr, Value: v, HitCondition: w.hitSrc, Changes: changes}
+}
+
+// Watches lists the data breakpoints.
+func (s *Session) Watches() []WatchInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]WatchInfo, 0, len(s.watches))
+	for _, w := range s.watches {
+		out = append(out, w.info(w.passed))
+	}
+
+	return out
+}
+
+// DeleteWatch removes a data breakpoint, or every one when id is 0, and
+// reports how many went.
+func (s *Session) DeleteWatch(id int) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	n, kept := 0, s.watches[:0]
+
+	for _, w := range s.watches {
+		if id != 0 && w.id != id {
+			kept = append(kept, w)
+
+			continue
+		}
+
+		for _, req := range w.reqs {
+			_ = s.conn.ClearEventRequest(jdwp.EventBreakpoint, req)
+			delete(s.watchReqs, req)
+		}
+
+		_ = s.conn.EnableCollection(w.parent)
+
+		if w.varObj != 0 {
+			_ = s.conn.EnableCollection(w.varObj)
+		}
+
+		n++
+	}
+
+	s.watches = kept
+
+	return n
+}
+
+// watchMutation is a watched container's method being entered. The thread
+// steps out of it, into the CFML that called it, to see what changed.
+// The caller holds mu.
+func (s *Session) watchMutation(es *jdwp.EventSet, th jdwp.ThreadID) {
+	// Already stepping out of one (a put that calls another), or in the middle
+	// of a step the user asked for: let it go.
+	_, out := s.watchOut[th]
+	_, stepping := s.stepReqs[th]
+
+	if (out && time.Since(s.watchOut[th]) < watchStale) || stepping {
+		s.resume(es.SuspendPolicy, th)
+
+		return
+	}
+
+	if s.armWatchOut(th) == nil {
+		s.watchOut[th] = time.Now()
+	}
+
+	s.resume(es.SuspendPolicy, th)
+}
+
+// armWatchOut asks for a step out of the method the thread is in. It has no
+// class filter: the call came through the runtime, and the step must end in
+// whichever frame called it, CFML or not. It is an instruction step, not a
+// line step, which would run on to the start of the next line and report the
+// wrong one.
+func (s *Session) armWatchOut(th jdwp.ThreadID) error {
+	s.clearStep(th)
+
+	req, err := s.conn.SetEventRequest(jdwp.EventSingleStep, s.policy(),
+		jdwp.ModStep{Thread: th, Size: jdwp.StepMin, Depth: jdwp.StepOut})
+	if err != nil {
+		return err
+	}
+
+	s.stepReqs[th] = req
+
+	return nil
+}
+
+// watchStep handles the step out of a mutation landing. It returns the watch
+// that triggered and what it saw, or nil to let the thread go on. A landing in
+// the runtime steps out again, to CFML. The caller holds mu.
+func (s *Session) watchStep(es *jdwp.EventSet, h *hit) (*watch, string) {
+	th := h.thread
+
+	if !s.location(h.loc).CFML {
+		if s.armWatchOut(th) == nil {
+			s.resume(es.SuspendPolicy, th)
+
+			return nil, ""
+		}
+	}
+
+	delete(s.watchOut, th)
+	s.clearStep(th)
+
+	for _, w := range s.watches {
+		s.watchVariable(th, w) // a key just created now has its wrapper
+
+		cur, has := s.readWatched(th, w)
+		if has == w.has && cur == w.last {
+			continue
+		}
+
+		was, hadValue := w.last, w.has
+		w.last, w.has = cur, has
+
+		if !s.watchTriggers(th, w) {
+			continue
+		}
+
+		return w, describeChange(w.expr, was, hadValue, cur, has)
+	}
+
+	s.releasePins(th)
+	s.resume(es.SuspendPolicy, th)
+
+	return nil, ""
+}
+
+// watchTriggers applies a watch's condition and hit condition to a change.
+func (s *Session) watchTriggers(th jdwp.ThreadID, w *watch) bool {
+	if w.cond != nil {
+		if ok, err := s.evalCondition(th, w.cond); err == nil && !ok {
+			return false
+		}
+	}
+
+	w.passed++
+
+	return w.hit == nil || w.hit.matches(w.passed)
+}
+
+func describeChange(expr, was string, hadValue bool, cur string, has bool) string {
+	switch {
+	case !hadValue:
+		return fmt.Sprintf("%s was set to %s", expr, cur)
+	case !has:
+		return fmt.Sprintf("%s was removed (it was %s)", expr, was)
+	}
+
+	return fmt.Sprintf("%s changed from %s to %s", expr, was, cur)
+}

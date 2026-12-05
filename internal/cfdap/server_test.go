@@ -19,28 +19,34 @@ import (
 )
 
 type fakeDbg struct {
-	onEvent  func(cfdebug.Event)
-	opts     *cfdebug.Options
-	done     chan struct{}
-	bps      []cfdebug.BreakpointInfo
-	deleted  []int
-	catches  []string
-	steps    []cfdebug.StepKind
-	sets     []string
-	paused   []cfdebug.ThreadID
-	detached atomic.Bool
-	mu       sync.Mutex
+	onEvent   func(cfdebug.Event)
+	opts      *cfdebug.Options
+	done      chan struct{}
+	bps       []cfdebug.BreakpointInfo
+	deleted   []int
+	catches   []string
+	steps     []cfdebug.StepKind
+	sets      []string
+	paused    []cfdebug.ThreadID
+	detached  atomic.Bool
+	idle      bool // no request is running or stopped
+	watched   []string
+	unwatched []int
+	mu        sync.Mutex
 }
 
-func (f *fakeDbg) SetBreakpoint(file string, line int, cond string) (cfdebug.BreakpointInfo, error) {
+func (f *fakeDbg) SetBreakpointWith(file string, line int, o cfdebug.BreakpointOptions) (cfdebug.BreakpointInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	if cond == "bad" {
+	if o.Condition == "bad" {
 		return cfdebug.BreakpointInfo{}, errors.New("bad condition")
 	}
 
-	bi := cfdebug.BreakpointInfo{ID: len(f.bps) + 1, File: file, Line: line, ActualLine: line, Condition: cond}
+	bi := cfdebug.BreakpointInfo{
+		ID: len(f.bps) + 1, File: file, Line: line, ActualLine: line, Condition: o.Condition,
+		HitCondition: o.HitCondition, LogMessage: o.LogMessage,
+	}
 	if strings.HasSuffix(file, "index.cfm") {
 		bi.Sources = []string{"/app/index.cfm"}
 	}
@@ -62,6 +68,10 @@ func (f *fakeDbg) DeleteBreakpoint(id int) int {
 }
 
 func (f *fakeDbg) Threads() ([]cfdebug.ThreadInfo, error) {
+	if f.idle {
+		return []cfdebug.ThreadInfo{{ID: 8, Name: "idle"}}, nil
+	}
+
 	return []cfdebug.ThreadInfo{
 		{ID: 7, Name: "req", Stopped: true}, {ID: 8, Name: "idle"}, {ID: 9, Name: "busy", Running: true},
 	}, nil
@@ -632,5 +642,249 @@ func TestProjectPathMapsFollowTheAttachRequestsOwn(t *testing.T) {
 	maps := fake.opts.PathMaps
 	if len(maps) != 2 || maps[0].Remote != "/x" || maps[1].Remote != "/app" {
 		t.Fatalf("maps = %+v", maps)
+	}
+}
+
+func TestHitConditionsAndLogpointsReachTheDebugger(t *testing.T) {
+	c, fake := start(t)
+
+	caps := body(c.send("initialize", map[string]any{"adapterID": "clif"}))
+	if caps["supportsHitConditionalBreakpoints"] != any(true) || caps["supportsLogPoints"] != any(true) {
+		t.Fatalf("capabilities: %v", caps)
+	}
+
+	ok(t, c.send("attach", map[string]any{"port": 5005}))
+	c.event("initialized")
+
+	ok(t, c.send("setBreakpoints", map[string]any{
+		"source": map[string]any{"path": "/app/index.cfm"},
+		"breakpoints": []map[string]any{
+			{"line": 3, "hitCondition": ">= 5"},
+			{"line": 4, "logMessage": "total is {total}", "condition": "total gt 1"},
+		},
+	}))
+
+	if len(fake.bps) != 2 || fake.bps[0].HitCondition != ">= 5" ||
+		fake.bps[1].LogMessage != "total is {total}" || fake.bps[1].Condition != "total gt 1" {
+		t.Fatalf("breakpoints = %+v", fake.bps)
+	}
+}
+
+func (f *fakeDbg) ExceptionInfo(t cfdebug.ThreadID) (cfdebug.ExceptionDetails, error) {
+	if t != 7 {
+		return cfdebug.ExceptionDetails{}, errors.New("the thread is not stopped on an exception")
+	}
+
+	return cfdebug.ExceptionDetails{
+		Type: "java.lang.IllegalStateException", Message: "boom", Stack: "at x.y(z:1)\n",
+		Causes: []cfdebug.ExceptionDetails{{Type: "java.io.IOException", Message: "disk"}},
+	}, nil
+}
+
+// VS Code asks for the threads now and then, and pauses the ones it knows. With
+// no request running there are none, so a stand-in is listed to pause.
+func TestIdleServerListsAThreadVSCodeCanPause(t *testing.T) {
+	c, fake := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{"port": 5005}))
+	c.event("initialized")
+	ok(t, c.send("configurationDone", nil))
+
+	fake.idle = true
+
+	th := arr(t, body(c.send("threads", nil))["threads"])
+	if len(th) != 1 || obj(t, th[0])["id"] != any(float64(anyRequest)) {
+		t.Fatalf("threads = %v, want the stand-in", th)
+	}
+
+	// A request begins; Pause names the stand-in, and the real thread is paused,
+	// not the stand-in.
+	fake.idle = false
+
+	ok(t, c.send("pause", map[string]any{"threadId": anyRequest}))
+
+	if len(fake.paused) != 1 || fake.paused[0] != 9 {
+		t.Fatalf("paused = %v, want only the running request 9", fake.paused)
+	}
+
+	// The stand-in is never offered beside real threads.
+	for _, x := range arr(t, body(c.send("threads", nil))["threads"]) {
+		if obj(t, x)["id"] == any(float64(anyRequest)) {
+			t.Errorf("the stand-in was listed with real threads")
+		}
+	}
+}
+
+func TestExceptionInfoRequest(t *testing.T) {
+	c, _ := start(t)
+
+	caps := body(c.send("initialize", nil))
+	if caps["supportsExceptionInfoRequest"] != any(true) {
+		t.Fatalf("capabilities: %v", caps)
+	}
+
+	ok(t, c.send("attach", map[string]any{"port": 5005}))
+	c.event("initialized")
+	ok(t, c.send("configurationDone", nil))
+
+	b := body(c.send("exceptionInfo", map[string]any{"threadId": 7}))
+
+	d := obj(t, b["details"])
+	if b["exceptionId"] != "java.lang.IllegalStateException" || b["description"] != "boom" ||
+		d["typeName"] != "IllegalStateException" || d["stackTrace"] != "at x.y(z:1)\n" {
+		t.Fatalf("exceptionInfo = %v", b)
+	}
+
+	inner := arr(t, d["innerException"])
+	if len(inner) != 1 || obj(t, inner[0])["fullTypeName"] != "java.io.IOException" {
+		t.Errorf("inner = %v", inner)
+	}
+
+	if m := c.send("exceptionInfo", map[string]any{"threadId": 3}); !failed(m) {
+		t.Error("exceptionInfo for a thread that is not on an exception succeeded")
+	}
+}
+
+func (f *fakeDbg) SetFunctionBreakpoint(name string, o cfdebug.BreakpointOptions) (cfdebug.BreakpointInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if name == "bad name" {
+		return cfdebug.BreakpointInfo{}, errors.New("bad function")
+	}
+
+	bi := cfdebug.BreakpointInfo{
+		ID: len(f.bps) + 1, File: "/app/User.cfc", Line: 12, ActualLine: 12, Condition: o.Condition,
+		HitCondition: o.HitCondition, Function: name, Sources: []string{"/app/User.cfc"},
+	}
+	f.bps = append(f.bps, bi)
+
+	return bi, nil
+}
+
+func TestFunctionBreakpointsReplaceEachOther(t *testing.T) {
+	c, fake := start(t)
+
+	caps := body(c.send("initialize", nil))
+	if caps["supportsFunctionBreakpoints"] != any(true) {
+		t.Fatalf("capabilities: %v", caps)
+	}
+
+	ok(t, c.send("attach", map[string]any{"port": 5005}))
+	c.event("initialized")
+
+	r := c.send("setFunctionBreakpoints", map[string]any{"breakpoints": []map[string]any{
+		{"name": "User.getName", "hitCondition": "2"}, {"name": "bad name"},
+	}})
+	ok(t, r)
+
+	bps := arr(t, body(r)["breakpoints"])
+	if len(bps) != 2 || obj(t, bps[0])["verified"] != any(true) || obj(t, bps[0])["line"] != any(float64(12)) ||
+		obj(t, bps[1])["verified"] != any(false) {
+		t.Fatalf("breakpoints: %v", bps)
+	}
+
+	if len(fake.bps) != 1 || fake.bps[0].Function != "User.getName" || fake.bps[0].HitCondition != "2" {
+		t.Fatalf("fake breakpoints = %+v", fake.bps)
+	}
+
+	ok(t, c.send("setFunctionBreakpoints", map[string]any{"breakpoints": []map[string]any{}}))
+
+	if len(fake.deleted) != 1 || fake.deleted[0] != 1 {
+		t.Fatalf("deleted = %v, want the earlier function breakpoint", fake.deleted)
+	}
+}
+
+func (f *fakeDbg) SetWatch(t cfdebug.ThreadID, frame int, expr string, o cfdebug.BreakpointOptions) (cfdebug.WatchInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if expr == "variables" {
+		return cfdebug.WatchInfo{}, errors.New("not a key")
+	}
+
+	f.watched = append(f.watched, fmt.Sprintf("%d/%d/%s/%s", t, frame, expr, o.Condition))
+
+	return cfdebug.WatchInfo{ID: 40 + len(f.watched), Expr: expr}, nil
+}
+
+func (f *fakeDbg) DeleteWatch(id int) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.unwatched = append(f.unwatched, id)
+
+	return 1
+}
+
+func TestDataBreakpoints(t *testing.T) {
+	c, fake := start(t)
+
+	caps := body(c.send("initialize", nil))
+	if caps["supportsDataBreakpoints"] != any(true) {
+		t.Fatalf("capabilities: %v", caps)
+	}
+
+	ok(t, c.send("attach", map[string]any{"port": 5005}))
+	c.event("initialized")
+	ok(t, c.send("configurationDone", nil))
+
+	go fake.onEvent(cfdebug.Event{Kind: cfdebug.EventStopped, Stop: &cfdebug.Stop{Thread: 7, ThreadName: "req", Reason: "breakpoint"}})
+
+	c.event("stopped")
+
+	frames := arr(t, body(c.send("stackTrace", map[string]any{"threadId": 7}))["stackFrames"])
+	scopes := arr(t, body(c.send("scopes", map[string]any{"frameId": obj(t, frames[0])["id"]}))["scopes"])
+
+	var ref any
+
+	for _, sc := range scopes {
+		if obj(t, sc)["name"] == "variables" {
+			ref = obj(t, sc)["variablesReference"]
+		}
+	}
+
+	info := body(c.send("dataBreakpointInfo", map[string]any{"variablesReference": ref, "name": "total"}))
+	if info["dataId"] != "7:0:VARIABLES.total" || info["description"] != "VARIABLES.total" {
+		t.Fatalf("dataBreakpointInfo = %v", info)
+	}
+
+	if len(arr(t, info["accessTypes"])) != 1 {
+		t.Errorf("access types = %v", info["accessTypes"])
+	}
+
+	if no := body(c.send("dataBreakpointInfo", map[string]any{"name": "x"})); no["dataId"] != nil {
+		t.Errorf("a variable with no container was watchable: %v", no)
+	}
+
+	r := c.send("setDataBreakpoints", map[string]any{"breakpoints": []map[string]any{
+		{"dataId": info["dataId"], "condition": "total gt 1"}, {"dataId": "7:0:variables"}, {"dataId": "junk"},
+	}})
+	ok(t, r)
+
+	bps := arr(t, body(r)["breakpoints"])
+	if len(bps) != 3 || obj(t, bps[0])["verified"] != any(true) || obj(t, bps[1])["verified"] != any(false) || obj(t, bps[2])["verified"] != any(false) {
+		t.Fatalf("breakpoints = %v", bps)
+	}
+
+	if len(fake.watched) != 1 || fake.watched[0] != "7/0/VARIABLES.total/total gt 1" {
+		t.Fatalf("watched = %v", fake.watched)
+	}
+
+	// Setting them again replaces the earlier one.
+	ok(t, c.send("setDataBreakpoints", map[string]any{"breakpoints": []map[string]any{}}))
+
+	if len(fake.unwatched) != 1 || fake.unwatched[0] != 41 {
+		t.Fatalf("unwatched = %v", fake.unwatched)
+	}
+
+	go fake.onEvent(cfdebug.Event{Kind: cfdebug.EventStopped, Stop: &cfdebug.Stop{
+		Thread: 7, ThreadName: "req", Reason: "data breakpoint", Breakpoint: 41, Detail: "total changed from 0 to 1",
+	}})
+
+	st := c.event("stopped")
+	if st["reason"] != "data breakpoint" || st["text"] != "total changed from 0 to 1" {
+		t.Fatalf("stopped = %v", st)
 	}
 }

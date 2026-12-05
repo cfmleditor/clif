@@ -16,13 +16,14 @@ var debugTool = tool{
 		"to read values; next, step, out or continue; detach. Other requests keep running while one is stopped. " +
 		"ALWAYS detach when done: the server holds stopped requests until then. " +
 		"Actions: attach, detach, status, break, clear, breakpoints, wait, threads, stack, source, scopes, " +
-		"variables, eval, set, next, step, out, continue, pause, catch.",
+		"variables, eval, set, next, step, out, continue, pause, catch, watch, unwatch.",
 	InputSchema: obj(map[string]any{
 		"action": map[string]any{
 			"type": "string",
 			"enum": []string{
 				"attach", "detach", "status", "break", "clear", "breakpoints", "wait", "threads", "stack",
 				"source", "scopes", "variables", "eval", "set", "next", "step", "out", "continue", "pause", "catch",
+				"watch", "unwatch",
 			},
 			"description": "What to do.",
 		},
@@ -38,14 +39,20 @@ var debugTool = tool{
 		"source_roots": strList("attach: folders searched for a template by its trailing path."),
 		"file":         str("break: the template, a path or a trailing part of one (index.cfm, admin/index.cfm)."),
 		"line":         num("break: the 1-based line."),
-		"condition":    str("break: stop only when it holds, e.g. url.id eq 5."),
-		"id":           num("clear: the breakpoint id (0 or none: every breakpoint)."),
-		"thread":       num("A thread id from status/threads. Default: the stopped thread last reported."),
-		"frame":        num("A frame number from stack (0 is innermost). Default: the frame shown at the stop."),
-		"expr":         str("eval, variables, set: a CFML path such as url.id, variables.user.name, local.items[1]."),
-		"value":        str("set: the new value (a string; CFML is typeless)."),
-		"depth":        num("variables/eval: how many levels of structs and arrays to show (default 1)."),
-		"class":        str("catch: a Java exception class to stop on, or \"off\" (Adobe only)."),
+		"function": str("break: instead of file and line, a component's function, stopped at its first statement: " +
+			"getName (any component), User.getName, models.User.getName or models/User.cfc:getName. Adobe only."),
+		"condition": str("break: stop only when this CFML expression holds, e.g. url.id eq 5, " +
+			"arrayLen(items) gt 3 and user.name contains \"Ada\"."),
+		"hit_condition": str("break: stop on the nth time the condition holds: 5, or >= 5, > 5, < 5, <= 5, % 3 (every third)."),
+		"log_message": str("break: make it a logpoint: write this message (each {expr} filled in from the frame) to the " +
+			"events and do not stop the request."),
+		"id":     num("clear: the breakpoint id (0 or none: every breakpoint)."),
+		"thread": num("A thread id from status/threads. Default: the stopped thread last reported."),
+		"frame":  num("A frame number from stack (0 is innermost). Default: the frame shown at the stop."),
+		"expr":   str("eval, variables, set: a CFML path such as url.id, variables.user.name, local.items[1]."),
+		"value":  str("set: the new value (a string; CFML is typeless)."),
+		"depth":  num("variables/eval: how many levels of structs and arrays to show (default 1)."),
+		"class":  str("catch: a Java exception class to stop on, or \"off\" (Adobe only)."),
 		"timeout_seconds": num("wait: how long to wait for a stop (default 30, at most 120). It returns " +
 			"timed_out: true when nothing stopped."),
 	}, "action"),

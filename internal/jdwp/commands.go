@@ -413,6 +413,38 @@ func (c *Conn) InvokeMethod(inv *Invocation) (Value, ObjectID, error) {
 	return ret, exc, d.err
 }
 
+// InvokeStatic runs a static method of a class (Invocation.Class and .Method;
+// Object is ignored) in a thread suspended by an event. It returns the result
+// and, if the method threw, the exception.
+func (c *Conn) InvokeStatic(inv *Invocation) (Value, ObjectID, error) {
+	if inv.Class == 0 || inv.Thread == 0 {
+		return Value{}, 0, ErrNullObject
+	}
+
+	e := c.enc()
+	e.refType(inv.Class)
+	e.obj(inv.Thread)
+	e.method(inv.Method)
+	e.i32(conv.Int32(len(inv.Args)))
+
+	for _, a := range inv.Args {
+		e.value(a)
+	}
+
+	e.i32(inv.Options)
+
+	d, err := c.cmd(3, 3, "ClassType.InvokeMethod", e)
+	if err != nil {
+		return Value{}, 0, err
+	}
+
+	ret := d.value()
+	d.u8()
+	exc := d.obj()
+
+	return ret, exc, d.err
+}
+
 func (c *Conn) objectCmd(set, cmd byte, name string, obj ObjectID) (*decoder, error) {
 	if obj == 0 {
 		return nil, ErrNullObject
@@ -595,6 +627,8 @@ type (
 	ModClassExclude struct{ Pattern string }
 	// ModLocationOnly limits the request to one code location.
 	ModLocationOnly struct{ Loc Location }
+	// ModInstanceOnly limits the request to events whose "this" is one object.
+	ModInstanceOnly struct{ Obj ObjectID }
 	// ModExceptionOnly limits an exception request to a type (0 for any).
 	ModExceptionOnly struct {
 		Class    ReferenceTypeID
@@ -615,6 +649,7 @@ func (m ModClassOnly) encode(e *encoder)    { e.u8(4); e.refType(m.Class) }
 func (m ModClassMatch) encode(e *encoder)   { e.u8(5); e.str(m.Pattern) }
 func (m ModClassExclude) encode(e *encoder) { e.u8(6); e.str(m.Pattern) }
 func (m ModLocationOnly) encode(e *encoder) { e.u8(7); e.location(m.Loc) }
+func (m ModInstanceOnly) encode(e *encoder) { e.u8(11); e.obj(m.Obj) }
 
 func (m ModExceptionOnly) encode(e *encoder) {
 	e.u8(8)

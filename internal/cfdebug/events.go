@@ -162,6 +162,10 @@ type hit struct {
 	loc    jdwp.Location
 	thread jdwp.ThreadID
 	exc    jdwp.ObjectID
+	// mutation is a watched container's method being entered; see watch.go.
+	mutation bool
+	watch    *watch
+	detail   string
 }
 
 func (s *Session) collectHit(es *jdwp.EventSet) hit {
@@ -174,6 +178,12 @@ func (s *Session) collectHit(es *jdwp.EventSet) hit {
 		case jdwp.EventClassPrepare:
 			s.classPrepared(e)
 		case jdwp.EventBreakpoint:
+			if _, ok := s.watchReqs[e.RequestID]; ok {
+				h.thread, h.loc, h.mutation = e.Thread, e.Location, true
+
+				break
+			}
+
 			if bp := s.hitBreakpoint(e.RequestID); bp != nil && h.reason == "" {
 				h.thread, h.loc, h.bp = e.Thread, e.Location, bp
 			}
@@ -207,6 +217,22 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		}
 	}
 
+	if h.mutation && h.reason == "" {
+		s.watchMutation(es, h.thread)
+
+		return
+	}
+
+	if h.reason == "step" {
+		if _, ok := s.watchOut[h.thread]; ok {
+			if h.watch, h.detail = s.watchStep(es, &h); h.watch == nil {
+				return
+			}
+
+			h.reason = "data breakpoint"
+		}
+	}
+
 	if h.reason == "" {
 		s.resume(es.SuspendPolicy, es.Events[0].Thread)
 
@@ -222,6 +248,22 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		case err != nil:
 			condErr = err.Error()
 		case !ok:
+			s.releasePins(h.thread)
+			s.resume(es.SuspendPolicy, h.thread)
+
+			return
+		}
+	}
+
+	// A hit condition counts the times the condition held; a logpoint writes
+	// its message and lets the request go on. A condition that failed to
+	// evaluate stops regardless, so the error is seen.
+	if h.reason == "breakpoint" && condErr == "" {
+		if stop, msg := s.passHit(h.bp); !stop || msg != "" {
+			if stop && msg != "" {
+				s.emit(Event{Kind: EventMessage, Message: s.interpolate(h.thread, 0, msg)})
+			}
+
 			s.releasePins(h.thread)
 			s.resume(es.SuspendPolicy, h.thread)
 
@@ -248,8 +290,13 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		st.Breakpoint = h.bp.id
 	}
 
+	if h.watch != nil {
+		st.Breakpoint, st.Detail = h.watch.id, h.detail
+	}
+
 	if h.exc != 0 {
 		st.Exception = s.describeException(h.thread, h.exc)
+		s.pin(h.thread, h.exc)
 	}
 
 	if !st.Location.CFML {
@@ -266,7 +313,7 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	}
 
 	s.dropStopped(h.thread)
-	s.stopped = append(s.stopped, &stopped{stop: st, thread: h.thread, policy: es.SuspendPolicy})
+	s.stopped = append(s.stopped, &stopped{stop: st, thread: h.thread, policy: es.SuspendPolicy, exc: h.exc})
 	s.emit(Event{Kind: EventStopped, Stop: &st})
 }
 
