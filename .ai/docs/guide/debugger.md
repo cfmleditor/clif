@@ -203,6 +203,13 @@ running):
 
 ## Pausing a running request
 
+**Known gap: VS Code's Pause button.** Pause works from the prompt, from MCP and from a
+scripted DAP client against the real server (including with no thread id). Clicking Pause in
+VS Code's debug toolbar did nothing when tried against the ColdFusion container, and the
+cause is not found: nothing captured what VS Code sent. Treat the editor Pause as
+unsupported until someone traces that DAP exchange. Breakpoints, stepping, variables, hover
+and set value work in VS Code.
+
 `Session.Pause` stops a request that is running (DAP `pause`, `pause` at the prompt). It is
 not a limit of JDWP that it was missing, and it is not a plain thread suspend, because
 **HotSpot runs debugger-invoked methods only on a thread stopped by an event**, and reading
