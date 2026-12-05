@@ -138,6 +138,8 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 		maps = append(maps, cfdebug.PathMap{Remote: m.Remote, Local: m.Local})
 	}
 
+	maps = append(maps, projectPathMaps(d.root)...)
+
 	host := a.Host
 	if host == "" {
 		host = "localhost"

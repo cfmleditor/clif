@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cfmleditor/clif/internal/cfdebug"
 )
 
 func listen() (net.Listener, error) {
@@ -207,5 +209,37 @@ func TestProxyExplainsAFailedConnection(t *testing.T) {
 
 	if err := <-done; err == nil {
 		t.Fatal("a failed connection is an error")
+	}
+}
+
+func TestRewriteAttachFallsBackToTheProjectsMappings(t *testing.T) {
+	DefaultPathMaps = []cfdebug.PathMap{{Remote: "/app", Local: "/home/me/proj"}}
+
+	t.Cleanup(func() { DefaultPathMaps = nil })
+
+	in := `{"seq":2,"type":"request","command":"attach","arguments":{"host":"cf.test"}}`
+
+	var m struct {
+		Arguments map[string]any `json:"arguments"`
+	}
+
+	if err := json.Unmarshal(rewriteAttach([]byte(in)), &m); err != nil {
+		t.Fatal(err)
+	}
+
+	pt, _ := m.Arguments["pathTransforms"].([]any)
+	if len(pt) != 1 {
+		t.Fatalf("pathTransforms = %v", m.Arguments["pathTransforms"])
+	}
+
+	// The editor's own mappings still win.
+	withOwn := `{"seq":2,"type":"request","command":"attach","arguments":{"pathMappings":[{"remoteRoot":"/x","localRoot":"/y"}]}}`
+	if err := json.Unmarshal(rewriteAttach([]byte(withOwn)), &m); err != nil {
+		t.Fatal(err)
+	}
+
+	first, _ := m.Arguments["pathTransforms"].([]any)[0].(map[string]any)
+	if first["serverPrefix"] != "/x" {
+		t.Fatalf("the project's mapping replaced the editor's: %v", first)
 	}
 }

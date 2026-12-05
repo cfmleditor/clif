@@ -279,3 +279,28 @@ to `java.args` in `cfusion/bin/jvm.config` (or ColdFusion Administrator > Server
 and JVM > JVM Arguments) and restart. `suspend=n` is required; `*:5005` is needed in a container,
 since a bare port listens on localhost only. JDWP has no authentication: publish it on
 127.0.0.1 only and keep it out of shared or production servers.
+
+## Where the project is on the server (`debugger` in `.clif.json`)
+
+Breakpoints and source line up through path mappings (server root to local root). Rather than
+repeating them in every editor's launch configuration, the project says it once:
+
+```json
+{
+  "debugger": {
+    "remoteRoot": "/app",
+    "pathMappings": [{ "remoteRoot": "/opt/shared", "localRoot": "../shared" }]
+  }
+}
+```
+
+`remoteRoot` is where the directory holding `.clif.json` is on the server. `pathMappings` are
+further roots, such as a CF mapping that points outside the project (the JVM reports a
+template's physical path, so a mapping name never matters, only where its files are); a
+relative `localRoot` is relative to the config. They are `config.Resolved.DebuggerPathMaps`,
+explicit ones first so the more specific root wins. An attach request's own mappings come
+before them, and they apply to the adapter (`cfdap.DefaultPathMaps`, set by `cmdDebug`), the
+prompt, the MCP tool (from the MCP root's config) and the Lucee proxy, which uses them only
+when the editor sent none. The adapter finds the config from its working directory, which VS
+Code and Zed set to the workspace folder. Checked live: with the block present, an attach with
+no mappings verifies and stops at a breakpoint; without it the breakpoint stays pending.

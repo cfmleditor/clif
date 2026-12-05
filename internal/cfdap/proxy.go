@@ -189,6 +189,23 @@ func rewriteAttach(body []byte) []byte {
 		}
 	}
 
+	if _, has := args["pathTransforms"]; !has && len(DefaultPathMaps) > 0 && len(args["pathMappings"]) == 0 {
+		// No mappings of the editor's own: the project's .clif.json ones.
+		type transform struct {
+			IDEPrefix    string `json:"idePrefix"`
+			ServerPrefix string `json:"serverPrefix"`
+		}
+
+		ts := make([]transform, 0, len(DefaultPathMaps))
+		for _, pm := range DefaultPathMaps {
+			ts = append(ts, transform{IDEPrefix: pm.Local, ServerPrefix: pm.Remote})
+		}
+
+		if data, err := json.Marshal(ts); err == nil {
+			args["pathTransforms"] = data
+		}
+	}
+
 	if _, has := args["pathTransforms"]; !has {
 		var maps []struct {
 			RemoteRoot string `json:"remoteRoot"`

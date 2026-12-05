@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+)
 
 func TestNormalizeCFMLEngine(t *testing.T) {
 	for in, want := range map[string]string{
@@ -38,5 +42,35 @@ func TestCFMLEngineResolvesAndMerges(t *testing.T) {
 
 	if m := Merge(&JSON{CFMLEngine: "adobe"}, &JSON{CFMLEngine: "lucee"}); m.CFMLEngine != "lucee" {
 		t.Errorf("a child's engine wins: %q", m.CFMLEngine)
+	}
+}
+
+func TestDebuggerPathMapsResolve(t *testing.T) {
+	dir := t.TempDir()
+
+	r := Resolve(&JSON{Debugger: &DebuggerConfig{
+		RemoteRoot:   "/app",
+		PathMappings: []DebuggerPathMapping{{RemoteRoot: "/opt/shared", LocalRoot: "../shared"}, {RemoteRoot: "", LocalRoot: "x"}},
+	}}, dir)
+
+	// The explicit root is listed before the project's, so the more specific
+	// one wins; a relative local root is relative to the config; one with no
+	// remote is dropped.
+	want := []PathMap{
+		{Remote: "/opt/shared", Local: filepath.Join(filepath.Dir(dir), "shared")},
+		{Remote: "/app", Local: dir},
+	}
+
+	if !slices.Equal(r.DebuggerPathMaps, want) {
+		t.Fatalf("maps = %+v, want %+v", r.DebuggerPathMaps, want)
+	}
+
+	if got := Resolve(&JSON{}, dir).DebuggerPathMaps; got != nil {
+		t.Errorf("no debugger block should map nothing: %+v", got)
+	}
+
+	merged := Merge(&JSON{Debugger: &DebuggerConfig{RemoteRoot: "/a"}}, &JSON{Debugger: &DebuggerConfig{RemoteRoot: "/b"}})
+	if merged.Debugger.RemoteRoot != "/b" {
+		t.Errorf("an overriding debugger block should win: %+v", merged.Debugger)
 	}
 }

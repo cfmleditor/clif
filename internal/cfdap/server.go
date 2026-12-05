@@ -133,6 +133,10 @@ func Serve(in io.Reader, out io.Writer, engine string) error {
 	return srv.Run(in)
 }
 
+// DefaultPathMaps are the path mappings every attach gets after the ones it
+// names: the project's .clif.json "debugger" block, supplied by the caller.
+var DefaultPathMaps []cfdebug.PathMap
+
 type request struct {
 	Command   string          `json:"command"`
 	Arguments json.RawMessage `json:"arguments"`
@@ -373,6 +377,8 @@ func (s *Server) doAttach(r *request) error {
 	for _, m := range a.PathTransforms {
 		opts.PathMaps = append(opts.PathMaps, cfdebug.PathMap{Remote: m.ServerPrefix, Local: m.IDEPrefix})
 	}
+
+	opts.PathMaps = append(opts.PathMaps, DefaultPathMaps...)
 
 	addr := fmt.Sprintf("%s:%d", host, port)
 	if s.jdwp != "" {

@@ -616,3 +616,21 @@ func cmpWait(d time.Duration) time.Duration {
 
 	return d
 }
+
+func TestProjectPathMapsFollowTheAttachRequestsOwn(t *testing.T) {
+	DefaultPathMaps = []cfdebug.PathMap{{Remote: "/app", Local: "/home/me/proj"}}
+
+	t.Cleanup(func() { DefaultPathMaps = nil })
+
+	c, fake := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{
+		"pathMappings": []map[string]any{{"remoteRoot": "/x", "localRoot": "/y"}},
+	}))
+
+	maps := fake.opts.PathMaps
+	if len(maps) != 2 || maps[0].Remote != "/x" || maps[1].Remote != "/app" {
+		t.Fatalf("maps = %+v", maps)
+	}
+}

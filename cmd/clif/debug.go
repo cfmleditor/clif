@@ -54,8 +54,32 @@ func projectEngine() string {
 	return cfg.Resolved().CFMLEngine
 }
 
+// projectPathMaps are the path mappings the "debugger" block of the .clif.json
+// above dir declares.
+func projectPathMaps(dir string) []cfdebug.PathMap {
+	cfg, _ := daemon.FindConfig(dir)
+	if cfg == nil {
+		return nil
+	}
+
+	var out []cfdebug.PathMap
+	for _, m := range cfg.Resolved().DebuggerPathMaps {
+		out = append(out, cfdebug.PathMap{Remote: m.Remote, Local: m.Local})
+	}
+
+	return out
+}
+
 func cmdDebug(args []string) {
 	fl := parseDebugFlags(args)
+
+	// What the project's .clif.json says about where it is on the server
+	// follows whatever the command line or the editor names.
+	if cwd, err := os.Getwd(); err == nil {
+		defaults := projectPathMaps(cwd)
+		fl.maps = append(fl.maps, defaults...)
+		cfdap.DefaultPathMaps = defaults
+	}
 
 	// The project's cfmlEngine, unless --engine says otherwise. Debugging is
 	// engine-specific: a project on another engine is told so before any
