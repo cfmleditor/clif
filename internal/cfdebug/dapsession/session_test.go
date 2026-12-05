@@ -22,6 +22,10 @@ type adapter struct {
 	mu    sync.Mutex
 	calls []string
 	args  map[string]json.RawMessage
+	// before runs ahead of the reply to a command, to put an event ahead of it.
+	before map[string]func()
+	// noStack makes stackTrace fail for the thread in it.
+	noStack int
 }
 
 func (a *adapter) send(v map[string]any) {
@@ -104,7 +108,29 @@ func (a *adapter) serve() {
 		a.mu.Lock()
 		a.calls = append(a.calls, r.Command)
 		a.args[r.Command] = r.Arguments
+		hook := a.before[r.Command]
+		failStack := false
+
+		if r.Command == "stackTrace" {
+			var sa struct {
+				ThreadID int `json:"threadId"`
+			}
+
+			_ = json.Unmarshal(r.Arguments, &sa)
+			failStack = a.noStack != 0 && sa.ThreadID == a.noStack
+		}
+
 		a.mu.Unlock()
+
+		if hook != nil {
+			hook()
+		}
+
+		if failStack {
+			a.send(map[string]any{"type": "response", "request_seq": r.Seq, "command": r.Command, "success": false, "message": "no stack"})
+
+			continue
+		}
 
 		ok := func(body any) {
 			a.send(map[string]any{"type": "response", "request_seq": r.Seq, "command": r.Command, "success": true, "body": body})
@@ -450,5 +476,46 @@ func TestAttachFailsWithoutAnAdapter(t *testing.T) {
 
 	if _, err := Attach(context.Background(), &Options{Addr: addr, Timeout: time.Second}); err == nil || !strings.Contains(err.Error(), "cannot connect") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The adapter may report the next stop before it has finished answering the
+// step; that stop must survive the step returning.
+func TestAStopReportedBeforeTheStepReturnsSurvives(t *testing.T) {
+	s, a, col := attach(t)
+
+	a.event("stopped", map[string]any{"reason": "breakpoint", "threadId": 5})
+	col.wait(t, cfdebug.EventStopped)
+
+	a.mu.Lock()
+	a.before = map[string]func(){"next": func() {
+		a.event("stopped", map[string]any{"reason": "step", "threadId": 5})
+		time.Sleep(200 * time.Millisecond) // the client handles it before the reply
+	}}
+	a.mu.Unlock()
+
+	if err := s.Step(5, cfdebug.StepOver); err != nil {
+		t.Fatal(err)
+	}
+
+	col.wait(t, cfdebug.EventStopped)
+
+	if got := s.Stopped(); len(got) != 1 || got[0].Reason != "step" {
+		t.Fatalf("stopped = %+v: the new stop was erased", got)
+	}
+}
+
+func TestAStopWithAnUnreadableStackIsStillReported(t *testing.T) {
+	s, a, col := attach(t)
+
+	a.mu.Lock()
+	a.noStack = 6
+	a.mu.Unlock()
+
+	a.event("stopped", map[string]any{"reason": "breakpoint", "threadId": 6})
+	col.wait(t, cfdebug.EventStopped)
+
+	if got := s.Stopped(); len(got) != 1 || got[0].Thread != 6 {
+		t.Fatalf("stopped = %+v", got)
 	}
 }

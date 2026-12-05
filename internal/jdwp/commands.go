@@ -494,6 +494,10 @@ type Frame struct {
 
 // Frames returns a suspended thread's frames; length -1 means all.
 func (c *Conn) Frames(t ThreadID, start, length int32) ([]Frame, error) {
+	if t == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(t)
 	e.i32(start)
@@ -663,6 +667,10 @@ type SlotReq struct {
 
 // FrameValues reads local variables by slot.
 func (c *Conn) FrameValues(t ThreadID, f FrameID, slots []SlotReq) ([]Value, error) {
+	if t == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(t)
 	e.frame(f)
@@ -683,6 +691,10 @@ func (c *Conn) FrameValues(t ThreadID, f FrameID, slots []SlotReq) ([]Value, err
 
 // ThisObject returns the frame's "this" (null in a static method).
 func (c *Conn) ThisObject(t ThreadID, f FrameID) (Value, error) {
+	if t == 0 {
+		return Value{}, ErrNullObject
+	}
+
 	e := c.enc()
 	e.obj(t)
 	e.frame(f)

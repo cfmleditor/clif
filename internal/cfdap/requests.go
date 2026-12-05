@@ -526,8 +526,8 @@ func (s *Server) onEvent(e cfdebug.Event) {
 	case cfdebug.EventMessage:
 		s.output(e.Message)
 	case cfdebug.EventExited:
+		// "terminated" itself is sent once, when the session's Done closes.
 		s.output(e.Message)
-		s.event("terminated", nil)
 	}
 }
 

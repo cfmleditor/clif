@@ -151,6 +151,10 @@ func listenDAP(fl *debugFlags) error {
 		return err
 	}
 
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok && !ta.IP.IsLoopback() {
+		fmt.Fprintf(os.Stderr, "clif debug: warning: %s is not a loopback address, and whoever connects first can run code in the server\n", ln.Addr())
+	}
+
 	defer func() { _ = ln.Close() }()
 
 	fmt.Fprintf(os.Stderr, "clif debug: DAP on %s, attaching to JDWP at %s\n", ln.Addr(), fl.addr)

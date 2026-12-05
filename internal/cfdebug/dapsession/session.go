@@ -110,6 +110,8 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 	}()
 
 	if err := s.handshake(ctx, initialized); err != nil {
+		// Attach reports the error; the connection closing is not news.
+		s.detaching.Store(true)
 		s.c.Close()
 
 		return nil, err
@@ -289,13 +291,19 @@ func (s *Session) dropLocked(t cfdebug.ThreadID, all bool) {
 }
 
 func (s *Session) stopped(reason *string, text, desc string, t cfdebug.ThreadID, hits []int) {
+	// A stop whose stack cannot be read is still a stop: the adapter holds the
+	// thread, and saying nothing would leave the request stuck unseen.
+	var where cfdebug.Location
+
 	frames, err := s.loadFrames(t)
 	if err != nil || len(frames) == 0 {
-		return
+		s.emit(cfdebug.Event{Kind: cfdebug.EventMessage, Message: fmt.Sprintf("thread %d stopped, but its stack could not be read", t)})
+	} else {
+		where = frames[0].loc
 	}
 
 	name := s.threadName(t)
-	st := &cfdebug.Stop{Thread: t, ThreadName: name, Reason: mapReason(*reason), Location: frames[0].loc}
+	st := &cfdebug.Stop{Thread: t, ThreadName: name, Reason: mapReason(*reason), Location: where}
 
 	if st.Reason == "exception" {
 		st.Exception = cmpOr(text, desc)
@@ -707,10 +715,36 @@ func (s *Session) DeleteBreakpoint(id int) int {
 	return n
 }
 
-func (s *Session) resumed(t cfdebug.ThreadID) {
+// release forgets a thread's stop and frames before it is told to run, and
+// returns a way to put them back should the adapter refuse. Dropping them
+// afterwards instead could erase the next stop, which the adapter may report
+// before it has finished answering.
+func (s *Session) release(t cfdebug.ThreadID) (undo func()) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var stops []*cfdebug.Stop
+
+	for _, st := range s.stops {
+		if st.Thread == t {
+			stops = append(stops, st)
+		}
+	}
+
+	frames := s.frames[t]
+
 	s.dropLocked(t, false)
-	s.mu.Unlock()
+
+	return func() {
+		s.mu.Lock()
+		s.stops = append(s.stops, stops...)
+
+		if frames != nil {
+			s.frames[t] = frames
+		}
+
+		s.mu.Unlock()
+	}
 }
 
 // Continue resumes a stopped thread (0: the most recent stop).
@@ -720,11 +754,13 @@ func (s *Session) Continue(t cfdebug.ThreadID) error {
 		return err
 	}
 
+	undo := s.release(t)
+
 	if err := s.call(context.Background(), "continue", map[string]any{"threadId": uint64(t)}, nil); err != nil {
+		undo()
+
 		return err
 	}
-
-	s.resumed(t)
 
 	return nil
 }
@@ -766,11 +802,13 @@ func (s *Session) Step(t cfdebug.ThreadID, kind cfdebug.StepKind) error {
 		return errors.New("unknown step kind")
 	}
 
+	undo := s.release(t)
+
 	if err := s.call(context.Background(), cmd, map[string]any{"threadId": uint64(t)}, nil); err != nil {
+		undo()
+
 		return err
 	}
-
-	s.resumed(t)
 
 	return nil
 }

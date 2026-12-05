@@ -210,7 +210,12 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 	go s.emitLoop()
 
 	if err := s.watchClasses(); err != nil {
+		// Nobody is told of the connection closing: Attach reports the error.
+		s.detaching.Store(true)
+
 		_ = conn.Close()
+
+		s.finish()
 
 		return nil, err
 	}
@@ -299,13 +304,32 @@ func (s *Session) Detach() {
 		return
 	}
 
-	s.mu.Lock()
-	for th := range s.pinned {
-		s.releasePins(th)
-	}
-	s.mu.Unlock()
+	// An evaluation that never returns holds mu; waiting for it would keep
+	// every thread suspended. Skip the pins then: Dispose frees them.
+	if s.mu.TryLock() {
+		for th := range s.pinned {
+			s.releasePins(th)
+		}
 
-	_ = s.conn.Dispose()
+		s.mu.Unlock()
+	}
+
+	// Dispose resumes what the session suspended. It gets a few seconds: a
+	// server too stuck to answer is let go by closing the connection, which
+	// ends the debug session on its side all the same.
+	disposed := make(chan struct{})
+
+	go func() {
+		_ = s.conn.Dispose()
+
+		close(disposed)
+	}()
+
+	select {
+	case <-disposed:
+	case <-time.After(5 * time.Second):
+	}
+
 	_ = s.conn.Close()
 	s.finish()
 }

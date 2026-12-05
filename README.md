@@ -864,7 +864,7 @@ localhost, or reach a remote server over an SSH tunnel
 (`ssh -L 5005:127.0.0.1:5005 cfserver`); never enable it on production.
 
 ```
-$ clif debug --map /var/www=~/src/site --break index.cfm:42 5005
+$ clif debug --map /var/www=$HOME/src/site --break index.cfm:42 5005
 Attached to OpenJDK 64-Bit Server VM 17.0.9 at localhost:5005; 312 compiled templates loaded.
 Breakpoint 1 resolved at /var/www/index.cfm:42
 (clif debug)
