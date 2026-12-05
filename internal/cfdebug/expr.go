@@ -396,16 +396,17 @@ func (p *exprParser) add() (*expr, error) {
 	return p.binaryLevel(p.mod, nil, []string{"+", "-"})
 }
 
+// CFML ranks ^, then * and /, then \, then MOD, then + and -.
 func (p *exprParser) mod() (*expr, error) {
-	return p.binaryLevel(p.mul, []string{"mod"}, []string{"%"})
-}
-
-func (p *exprParser) mul() (*expr, error) {
-	return p.binaryLevel(p.intDiv, nil, []string{"*", "/"})
+	return p.binaryLevel(p.intDiv, []string{"mod"}, []string{"%"})
 }
 
 func (p *exprParser) intDiv() (*expr, error) {
-	return p.binaryLevel(p.pow, nil, []string{`\`})
+	return p.binaryLevel(p.mul, nil, []string{`\`})
+}
+
+func (p *exprParser) mul() (*expr, error) {
+	return p.binaryLevel(p.pow, nil, []string{"*", "/"})
 }
 
 func (p *exprParser) pow() (*expr, error) {
@@ -555,7 +556,7 @@ func (p *exprParser) name() (*expr, error) {
 			p.pos++
 
 			member := p.word()
-			if member == "" || member[0] >= '0' && member[0] <= '9' {
+			if member == "" {
 				return nil, fmt.Errorf("a name must follow the . in %q", truncate(p.src, 60))
 			}
 

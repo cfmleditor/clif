@@ -41,18 +41,20 @@ var debugTool = tool{
 		"line":         num("break: the 1-based line."),
 		"function": str("break: instead of file and line, a component's function, stopped at its first statement: " +
 			"getName (any component), User.getName, models.User.getName or models/User.cfc:getName. Adobe only."),
-		"condition": str("break: stop only when this CFML expression holds, e.g. url.id eq 5, " +
+		"condition": str("break, watch: stop only when this CFML expression holds, e.g. url.id eq 5, " +
 			"arrayLen(items) gt 3 and user.name contains \"Ada\"."),
-		"hit_condition": str("break: stop on the nth time the condition holds: 5, or >= 5, > 5, < 5, <= 5, % 3 (every third)."),
+		"hit_condition": str("break, watch: stop on the nth time the condition holds: 5, or >= 5, > 5, < 5, <= 5, % 3 (every third)."),
 		"log_message": str("break: make it a logpoint: write this message (each {expr} filled in from the frame) to the " +
 			"events and do not stop the request."),
-		"id":     num("clear: the breakpoint id (0 or none: every breakpoint)."),
+		"id":     num("clear, unwatch: the breakpoint or watch id (0 or none: every one)."),
 		"thread": num("A thread id from status/threads. Default: the stopped thread last reported."),
 		"frame":  num("A frame number from stack (0 is innermost). Default: the frame shown at the stop."),
-		"expr":   str("eval, variables, set: a CFML path such as url.id, variables.user.name, local.items[1]."),
-		"value":  str("set: the new value (a string; CFML is typeless)."),
-		"depth":  num("variables/eval: how many levels of structs and arrays to show (default 1)."),
-		"class":  str("catch: a Java exception class to stop on, or \"off\" (Adobe only)."),
+		"expr": str("eval, variables, set, watch: a CFML path such as url.id, variables.user.name, local.items[1] " +
+			"(eval also takes expressions: arrayLen(items) gt 2). watch: the variable to stop on when it changes."),
+		"value": str("set: the new value as a CFML literal: 5 and 1.5 become numbers, true/false booleans, " +
+			"and \"text\" (quoted) or bare text a string. Quote a number to keep it a string (\"007\")."),
+		"depth": num("variables/eval: how many levels of structs and arrays to show (default 1)."),
+		"class": str("catch: a Java exception class to stop on, or \"off\" (Adobe only)."),
 		"timeout_seconds": num("wait: how long to wait for a stop (default 30, at most 120). It returns " +
 			"timed_out: true when nothing stopped."),
 	}, "action"),

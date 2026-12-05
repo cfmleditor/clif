@@ -132,20 +132,26 @@ func (s *Server) setDataBreakpoints(d debugger, r *request) (any, error) {
 		return nil, err
 	}
 
+	// A watch already set for a dataId is kept as it is: the stop its id names
+	// may be gone, and it could not be set again. Only the ones no longer asked
+	// for are removed, after the new ones are in.
 	s.mu.Lock()
-	old := s.watches
-	s.watches = nil
+	have := s.watchIDs
 	s.mu.Unlock()
 
-	for _, id := range old {
-		d.DeleteWatch(id)
-	}
-
+	next := map[string]int{}
 	out := make([]bpJSON, 0, len(a.Breakpoints))
 
-	var ids []int
-
 	for _, b := range a.Breakpoints {
+		key := b.DataID + "\x00" + b.Condition + "\x00" + b.HitCondition
+
+		if id, ok := have[key]; ok {
+			next[key] = id
+			out = append(out, bpJSON{ID: id, Verify: true})
+
+			continue
+		}
+
 		thread, frame, path, ok := splitDataID(b.DataID)
 		if !ok {
 			out = append(out, bpJSON{Message: "not a variable this debugger can watch"})
@@ -160,12 +166,23 @@ func (s *Server) setDataBreakpoints(d debugger, r *request) (any, error) {
 			continue
 		}
 
-		ids = append(ids, w.ID)
+		next[key] = w.ID
 		out = append(out, bpJSON{ID: w.ID, Verify: true})
 	}
 
+	kept := map[int]bool{}
+	for _, id := range next {
+		kept[id] = true
+	}
+
+	for _, id := range have {
+		if !kept[id] {
+			d.DeleteWatch(id)
+		}
+	}
+
 	s.mu.Lock()
-	s.watches = ids
+	s.watchIDs = next
 	s.mu.Unlock()
 
 	return map[string]any{"breakpoints": out}, nil

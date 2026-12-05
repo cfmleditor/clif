@@ -224,7 +224,7 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	}
 
 	if h.reason == "step" {
-		if _, ok := s.watchOut[h.thread]; ok {
+		if at, ok := s.watchOut[h.thread]; ok && time.Since(at) < watchStale {
 			if h.watch, h.detail = s.watchStep(es, &h); h.watch == nil {
 				return
 			}
@@ -358,6 +358,10 @@ func (s *Session) clearStep(th jdwp.ThreadID) {
 		_ = s.conn.ClearEventRequest(jdwp.EventSingleStep, req)
 		delete(s.stepReqs, th)
 	}
+
+	// A step that is gone (a stop, a user step, a resume) is no step out of a
+	// mutation either; armWatchOut puts the mark back when it re-arms.
+	delete(s.watchOut, th)
 }
 
 func (s *Session) pin(th, obj jdwp.ObjectID) {

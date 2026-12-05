@@ -110,19 +110,46 @@ func cutFunctionPrefix(rest string) (string, bool) {
 }
 
 // splitBreakOptions peels `hit <n>` and `log <message>` off a break command,
-// in that order after any `if`; what is left is splitBreak's.
+// in that order after any `if`; what is left is splitBreak's. A word is only
+// a keyword where it cannot be part of a condition: `hit` must be followed by
+// a hit condition (digits and > < = %), and `log` is taken after an `if` only
+// when its message is quoted (break a.cfm:3 if x eq 1 log "x is {x}").
 func splitBreakOptions(arg string) (rest string, o cfdebug.BreakpointOptions) {
 	rest = arg
 
 	if i := strings.Index(rest, " log "); i >= 0 {
-		o.LogMessage, rest = strings.TrimSpace(rest[i+len(" log "):]), rest[:i]
+		msg := strings.TrimSpace(rest[i+len(" log "):])
+		quoted := len(msg) >= 2 && msg[0] == '"' && msg[len(msg)-1] == '"'
+
+		if quoted {
+			msg = msg[1 : len(msg)-1]
+		}
+
+		if quoted || !strings.Contains(rest[:i], " if ") || hitSuffix(rest[:i]) {
+			o.LogMessage, rest = msg, rest[:i]
+		}
 	}
 
-	if i := strings.Index(rest, " hit "); i >= 0 {
-		o.HitCondition, rest = strings.TrimSpace(rest[i+len(" hit "):]), rest[:i]
+	if i := strings.LastIndex(rest, " hit "); i >= 0 {
+		n := strings.TrimSpace(rest[i+len(" hit "):])
+		if n != "" && strings.Trim(n, "0123456789<>=% ") == "" {
+			o.HitCondition, rest = n, rest[:i]
+		}
 	}
 
 	return rest, o
+}
+
+// hitSuffix reports whether s ends in a ` hit <hit condition>` clause.
+func hitSuffix(s string) bool {
+	_, after, ok := strings.CutLast(s, " hit ")
+	if !ok {
+		return false
+	}
+
+	n := strings.TrimSpace(after)
+
+	return n != "" && strings.Trim(n, "0123456789<>=% ") == ""
 }
 
 func (r *debugREPL) cmdBreak(arg string) error {
@@ -651,6 +678,10 @@ func (r *debugREPL) cmdWatch(arg string) error {
 	}
 
 	rest, opts := splitBreakOptions(arg)
+	if opts.LogMessage != "" {
+		return errors.New("a data breakpoint stops; it takes no log message")
+	}
+
 	expr, cond, _ := strings.Cut(rest, " if ")
 	opts.Condition = strings.TrimSpace(cond)
 

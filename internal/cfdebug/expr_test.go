@@ -85,6 +85,8 @@ func TestExpressionsCompute(t *testing.T) {
 		"isNumeric(true)":                   "false",
 		"isBoolean('yes')":                  "true",
 		"isNull(null)":                      "true",
+		`5 * 3 \ 2`:                         "7",
+		"2 + 7 mod 4 * 2":                   "9",
 		"true ? 1 : 2":                      "1",
 		"1 gt 2 ? 'a' : 'b'":                "b",
 		"1 gt 2 ? 'a' : 3 gt 2 ? 'c' : 'd'": "c",
@@ -287,5 +289,12 @@ func TestCompoundConditions(t *testing.T) {
 	st = h.waitStop()
 	if !strings.Contains(st.ConditionError, "nosuchvar") {
 		t.Errorf("condition error = %q", st.ConditionError)
+	}
+}
+
+func TestAKeyThatStartsWithADigitIsAPath(t *testing.T) {
+	e, err := parseExpr("variables.codes.404")
+	if err != nil || e.kind != exPath || len(e.parts) != 3 || e.parts[2].seg.name != "404" {
+		t.Fatalf("parsed %+v, %v", e, err)
 	}
 }

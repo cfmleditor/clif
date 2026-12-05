@@ -137,8 +137,8 @@ func (s *Session) SetWatch(t ThreadID, frame int, expr string, o BreakpointOptio
 		return WatchInfo{}, err
 	}
 
-	s.nextWatch++
-	w.id = s.nextWatch
+	s.nextBP++ // one counter, so a watch's id is never a breakpoint's
+	w.id = s.nextBP
 	w.expr = expr
 
 	if err := s.installWatch(w); err != nil {
@@ -271,7 +271,7 @@ func (s *Session) watchEntries(w *watch, obj jdwp.ObjectID, pick func(string) bo
 		}
 
 		for _, m := range s.methods(c) {
-			if !pick(m.Name) || m.Mod&(jdwp.ModAbstract|modNative) != 0 || len(w.reqs) >= maxWatchRequests {
+			if !pick(m.Name) || m.Mod&(jdwp.ModAbstract|modNative) != 0 || added >= maxWatchRequests {
 				continue
 			}
 
@@ -420,6 +420,8 @@ func (s *Session) watchMutation(es *jdwp.EventSet, th jdwp.ThreadID) {
 // line step, which would run on to the start of the next line and report the
 // wrong one.
 func (s *Session) armWatchOut(th jdwp.ThreadID) error {
+	since, had := s.watchOut[th]
+
 	s.clearStep(th)
 
 	req, err := s.conn.SetEventRequest(jdwp.EventSingleStep, s.policy(),
@@ -429,6 +431,10 @@ func (s *Session) armWatchOut(th jdwp.ThreadID) error {
 	}
 
 	s.stepReqs[th] = req
+
+	if had {
+		s.watchOut[th] = since
+	}
 
 	return nil
 }

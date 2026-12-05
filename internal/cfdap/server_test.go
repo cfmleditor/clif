@@ -872,7 +872,17 @@ func TestDataBreakpoints(t *testing.T) {
 		t.Fatalf("watched = %v", fake.watched)
 	}
 
-	// Setting them again replaces the earlier one.
+	// Sending the same list again keeps the watch as it is, without setting it
+	// again (its stop may be gone).
+	ok(t, c.send("setDataBreakpoints", map[string]any{"breakpoints": []map[string]any{
+		{"dataId": info["dataId"], "condition": "total gt 1"},
+	}}))
+
+	if len(fake.watched) != 1 || len(fake.unwatched) != 0 {
+		t.Fatalf("watched = %v, unwatched = %v", fake.watched, fake.unwatched)
+	}
+
+	// An empty list removes it.
 	ok(t, c.send("setDataBreakpoints", map[string]any{"breakpoints": []map[string]any{}}))
 
 	if len(fake.unwatched) != 1 || fake.unwatched[0] != 41 {

@@ -139,7 +139,6 @@ type Session struct {
 	// installed to it, and watchOut holds the threads stepping out of a
 	// mutation of a watched container. See watch.go.
 	watches   []*watch
-	nextWatch int
 	watchReqs map[int32]*watch
 	watchOut  map[jdwp.ThreadID]time.Time
 

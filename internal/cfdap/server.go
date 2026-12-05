@@ -71,16 +71,16 @@ type Server struct {
 	handles      map[int]*handle
 	frameHandles map[frameKey]int
 	// remote-to-local mapping for breakpoints, from the attach arguments.
-	maps    []cfdebug.PathMap
-	roots   []string
-	bpFiles map[string][]int // DAP source path -> breakpoint ids
-	fnBPs   []int            // the function breakpoints
-	watches []int            // the data breakpoints
-	seq     int
-	next    int
-	mu      sync.Mutex // guards seq, handles, frameHandles, next, bpFiles, dbg
-	wmu     sync.Mutex // serialises writes
-	wg      sync.WaitGroup
+	maps     []cfdebug.PathMap
+	roots    []string
+	bpFiles  map[string][]int // DAP source path -> breakpoint ids
+	fnBPs    []int            // the function breakpoints
+	watchIDs map[string]int   // the data breakpoints, by dataId and options
+	seq      int
+	next     int
+	mu       sync.Mutex // guards seq, handles, frameHandles, next, bpFiles, dbg
+	wmu      sync.Mutex // serialises writes
+	wg       sync.WaitGroup
 	// allThreads lists every JVM thread; by default only stopped ones.
 	// jdwp, when set, is the JDWP address every attach uses, whatever the
 	// request says: the adapter is then serving one server, over TCP.

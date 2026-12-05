@@ -57,6 +57,22 @@ func TestSplitBreakOptions(t *testing.T) {
 		t.Errorf("rest = %q, options = %+v", rest, o)
 	}
 
+	// A condition holding the words is left whole.
+	rest, o = splitBreakOptions("a.cfm:3 if state eq hit count")
+	if rest != "a.cfm:3 if state eq hit count" || o.HitCondition != "" || o.LogMessage != "" {
+		t.Errorf("rest = %q, options = %+v", rest, o)
+	}
+
+	rest, o = splitBreakOptions(`a.cfm:3 if action eq log out`)
+	if rest != "a.cfm:3 if action eq log out" || o.LogMessage != "" {
+		t.Errorf("rest = %q, options = %+v", rest, o)
+	}
+
+	rest, o = splitBreakOptions(`a.cfm:3 if x eq 1 log "x is {x}"`)
+	if rest != "a.cfm:3 if x eq 1" || o.LogMessage != "x is {x}" {
+		t.Errorf("rest = %q, options = %+v", rest, o)
+	}
+
 	rest, o = splitBreakOptions("index.cfm:24")
 	if rest != "index.cfm:24" || o.HitCondition != "" || o.LogMessage != "" {
 		t.Errorf("rest = %q, options = %+v", rest, o)
