@@ -4,7 +4,13 @@
 
 ### Added
 
-- **`clif debug`: a runtime debugger for CFML on Adobe ColdFusion** (#524). It attaches to the server's JVM over JDWP (`internal/jdwp`) and works in CFML terms (`internal/cfdebug`): breakpoints on template lines, pending until the template is compiled and re-applied when it is recompiled, with optional conditions; stepping that stays in compiled CFML; CFML stack traces; the CF scopes, dotted and bracketed expressions, `dump` and `set`; exception catchpoints. Only the request that stops is suspended, and detaching clears every breakpoint and resumes everything. The core is frontend-neutral, for a Debug Adapter Protocol server to follow.
+- **`clif debug`: a runtime debugger for CFML** (#524). It attaches to a running server and works in CFML terms (`internal/cfdebug`): breakpoints on template lines, pending until the template is compiled and re-applied when it is recompiled, with optional conditions; stepping that stays in compiled CFML; CFML stack traces; the CF scopes, dotted and bracketed expressions, `dump` and `set`; exception catchpoints; and `pause` for a running request. Only the request that stops is suspended, and detaching clears every breakpoint and resumes everything.
+  - **Adobe ColdFusion** is debugged over JDWP (`internal/jdwp`). It needs `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005` in the server's `jvm.config`; see `.ai/docs/guide/debugger.md`.
+  - **Lucee** (7.1+, with its Extension Debugger) is debugged through its own DAP debugger: `clif debug --engine lucee --connect host:port` with `--secret` or `LUCEE_DAP_SECRET`. Checked against Lucee 7.1.3 with Extension Debugger 3.0.0.8.
+  - **`clif debug --dap`** speaks the Debug Adapter Protocol on stdin/stdout, for editors (VS Code and Zed register it). For Lucee it proxies the editor to Lucee's debugger. `--listen <addr>` serves DAP on TCP, and `--trace <file>` (or `CLIF_DAP_TRACE`) logs every message, with secrets hidden.
+  - **`clif mcp --allow-debug`** adds a `debug` tool (attach, break, wait, stack, source, eval, set, step, continue, pause, detach), so an assistant can step-debug either engine. Off unless asked for, because it stops requests and sets variables in a live server.
+  - **`.clif.json`** gains `cfmlEngine` (`adobe` or `lucee`; engine-specific tools refuse the other engine's server) and a `debugger` block (`remoteRoot`, `pathMappings`) saying where the project is on the server, so editors need not repeat path mappings.
+  - **Known gap:** VS Code's Pause button does not stop a running request (it works from the prompt, MCP and Zed).
 
 ## [0.8.5]
 
