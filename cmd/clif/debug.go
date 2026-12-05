@@ -29,7 +29,9 @@ type debugFlags struct {
 	breaks []string
 	opts   cfdebug.Options
 	engine string
-	dap    bool
+	// connect is Lucee's debugger, "host:port", either part optional.
+	connect string
+	dap     bool
 }
 
 // projectEngine is the cfmlEngine the .clif.json above the working directory
@@ -59,6 +61,16 @@ func cmdDebug(args []string) {
 	}
 
 	fl.opts.Engine = cfdebug.DeclaredEngine(fl.engine)
+
+	// Lucee has its own debugger; --dap hands the editor to it.
+	if fl.dap && fl.opts.Engine == cfdebug.EngineLucee {
+		if err := cfdap.Proxy(os.Stdin, os.Stdout, cfdap.LuceeAddr(fl.connect)); err != nil {
+			fmt.Fprintf(os.Stderr, "clif debug --dap: %v\n", err)
+			os.Exit(1)
+		}
+
+		return
+	}
 
 	if err := cfdebug.CheckEngine(fl.opts.Engine, cfdebug.EngineUnknown); err != nil {
 		fmt.Fprintf(os.Stderr, "clif debug: %v\n", err)
@@ -160,6 +172,8 @@ func parseDebugFlags(args []string) debugFlags {
 			}
 
 			fl.engine = e
+		case "--connect":
+			fl.connect = needValue()
 		case "--dap":
 			fl.dap = true
 		default:

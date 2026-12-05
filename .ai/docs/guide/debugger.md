@@ -107,24 +107,36 @@ Objects the debugger is holding (invoke results, strings it created) are pinned 
 
 ## The CFML engine
 
-The debugger is **Adobe ColdFusion only**: it reads ColdFusion's compiled classes, its page
-context and its scope fields. Lucee has its own debugger, so it is not a target here, and
-BoxLang is not supported. The debugger is therefore conditional on the engine:
+`clif debug` itself is **Adobe ColdFusion only**: it reads ColdFusion's compiled classes, its
+page context and its scope fields. Lucee has its own debugger (the Extension Debugger, a DAP
+server inside Lucee), and BoxLang is not supported. What clif does is conditional on the engine:
 
 - `cfmlEngine` in `.clif.json` (`adobe` or `lucee`; `coldfusion`, `acf` and `railo` are
   accepted) declares it, and `--engine` overrides it. Unset means unspecified.
-- A declared Lucee is refused **before any connection** is made, with a pointer to Lucee's
-  own debugger.
-- On attaching, the class list identifies the engine (`coldfusion.runtime.*`,
-  `lucee.runtime.*`, which load at startup, before any request). A Lucee server, or one that
-  is not the declared engine, ends the attach with a message. An engine that cannot be
-  told is allowed through.
+- **`--dap` with `lucee` proxies** to Lucee's debugger (`internal/cfdap/proxy.go`): it dials
+  `--connect host:port` (default `localhost:10000`, Lucee's `LUCEE_DAP_PORT`), passes every
+  message through untouched, and rewrites only the client's `attach` request into Lucee's
+  terms (`host` -> `hostName`, `pathMappings` -> `pathTransforms`; `secret` and `logLevel`
+  pass through; clif's own keys are dropped). If the connection fails, the first request is
+  answered with the reason, so the editor shows it. **Unverified:** Lucee's docs do not
+  state the wire framing (Content-Length, as DAP usually is, is assumed) or where the secret
+  travels (taken to be the attach arguments, as its VS Code launch options show); this has
+  been tested only against a fake server, not a Lucee.
+- Without `--dap` (the prompt), a declared Lucee is refused before any connection.
+- On attaching to an Adobe session, the class list identifies the engine
+  (`coldfusion.runtime.*`, `lucee.runtime.*`, loaded at startup). A Lucee server, or one that
+  is not the declared engine, ends the attach with a message. An engine that cannot be told
+  is allowed through.
 - A DAP attach request may carry `cfmlEngine` to override the config's.
-- An editor integration should offer this debugger only for projects whose `cfmlEngine` is
-  `adobe` or unset, and leave Lucee projects to Lucee's debugger.
+- The editor integrations pass the attach's host and port as `--connect`, and nothing else
+  engine-specific: clif reads `cfmlEngine` from the workspace folder.
 
 The adapter runs as its own process (`clif debug --dap`), separate from the language server;
 the config file is all they share.
+
+**Not covered by the proxy:** the prompt and MCP. They drive `cfdebug.Session` directly,
+which only Adobe has. Giving them Lucee means a DAP *client* in clif behind the same
+interface (see `debugger` in `internal/cfdap/server.go`).
 
 ## The Debug Adapter Protocol server
 

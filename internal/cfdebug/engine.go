@@ -77,7 +77,7 @@ func (e *UnsupportedEngineError) Error() string {
 	}
 
 	if e.Found == EngineLucee {
-		return who + " Lucee: clif debug is for Adobe ColdFusion; debug Lucee with its own debugger"
+		return who + " Lucee: this prompt debugs Adobe ColdFusion only. Lucee has its own debugger, which `clif debug --dap` proxies for an editor (cfmlEngine: lucee)"
 	}
 
 	return fmt.Sprintf("%s %s, and clif debug supports Adobe ColdFusion only", who, e.Found)
