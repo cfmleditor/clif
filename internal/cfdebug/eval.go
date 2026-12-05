@@ -906,6 +906,15 @@ func ParseCondition(text string) (*Condition, error) {
 		return nil, perr
 	}
 
+	// `id eq abc-123`, `date eq 2024-01-01`: three words whose value is a
+	// subtraction as an expression is text as the old reader took it.
+	if f := strings.Fields(text); len(f) == 3 && e.kind == exBinary && condOpsNormal(e.op) != "" &&
+		e.args[1].kind == exBinary && (e.args[1].op == "-" || e.args[1].op == "+") {
+		if c, err := parseWordCondition(text); err == nil {
+			return c, nil
+		}
+	}
+
 	c := &Condition{src: text, ast: e}
 	c.simpleShape()
 

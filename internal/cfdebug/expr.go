@@ -1219,7 +1219,7 @@ func (ev *evaluator) stringFunction(name string, args []cfVal) (cfVal, error) {
 		}
 
 		i := strings.Index(hay, needle)
-		if i < 0 {
+		if i < 0 || needle == "" {
 			return numVal(0), nil
 		}
 
@@ -1262,6 +1262,10 @@ func splitList(list, delims string) []string {
 
 // floatToInt rounds toward zero, clamped so a huge value cannot overflow.
 func floatToInt(f float64) int {
+	if math.IsNaN(f) {
+		return 0
+	}
+
 	return int(math.Max(-1e9, math.Min(1e9, f)))
 }
 

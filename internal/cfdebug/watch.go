@@ -102,11 +102,12 @@ var mutators = map[string]bool{
 
 const (
 	modNative = 0x0100
+	// maxWatches bounds the data breakpoints held at once; each pins its
+	// container (a request's scope) in the server until it is removed.
+	maxWatches = 16
+
 	// maxWatchRequests bounds the entry breakpoints one watch installs.
 	maxWatchRequests = 40
-	// watchStale is how long a thread may be stepping out of a mutation
-	// before the next one is treated as a new one.
-	watchStale = 10 * time.Second
 )
 
 // SetWatch stops the request when a variable's value changes: a struct key,
@@ -132,13 +133,20 @@ func (s *Session) SetWatch(t ThreadID, frame int, expr string, o BreakpointOptio
 		return WatchInfo{}, errors.New("a data breakpoint watches a variable, such as variables.total or user.roles[2]")
 	}
 
+	if len(s.watches) >= maxWatches {
+		return WatchInfo{}, fmt.Errorf("at most %d data breakpoints at once: each pins its container in the server until removed", maxWatches)
+	}
+
 	w, err := s.newWatch(st.thread, frame, e, o)
 	if err != nil {
 		return WatchInfo{}, err
 	}
 
+	s.bpMu.Lock()
 	s.nextBP++ // one counter, so a watch's id is never a breakpoint's
 	w.id = s.nextBP
+	s.bpMu.Unlock()
+
 	w.expr = expr
 
 	if err := s.installWatch(w); err != nil {
@@ -401,7 +409,7 @@ func (s *Session) watchMutation(es *jdwp.EventSet, th jdwp.ThreadID) {
 	_, out := s.watchOut[th]
 	_, stepping := s.stepReqs[th]
 
-	if (out && time.Since(s.watchOut[th]) < watchStale) || stepping {
+	if out || stepping {
 		s.resume(es.SuspendPolicy, th)
 
 		return
@@ -456,8 +464,22 @@ func (s *Session) watchStep(es *jdwp.EventSet, h *hit) (*watch, string) {
 	delete(s.watchOut, th)
 	s.clearStep(th)
 
+	if w, detail := s.watchChanged(th); w != nil {
+		return w, detail
+	}
+
+	s.releasePins(th)
+	s.resume(es.SuspendPolicy, th)
+
+	return nil, ""
+}
+
+// watchChanged re-reads every watch and returns the first whose value changed
+// and whose condition holds, with what it saw. It also records the new values,
+// so a later change is reported against them. The caller holds mu.
+func (s *Session) watchChanged(th jdwp.ThreadID) (*watch, string) {
 	for _, w := range s.watches {
-		s.watchVariable(th, w) // a key just created now has its wrapper
+		s.watchVariable(th, w)
 
 		cur, has := s.readWatched(th, w)
 		if has == w.has && cur == w.last {
@@ -467,15 +489,10 @@ func (s *Session) watchStep(es *jdwp.EventSet, h *hit) (*watch, string) {
 		was, hadValue := w.last, w.has
 		w.last, w.has = cur, has
 
-		if !s.watchTriggers(th, w) {
-			continue
+		if s.watchTriggers(th, w) {
+			return w, describeChange(w.expr, was, hadValue, cur, has)
 		}
-
-		return w, describeChange(w.expr, was, hadValue, cur, has)
 	}
-
-	s.releasePins(th)
-	s.resume(es.SuspendPolicy, th)
 
 	return nil, ""
 }

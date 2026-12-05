@@ -298,9 +298,11 @@ is not an expression but was one before (`name eq Ada Lovelace`) is still read a
   the call, back into CFML, and the key is read again from the container; if it differs the thread stops
   there, on the line that changed it, with reason `data breakpoint`. Nothing runs between writes, and writes
   to other objects are never seen. It is set while a request is stopped, and is for that container
-  instance: a `variables` watch ends with its request, a `session` or `application` one lasts as long as
-  the server keeps that struct. A key that does not exist yet stops when it is set. Adobe only.
-- **`set`** reads its value as a CFML literal: `5` becomes a `Double` (what ColdFusion stores a number as),
+  instance: a `variables` watch stops firing when its request ends, but keeps that scope pinned in the
+  server until `unwatch` or detach (so at most 16 are held), and a `session` or `application` one lasts as
+  long as the server keeps that struct. A key that does not exist yet stops when it is set. Adobe only.
+- **`set`** reads its value as a CFML literal: `5` becomes a `Double` (what ColdFusion stores a number as; only a number that prints back as typed, so
+  `007`, `+5` and `1e5` stay strings),
   `true` a `Boolean`, `"5"` (quoted) or bare text a `String`. It used to store a string for everything.
   Setting goes through `Double.valueOf` / `Boolean.valueOf`, called as static methods (`Conn.InvokeStatic`).
 

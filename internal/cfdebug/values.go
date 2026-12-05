@@ -590,7 +590,9 @@ func (s *Session) literalValue(th jdwp.ThreadID, text string) (jdwp.Value, error
 		return s.box(th, "Ljava/lang/Boolean;", "(Z)", jdwp.BooleanValue(false))
 	}
 
-	if f, ok := cfmlNumber(text); ok {
+	// Only a number that prints back as typed is one: 007, +5, 1e5 and 1.50 are
+	// kept as the text they were (a zip code, a code), quote-free.
+	if f, ok := cfmlNumber(text); ok && strconv.FormatFloat(f, 'f', -1, 64) == text {
 		return s.box(th, "Ljava/lang/Double;", "(D)", jdwp.DoubleValue(f))
 	}
 

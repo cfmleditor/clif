@@ -145,6 +145,12 @@ func (s *Server) setDataBreakpoints(d debugger, r *request) (any, error) {
 	for _, b := range a.Breakpoints {
 		key := b.DataID + "\x00" + b.Condition + "\x00" + b.HitCondition
 
+		if id, ok := next[key]; ok { // the same variable listed twice
+			out = append(out, bpJSON{ID: id, Verify: true})
+
+			continue
+		}
+
 		if id, ok := have[key]; ok {
 			next[key] = id
 			out = append(out, bpJSON{ID: id, Verify: true})

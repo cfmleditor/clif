@@ -1,6 +1,7 @@
 package cfdebug
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -160,5 +161,17 @@ func TestLogpointHonoursItsCondition(t *testing.T) {
 
 	if logs[0] != "even 2" || logs[1] != "even 4" {
 		t.Errorf("messages = %q", logs)
+	}
+}
+
+func TestSetKeepsNumbersThatDoNotPrintBackAsTyped(t *testing.T) {
+	for _, in := range []string{"007", "+5", "1e5", "1.50"} {
+		if f, ok := cfmlNumber(in); ok && strconv.FormatFloat(f, 'f', -1, 64) == in {
+			t.Errorf("%q would become a number", in)
+		}
+	}
+
+	if f, ok := cfmlNumber("42"); !ok || strconv.FormatFloat(f, 'f', -1, 64) != "42" {
+		t.Error("42 should be a number")
 	}
 }

@@ -223,8 +223,18 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		return
 	}
 
+	if h.reason == "step" && len(s.watches) > 0 {
+		if _, ok := s.watchOut[h.thread]; !ok {
+			// The user's own step landed: a watched write inside it was let go
+			// by watchMutation, so look for it here.
+			if w, detail := s.watchChanged(h.thread); w != nil {
+				h.watch, h.detail, h.reason = w, detail, "data breakpoint"
+			}
+		}
+	}
+
 	if h.reason == "step" {
-		if at, ok := s.watchOut[h.thread]; ok && time.Since(at) < watchStale {
+		if _, ok := s.watchOut[h.thread]; ok {
 			if h.watch, h.detail = s.watchStep(es, &h); h.watch == nil {
 				return
 			}

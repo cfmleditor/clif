@@ -298,3 +298,18 @@ func TestAKeyThatStartsWithADigitIsAPath(t *testing.T) {
 		t.Fatalf("parsed %+v, %v", e, err)
 	}
 }
+
+func TestFindWithAnEmptyNeedleIsZero(t *testing.T) {
+	if got, err := evalLiteral(t, "find('', 'abc')"); err != nil || got != "0" {
+		t.Errorf("find('', 'abc') = %q, %v", got, err)
+	}
+}
+
+func TestAnUnquotedValueWithADashIsText(t *testing.T) {
+	for _, src := range []string{"url.id eq abc-123", "date eq 2024-01-01", "sku eq A-100"} {
+		c, err := ParseCondition(src)
+		if err != nil || c.Op != "eq" || c.Literal == "" {
+			t.Errorf("%s: %+v, %v", src, c, err)
+		}
+	}
+}
