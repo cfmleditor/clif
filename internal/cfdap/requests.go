@@ -95,7 +95,39 @@ func (s *Server) pause(d debugger, r *request) error {
 		return err
 	}
 
-	return d.Pause(cfdebug.ThreadID(a.ThreadID))
+	// An editor's Pause names the thread it last knew, which for a request that
+	// began after the last stop is none, or a stale one. A debugger's Pause
+	// means "stop the program", so when the named thread cannot be paused every
+	// running request is.
+	var first error
+
+	if a.ThreadID != 0 {
+		if first = d.Pause(cfdebug.ThreadID(a.ThreadID)); first == nil {
+			return nil
+		}
+	}
+
+	all, err := d.Threads()
+	if err != nil {
+		return err
+	}
+
+	paused := 0
+
+	for i := range all {
+		if all[i].Running && !all[i].Stopped && d.Pause(all[i].ID) == nil {
+			paused++
+		}
+	}
+
+	switch {
+	case paused > 0:
+		return nil
+	case first != nil:
+		return first
+	}
+
+	return errors.New("no running request to pause")
 }
 
 func (s *Server) alloc(h *handle) int {

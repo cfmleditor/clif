@@ -562,3 +562,21 @@ func TestLuceeSpellingsOfAttachAreAccepted(t *testing.T) {
 		t.Fatalf("path maps = %+v", fake.opts.PathMaps)
 	}
 }
+
+// An editor's Pause names the thread it knows; for a request that began after
+// the last stop that is none, or a stale one, and the running request is
+// paused all the same.
+func TestPauseWithoutAKnownThreadPausesTheRunningRequests(t *testing.T) {
+	c, fake := start(t)
+
+	c.send("initialize", nil)
+	ok(t, c.send("attach", map[string]any{"port": 5005}))
+	c.event("initialized")
+	ok(t, c.send("configurationDone", nil))
+
+	ok(t, c.send("pause", map[string]any{}))
+
+	if len(fake.paused) != 1 || fake.paused[0] != 9 {
+		t.Fatalf("paused = %v", fake.paused)
+	}
+}
