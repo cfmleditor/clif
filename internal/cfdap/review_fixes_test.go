@@ -107,3 +107,10 @@ func TestChildPathQuotesNonIdentifierKeys(t *testing.T) {
 		t.Fatalf("childPath(user) = %q", got)
 	}
 }
+
+func TestFrameNameHandlesWindowsRemotePaths(t *testing.T) {
+	loc := cfdebug.Location{Source: `C:\inetpub\wwwroot\index.cfm`, CFML: true}
+	if got := frameName(loc); got != "index.cfm" {
+		t.Fatalf("frameName(windows) = %q, want index.cfm", got)
+	}
+}
