@@ -3,8 +3,8 @@ package cfdap
 import (
 	"io"
 	"os"
-	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -16,9 +16,54 @@ import (
 // the adapter an argument, but the environment is inherited).
 var TracePath string
 
-// secretField hides a secret an attach carries (Lucee's), so a trace can be
-// shared.
-var secretField = regexp.MustCompile(`("secret"\s*:\s*)"(?:[^"\\]|\\.)*"`)
+// hideSecrets blanks the value of every "secret" field in a JSON message, so a
+// trace can be shared. It scans for the key rather than parsing, because a
+// trace line must be written whatever the message holds.
+func hideSecrets(text string) string {
+	const key = `"secret"`
+
+	var b strings.Builder
+
+	for {
+		i := strings.Index(text, key)
+		if i < 0 {
+			b.WriteString(text)
+
+			return b.String()
+		}
+
+		b.WriteString(text[:i+len(key)])
+		text = text[i+len(key):]
+
+		// ':' then a string value, possibly after spaces.
+		rest := strings.TrimLeft(text, " \t")
+		if !strings.HasPrefix(rest, ":") {
+			continue
+		}
+
+		rest = strings.TrimLeft(rest[1:], " \t")
+		if !strings.HasPrefix(rest, `"`) {
+			continue
+		}
+
+		end := 1
+		for end < len(rest) && rest[end] != '"' {
+			if rest[end] == '\\' {
+				end++
+			}
+
+			end++
+		}
+
+		b.WriteString(`:"***"`)
+
+		if end >= len(rest) {
+			return b.String()
+		}
+
+		text = rest[end+1:]
+	}
+}
 
 type tracer struct {
 	w  io.Writer
@@ -52,7 +97,7 @@ func (t *tracer) line(dir, text string) {
 		return
 	}
 
-	text = string(secretField.ReplaceAll([]byte(text), []byte(`${1}"***"`)))
+	text = hideSecrets(text)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()

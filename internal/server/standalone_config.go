@@ -150,6 +150,7 @@ type optionalBlockState struct {
 	DocBlock                 config.ResolvedDocBlock
 	KnownIssues              []config.KnownIssues
 	Check                    config.ResolvedCheck
+	DebuggerPathMaps         []config.PathMap
 }
 
 func (s *Server) optionalBlocks() optionalBlockState {
@@ -171,6 +172,7 @@ func (s *Server) optionalBlocks() optionalBlockState {
 		DocBlock:                 s.DocBlock,
 		KnownIssues:              s.KnownIssues,
 		Check:                    s.Check,
+		DebuggerPathMaps:         s.DebuggerPathMaps,
 	}
 }
 
@@ -223,6 +225,11 @@ func (s *Server) restoreUnmentionedBlocks(merged *config.JSON, prev *optionalBlo
 	// lose it to a config that leaves it out.
 	if merged.Check == nil {
 		s.Check = prev.Check
+	}
+
+	// Only clif debug reads it, but a session's copy should not lose it either.
+	if merged.Debugger == nil {
+		s.DebuggerPathMaps = prev.DebuggerPathMaps
 	}
 
 	if merged.Completions == nil {
