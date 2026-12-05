@@ -133,11 +133,14 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 
 	h := s.collectHit(es)
 
-	// A step event on a thread being paused is the pause arriving.
-	if h.reason == "step" && s.pausing[h.thread] {
+	// Any stop on a thread being paused cancels its pending pause grace timer;
+	// a step event is the pause itself arriving.
+	if s.pausing[h.thread] {
 		delete(s.pausing, h.thread)
 
-		h.reason = "pause"
+		if h.reason == "step" {
+			h.reason = "pause"
+		}
 	}
 
 	if h.reason == "" {
@@ -647,6 +650,10 @@ func (s *Session) Pause(t ThreadID) error {
 		if st.thread == th {
 			return errors.New("that thread is already stopped")
 		}
+	}
+
+	if s.pausing[th] {
+		return errors.New("that thread is already pausing")
 	}
 
 	// A step in progress ends here.

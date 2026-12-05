@@ -28,6 +28,10 @@ func (c *Conn) parseEvents(body []byte) (*EventSet, error) {
 
 	for i := 0; i < n && d.err == nil; i++ {
 		ev := Event{Kind: d.u8(), RequestID: d.i32()}
+		if d.err != nil {
+			return nil, d.err
+		}
+
 		known := parseEventBody(d, &ev)
 
 		es.Events = append(es.Events, ev)

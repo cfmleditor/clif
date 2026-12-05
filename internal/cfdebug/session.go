@@ -178,7 +178,10 @@ type stopped struct {
 // Attach connects to a ColdFusion server's JDWP port, such as
 // "localhost:5005".
 func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
-	o := *opts
+	var o Options
+	if opts != nil {
+		o = *opts
+	}
 
 	// A project that declares another engine needs no connection to be told no.
 	if err := CheckEngine(o.Engine, EngineUnknown); err != nil {

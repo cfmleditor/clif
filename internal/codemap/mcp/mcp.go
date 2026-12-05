@@ -108,6 +108,7 @@ type Server struct {
 	// live server), so a server offers it only when asked (--allow-debug). The
 	// arguments are the tool's own (see debugTool).
 	Debug         func(args json.RawMessage) (any, error)
+	CloseDebug    func()
 	SyncStatus    func() map[string]any
 	ConfigSummary func() (any, error)
 }

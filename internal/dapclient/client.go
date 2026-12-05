@@ -99,6 +99,7 @@ func (c *Client) fail(err error) {
 		c.mu.Unlock()
 
 		close(c.done)
+		_ = c.rw.Close()
 	})
 }
 
@@ -238,11 +239,26 @@ func (c *Client) readLoop() {
 			}
 		case "request":
 			// A reverse request (runInTerminal, startDebugging): not supported.
-			resp := fmt.Sprintf(`{"seq":0,"type":"response","request_seq":%d,"command":%q,"success":false,"message":"not supported by this client"}`,
-				m.Seq, m.Command)
-			// Not from the read loop: a write that blocks there would stop it
-			// reading, and the adapter may be blocked writing to us.
-			go func() { _ = c.write([]byte(resp)) }()
+			resp, err := json.Marshal(struct {
+				Type       string `json:"type"`
+				Command    string `json:"command"`
+				Message    string `json:"message"`
+				Seq        int    `json:"seq"`
+				RequestSeq int    `json:"request_seq"`
+				Success    bool   `json:"success"`
+			}{
+				Type:       "response",
+				Command:    m.Command,
+				Message:    "not supported by this client",
+				Seq:        1,
+				RequestSeq: m.Seq,
+				Success:    false,
+			})
+			if err == nil {
+				// Not from the read loop: a write that blocks there would stop it
+				// reading, and the adapter may be blocked writing to us.
+				go func() { _ = c.write(resp) }()
+			}
 		}
 	}
 }
@@ -281,33 +297,73 @@ func (c *Client) drain() {
 	}
 }
 
+const (
+	maxDAPHeaderLine = 8192
+	maxDAPHeaders    = 64
+	maxDAPBody       = 64 << 20
+)
+
+func readBoundedHeaderLine(br *bufio.Reader) (string, error) {
+	var buf []byte
+
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(buf)+len(frag) > maxDAPHeaderLine {
+			return "", errors.New("DAP header line too long")
+		}
+
+		buf = append(buf, frag...)
+
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			if err != nil {
+				return "", err
+			}
+
+			return strings.TrimRight(string(buf), "\r\n"), nil
+		}
+	}
+}
+
 func readMessage(br *bufio.Reader) ([]byte, error) {
 	n := -1
 
-	for {
-		line, err := br.ReadString('\n')
+	for count := 0; ; count++ {
+		if count >= maxDAPHeaders {
+			return nil, errors.New("too many DAP headers")
+		}
+
+		line, err := readBoundedHeaderLine(br)
 		if err != nil {
 			return nil, err
 		}
 
-		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			break
 		}
 
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, "Content-Length") {
+			if n >= 0 {
+				return nil, errors.New("duplicate Content-Length")
+			}
+
 			if n, err = strconv.Atoi(strings.TrimSpace(v)); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	if n < 0 || n > 64<<20 {
+	if n <= 0 || n > maxDAPBody {
 		return nil, errors.New("bad Content-Length")
 	}
 
-	buf := make([]byte, n)
-	_, err := io.ReadFull(br, buf)
+	buf, err := io.ReadAll(io.LimitReader(br, int64(n)))
+	if err != nil {
+		return nil, err
+	}
 
-	return buf, err
+	if len(buf) != n {
+		return nil, io.ErrUnexpectedEOF
+	}
+
+	return buf, nil
 }

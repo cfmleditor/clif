@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -29,13 +30,19 @@ func localPath(src string, maps []PathMap, roots []string) string {
 		return ""
 	}
 
-	n := normPath(src)
+	srcClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(src), "\\", "/"))
+	srcSegs := splitPathSegs(srcClean)
 
 	for _, m := range maps {
-		prefix := strings.TrimSuffix(normPath(m.Remote), "/")
-		if n == prefix || strings.HasPrefix(n, prefix+"/") {
-			rest := strings.ReplaceAll(src, "\\", "/")[len(prefix):]
-			if p := filepath.Join(m.Local, filepath.FromSlash(rest)); isFile(p) {
+		remClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(m.Remote), "\\", "/"))
+		if remClean == "." || remClean == "" {
+			continue
+		}
+
+		remSegs := splitPathSegs(remClean)
+		if matchPrefixFold(srcSegs, remSegs) {
+			rest := filepath.Join(srcSegs[len(remSegs):]...)
+			if p := filepath.Join(m.Local, rest); isFile(p) {
 				return p
 			}
 		}
@@ -45,16 +52,38 @@ func localPath(src string, maps []PathMap, roots []string) string {
 		return src
 	}
 
-	segs := strings.Split(strings.Trim(strings.ReplaceAll(src, "\\", "/"), "/"), "/")
 	for _, root := range roots {
-		for i := range segs {
-			if p := filepath.Join(root, filepath.Join(segs[i:]...)); isFile(p) {
+		for i := range srcSegs {
+			if p := filepath.Join(root, filepath.Join(srcSegs[i:]...)); isFile(p) {
 				return p
 			}
 		}
 	}
 
 	return ""
+}
+
+func splitPathSegs(clean string) []string {
+	trimmed := strings.Trim(clean, "/")
+	if trimmed == "" || trimmed == "." {
+		return nil
+	}
+
+	return strings.Split(trimmed, "/")
+}
+
+func matchPrefixFold(segs, prefix []string) bool {
+	if len(prefix) > len(segs) {
+		return false
+	}
+
+	for i := range prefix {
+		if !strings.EqualFold(segs[i], prefix[i]) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func isFile(p string) bool {

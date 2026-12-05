@@ -411,4 +411,9 @@ func (s *Server) applyConfig(r *config.Resolved) {
 	s.GlobalFunctionResolution = r.GlobalFunctionResolution
 	s.DocBlock = r.DocBlock
 	s.Formatting = r.Formatting
+	s.CFMLEngine = r.CFMLEngine
+
+	if len(r.DebuggerPathMaps) > 0 && len(s.DebuggerPathMaps) == 0 {
+		s.DebuggerPathMaps = r.DebuggerPathMaps
+	}
 }

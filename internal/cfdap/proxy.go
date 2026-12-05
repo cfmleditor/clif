@@ -17,19 +17,39 @@ import (
 const DefaultLuceeAddr = "localhost:10000"
 
 // LuceeAddr completes a "host:port" the user gave, either part of which may be
-// empty, with Lucee's defaults.
+// empty, with Lucee's defaults. Handles IPv6 literals such as "[::1]:10000" or "::1".
 func LuceeAddr(connect string) string {
 	host, port := "localhost", "10000"
+	if connect == "" {
+		return net.JoinHostPort(host, port)
+	}
 
-	if connect != "" {
-		h, p, found := strings.Cut(connect, ":")
+	if h, p, err := net.SplitHostPort(connect); err == nil {
 		if h != "" {
 			host = h
 		}
 
-		if found && p != "" {
+		if p != "" {
 			port = p
 		}
+
+		return net.JoinHostPort(host, port)
+	}
+
+	switch {
+	case strings.HasPrefix(connect, "[") && strings.HasSuffix(connect, "]"):
+		host = connect[1 : len(connect)-1]
+	case strings.Count(connect, ":") == 1:
+		h, p, _ := strings.Cut(connect, ":")
+		if h != "" {
+			host = h
+		}
+
+		if p != "" {
+			port = p
+		}
+	default:
+		host = connect
 	}
 
 	return net.JoinHostPort(host, port)
@@ -45,6 +65,9 @@ func LuceeAddr(connect string) string {
 // thing assumed of the wire, which Lucee's documentation does not state, is
 // that it is DAP's usual Content-Length framing.
 func Proxy(in io.Reader, out io.Writer, addr string) error {
+	tr := newTracer()
+	defer tr.Close()
+
 	d := net.Dialer{Timeout: 10 * time.Second}
 
 	conn, err := d.DialContext(context.Background(), "tcp", addr)
@@ -58,8 +81,11 @@ func Proxy(in io.Reader, out io.Writer, addr string) error {
 	defer func() { _ = conn.Close() }()
 
 	toClient := make(chan error, 1)
+	toClientDone := make(chan struct{})
 
 	go func() {
+		defer close(toClientDone)
+
 		br := bufio.NewReader(conn)
 
 		for {
@@ -69,6 +95,8 @@ func Proxy(in io.Reader, out io.Writer, addr string) error {
 
 				return
 			}
+
+			tr.line("->", string(b))
 
 			if err := writeFrame(out, b); err != nil {
 				toClient <- err
@@ -91,6 +119,8 @@ func Proxy(in io.Reader, out io.Writer, addr string) error {
 				return
 			}
 
+			tr.line("<-", string(b))
+
 			if err := writeFrame(conn, rewriteAttach(b)); err != nil {
 				toServer <- err
 
@@ -101,16 +131,20 @@ func Proxy(in io.Reader, out io.Writer, addr string) error {
 
 	select {
 	case err := <-toServer:
-		// The client went away: that is a normal end.
+		// Close conn and wait for the server-to-client reader to exit so it
+		// cannot write to out after Proxy returns.
+		_ = conn.Close()
+
+		<-toClientDone
+
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 
 		return err
 	case err := <-toClient:
-		// The server went away mid-session. The client's reader has stopped
-		// writing, so this is the only writer now.
-		_ = writeFrame(out, []byte(`{"seq":0,"type":"event","event":"terminated"}`))
+		// The server went away mid-session.
+		_ = writeFrame(out, []byte(`{"seq":1,"type":"event","event":"terminated"}`))
 
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -189,40 +223,29 @@ func rewriteAttach(body []byte) []byte {
 		}
 	}
 
-	if _, has := args["pathTransforms"]; !has && len(DefaultPathMaps) > 0 && len(args["pathMappings"]) == 0 {
-		// No mappings of the editor's own: the project's .clif.json ones.
+	if _, has := args["pathTransforms"]; !has {
 		type transform struct {
 			IDEPrefix    string `json:"idePrefix"`
 			ServerPrefix string `json:"serverPrefix"`
 		}
 
-		ts := make([]transform, 0, len(DefaultPathMaps))
-		for _, pm := range DefaultPathMaps {
-			ts = append(ts, transform{IDEPrefix: pm.Local, ServerPrefix: pm.Remote})
-		}
-
-		if data, err := json.Marshal(ts); err == nil {
-			args["pathTransforms"] = data
-		}
-	}
-
-	if _, has := args["pathTransforms"]; !has {
 		var maps []struct {
 			RemoteRoot string `json:"remoteRoot"`
 			LocalRoot  string `json:"localRoot"`
 		}
 
-		if json.Unmarshal(args["pathMappings"], &maps) == nil && len(maps) > 0 {
-			type transform struct {
-				IDEPrefix    string `json:"idePrefix"`
-				ServerPrefix string `json:"serverPrefix"`
-			}
+		_ = json.Unmarshal(args["pathMappings"], &maps)
 
-			ts := make([]transform, 0, len(maps))
-			for _, pm := range maps {
-				ts = append(ts, transform{IDEPrefix: pm.LocalRoot, ServerPrefix: pm.RemoteRoot})
-			}
+		ts := make([]transform, 0, len(maps)+len(DefaultPathMaps))
+		for _, pm := range maps {
+			ts = append(ts, transform{IDEPrefix: pm.LocalRoot, ServerPrefix: pm.RemoteRoot})
+		}
 
+		for _, pm := range DefaultPathMaps {
+			ts = append(ts, transform{IDEPrefix: pm.Local, ServerPrefix: pm.Remote})
+		}
+
+		if len(ts) > 0 {
 			if data, err := json.Marshal(ts); err == nil {
 				args["pathTransforms"] = data
 			}

@@ -183,10 +183,8 @@ func (s *Server) stackTrace(d debugger, r *request) (any, error) {
 		return nil, err
 	}
 
-	// A frame id is stable while the thread stays stopped, so a client
-	// asking again gets ids that still resolve.
-	s.forgetFrames(t)
-
+	// Reuse existing frame IDs while the thread stays stopped so paginated
+	// stackTrace requests do not invalidate handles from earlier pages.
 	s.mu.Lock()
 	java := s.javaFrames
 	s.mu.Unlock()
@@ -208,7 +206,7 @@ func (s *Server) stackTrace(d debugger, r *request) (any, error) {
 
 		loc := frames[i].Location
 		f := map[string]any{
-			"id":     s.alloc(&handle{kind: hFrame, thread: t, frame: frames[i].Index}),
+			"id":     s.frameHandle(t, frames[i].Index),
 			"name":   frameName(loc),
 			"line":   max(loc.Line, 1),
 			"column": 1,
@@ -235,15 +233,21 @@ func (s *Server) stackTrace(d debugger, r *request) (any, error) {
 	return map[string]any{"stackFrames": out, "totalFrames": shown}, nil
 }
 
-func (s *Server) forgetFrames(t cfdebug.ThreadID) {
+func (s *Server) frameHandle(t cfdebug.ThreadID, frame int) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for id, h := range s.handles {
-		if h.thread == t && h.kind == hFrame {
-			delete(s.handles, id)
+		if h.kind == hFrame && h.thread == t && h.frame == frame {
+			return id
 		}
 	}
+
+	id := s.next
+	s.next++
+	s.handles[id] = &handle{kind: hFrame, thread: t, frame: frame}
+
+	return id
 }
 
 func frameName(l cfdebug.Location) string {

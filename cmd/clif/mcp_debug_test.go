@@ -25,7 +25,8 @@ func TestDebugToolIsOptIn(t *testing.T) {
 }
 
 func TestDebugToolNeedsAnAttachFirst(t *testing.T) {
-	call := newMCPDebug(t.TempDir())
+	call, closeDebug := newMCPDebug(t.TempDir())
+	defer closeDebug()
 
 	for _, action := range []string{"status", "stack", "eval", "wait", "break", "detach"} {
 		_, err := call(json.RawMessage(`{"action":"` + action + `"}`))
@@ -40,7 +41,8 @@ func TestDebugToolNeedsAnAttachFirst(t *testing.T) {
 }
 
 func TestDebugToolRefusesToAttachToNothing(t *testing.T) {
-	call := newMCPDebug(t.TempDir())
+	call, closeDebug := newMCPDebug(t.TempDir())
+	defer closeDebug()
 
 	// Port 1 is not listening.
 	_, err := call(json.RawMessage(`{"action":"attach","engine":"adobe","host":"127.0.0.1","port":1}`))

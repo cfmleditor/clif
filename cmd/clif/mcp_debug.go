@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/cfmleditor/clif/internal/cfdap"
 	"github.com/cfmleditor/clif/internal/cfdebug"
 	"github.com/cfmleditor/clif/internal/cfdebug/dapsession"
 	"github.com/cfmleditor/clif/internal/confine"
@@ -56,11 +56,23 @@ type debugArgs struct {
 	TimeoutSeconds int      `json:"timeout_seconds"`
 }
 
-// newMCPDebug returns the hook that runs the debug tool.
-func newMCPDebug(root string) func(json.RawMessage) (any, error) {
+// newMCPDebug returns the hook that runs the debug tool and a cleanup function
+// that detaches any active debug session when the MCP server exits.
+func newMCPDebug(root string) (func(json.RawMessage) (any, error), func()) {
 	d := &mcpDebug{root: root, stopSig: make(chan struct{}, 1)}
 
-	return d.call
+	return d.call, d.close
+}
+
+func (d *mcpDebug) close() {
+	d.mu.Lock()
+	s := d.s
+	d.s = nil
+	d.mu.Unlock()
+
+	if s != nil {
+		s.Detach()
+	}
 }
 
 func (d *mcpDebug) call(raw json.RawMessage) (any, error) {
@@ -84,7 +96,9 @@ func (d *mcpDebug) call(raw json.RawMessage) (any, error) {
 	select {
 	case <-s.Done():
 		d.mu.Lock()
-		d.s = nil
+		if d.s == s {
+			d.s = nil
+		}
 		d.mu.Unlock()
 
 		return nil, errors.New("the debug session has ended; attach again")
@@ -129,8 +143,16 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 	d.mu.Unlock()
 
 	engine := cfdebug.DeclaredEngine(a.Engine)
+	if a.Engine != "" && engine == cfdebug.EngineUnknown {
+		return nil, fmt.Errorf("unknown engine %q (want adobe or lucee)", a.Engine)
+	}
+
 	if engine == cfdebug.EngineUnknown {
-		engine = cfdebug.DeclaredEngine(projectEngine())
+		engine = cfdebug.DeclaredEngine(projectEngineAt(d.root))
+	}
+
+	if a.Port < 0 || a.Port > 65535 {
+		return nil, fmt.Errorf("port %d is out of range (1..65535)", a.Port)
 	}
 
 	var maps []cfdebug.PathMap
@@ -155,13 +177,12 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 	)
 
 	if engine == cfdebug.EngineLucee {
-		portText := ""
-		if a.Port > 0 {
-			portText = strconv.Itoa(a.Port)
+		port := a.Port
+		if port == 0 {
+			port = 10000
 		}
 
-		hostText := a.Host
-		addr = cfdap.LuceeAddr(hostText + ":" + portText)
+		addr = net.JoinHostPort(host, strconv.Itoa(port))
 
 		secret := a.Secret
 		if secret == "" {
@@ -178,7 +199,7 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 			port = 5005
 		}
 
-		addr = fmt.Sprintf("%s:%d", host, port)
+		addr = net.JoinHostPort(host, strconv.Itoa(port))
 		s, err = cfdebug.Attach(ctx, addr, &cfdebug.Options{
 			OnEvent: d.onEvent, PathMaps: maps, SourceRoots: a.SourceRoots, Engine: engine,
 		})
@@ -194,6 +215,13 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 	}
 
 	d.mu.Lock()
+	if d.s != nil {
+		d.mu.Unlock()
+		s.Detach()
+
+		return nil, errors.New("already attached: detach first")
+	}
+
 	d.s, d.thread, d.frame, d.notes = s, 0, 0, nil
 	d.mu.Unlock()
 
