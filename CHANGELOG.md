@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0]
+
 ### Added
 
 - **New native lint rule `CLOSURE_IN_TAG_CODE`.** Reports each anonymous `function (...) {...}` closure in tag-based CFML (in a tag's expression, such as `<cfset ArraySort(keys, function (a, b) {...}) />`, or in a `<cfscript>` block) once the file is past 4096 characters: "Closure in tag-based code. Adobe ColdFusion can fail to compile a closure that crosses a 4096-character boundary in the file ...; pass a named function instead." Adobe ColdFusion 2025's parser fails on valid code when its 4096-character buffer refills inside such a closure, with "Invalid construct: Either argument or name is missing.", "Invalid CFML construct found on line N" or "Context validation error for the cfscript tag."; moving the closure one character compiles it, so an unrelated edit above it breaks or fixes the build. Script components, arrow functions, JavaScript and closures in the first 4096 characters are not reported, nor is anything in a project whose `.clif.json` sets `cfmlEngine` to `lucee`, which the bug does not affect (native lint rules now see `cfmlEngine`, as `FileContext.CFMLEngine`). At WARNING, a reliability issue in the Sonar format; clif's own rule, which a project with an includes list turns on with `"linting": {"rules": {"CLOSURE_IN_TAG_CODE": "warning"}}`. Tests: `TestClosureInTagCode`, `TestClosureInTagCodeCountsJavaCharacters`, `TestClosureInTagCodeFollowsCFMLEngine`.
