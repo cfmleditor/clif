@@ -46,6 +46,11 @@ type Rule struct {
 	// linting.rules turns it on by name, so a project's clif findings match
 	// what its CFLint-based CI reports. See .ai/docs/LINT-DECISIONS.md.
 	Experimental bool
+	// OptIn marks a rule that runs only where the lint config names it: in
+	// an includes list (.cflintrc's, or .clif.json's linting.includes) or in
+	// linting.rules. Without an includes list every other rule runs; an
+	// opt-in rule does not (UNRESOLVED, which reads the whole workspace).
+	OptIn bool
 }
 
 // Registry holds a set of native lint rules keyed by uppercased rule code.
@@ -123,6 +128,9 @@ type FileContext struct {
 	// cfmlEngine: "adobe", "lucee", or "" when unset. A rule about one
 	// engine's behaviour skips the other's projects (CLOSURE_IN_TAG_CODE).
 	CFMLEngine string
+	// Unresolved reports the file's unresolved calls, for the rule
+	// UNRESOLVED; nil when the run has no workspace to resolve against.
+	Unresolved UnresolvedChecker
 
 	textOnce sync.Once
 	text     string

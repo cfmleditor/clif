@@ -380,6 +380,7 @@ func cmdCFLint(args []string) {
 	}
 
 	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
+	lint.AttachUnresolvedChecker(runner, lintUnresolved(scanRoots))
 
 	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes, configPath) {
 		logf("warning: %s\n", sh)

@@ -507,6 +507,7 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 
 	lint.AttachConfigOverrides(runner, lintOverrides)
 	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
+	lint.AttachUnresolvedChecker(runner, lintUnresolved(scanRoots))
 
 	if resolved != nil {
 		lint.AttachCFMLEngine(runner, resolved.CFMLEngine)

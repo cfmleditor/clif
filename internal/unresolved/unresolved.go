@@ -80,11 +80,18 @@ type Options struct {
 	GlobalDefs bool // accept a bare call any indexed file defines
 	Candidates bool // annotate each finding with its category and liberal matches; see candidates.go
 	InferArgs  bool // type an untyped argument from what every caller passes it (resolve.Resolver.InferArgsFiles)
+	// NoSuppress keeps the calls an inline `@CFLintIgnore UNRESOLVED`
+	// suppression covers (suppress.go), as lint's --no-suppress does.
+	NoSuppress bool
 	Verbose    io.Writer
 
 	// tally counts, by rule, the calls a scan set aside without proof. Scan
 	// sets it; Report.Rules is its result.
 	tally *ruleTally
+
+	// suppress collects each checked file's inline suppressions; Scan sets it
+	// unless NoSuppress.
+	suppress *suppressions
 
 	// ResolverFor, when set, gives the resolver a file is checked and indexed
 	// under, given the scan's own resolver (whose index it must share). It is how
@@ -121,12 +128,15 @@ type Report struct {
 	// The reported total hides these; a judgement rule is a guess.
 	Rules map[string]int
 
-	Calls     []Call
-	Resolved  int
-	Indexed   int
-	Scanned   int
-	IndexTime time.Duration
-	ScanTime  time.Duration
+	Calls    []Call
+	Resolved int
+	// Suppressed counts the unresolved calls an inline suppression removed
+	// from Calls (suppress.go).
+	Suppressed int
+	Indexed    int
+	Scanned    int
+	IndexTime  time.Duration
+	ScanTime   time.Duration
 }
 
 // Scan indexes files, then reports the unresolved calls in targets, or in
@@ -172,6 +182,12 @@ func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 	started := time.Now()
 	resolver := NewResolver(fsys, files, opt)
 	opt.tally = &ruleTally{}
+
+	opt.suppress = nil
+	if !opt.NoSuppress {
+		opt.suppress = newSuppressions()
+	}
+
 	rep := Report{Indexed: len(files), IndexTime: time.Since(started)}
 
 	if len(targets) == 0 {
@@ -222,6 +238,10 @@ func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 	rep.Err = errors.Join(readErrors...)
 
 	settlePending(&rep, pending, opt)
+
+	if opt.suppress != nil {
+		rep.Calls, rep.Suppressed = opt.suppress.drop(rep.Calls)
+	}
 
 	if opt.Candidates {
 		annotateAll(fsys, resolver, files, rep.Calls, opt)
@@ -358,6 +378,17 @@ func scanFile(fsys vfs.FS, resolver *resolve.Resolver, file string, opt *Options
 		return nil, 0, nil, nil
 	}
 
+	opt.suppress.add(file, content)
+
+	out, resolved, open = checkContent(resolver, file, content, opt)
+
+	return out, resolved, open, nil
+}
+
+// checkContent classifies every call in one file's content: the unresolved
+// ones, how many resolved, and the ones left open until the index is
+// complete (settlePending). scanFile reads the file; CheckFile is handed it.
+func checkContent(resolver *resolve.Resolver, file, content string, opt *Options) (out []Call, resolved int, open []pendingCall) {
 	baseDir := filepath.Dir(file)
 	pr := Parse(resolver, file, content)
 	calls := pr.AllCalls()
@@ -456,7 +487,7 @@ func scanFile(fsys vfs.FS, resolver *resolve.Resolver, file string, opt *Options
 		}
 	}
 
-	return out, resolved, open, nil
+	return out, resolved, open
 }
 
 // baseGroup is the calls in one file left unchecked by one missing base, and

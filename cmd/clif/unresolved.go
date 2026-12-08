@@ -16,6 +16,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/lint"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/unresolved"
@@ -61,6 +62,9 @@ does not exist. Reads the .clif.json above the first directory.
                        not the one that governs it
   --no-infer-args      do not type an untyped argument from what its callers
                        pass it
+  --no-suppress        keep the calls an inline suppression silences:
+                       <!--- @CFLintIgnore UNRESOLVED ---> or
+                       // @CFLintIgnore UNRESOLVED on the line above a call
 
 Optional batch limits are set with callerInferenceLimits in .clif.json.
 They are unlimited by default; see README.md for the policy keys.
@@ -83,6 +87,7 @@ type unresolvedFlags struct {
 	globalDefs         bool
 	candidates         bool
 	noInferArgs        bool
+	noSuppress         bool
 	oneConfig          bool
 	speculative        bool
 	speculativeNative  bool
@@ -161,6 +166,8 @@ func parseUnresolvedFlags(args []string) (unresolvedFlags, []string) {
 			fl.speculative = false
 		case "--no-infer-args":
 			fl.noInferArgs = true
+		case "--no-suppress":
+			fl.noSuppress = true
 		case "--one-config":
 			fl.oneConfig = true
 		default:
@@ -212,6 +219,10 @@ func cmdUnresolved(args []string) {
 	}
 
 	fmt.Fprintf(os.Stderr, "%d unresolved calls found (%d resolved)\n", len(rep.Calls), rep.Resolved)
+
+	if rep.Suppressed > 0 {
+		fmt.Fprintf(os.Stderr, "%d more silenced by @CFLintIgnore UNRESOLVED; --no-suppress lists them\n", rep.Suppressed)
+	}
 
 	if fl.speculativeMethods {
 		fmt.Fprintf(os.Stderr, "Method shortcuts: %d provisional declaration connections, separate from resolved calls. Use --json to review targets and original diagnostics.\n", len(rep.SpeculativeMethodConnections))
@@ -308,10 +319,45 @@ func scanUnresolved(args []string, fl *unresolvedFlags) (unresolved.Report, *dae
 	return rep, cfg, searchDir
 }
 
+// lintUnresolved is the lint rule UNRESOLVED's check for a lint run over
+// roots: the calls `clif unresolved` reports, resolved under the same config,
+// options and index (scanUnresolved). The index is built the first time the
+// rule runs, so a lint run with the rule off builds none.
+func lintUnresolved(roots []string) lint.UnresolvedChecker {
+	if len(roots) == 0 {
+		return nil
+	}
+
+	return unresolved.LintChecker(sync.OnceValues(func() (*resolve.Resolver, *unresolved.Options) {
+		fsys := vfs.OS{}
+		args := absolutePaths(roots)
+
+		searchDir := args[0]
+		if info, err := os.Stat(searchDir); err == nil && !info.IsDir() {
+			searchDir = filepath.Dir(searchDir)
+		}
+
+		cfg, _ := daemon.FindConfig(searchDir)
+
+		opt := &unresolved.Options{InferArgs: true, WorkspaceFolders: cliWorkspaceFolders(fsys, cfg, args)}
+		opt.Settings, _ = batchSettings(fsys, cfg, opt.WorkspaceFolders)
+		opt.ResolverFor = perFileResolver(cfg)
+
+		scanRoots := args
+		if cfg != nil && len(cfg.WorkspaceFolders()) > 0 {
+			scanRoots = opt.WorkspaceFolders
+		}
+
+		files, _ := cfpath.CollectWithErrors(fsys, scanRoots, cfpath.IsCFMLFile)
+
+		return unresolved.NewResolver(fsys, files, opt), opt
+	}))
+}
+
 // unresolvedOptions builds the scan's options from the config, or from the
 // paths given when there is none.
 func unresolvedOptions(cfg *daemon.Config, args []string, fl *unresolvedFlags) *unresolved.Options {
-	opt := &unresolved.Options{SpeculativeMethods: fl.speculativeMethods, SpeculativeRanked: fl.speculativeRanked, AssumeOpenWorld: fl.assumeOpenWorld, SpeculativeNative: fl.speculativeNative, NativeEngine: fl.nativeEngine, Speculative: fl.speculative, GlobalDefs: fl.globalDefs, Candidates: fl.candidates, InferArgs: !fl.noInferArgs, WorkspaceFolders: cliWorkspaceFolders(vfs.OS{}, cfg, args)}
+	opt := &unresolved.Options{SpeculativeMethods: fl.speculativeMethods, SpeculativeRanked: fl.speculativeRanked, AssumeOpenWorld: fl.assumeOpenWorld, SpeculativeNative: fl.speculativeNative, NativeEngine: fl.nativeEngine, Speculative: fl.speculative, GlobalDefs: fl.globalDefs, Candidates: fl.candidates, InferArgs: !fl.noInferArgs, NoSuppress: fl.noSuppress, WorkspaceFolders: cliWorkspaceFolders(vfs.OS{}, cfg, args)}
 	if fl.verbose {
 		opt.Verbose = os.Stderr
 	}

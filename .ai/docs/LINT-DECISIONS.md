@@ -537,3 +537,33 @@ say which engine it runs on may be on it.
 
 **Test:** `TestClosureInTagCode`, `TestClosureInTagCodeCountsJavaCharacters`,
 `TestClosureInTagCodeFollowsCFMLEngine`.
+
+## UNRESOLVED: clif's own rule, opt-in
+
+**Decision:** added at the user's request (2026-12-08), in
+`rules_unresolved.go`. Each call `clif unresolved` reports for a file is a
+lint finding, at the method it calls, with the known-issues report's message
+(`call (reason)`), as a WARNING; Sonar files it as RELIABILITY. The rule is
+`OptIn`: it runs only where the lint config names it, in an includes list
+(`.cflintrc`, `linting.includes`) or in `linting.rules`. With no includes list
+every other rule runs; this one does not.
+
+**Why opt-in:** resolving a call reads the whole workspace. On the command
+line that is an index of every CFML file under the workspace folders, built
+the first time the rule runs (`lintUnresolved` in `cmd/clif/unresolved.go`);
+a project that never names the rule pays nothing, and one that has never
+looked at its unresolved report would otherwise get thousands of findings
+from an upgrade. In the editor the rule reuses the session's resolver and
+reports nothing until the workspace walk has indexed it.
+
+**How:** `internal/lint` does not resolve anything itself. The caller attaches
+a check (`AttachUnresolvedChecker`), `unresolved.LintChecker`, which runs the
+same per-file classification as `unresolved.Scan` (`checkContent`); the lint
+engine then applies `@CFLintIgnore UNRESOLVED`, severity overrides,
+`excludeFiles` and baselines as for any rule.
+
+**Differences from `clif unresolved`:** the editor's index holds the
+workspace's components, as its other features use it; the command line's,
+every CFML file, as `clif unresolved` does. Calls `clif unresolved` leaves
+open until the whole scan has run are settled per file against the complete
+index; `TestLintCheckerMatchesScan` holds the two to the same findings.

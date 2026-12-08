@@ -154,6 +154,8 @@ func (s *Server) indexWorkspace() {
 
 	runtime.ReadMemStats(&after)
 
+	s.workspaceIndexed.Store(true)
+
 	s.log.Info("indexing complete",
 		cflog.Int("files", indexed), cflog.Int("total", total),
 		cflog.Duration("dur", time.Since(indexStart)),
