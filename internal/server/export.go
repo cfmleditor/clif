@@ -14,6 +14,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lint"
 	lintreport "github.com/cfmleditor/clif/internal/lint/report"
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/unresolved"
 )
 
@@ -233,6 +234,7 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 		}
 
 		lint.AttachResolver(r, s.resolver)
+		lint.AttachUnresolvedChecker(r, s.unresolvedChecker())
 		lint.AttachConfigOverrides(r, lint.ConfigOverrides{
 			Includes:     s.LintIncludes,
 			Rules:        s.LintRules,
@@ -258,4 +260,17 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 	}
 
 	return out, left, nil
+}
+
+// unresolvedChecker is the lint rule UNRESOLVED's check in the editor: the
+// session's resolver, whose index the workspace walk fills, so linting a file
+// builds no index of its own. It reports nothing until that walk is done.
+func (s *Server) unresolvedChecker() lint.UnresolvedChecker {
+	return unresolved.LintChecker(func() (*resolve.Resolver, *unresolved.Options) {
+		if !s.workspaceIndexed.Load() {
+			return nil, nil
+		}
+
+		return s.getResolver(), &unresolved.Options{}
+	})
 }

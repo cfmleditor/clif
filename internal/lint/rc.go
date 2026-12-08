@@ -238,6 +238,24 @@ func (c *RCConfig) RuleEnabledByName(code string) bool {
 	return c != nil && c.Enabled[strings.ToUpper(strings.TrimSpace(code))]
 }
 
+// RuleOptedIn reports whether the config names rule code, as an OptIn rule
+// needs before it runs: an includes list holds it (linting.rules turning it
+// on adds it there) and nothing excludes it. A nil config names nothing.
+func (c *RCConfig) RuleOptedIn(code string) bool {
+	if c == nil {
+		return false
+	}
+
+	k := strings.ToUpper(strings.TrimSpace(code))
+	if c.Excludes[k] {
+		return false
+	}
+
+	_, included := c.Includes[k]
+
+	return included || c.Enabled[k]
+}
+
 // RuleSeverity returns the configured severity override for code, or
 // defaultSev when none is specified.
 func (c *RCConfig) RuleSeverity(code, defaultSev string) string {

@@ -16,6 +16,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/lint"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/unresolved"
@@ -316,6 +317,41 @@ func scanUnresolved(args []string, fl *unresolvedFlags) (unresolved.Report, *dae
 	rep.Err = errors.Join(walkErr, targetErr, rep.Err)
 
 	return rep, cfg, searchDir
+}
+
+// lintUnresolved is the lint rule UNRESOLVED's check for a lint run over
+// roots: the calls `clif unresolved` reports, resolved under the same config,
+// options and index (scanUnresolved). The index is built the first time the
+// rule runs, so a lint run with the rule off builds none.
+func lintUnresolved(roots []string) lint.UnresolvedChecker {
+	if len(roots) == 0 {
+		return nil
+	}
+
+	return unresolved.LintChecker(sync.OnceValues(func() (*resolve.Resolver, *unresolved.Options) {
+		fsys := vfs.OS{}
+		args := absolutePaths(roots)
+
+		searchDir := args[0]
+		if info, err := os.Stat(searchDir); err == nil && !info.IsDir() {
+			searchDir = filepath.Dir(searchDir)
+		}
+
+		cfg, _ := daemon.FindConfig(searchDir)
+
+		opt := &unresolved.Options{InferArgs: true, WorkspaceFolders: cliWorkspaceFolders(fsys, cfg, args)}
+		opt.Settings, _ = batchSettings(fsys, cfg, opt.WorkspaceFolders)
+		opt.ResolverFor = perFileResolver(cfg)
+
+		scanRoots := args
+		if cfg != nil && len(cfg.WorkspaceFolders()) > 0 {
+			scanRoots = opt.WorkspaceFolders
+		}
+
+		files, _ := cfpath.CollectWithErrors(fsys, scanRoots, cfpath.IsCFMLFile)
+
+		return unresolved.NewResolver(fsys, files, opt), opt
+	}))
 }
 
 // unresolvedOptions builds the scan's options from the config, or from the

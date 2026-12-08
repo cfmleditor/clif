@@ -1,0 +1,49 @@
+package server
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestUnresolvedCheckerWaitsForTheWorkspaceIndex: the editor's lint rule
+// UNRESOLVED resolves against the session's resolver, so it reports nothing
+// until indexWorkspace has filled the index (every call into a component not
+// yet indexed would read as unresolved), then the calls that do not resolve.
+func TestUnresolvedCheckerWaitsForTheWorkspaceIndex(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "Caller.cfc")
+	src := []byte(`component {
+	function go() {
+		var svc = new Service();
+		svc.run();
+		svc.missing();
+	}
+}
+`)
+
+	if err := os.WriteFile(filepath.Join(dir, "Service.cfc"), []byte(`component { function run() {} }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(page, src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.configureSession(nil)
+
+	check := s.unresolvedChecker()
+	if got := check(page, src); len(got) != 0 {
+		t.Errorf("before indexing: got %v, want nothing", got)
+	}
+
+	s.indexWorkspace()
+
+	got := check(page, src)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Message, "svc.missing (") || got[0].Line != 5 {
+		t.Errorf("after indexing: got %+v, want svc.missing on line 5", got)
+	}
+}

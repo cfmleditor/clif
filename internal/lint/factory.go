@@ -33,6 +33,23 @@ func AttachResolver(eng Engine, r *resolve.Resolver) {
 	}
 }
 
+// AttachUnresolvedChecker gives eng's native runner the rule UNRESOLVED's
+// check (NativeRunner.SetUnresolvedChecker), when eng has one.
+func AttachUnresolvedChecker(eng Engine, c UnresolvedChecker) {
+	if c == nil {
+		return
+	}
+
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetUnresolvedChecker(c)
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetUnresolvedChecker(c)
+		}
+	}
+}
+
 // AttachRuleOverrides applies per-rule overrides (from .clif.json linting.rules)
 // to eng when eng supports them (NativeRunner or HybridRunner).
 func AttachRuleOverrides(eng Engine, overrides map[string]string) {

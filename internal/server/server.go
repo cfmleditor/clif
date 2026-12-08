@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cfmleditor/clif/internal/cache"
@@ -57,6 +58,10 @@ type Server struct {
 	workspaceSymbolDefer bool
 	Version              string
 	FS                   vfs.FS // filesystem abstraction for portability
+	// workspaceIndexed is set once indexWorkspace has indexed the workspace:
+	// the lint rule UNRESOLVED reports nothing before then, when every call
+	// into a component not yet indexed would read as unresolved.
+	workspaceIndexed atomic.Bool
 
 	mu        sync.RWMutex
 	documents map[uri.URI]string
@@ -270,6 +275,7 @@ func (s *Server) initLinter() {
 	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
 	lint.AttachResolver(runner, s.resolver)
+	lint.AttachUnresolvedChecker(runner, s.unresolvedChecker())
 	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
 		Includes:     s.LintIncludes,
 		Rules:        s.LintRules,

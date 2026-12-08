@@ -239,6 +239,8 @@ result = getService("reports").getReport(argumentCollection = args);
 
 The comments and their reach are lint's: the annotation covers the next non-blank line, or the whole tag when it spans several lines; `// cflint ignore:UNRESOLVED` covers its own line; a list such as `@CFLintIgnore MISSING_VAR,UNRESOLVED` works, and one naming only other rules does not silence the call. As in lint, a bare `@CFLintIgnore` with no rule names nothing; `<!--- CFLINT-DISABLE --->` silences every rule, this one included. A silenced call is left out of the text, `--json`, `--known-issues` and `--write` reports (so out of the editor's diagnostics from `.clif-unresolved.txt`), `clif check` and the MCP `find_unresolved_calls` tool; the summary on stderr counts them. `--no-suppress` lists them anyway.
 
+The same findings can come from lint instead, as the rule `UNRESOLVED`, which a project turns on in its lint config: see [The UNRESOLVED lint rule](#the-unresolved-lint-rule).
+
 For experimental receiver guesses, use `clif unresolved --speculative --verbose
 <dir>`. This connects an unknown receiver when every finding in its file/function
 group offers the same sole candidate component. It can accept incorrect calls;
@@ -1403,6 +1405,20 @@ must carry [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) with it:
 
 Any other value is an error: linting stays off and the server logs why, and
 `clif lint` and `clif check` fail naming it, rather than quietly running CFLint.
+
+#### The UNRESOLVED lint rule
+
+`UNRESOLVED` is clif's own lint rule for the calls [`clif unresolved`](#scanning-a-project-for-unresolved-calls) reports: each is a finding at the method it calls, with the same message (`svc.getReport (method 'getReport' not found in Service)`), a WARNING by default, RELIABILITY in the Sonar format. It is off unless the lint config names it, because resolving a call reads the whole workspace:
+
+```json
+{
+  "linting": { "rules": { "UNRESOLVED": "warning" } }
+}
+```
+
+An includes list naming it turns it on too (`"linting": {"includes": [...,"UNRESOLVED"]}`, or a `.cflintrc` `includes` entry `{"code": "UNRESOLVED"}`); a list without it, or no list at all, leaves it off, though every other rule runs without a list. `"UNRESOLVED": "off"` turns it off again, and any other severity name sets its level.
+
+It runs in the native and hybrid engines, in `clif lint`, `clif check` and the editor. On the command line the first file it checks builds the index `clif unresolved` builds, under the same `.clif.json`; a run that never reaches the rule builds none. The editor uses the workspace index it already holds and reports nothing until that has been built. From there its findings are lint's: `@CFLintIgnore UNRESOLVED` silences one (see [above](#scanning-a-project-for-unresolved-calls)), and `clif lint --write`, baselines, `--changed-lines` and `clif check` treat them as they treat any rule's.
 
 A known-issues report written by `clif lint --write` (or the editor's
 `clif.exportLint`) records the engine that wrote it. `clif check` compares a

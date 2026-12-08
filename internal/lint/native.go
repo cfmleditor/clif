@@ -35,6 +35,15 @@ type NativeRunner struct {
 	auditRules map[string]bool
 	// noSuppress ignores @CFLintIgnore and `// cflint ignore:` comments.
 	noSuppress bool
+	// unresolved is the rule UNRESOLVED's check; see SetUnresolvedChecker.
+	unresolved UnresolvedChecker
+}
+
+// SetUnresolvedChecker gives the rule UNRESOLVED its check: a function that
+// resolves one file's calls against the workspace. Without one the rule
+// reports nothing.
+func (n *NativeRunner) SetUnresolvedChecker(c UnresolvedChecker) {
+	n.unresolved = c
 }
 
 // SetAudit makes the runner an audit: when codes names rules, only those run,
@@ -306,6 +315,7 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 		RC:         rc,
 		Resolver:   n.resolver,
 		CFMLEngine: n.cfmlEngine,
+		Unresolved: n.unresolved,
 	}
 	defer fc.Close()
 
@@ -318,7 +328,8 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 			if !n.auditRules[rule.Code] {
 				continue
 			}
-		} else if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) {
+		} else if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) ||
+			(rule.OptIn && !rc.RuleOptedIn(rule.Code)) {
 			continue
 		}
 
