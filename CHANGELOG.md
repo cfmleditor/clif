@@ -11,7 +11,8 @@
   - **`clif debug --dap`** speaks the Debug Adapter Protocol on stdin/stdout, for editors (VS Code and Zed register it). For Lucee it proxies the editor to Lucee's debugger. `--listen <addr>` serves DAP on TCP, and `--trace <file>` (or `CLIF_DAP_TRACE`) logs every message, with secrets hidden.
   - **`clif mcp --allow-debug`** adds a `debug` tool (attach, break, wait, stack, source, eval, set, step, continue, pause, detach), so an assistant can step-debug either engine. Off unless asked for, because it stops requests and sets variables in a live server.
   - **`.clif.json`** gains `cfmlEngine` (`adobe` or `lucee`; engine-specific tools refuse the other engine's server) and a `debugger` block (`remoteRoot`, `pathMappings`) saying where the project is on the server, so editors need not repeat path mappings.
-  - **Known gap:** VS Code's Pause button does not stop a running request (it works from the prompt, MCP and Zed).
+  - **Breakpoints in depth** (Adobe): conditions are full CFML expressions (`arrayLen(items) gt 3 and user.name contains "Ada"`, with a set of functions computed locally); hit conditions (`5`, `>= 5`, `% 3`); logpoints (`{expr}` filled from the frame, without stopping); function breakpoints (`User.getName`); and data breakpoints that stop where a variable changes (`watch`). `set` stores a number as a number and `true` as a boolean (it stored a string for everything). `exceptionInfo` gives an exception's class, message, stack and causes. The prompt, the MCP tool and the DAP adapter all offer them; hit conditions and logpoints pass through to Lucee's debugger.
+  - **VS Code's Pause button:** `threads` now lists a stand-in thread when no request is running, so VS Code has something to send `pause` for (it asked for threads only now and then, and found none). Not yet confirmed in VS Code.
 
 ## [0.8.5]
 

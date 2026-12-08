@@ -264,13 +264,14 @@ func TestNullObjectsAreNeverSent(t *testing.T) {
 	_, errLen := c.ArrayLength(0)
 	_, errArr := c.ArrayValues(0, 0, 1)
 	_, _, errInv := c.InvokeMethod(&Invocation{Thread: 1})
+	_, _, errStatic := c.InvokeStatic(&Invocation{Thread: 1})
 	_, errFrames := c.Frames(0, 0, -1)
 	_, errFV := c.FrameValues(0, 1, nil)
 	_, errThis := c.ThisObject(0, 1)
 
 	for name, err := range map[string]error{
 		"ObjectType": errType, "ObjectValues": errVals, "StringValue": errStr,
-		"ArrayLength": errLen, "ArrayValues": errArr, "InvokeMethod": errInv,
+		"ArrayLength": errLen, "ArrayValues": errArr, "InvokeMethod": errInv, "InvokeStatic": errStatic,
 		"Frames": errFrames, "FrameValues": errFV, "ThisObject": errThis,
 	} {
 		if !errors.Is(err, ErrNullObject) {

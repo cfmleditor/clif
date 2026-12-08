@@ -33,17 +33,20 @@ type mcpDebug struct {
 }
 
 type debugArgs struct {
-	Frame     *int   `json:"frame"`
-	Engine    string `json:"engine"`
-	Action    string `json:"action"`
-	Host      string `json:"host"`
-	Secret    string `json:"secret"`
-	File      string `json:"file"`
-	Condition string `json:"condition"`
-	Expr      string `json:"expr"`
-	Value     string `json:"value"`
-	Class     string `json:"class"`
-	PathMaps  []struct {
+	Frame        *int   `json:"frame"`
+	Engine       string `json:"engine"`
+	Action       string `json:"action"`
+	Host         string `json:"host"`
+	Secret       string `json:"secret"`
+	File         string `json:"file"`
+	Condition    string `json:"condition"`
+	Function     string `json:"function"`
+	HitCondition string `json:"hit_condition"`
+	LogMessage   string `json:"log_message"`
+	Expr         string `json:"expr"`
+	Value        string `json:"value"`
+	Class        string `json:"class"`
+	PathMaps     []struct {
 		Remote string `json:"remote"`
 		Local  string `json:"local"`
 	} `json:"path_maps"`
@@ -286,6 +289,8 @@ func (d *mcpDebug) act(s cfdebug.Debugger, a *debugArgs) (any, error) {
 		return d.threads(s)
 	case "catch":
 		return catchAction(s, a.Class)
+	case "watch", "unwatch":
+		return d.watch(s, a)
 	case "next", "step", "out", "continue", "pause":
 		return d.run(s, a)
 	case "stack", "source", "scopes", "variables", "eval", "set":
@@ -293,6 +298,40 @@ func (d *mcpDebug) act(s cfdebug.Debugger, a *debugArgs) (any, error) {
 	}
 
 	return nil, fmt.Errorf("unknown debug action %q", a.Action)
+}
+
+// watch sets, lists or (unwatch) removes data breakpoints.
+func (d *mcpDebug) watch(s cfdebug.Debugger, a *debugArgs) (any, error) {
+	w, ok := s.(cfdebug.Watcher)
+	if !ok {
+		return nil, errors.New("data breakpoints are not supported by this engine's debugger")
+	}
+
+	if a.Action == "unwatch" {
+		return map[string]any{"removed": w.DeleteWatch(a.ID)}, nil
+	}
+
+	if strings.TrimSpace(a.Expr) == "" {
+		list := []map[string]any{}
+
+		for _, x := range w.Watches() {
+			list = append(list, map[string]any{"id": x.ID, "expr": x.Expr, "value": x.Value, "changes": x.Changes})
+		}
+
+		return map[string]any{"watches": list}, nil
+	}
+
+	t, frame := d.cur(a)
+
+	info, err := w.SetWatch(t, frame, a.Expr, cfdebug.BreakpointOptions{Condition: a.Condition, HitCondition: a.HitCondition})
+	if err != nil {
+		return nil, err
+	}
+
+	return map[string]any{
+		"id": info.ID, "expr": info.Expr, "value": info.Value,
+		"note": "stops the request that changes it, with reason \"data breakpoint\"; the watch lasts as long as that variable's struct does",
+	}, nil
 }
 
 func catchAction(s cfdebug.Debugger, class string) (any, error) {
@@ -388,6 +427,10 @@ func (d *mcpDebug) stopInfo(s cfdebug.Debugger, st *cfdebug.Stop) map[string]any
 		info["exception"] = st.Exception
 	}
 
+	if st.Detail != "" {
+		info["detail"] = st.Detail
+	}
+
 	if st.ConditionError != "" {
 		info["condition_error"] = st.ConditionError
 	}
@@ -440,6 +483,18 @@ func breakpointList(bps []cfdebug.BreakpointInfo) []map[string]any {
 			m["condition"] = b.Condition
 		}
 
+		if b.Function != "" {
+			m["function"] = b.Function
+		}
+
+		if b.HitCondition != "" {
+			m["hit_condition"] = b.HitCondition
+		}
+
+		if b.LogMessage != "" {
+			m["log_message"] = b.LogMessage
+		}
+
 		if b.Hits > 0 {
 			m["hits"] = b.Hits
 		}
@@ -451,18 +506,29 @@ func breakpointList(bps []cfdebug.BreakpointInfo) []map[string]any {
 }
 
 func (d *mcpDebug) setBreak(s cfdebug.Debugger, a *debugArgs) (any, error) {
-	if strings.TrimSpace(a.File) == "" || a.Line < 1 {
-		return nil, errors.New("break needs file and line")
+	opts := cfdebug.BreakpointOptions{Condition: a.Condition, HitCondition: a.HitCondition, LogMessage: a.LogMessage}
+
+	var (
+		bi  cfdebug.BreakpointInfo
+		err error
+	)
+
+	switch {
+	case strings.TrimSpace(a.Function) != "":
+		bi, err = s.SetFunctionBreakpoint(a.Function, opts)
+	case strings.TrimSpace(a.File) == "" || a.Line < 1:
+		return nil, errors.New("break needs file and line, or function")
+	default:
+		bi, err = s.SetBreakpointWith(a.File, a.Line, opts)
 	}
 
-	bi, err := s.SetBreakpoint(a.File, a.Line, a.Condition)
 	if err != nil {
 		return nil, err
 	}
 
 	res := breakpointList([]cfdebug.BreakpointInfo{bi})[0]
 	if len(bi.Sources) == 0 {
-		res["note"] = "pending: set once the server compiles that template (the first request for it)"
+		res["note"] = "pending: set once the server compiles that template or component (the first request for it)"
 	}
 
 	return res, nil

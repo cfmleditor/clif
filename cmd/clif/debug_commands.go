@@ -15,7 +15,7 @@ import (
 // debugCommands is clif debug's command table, aliases included.
 func debugCommands() map[string]debugCommand {
 	cmds := map[string]debugCommand{
-		"break":       {(*debugREPL).cmdBreak, "break <file>:<line> [if <expr> <op> <value>]  set a breakpoint"},
+		"break":       {(*debugREPL).cmdBreak, "break <file>:<line> | function <name> [if <expr>] [hit <n>] [log <message>]  set a breakpoint, on a line or a function; hit stops on the nth, log writes {expr}s without stopping"},
 		"delete":      {(*debugREPL).cmdDelete, "delete <id>|all     remove breakpoints"},
 		"breakpoints": {(*debugREPL).cmdBreakpoints, "breakpoints         list breakpoints"},
 		"continue":    {(*debugREPL).cmdContinue, "continue [all]      resume the current (or every) stopped thread"},
@@ -34,7 +34,9 @@ func debugCommands() map[string]debugCommand {
 		"dump":        {(*debugREPL).cmdDump, "dump <expr> [depth] show a value and what it holds (default depth 2)"},
 		"scopes":      {(*debugREPL).cmdScopes, "scopes              summarise the CF scopes in this frame"},
 		"locals":      {(*debugREPL).cmdLocals, "locals              JVM locals or arguments of this frame"},
-		"set":         {(*debugREPL).cmdSet, "set <expr> = <value> assign a string to a struct key or array element"},
+		"set":         {(*debugREPL).cmdSet, "set <expr> = <value> assign a struct key or array element: 5 is a number, true a boolean, \"5\" or text a string"},
+		"watch":       {(*debugREPL).cmdWatch, "watch <expr> [if <expr>] [hit <n>]  stop where a variable changes (no argument: list); unwatch <id>|all removes"},
+		"unwatch":     {(*debugREPL).cmdUnwatch, ""},
 		"catch":       {(*debugREPL).cmdCatch, "catch <class>|off   stop when an exception of a Java class is thrown"},
 		"templates":   {(*debugREPL).cmdTemplates, "templates [filter]  list the compiled templates the server has loaded"},
 		"help":        {(*debugREPL).cmdHelp, "help                this list"},
@@ -95,11 +97,90 @@ func splitBreak(arg string) (file string, line int, cond string, err error) {
 	return spec[:i], line, strings.TrimSpace(cond), nil
 }
 
+// cutFunctionPrefix reports whether a break command names a function
+// (`function getName`, `fn User.getName`), and what follows the word.
+func cutFunctionPrefix(rest string) (string, bool) {
+	for _, w := range []string{"function ", "fn "} {
+		if after, ok := strings.CutPrefix(strings.TrimSpace(rest), w); ok {
+			return strings.TrimSpace(after), true
+		}
+	}
+
+	return "", false
+}
+
+// splitBreakOptions peels `hit <n>` and `log <message>` off a break command,
+// in that order after any `if`; what is left is splitBreak's. A word is only
+// a keyword where it cannot be part of a condition: `hit` must be followed by
+// a hit condition (digits and > < = %), and `log` is taken after an `if` only
+// when its message is quoted (break a.cfm:3 if x eq 1 log "x is {x}").
+func splitBreakOptions(arg string) (rest string, o cfdebug.BreakpointOptions) {
+	rest = arg
+
+	if i := strings.Index(rest, " log "); i >= 0 {
+		msg := strings.TrimSpace(rest[i+len(" log "):])
+		quoted := len(msg) >= 2 && msg[0] == '"' && msg[len(msg)-1] == '"'
+
+		if quoted {
+			msg = msg[1 : len(msg)-1]
+		}
+
+		if quoted || !strings.Contains(rest[:i], " if ") || hitSuffix(rest[:i]) {
+			o.LogMessage, rest = msg, rest[:i]
+		}
+	}
+
+	if i := strings.LastIndex(rest, " hit "); i >= 0 {
+		n := strings.TrimSpace(rest[i+len(" hit "):])
+		if n != "" && strings.Trim(n, "0123456789<>=% ") == "" {
+			o.HitCondition, rest = n, rest[:i]
+		}
+	}
+
+	return rest, o
+}
+
+// hitSuffix reports whether s ends in a ` hit <hit condition>` clause.
+func hitSuffix(s string) bool {
+	_, after, ok := strings.CutLast(s, " hit ")
+	if !ok {
+		return false
+	}
+
+	n := strings.TrimSpace(after)
+
+	return n != "" && strings.Trim(n, "0123456789<>=% ") == ""
+}
+
 func (r *debugREPL) cmdBreak(arg string) error {
-	file, line, cond, err := splitBreak(arg)
+	rest, opts := splitBreakOptions(arg)
+
+	// break function User.getName [if <expr>] ...: a component's function, at
+	// its first statement, wherever it is called from.
+	if name, ok := cutFunctionPrefix(rest); ok {
+		spec, cond, _ := strings.Cut(name, " if ")
+		opts.Condition = strings.TrimSpace(cond)
+
+		bi, err := r.s.SetFunctionBreakpoint(strings.TrimSpace(spec), opts)
+		if err != nil {
+			return err
+		}
+
+		if len(bi.Sources) == 0 {
+			r.printf("Breakpoint %d on function %s, pending until its component is compiled\n", bi.ID, spec)
+		} else {
+			r.printf("Breakpoint %d on function %s at %s:%d\n", bi.ID, spec, bi.File, bi.ActualLine)
+		}
+
+		return nil
+	}
+
+	file, line, cond, err := splitBreak(rest)
 	if err != nil {
 		return err
 	}
+
+	opts.Condition = cond
 
 	if file == "" { // "break 12": the current template
 		loc, err := r.currentLocation()
@@ -110,7 +191,7 @@ func (r *debugREPL) cmdBreak(arg string) error {
 		file = loc.Source
 	}
 
-	bi, err := r.s.SetBreakpoint(file, line, cond)
+	bi, err := r.s.SetBreakpointWith(file, line, opts)
 	if err != nil {
 		return err
 	}
@@ -160,9 +241,21 @@ func (r *debugREPL) cmdBreakpoints(string) error {
 			line += "→" + strconv.Itoa(bp.ActualLine)
 		}
 
+		if bp.Function != "" {
+			line = bp.Function + " @" + line
+		}
+
 		cond := ""
 		if bp.Condition != "" {
 			cond = " if " + bp.Condition
+		}
+
+		if bp.HitCondition != "" {
+			cond += " hit " + bp.HitCondition
+		}
+
+		if bp.LogMessage != "" {
+			cond += " log " + bp.LogMessage
 		}
 
 		r.printf("%3d  %s:%s%s  hits %d  [%s]\n", bp.ID, bp.File, line, cond, bp.Hits, where)
@@ -547,10 +640,8 @@ func (r *debugREPL) cmdSet(arg string) error {
 		return errors.New("usage: set <expr> = <value>")
 	}
 
+	// The value is a CFML literal as typed: quotes make it a string.
 	value = strings.TrimSpace(value)
-	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-		value = value[1 : len(value)-1]
-	}
 
 	t, frame := r.cur()
 	if err := r.s.SetValue(t, frame, strings.TrimSpace(expr), value); err != nil {
@@ -558,6 +649,80 @@ func (r *debugREPL) cmdSet(arg string) error {
 	}
 
 	return r.cmdPrint(strings.TrimSpace(expr))
+}
+
+func (r *debugREPL) watcher() (cfdebug.Watcher, error) {
+	w, ok := r.s.(cfdebug.Watcher)
+	if !ok {
+		return nil, errors.New("data breakpoints are not supported by this engine's debugger")
+	}
+
+	return w, nil
+}
+
+func (r *debugREPL) cmdWatch(arg string) error {
+	w, err := r.watcher()
+	if err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(arg) == "" {
+		list := w.Watches()
+		if len(list) == 0 {
+			r.printf("No data breakpoints. watch <expr> sets one while a request is stopped.\n")
+		}
+
+		for i := range list {
+			r.printf("%3d  %s = %s  changes %d\n", list[i].ID, list[i].Expr, list[i].Value, list[i].Changes)
+		}
+
+		return nil
+	}
+
+	rest, opts := splitBreakOptions(arg)
+	if opts.LogMessage != "" {
+		return errors.New("a data breakpoint stops; it takes no log message")
+	}
+
+	expr, cond, _ := strings.Cut(rest, " if ")
+	opts.Condition = strings.TrimSpace(cond)
+
+	t, frame := r.cur()
+
+	info, err := w.SetWatch(t, frame, strings.TrimSpace(expr), opts)
+	if err != nil {
+		return err
+	}
+
+	if info.Value == "" {
+		r.printf("Watching %s (%d): it does not exist yet; stops when it is set\n", info.Expr, info.ID)
+	} else {
+		r.printf("Watching %s (%d), now %s\n", info.Expr, info.ID, info.Value)
+	}
+
+	return nil
+}
+
+func (r *debugREPL) cmdUnwatch(arg string) error {
+	w, err := r.watcher()
+	if err != nil {
+		return err
+	}
+
+	id := 0
+
+	if arg != "all" {
+		n, err := strconv.Atoi(arg)
+		if err != nil {
+			return errors.New("usage: unwatch <id>|all")
+		}
+
+		id = n
+	}
+
+	r.printf("Removed %d data breakpoint(s)\n", w.DeleteWatch(id))
+
+	return nil
 }
 
 func (r *debugREPL) cmdCatch(arg string) error {

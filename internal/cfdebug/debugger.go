@@ -6,6 +6,18 @@ import "errors"
 // engine's debugger has no such feature (Lucee's has no JVM locals, say).
 var ErrUnsupported = errors.New("not supported by this engine's debugger")
 
+// BreakpointOptions are what a breakpoint carries besides its place.
+type BreakpointOptions struct {
+	// Condition is a CFML expression; the breakpoint stops only where it holds.
+	Condition string
+	// HitCondition counts the times the condition held: "5" stops on the fifth,
+	// and ">= 5", "> 5", "< 5", "<= 5", "== 5" and "% 3" (every third) say more.
+	HitCondition string
+	// LogMessage makes it a logpoint: it writes the message, with each
+	// {expression} in it filled from the frame, and does not stop.
+	LogMessage string
+}
+
 // Debugger is what a frontend (the prompt, the MCP tools) needs of a debugger,
 // whichever engine's. *Session is Adobe ColdFusion's, reading the JVM over
 // JDWP; the dapsession package's is another engine's, speaking DAP to that
@@ -19,6 +31,8 @@ type Debugger interface {
 	Detach()
 	// Breakpoints and exceptions.
 	SetBreakpoint(file string, line int, cond string) (BreakpointInfo, error)
+	SetBreakpointWith(file string, line int, o BreakpointOptions) (BreakpointInfo, error)
+	SetFunctionBreakpoint(name string, o BreakpointOptions) (BreakpointInfo, error)
 	Breakpoints() []BreakpointInfo
 	DeleteBreakpoint(id int) int
 	CatchException(class string) error

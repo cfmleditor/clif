@@ -16,7 +16,7 @@ public class cfindex2ecfm1234567 {
     Object runPage(int req) { pageContext.begin(req); Map<String, Object> v = pageContext.SymTab_findBuiltinScope("VARIABLES");
         v.put("GREETING", "hello");
         v.put("USER", FakePageContext.struct("NAME", "Ada", "ROLES", FakePageContext.array("admin", "dev")));
-        v.put("TOTAL", 0);
+        v.put("TOTAL", 0); cfwidget2ecfc1111111$funcGETNAME.runFunction(pageContext);
         for (int i = 1; i <= 3; i++) {
             v.put("TOTAL", (Integer) v.get("TOTAL") + i);
         }

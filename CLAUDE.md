@@ -356,7 +356,7 @@ Editor document change
 | `internal/cfdap` | The Debug Adapter Protocol server in front of `cfdebug` (what VS Code and Zed run), the Lucee byte proxy (`proxy.go`), the message trace (`trace.go`) and the live tests against a real ColdFusion (`live_test.go`, skipped without `CLIF_TEST_JDWP`) |
 | `internal/dapclient` | A DAP client: Content-Length framing, request/response matching, an ordered event queue |
 | `internal/cfdebug/dapsession` | `cfdebug.Debugger` over DAP, so the prompt and the MCP `debug` tool can drive Lucee's own debugger |
-| `internal/cfdebug` | The CFML debugger behind `clif debug`, frontend-neutral (no printing; events go to `Options.OnEvent`): template-line breakpoints mapped to ColdFusion's compiled classes, CFML-only stepping, CF scopes through the page context, expressions, conditions, catchpoints. Read [`debugger.md`](.ai/docs/guide/debugger.md) before changing its locking |
+| `internal/cfdebug` | The CFML debugger behind `clif debug`, frontend-neutral (no printing; events go to `Options.OnEvent`): template-line, function and data breakpoints mapped to ColdFusion's compiled classes, CFML-only stepping, CF scopes through the page context, CFML expressions (`expr.go`: conditions, hit counts, logpoints, the debug console), catchpoints. Read [`debugger.md`](.ai/docs/guide/debugger.md) before changing its locking |
 | `internal/confine` | Keeps a write, or an MCP tool's path, inside given roots after resolving symlinks (a link at the final name and a linked directory above it). A link that stays inside is followed; one that leaves is refused |
 
 

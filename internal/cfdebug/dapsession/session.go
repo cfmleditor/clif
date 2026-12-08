@@ -43,6 +43,7 @@ type Options struct {
 
 type breakpoint struct {
 	file, path, cond string
+	hit, logMsg      string
 	id, line, actual int
 	dapID            int
 	verified         bool
@@ -584,6 +585,12 @@ func (s *Session) thread(t cfdebug.ThreadID) (cfdebug.ThreadID, error) {
 // SetBreakpoint sets a breakpoint, resending the file's set (DAP replaces them
 // per file).
 func (s *Session) SetBreakpoint(file string, line int, cond string) (cfdebug.BreakpointInfo, error) {
+	return s.SetBreakpointWith(file, line, cfdebug.BreakpointOptions{Condition: cond})
+}
+
+// SetBreakpointWith is SetBreakpoint with a hit condition and a log message,
+// which the engine's debugger judges itself.
+func (s *Session) SetBreakpointWith(file string, line int, o cfdebug.BreakpointOptions) (cfdebug.BreakpointInfo, error) {
 	if file == "" || line < 1 {
 		return cfdebug.BreakpointInfo{}, errors.New("a breakpoint needs a template and a line number")
 	}
@@ -595,7 +602,7 @@ func (s *Session) SetBreakpoint(file string, line int, cond string) (cfdebug.Bre
 
 	s.mu.Lock()
 	s.nextBP++
-	bp := &breakpoint{id: s.nextBP, file: file, path: path, line: line, cond: cond}
+	bp := &breakpoint{id: s.nextBP, file: file, path: path, line: line, cond: o.Condition, hit: o.HitCondition, logMsg: o.LogMessage}
 	s.bps = append(s.bps, bp)
 	s.bpsByPath[path] = append(s.bpsByPath[path], bp)
 	s.mu.Unlock()
@@ -612,8 +619,17 @@ func (s *Session) SetBreakpoint(file string, line int, cond string) (cfdebug.Bre
 	return s.info(bp), nil
 }
 
+// SetFunctionBreakpoint is not offered: the adapters in front of other engines'
+// debuggers take a file and line.
+func (s *Session) SetFunctionBreakpoint(string, cfdebug.BreakpointOptions) (cfdebug.BreakpointInfo, error) {
+	return cfdebug.BreakpointInfo{}, cfdebug.ErrUnsupported
+}
+
 func (s *Session) info(bp *breakpoint) cfdebug.BreakpointInfo {
-	bi := cfdebug.BreakpointInfo{ID: bp.id, File: bp.file, Line: bp.line, ActualLine: bp.line, Condition: bp.cond}
+	bi := cfdebug.BreakpointInfo{
+		ID: bp.id, File: bp.file, Line: bp.line, ActualLine: bp.line, Condition: bp.cond,
+		HitCondition: bp.hit, LogMessage: bp.logMsg,
+	}
 	if bp.actual != 0 {
 		bi.ActualLine = bp.actual
 	}
@@ -640,6 +656,14 @@ func (s *Session) sendBreakpoints(path string) error {
 		spec := map[string]any{"line": bp.line}
 		if bp.cond != "" {
 			spec["condition"] = bp.cond
+		}
+
+		if bp.hit != "" {
+			spec["hitCondition"] = bp.hit
+		}
+
+		if bp.logMsg != "" {
+			spec["logMessage"] = bp.logMsg
 		}
 
 		specs = append(specs, spec)
