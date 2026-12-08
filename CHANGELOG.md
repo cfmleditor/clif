@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`clif unresolved` honours inline lint suppressions naming `UNRESOLVED`.** `<!--- @CFLintIgnore UNRESOLVED --->` or `// @CFLintIgnore UNRESOLVED` on the line above a call, or `// cflint ignore:UNRESOLVED` on its line, leaves the call out of every unresolved report: text, `--json`, `--known-issues`, `--write` (and so the editor's diagnostics from `.clif-unresolved.txt` and `clif.exportUnresolved`), `clif check` and the MCP `find_unresolved_calls` tool. The comments are parsed by the lint engine's own `lint.ParseSuppressions`, so the scope is lint's: the next non-blank line, a multi-line tag as a whole, a comma-separated code list; a list naming only other rules, or a bare `@CFLintIgnore`, does not silence the call, as in lint, and `CFLINT-DISABLE` with no codes does. The stderr summary counts the silenced calls, and `--no-suppress` keeps them (`Options.NoSuppress`, `Report.Suppressed`, `internal/unresolved/suppress.go`). Test: `TestInlineSuppressionDropsUnresolvedCall`.
+
 ## [0.9.0]
 
 ### Added

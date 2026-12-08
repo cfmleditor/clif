@@ -225,6 +225,20 @@ Use `>>` (or `Out-File -Append`) to add to an earlier report. Windows PowerShell
 
 Use the binary from `target/release/` after `make build`, or a release download; give its full path if it is not on `PATH`. Add `--json` for machine-readable output, `--verbose` for the reason behind each entry, and `--write` to write `.clif-unresolved.txt` beside the config (see [Generated reports](#generated-reports)). `clif explain <file> <line>` traces one call. To judge a change to resolution, save `--json` from two builds and run `clif unresolved-diff before.json after.json`: it lists the findings that went away and the ones that appeared, grouped by reason, which a total cannot show.
 
+To silence one call you know is fine, put a lint suppression naming the rule `UNRESOLVED` on the line above it:
+
+```cfml
+<!--- @CFLintIgnore UNRESOLVED --->
+<cfset result = getService("reports").getReport(ArgumentCollection = args) />
+```
+
+```cfml
+// @CFLintIgnore UNRESOLVED
+result = getService("reports").getReport(argumentCollection = args);
+```
+
+The comments and their reach are lint's: the annotation covers the next non-blank line, or the whole tag when it spans several lines; `// cflint ignore:UNRESOLVED` covers its own line; a list such as `@CFLintIgnore MISSING_VAR,UNRESOLVED` works, and one naming only other rules does not silence the call. As in lint, a bare `@CFLintIgnore` with no rule names nothing; `<!--- CFLINT-DISABLE --->` silences every rule, this one included. A silenced call is left out of the text, `--json`, `--known-issues` and `--write` reports (so out of the editor's diagnostics from `.clif-unresolved.txt`), `clif check` and the MCP `find_unresolved_calls` tool; the summary on stderr counts them. `--no-suppress` lists them anyway.
+
 For experimental receiver guesses, use `clif unresolved --speculative --verbose
 <dir>`. This connects an unknown receiver when every finding in its file/function
 group offers the same sole candidate component. It can accept incorrect calls;
