@@ -492,3 +492,48 @@ walks `internal/` and `cmd/` and fails if any non-test file outside the allowlis
 imports `"regexp"`. `TestDirectScansMatchTheRegexpsTheyReplaced` and
 `TestVariablesWritesMatchesTheRegexpItReplaced` hold the non-trivial scanners
 against the patterns they replaced on randomized inputs.
+
+## CLOSURE_IN_TAG_CODE: clif's own rule
+
+**Decision:** added at the user's request (2026-12-08), in
+`rules_closure_boundary.go`. Each anonymous `function (...) {...}` closure in a
+tag-based file, in a CF tag's expression or a `<cfscript>` block, is reported
+at its `function` keyword as a WARNING, unless the tag or block holding it ends
+within the file's first 4096 characters (counted as Java counts them, in
+UTF-16 units). Sonar files it as RELIABILITY.
+
+**Why:** Adobe ColdFusion 2025 (hf-14; `cfcompile` and run time) fails to
+compile valid code when its parser's 4096-character buffer refills inside such
+a closure. Where the refill falls in the closure decides the error: in the
+parameter list, "Invalid construct: Either argument or name is missing."; in
+the `) />` after it, "Invalid CFML construct found on line N"; in the
+`</cfscript>` after one, "Context validation error for the cfscript tag."
+Shifting the closure by one character compiles it. In a 1 MB CFC with twenty
+such closures, commits that changed nothing near them failed the build and a
+comment edit "fixed" it. The refill points depend on everything above the
+closure, not on fixed offsets (blanking earlier code moved them), so the rule
+cannot tell a closure that fails today from one that will after the next
+edit: it reports them all. Measured with one-function repro files:
+
+| Form | Fails at some alignment |
+|---|---|
+| closure in a tag `<cfset>` (`.cfc` and `.cfm`, function call or member call) | yes |
+| closure in a `<cfscript>` block of a tag-based file | yes |
+| arrow function `(a, b) => a - b` in a tag `<cfset>` | no |
+| closure in a script component | no |
+| JavaScript `function (` in a `<script>` | no |
+| a named function passed instead (`ArraySort(keys, VARIABLES.cmp)`) | no |
+
+**CFLint:** has no such rule. It runs where no includes list is set; a
+project with one turns it on in `linting.rules`. It is not Experimental, so an
+includes list naming it turns it on too.
+
+**Lucee:** not affected, so a project whose `.clif.json` sets `cfmlEngine` to
+`lucee` gets no findings. The engine reaches the rule as
+`FileContext.CFMLEngine`, set by `AttachCFMLEngine` wherever the linter is
+built from a `.clif.json` (the CLI's lint, check and MCP paths and the
+language server). Unset is treated as Adobe, since a project that does not
+say which engine it runs on may be on it.
+
+**Test:** `TestClosureInTagCode`, `TestClosureInTagCodeCountsJavaCharacters`,
+`TestClosureInTagCodeFollowsCFMLEngine`.

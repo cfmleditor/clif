@@ -239,6 +239,7 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 			Parameters:   s.LintParameters,
 			ExcludeFiles: s.LintExcludeFiles,
 		})
+		lint.AttachCFMLEngine(r, s.CFMLEngine)
 
 		runner = r
 	}

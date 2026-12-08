@@ -27,6 +27,8 @@ type NativeRunner struct {
 	version         string
 	resolver        *resolve.Resolver
 	configOverrides ConfigOverrides
+	// cfmlEngine is .clif.json's cfmlEngine, normalized; see SetCFMLEngine.
+	cfmlEngine string
 	// auditRules, when set, are the only rules run, whatever the .cflintrc
 	// and linting.* rule lists say (experimental rules included); see
 	// SetAudit.
@@ -69,6 +71,13 @@ func (n *NativeRunner) SetResolver(r *resolve.Resolver) {
 // layered on top of each directory's .cflintrc.
 func (n *NativeRunner) SetRuleOverrides(overrides map[string]string) {
 	n.configOverrides.Rules = overrides
+}
+
+// SetCFMLEngine records the CFML engine the project runs on (.clif.json's
+// cfmlEngine, normalized: "adobe", "lucee" or ""), for the rules about one
+// engine's behaviour.
+func (n *NativeRunner) SetCFMLEngine(engine string) {
+	n.cfmlEngine = engine
 }
 
 // SetConfigOverrides configures .clif.json linting.* overrides (includes, rules,
@@ -292,10 +301,11 @@ func (n *NativeRunner) ScanFiles(ctx context.Context, files []string) (map[strin
 
 func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) []report.RunIssue {
 	fc := &FileContext{
-		Path:     filePath,
-		Content:  content,
-		RC:       rc,
-		Resolver: n.resolver,
+		Path:       filePath,
+		Content:    content,
+		RC:         rc,
+		Resolver:   n.resolver,
+		CFMLEngine: n.cfmlEngine,
 	}
 	defer fc.Close()
 

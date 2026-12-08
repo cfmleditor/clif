@@ -508,6 +508,10 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	lint.AttachConfigOverrides(runner, lintOverrides)
 	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
 
+	if resolved != nil {
+		lint.AttachCFMLEngine(runner, resolved.CFMLEngine)
+	}
+
 	configPath := ""
 	if env.cfg != nil {
 		configPath = env.cfg.Path

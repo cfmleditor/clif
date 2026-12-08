@@ -371,6 +371,10 @@ func cmdCFLint(args []string) {
 	runner := buildLintEngine(engineName, minSeverity)
 	lint.AttachConfigOverrides(runner, lintOverrides)
 
+	if resolved != nil {
+		lint.AttachCFMLEngine(runner, resolved.CFMLEngine)
+	}
+
 	if audit {
 		lint.AttachAudit(runner, fl.rules, fl.noSuppress)
 	}
