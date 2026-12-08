@@ -312,7 +312,15 @@ is not an expression but was one before (`name eq Ada Lovelace`) is still read a
 - Watching the *inside* of a value, such as a change deep in a struct held under a watched key: a watch
   sees the key's displayed value (`struct [3 keys]`), so a change that does not alter it is missed.
 - Function and data breakpoints on Lucee (its debugger takes a file and line; `ErrUnsupported`).
-- BoxLang.
+
+### Won't do for now
+
+- **VS Code Pause button with `allThreads: false` and no stopped thread:** VS Code does not send `pause`
+  when `threads` is empty. Pausing a running request already works from `clif debug`, MCP, Zed, or in VS
+  Code with `"allThreads": true`.
+- **DAP `variables` pagination (`start`/`count`):** Large structs, arrays, and queries are capped at
+  500 items (`maxShown`) rather than paged on demand.
+- **BoxLang engine support:** Currently Adobe ColdFusion (JDWP) and Lucee 7.1+ (DAP) are supported.
 
 ## Live tests
 
