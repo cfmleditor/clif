@@ -86,6 +86,25 @@ func AttachConfigOverrides(eng Engine, overrides ConfigOverrides) {
 	}
 }
 
+// AttachCFMLEngine tells eng's native rules which CFML engine the project
+// runs on: .clif.json's cfmlEngine, in any case ("" or an unknown value
+// leaves it unset).
+func AttachCFMLEngine(eng Engine, engine string) {
+	name, ok := config.NormalizeCFMLEngine(engine)
+	if !ok {
+		return
+	}
+
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetCFMLEngine(name)
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetCFMLEngine(name)
+		}
+	}
+}
+
 // ConfigOverridesFromResolved builds a ConfigOverrides from a resolved .clif.json.
 func ConfigOverridesFromResolved(r *config.Resolved) ConfigOverrides {
 	if r == nil {

@@ -263,6 +263,10 @@ func newMCPLinter(root string) mcp.Linter {
 			lint.AttachConfigOverrides(r, lintOverrides)
 			lint.AttachResolver(r, lint.WorkspaceResolver(resolved, wsRoots))
 
+			if resolved != nil {
+				lint.AttachCFMLEngine(r, resolved.CFMLEngine)
+			}
+
 			runner = r
 		}
 

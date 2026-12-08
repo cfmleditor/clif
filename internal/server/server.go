@@ -276,6 +276,7 @@ func (s *Server) initLinter() {
 		Parameters:   s.LintParameters,
 		ExcludeFiles: s.LintExcludeFiles,
 	})
+	lint.AttachCFMLEngine(runner, s.CFMLEngine)
 
 	s.mu.Lock()
 	s.linter = runner

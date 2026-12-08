@@ -119,6 +119,10 @@ type FileContext struct {
 	Content  []byte
 	RC       *RCConfig
 	Resolver *resolve.Resolver
+	// CFMLEngine is the engine the project runs on, from .clif.json's
+	// cfmlEngine: "adobe", "lucee", or "" when unset. A rule about one
+	// engine's behaviour skips the other's projects (CLOSURE_IN_TAG_CODE).
+	CFMLEngine string
 
 	textOnce sync.Once
 	text     string
