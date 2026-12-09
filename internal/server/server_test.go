@@ -1154,8 +1154,8 @@ func TestDidChangeWorkspaceFoldersRemove(t *testing.T) {
 		t.Error("otherFunc should still be in index")
 	}
 
-	if len(srv.workspaceRoots) != 1 || srv.workspaceRoots[0] != "/workspace/B" {
-		t.Errorf("expected workspaceRoots [/workspace/B], got %v", srv.workspaceRoots)
+	if len(srv.workspaceRoots) != 1 || srv.workspaceRoots[0] != filepath.FromSlash("/workspace/B") {
+		t.Errorf("expected workspaceRoots [%s], got %v", filepath.FromSlash("/workspace/B"), srv.workspaceRoots)
 	}
 }
 

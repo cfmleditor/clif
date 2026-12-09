@@ -23,11 +23,19 @@ func Rooted(p string) bool {
 }
 
 func rootedFor(goos, p string) bool {
-	if filepath.IsAbs(p) {
+	if p == "" {
+		return false
+	}
+
+	if p[0] == '/' {
 		return true
 	}
 
-	return goos == "windows" && p != "" && (p[0] == '/' || p[0] == '\\')
+	if goos != "windows" {
+		return false
+	}
+
+	return p[0] == '\\' || (runtime.GOOS == "windows" && filepath.IsAbs(p))
 }
 
 // From resolves p against base: an absolute path is kept, a rooted one
