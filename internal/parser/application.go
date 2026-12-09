@@ -3,6 +3,8 @@ package parser
 import (
 	"path/filepath"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/abspath"
 )
 
 // ParseApplicationMappings extracts this.mappings from Application.cfc content.
@@ -34,9 +36,7 @@ func envName(name string) string {
 // application's, as the literal form has always been read.
 func cleanMappingPath(p, appDir string) string {
 	p = filepath.FromSlash(p)
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(appDir, p)
-	}
+	p = abspath.From(appDir, p)
 
 	return filepath.Clean(p)
 }
@@ -83,10 +83,7 @@ func evalPathTerm(term string, env map[string]string, appDir string) (string, bo
 
 		// expandPath resolves against the template's directory and keeps a
 		// trailing separator, which the next & usually relies on.
-		abs := v
-		if !filepath.IsAbs(filepath.FromSlash(v)) {
-			abs = filepath.Join(appDir, filepath.FromSlash(v))
-		}
+		abs := abspath.From(appDir, filepath.FromSlash(v))
 
 		if strings.HasSuffix(v, "/") || strings.HasSuffix(v, "\\") {
 			abs += string(filepath.Separator)
@@ -226,9 +223,7 @@ func ParseAppBeanPaths(content string, appDir string) map[string]string {
 	for _, a := range beanPathAssignments(content) {
 		ns, val := a.namespace, a.dir
 
-		if !filepath.IsAbs(val) {
-			val = filepath.Join(appDir, val)
-		}
+		val = abspath.From(appDir, val)
 
 		out[ns] = filepath.Clean(val)
 	}
@@ -249,10 +244,7 @@ func ParseAppBeanPaths(content string, appDir string) map[string]string {
 				continue
 			}
 
-			abs := p
-			if !filepath.IsAbs(p) {
-				abs = filepath.Join(appDir, p)
-			}
+			abs := abspath.From(appDir, p)
 
 			if strings.Contains(locations, ",") {
 				out[filepath.Base(abs)] = filepath.Clean(abs)

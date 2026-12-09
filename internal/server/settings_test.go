@@ -1,8 +1,6 @@
 package server
 
 import (
-	"go.lsp.dev/uri"
-
 	"context"
 	"encoding/json/v2"
 	"os"
@@ -13,6 +11,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/route"
+	"go.lsp.dev/uri"
 )
 
 // Every field of Settings must reach the Server. The failure this guards was

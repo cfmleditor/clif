@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
@@ -572,7 +573,7 @@ func (s *Server) componentMemberItems(component string, docURI uri.URI) []protoc
 
 	var cfcPath string
 
-	if filepath.IsAbs(component) {
+	if abspath.Rooted(component) {
 		if _, err := s.FS.Stat(component); err == nil {
 			cfcPath = component
 		}

@@ -1,8 +1,9 @@
 package parser
 
 import (
-	"github.com/cfmleditor/clif/internal/fileuri"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/fileuri"
 )
 
 func collectCollectionTags(text string, offset int, functionAt func(int) string, writes []collectionWrite, cache *expressionWriteCache) []collectionWrite {

@@ -1,14 +1,13 @@
 package deps
 
 import (
-	"go.lsp.dev/uri"
-
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/testutil"
+	"go.lsp.dev/uri"
 )
 
 // A call written `VARIABLES.svc.GetData()` is recorded with Variable

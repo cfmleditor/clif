@@ -1,8 +1,6 @@
 package refs
 
 import (
-	"go.lsp.dev/uri"
-
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,7 @@ import (
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/testutil"
 	"github.com/cfmleditor/clif/internal/vfs"
+	"go.lsp.dev/uri"
 )
 
 // testResolver is the workspace's resolver over dir: the one refs verifies a

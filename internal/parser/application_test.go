@@ -10,7 +10,7 @@ func TestParseApplicationMappings_ExpandPath(t *testing.T) {
 		this.mappings["/models"] = expandPath("./src/models");
 		this.mappings["/lib"] = expandPath("./lib");
 	}`
-	appDir := "/project"
+	appDir := filepath.FromSlash("/project")
 	got := ParseApplicationMappings(content, appDir)
 
 	if got["models"] != filepath.Join(appDir, "src", "models") {
@@ -26,7 +26,7 @@ func TestParseApplicationMappings_PlainString(t *testing.T) {
 	content := `this.mappings["/vendor"] = "/opt/cfml/vendor";`
 
 	got := ParseApplicationMappings(content, "/project")
-	if got["vendor"] != "/opt/cfml/vendor" {
+	if got["vendor"] != filepath.FromSlash("/opt/cfml/vendor") {
 		t.Errorf("vendor = %q, want %q", got["vendor"], "/opt/cfml/vendor")
 	}
 }
@@ -71,9 +71,9 @@ func TestParseAppBeanPaths_ExplicitStruct(t *testing.T) {
 	result := ParseAppBeanPaths(content, "/app")
 
 	tests := map[string]string{
-		"":         "/app/model",
-		"dao":      "/app/model/dao",
-		"services": "/app/services",
+		"":         filepath.FromSlash("/app/model"),
+		"dao":      filepath.FromSlash("/app/model/dao"),
+		"services": filepath.FromSlash("/app/services"),
 	}
 	for ns, expected := range tests {
 		if result[ns] != expected {
@@ -89,7 +89,7 @@ func TestParseAppBeanPaths_DiLocations_Single(t *testing.T) {
 }`
 	result := ParseAppBeanPaths(content, "/app")
 
-	if result[""] != "/app/model" {
+	if result[""] != filepath.FromSlash("/app/model") {
 		t.Errorf("expected /app/model for empty namespace, got %q", result[""])
 	}
 }
@@ -101,11 +101,11 @@ func TestParseAppBeanPaths_DiLocations_Multiple(t *testing.T) {
 }`
 	result := ParseAppBeanPaths(content, "/app")
 
-	if result["model"] != "/app/model" {
+	if result["model"] != filepath.FromSlash("/app/model") {
 		t.Errorf("expected /app/model for 'model' namespace, got %q", result["model"])
 	}
 
-	if result["beans"] != "/app/common/beans" {
+	if result["beans"] != filepath.FromSlash("/app/common/beans") {
 		t.Errorf("expected /app/common/beans for 'beans' namespace, got %q", result["beans"])
 	}
 }
@@ -116,7 +116,7 @@ func TestParseAppBeanPaths_DiLocations_FrameworkShorthand(t *testing.T) {
 }`
 	result := ParseAppBeanPaths(content, "/app")
 
-	if result[""] != "/app/model" {
+	if result[""] != filepath.FromSlash("/app/model") {
 		t.Errorf("expected /app/model, got %q", result[""])
 	}
 }
@@ -139,7 +139,7 @@ func TestParseAppBeanPaths_ExplicitTakesPrecedence(t *testing.T) {
 }`
 	result := ParseAppBeanPaths(content, "/app")
 
-	if result[""] != "/app/beans" {
+	if result[""] != filepath.FromSlash("/app/beans") {
 		t.Errorf("expected /app/beans (explicit), got %q", result[""])
 	}
 
@@ -156,7 +156,7 @@ func TestParseApplicationMappings_DirectoryOfTheTemplate(t *testing.T) {
 		this.mappings["/myapp"] = getDirectoryFromPath( getCurrentTemplatePath() );
 		this.mappings["/lib"] = getDirectoryFromPath(getCurrentTemplatePath()) & "shared/lib";
 	}`
-	appDir := "/project"
+	appDir := filepath.FromSlash("/project")
 	got := ParseApplicationMappings(content, appDir)
 
 	if got["myapp"] != appDir {

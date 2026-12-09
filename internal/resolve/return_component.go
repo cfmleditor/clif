@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
@@ -633,7 +634,7 @@ func (r *Resolver) uniqueComponentNamed(name string) string {
 // that declares fd, or "".
 func (r *Resolver) besideDeclaring(fd *parser.FunctionDef, t string) string {
 	t = strings.TrimSpace(t)
-	if t == "" || r.FS == nil || strings.ContainsAny(t, "/\\[]<> $#:") || filepath.IsAbs(t) {
+	if t == "" || r.FS == nil || strings.ContainsAny(t, "/\\[]<> $#:") || abspath.Rooted(t) {
 		return ""
 	}
 
@@ -655,7 +656,7 @@ func (r *Resolver) besideDeclaring(fd *parser.FunctionDef, t string) string {
 // "no component return type". It is the last answer returnComponentOf tries.
 func (r *Resolver) aboveDeclaring(fd *parser.FunctionDef, t string) string {
 	t = strings.TrimSpace(t)
-	if t == "" || r.FS == nil || cfmlTypes[strings.ToLower(t)] || strings.ContainsAny(t, "/\\[]<> $#:.") || filepath.IsAbs(t) {
+	if t == "" || r.FS == nil || cfmlTypes[strings.ToLower(t)] || strings.ContainsAny(t, "/\\[]<> $#:.") || abspath.Rooted(t) {
 		return ""
 	}
 

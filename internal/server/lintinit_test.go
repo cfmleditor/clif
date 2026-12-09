@@ -1,8 +1,6 @@
 package server
 
 import (
-	"go.lsp.dev/uri"
-
 	"context"
 	"encoding/json"
 	"os"
@@ -10,6 +8,7 @@ import (
 	"testing"
 
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"go.lsp.dev/uri"
 )
 
 // initializeWithConfig drives handleInitialize the way an editor does in

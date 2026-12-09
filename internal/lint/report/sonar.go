@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/confine"
 )
 
@@ -149,8 +150,10 @@ func WriteSonar(w io.Writer, run *Run, root string) error {
 			loc := &is.Locations[j]
 
 			path := loc.File
-			if rel, err := filepath.Rel(root, loc.File); err == nil && root != "" && filepath.IsAbs(loc.File) && confine.Within(loc.File, []string{root}) {
-				path = rel
+			if rel, err := filepath.Rel(root, loc.File); err == nil && root != "" && abspath.Rooted(loc.File) && confine.Within(loc.File, []string{root}) {
+				// Slashed on every platform, as SARIF's are: a report made on
+				// Windows is read by a scanner that may not run there.
+				path = filepath.ToSlash(rel)
 			}
 
 			msg := loc.Message

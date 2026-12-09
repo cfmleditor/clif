@@ -8,6 +8,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/confine"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -755,7 +756,7 @@ func (r *Resolver) diFolders(tokens []parser.Token, file string) []string {
 			}
 
 			candidates := []string{filepath.Join(dir, filepath.FromSlash(folder))}
-			if filepath.IsAbs(folder) {
+			if abspath.Rooted(folder) {
 				candidates = append(candidates, folder)
 			}
 

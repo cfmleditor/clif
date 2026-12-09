@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/nativetype"
@@ -933,7 +934,7 @@ func (r *Resolver) componentExists(component, baseDir string) bool {
 			continue
 		case strings.HasPrefix(alt, "$"):
 			return true
-		case filepath.IsAbs(alt):
+		case abspath.Rooted(alt):
 			for _, p := range []string{alt, alt + ".cfc"} {
 				if info, err := r.fs().Stat(p); err == nil && !info.IsDir() {
 					return true

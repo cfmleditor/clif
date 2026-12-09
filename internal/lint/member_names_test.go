@@ -11,9 +11,10 @@ func namesFlagged(t *testing.T, file, rule, src string) []string {
 
 	var out []string
 
-	for _, iss := range runNativeRuleIssues(t, file, rule, src) {
-		for _, l := range iss.Locations {
-			out = append(out, l.Variable)
+	issues := runNativeRuleIssues(t, file, rule, src)
+	for i := range issues {
+		for j := range issues[i].Locations {
+			out = append(out, issues[i].Locations[j].Variable)
 		}
 	}
 

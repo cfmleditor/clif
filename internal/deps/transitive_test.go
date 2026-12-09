@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -71,7 +72,7 @@ func fileLoader(t *testing.T) func(uri.URI, string) ([]parser.CallSite, []parser
 	t.Helper()
 
 	return func(fileURI uri.URI, funcName string) ([]parser.CallSite, []parser.ComponentRef) {
-		path := strings.TrimPrefix(string(fileURI), "file://")
+		path := fileuri.Path(fileURI)
 
 		pr := parseFile(t, path)
 		for _, sc := range pr.Scopes {

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -652,11 +654,7 @@ func resolveSegmentsCached(baseDir string, segments []string, cache *DirCache) s
 // path onto baseDir unconditionally puts it under baseDir, where it names
 // nothing.
 func ResolveFrom(baseDir, p string) string {
-	if filepath.IsAbs(p) {
-		return p
-	}
-
-	return filepath.Join(baseDir, p)
+	return abspath.From(baseDir, p)
 }
 
 // ResolveMappings resolves relative paths in a map to absolute using baseDir.
@@ -685,9 +683,12 @@ func ResolveMappings(raw map[string]string, baseDir string) map[string]string {
 //
 // filepath.Match is applied per segment, so a "*" still does not cross a
 // separator; it is only the "**" that spans depth.
+//
+// Both are slash-separated (filepath.ToSlash), as a glob is written with
+// either separator on Windows and a path there holds backslashes.
 func matchGlobSuffix(suffix, path string) bool {
-	want := strings.Split(suffix, string(filepath.Separator))
-	got := strings.Split(path, string(filepath.Separator))
+	want := strings.Split(suffix, "/")
+	got := strings.Split(path, "/")
 
 	if len(got) < len(want) {
 		return false
@@ -696,7 +697,7 @@ func matchGlobSuffix(suffix, path string) bool {
 	got = got[len(got)-len(want):]
 
 	for i, w := range want {
-		if matched, _ := filepath.Match(w, got[i]); !matched {
+		if matched, _ := pathpkg.Match(w, got[i]); !matched {
 			return false
 		}
 	}
@@ -715,10 +716,9 @@ func ExpandGlob(pattern string) []string {
 		return matches
 	}
 
-	before, after, _ := strings.Cut(pattern, "**")
-	base := filepath.Clean(before)
-	suffix := after
-	suffix = strings.TrimPrefix(suffix, string(filepath.Separator))
+	before, after, _ := strings.Cut(filepath.ToSlash(pattern), "**")
+	base := filepath.Clean(filepath.FromSlash(before))
+	suffix := strings.TrimPrefix(after, "/")
 
 	var out []string
 
@@ -737,7 +737,7 @@ func ExpandGlob(pattern string) []string {
 			return nil
 		}
 
-		if matchGlobSuffix(suffix, path) {
+		if matchGlobSuffix(suffix, filepath.ToSlash(path)) {
 			out = append(out, path)
 		}
 
@@ -965,10 +965,19 @@ func AsTextString(data string) (string, bool) {
 }
 
 // MatchesGlob checks whether a file path matches any of the given glob patterns.
+//
+// Path and globs are compared slash-separated: on Windows a path holds
+// backslashes and a glob may be written with either, and the glob's base used
+// to be cleaned to backslashes and then tested with a "/", so no ** glob
+// matched there.
 func MatchesGlob(filePath string, globs []string) bool {
+	filePath = filepath.ToSlash(filePath)
+
 	for _, g := range globs {
+		g = filepath.ToSlash(g)
+
 		if !strings.Contains(g, "**") {
-			if matched, _ := filepath.Match(g, filePath); matched {
+			if matched, _ := pathpkg.Match(g, filePath); matched {
 				return true
 			}
 
@@ -980,9 +989,8 @@ func MatchesGlob(filePath string, globs []string) bool {
 		}
 
 		before, after, _ := strings.Cut(g, "**")
-		base := filepath.Clean(before)
-		suffix := after
-		suffix = strings.TrimPrefix(suffix, string(filepath.Separator))
+		base := pathpkg.Clean(before)
+		suffix := strings.TrimPrefix(after, "/")
 
 		if !strings.HasPrefix(filePath, base+"/") && filePath != base {
 			continue

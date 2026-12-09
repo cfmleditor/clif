@@ -121,14 +121,14 @@ func TestResolvePath_CaseInsensitiveNestedSegments(t *testing.T) {
 
 	DefaultFS = &caseSensitiveFS{
 		dirs: map[string][]string{
-			"/root":            {"Models"},
-			"/root/Models":     {"Sub"},
-			"/root/Models/Sub": {"Thing.cfc"},
+			filepath.FromSlash("/root"):            {"Models"},
+			filepath.FromSlash("/root/Models"):     {"Sub"},
+			filepath.FromSlash("/root/Models/Sub"): {"Thing.cfc"},
 		},
 	}
 
-	got := ResolvePath("models.sub.thing", "/root", nil)
-	want := "/root/Models/Sub/Thing.cfc"
+	got := ResolvePath("models.sub.thing", filepath.FromSlash("/root"), nil)
+	want := filepath.FromSlash("/root/Models/Sub/Thing.cfc")
 
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
@@ -143,13 +143,13 @@ func TestResolvePath_CaseInsensitiveMappingKey(t *testing.T) {
 
 	DefaultFS = &caseSensitiveFS{
 		dirs: map[string][]string{
-			"/lib": {"Helper.cfc"},
+			filepath.FromSlash("/lib"): {"Helper.cfc"},
 		},
 	}
 
-	mappings := map[string]string{"MyLib": "/lib"}
+	mappings := map[string]string{"MyLib": filepath.FromSlash("/lib")}
 	got := ResolvePath("mylib.Helper", "/unused", mappings)
-	want := "/lib/Helper.cfc"
+	want := filepath.FromSlash("/lib/Helper.cfc")
 
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)

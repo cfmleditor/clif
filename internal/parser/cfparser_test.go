@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -543,12 +544,12 @@ func TestParseComponentRefs_CfInvoke(t *testing.T) {
 
 func TestParseComponentRefs_ThisAssignmentScript(t *testing.T) {
 	refs := ParseComponentRefs(testURI, "component {\n\tVARIABLES.self = this;\n}")
-	assertFirstRef(t, refs, "self", "/test.cfc")
+	assertFirstRef(t, refs, "self", filepath.FromSlash("/test.cfc"))
 }
 
 func TestParseComponentRefs_ThisAssignmentTag(t *testing.T) {
 	refs := ParseComponentRefs(testURI, `<cfcomponent><cfset VARIABLES.migrations = this></cfcomponent>`)
-	assertFirstRef(t, refs, "migrations", "/test.cfc")
+	assertFirstRef(t, refs, "migrations", filepath.FromSlash("/test.cfc"))
 }
 
 func TestParseComponentRefs_CfInvokeReversed(t *testing.T) {
@@ -1631,7 +1632,7 @@ func TestScriptParser_ReturnThis(t *testing.T) {
 }`
 	pr := Parse(testURI, content)
 
-	if got := pr.Funcs[0].ReturnComponent; got != "/test.cfc" {
+	if got := pr.Funcs[0].ReturnComponent; got != filepath.FromSlash("/test.cfc") {
 		t.Errorf("setName: ReturnComponent %q, want the file /test.cfc", got)
 	}
 
@@ -1645,7 +1646,7 @@ func TestScriptParser_ReturnThis(t *testing.T) {
 	</cffunction>
 </cfcomponent>`
 
-	if got := Parse(testURI, tag).Funcs[0].ReturnComponent; got != "/test.cfc" {
+	if got := Parse(testURI, tag).Funcs[0].ReturnComponent; got != filepath.FromSlash("/test.cfc") {
 		t.Errorf("<cfreturn this>: ReturnComponent %q, want the file /test.cfc", got)
 	}
 }

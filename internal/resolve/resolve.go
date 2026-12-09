@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
@@ -252,7 +253,7 @@ func (r *Resolver) ResolveFunc(component, funcName, baseDir string) *parser.Func
 
 	for _, alt := range alternatives {
 		var cfcPath string
-		if filepath.IsAbs(alt) {
+		if abspath.Rooted(alt) {
 			cfcPath = alt
 		} else {
 			cfcPath = r.ComponentPath(alt, baseDir)

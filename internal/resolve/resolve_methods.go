@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
@@ -282,7 +283,7 @@ func displayComponent(comp string) string {
 
 	comp = strings.TrimPrefix(comp, parser.EntityPrefix)
 
-	if filepath.IsAbs(comp) {
+	if abspath.Rooted(comp) {
 		return strings.TrimSuffix(filepath.Base(comp), filepath.Ext(comp))
 	}
 

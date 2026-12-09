@@ -102,13 +102,20 @@ linters:
           files: ["**/internal/parser/**", "!$test"]
           deny:
             - pkg: github.com/cfmleditor/clif/internal
-              desc: internal/parser imports no project package but internal/log, internal/conv and internal/lex
+              desc: internal/parser imports no project package but internal/log, internal/conv, internal/lex, internal/fileuri and internal/abspath
           allow:
             - github.com/cfmleditor/clif/internal/log
             # Range-checked integer conversions; imports nothing but math.
             - github.com/cfmleditor/clif/internal/conv
             # Byte classes shared with other packages; imports nothing.
             - github.com/cfmleditor/clif/internal/lex
+            # A file's path from its URI, the one conversion every package
+            # shares (a file's own path for `return this`); imports only
+            # internal/lex and go.lsp.dev/uri, which the parser already does.
+            - github.com/cfmleditor/clif/internal/fileuri
+            # A path written in Application.cfc against its directory;
+            # imports only the standard library.
+            - github.com/cfmleditor/clif/internal/abspath
         server-importers:
           files: ["**/internal/**", "!**/internal/daemon/**", "!**/internal/server/**"]
           deny:

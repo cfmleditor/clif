@@ -28,7 +28,7 @@ func TestFromSpellsTheDriveInUpperCase(t *testing.T) {
 // path component (/c:/Users/… on Windows), on a receiver named like a URI.
 // All three are right for a plain POSIX path only, so on Windows a file named
 // two ways was two files, or no file at all.
-var handBuilt = regexp.MustCompile(`"file://"\s*\+|(Trim|Cut)Prefix\([^)]*"file://"|(?i:uri)\)?\.Path\(\)`)
+var handBuilt = regexp.MustCompile(`"file://"\s*\+|(Trim|Cut)Prefix\(.*"file://"\)|(?i:uri)\)?\.Path\(\)`)
 
 // TestNoOtherPackageConvertsByHand keeps every conversion in this package:
 // each one written elsewhere was a Windows bug that no Linux run could see.
