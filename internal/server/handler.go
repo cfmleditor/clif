@@ -107,6 +107,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleTypeDefinition(ctx, req.Params())
 		case protocol.MethodTextDocumentInlayHint:
 			return s.handleInlayHint(ctx, req.Params())
+		case protocol.MethodTextDocumentInlineValue:
+			return s.handleInlineValue(ctx, req.Params())
 		case protocol.MethodTextDocumentPrepareRename:
 			return s.handlePrepareRename(ctx, req.Params())
 		case protocol.MethodTextDocumentRename:
@@ -171,6 +173,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleDidChangeWorkspaceFolders(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWatchedFiles:
 			return s.handleDidChangeWatchedFiles(ctx, req.Params())
+		case protocol.MethodWorkspaceWillRenameFiles:
+			return s.handleWillRenameFiles(ctx, req.Params())
 		case protocol.MethodWorkspaceExecuteCommand:
 			return s.handleExecuteCommand(ctx, req.Params())
 		default:
