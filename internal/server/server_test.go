@@ -1133,7 +1133,7 @@ func TestDidChangeWorkspaceFoldersRemove(t *testing.T) {
 	srv := newTestServer()
 	srv.index.IndexFile("file:///workspace/A/Service.cfc", "component {\nfunction svcFunc() {}\n}")
 	srv.index.IndexFile("file:///workspace/B/Other.cfc", "component {\nfunction otherFunc() {}\n}")
-	srv.workspaceRoots = []string{"/workspace/A", "/workspace/B"}
+	srv.workspaceRoots = []string{filepath.FromSlash("/workspace/A"), filepath.FromSlash("/workspace/B")}
 
 	req := makeCall(t, protocol.MethodWorkspaceDidChangeWorkspaceFolders, protocol.DidChangeWorkspaceFoldersParams{
 		Event: protocol.WorkspaceFoldersChangeEvent{
@@ -1177,10 +1177,10 @@ func TestRemoveFilesUnder(t *testing.T) {
 
 func TestDidChangeWorkspaceFoldersRemoveProtectsWorkspaceFolders(t *testing.T) {
 	srv := newTestServer()
-	srv.WorkspaceFolders = []string{"/shared/lib"}
+	srv.WorkspaceFolders = []string{filepath.FromSlash("/shared/lib")}
 	srv.index.IndexFile("file:///shared/lib/Utils.cfc", "component {\nfunction sharedUtil() {}\n}")
 	srv.index.IndexFile("file:///workspace/App.cfc", "component {\nfunction appFunc() {}\n}")
-	srv.workspaceRoots = []string{"/shared/lib", "/workspace"}
+	srv.workspaceRoots = []string{filepath.FromSlash("/shared/lib"), filepath.FromSlash("/workspace")}
 
 	req := makeCall(t, protocol.MethodWorkspaceDidChangeWorkspaceFolders, protocol.DidChangeWorkspaceFoldersParams{
 		Event: protocol.WorkspaceFoldersChangeEvent{
@@ -3211,11 +3211,11 @@ func TestResolveMappings(t *testing.T) {
 		"lib":    "/absolute/lib",
 	}, "/project")
 
-	if result["models"] != "/project/src/models" {
+	if filepath.ToSlash(result["models"]) != "/project/src/models" {
 		t.Errorf("models: got %q, want /project/src/models", result["models"])
 	}
 
-	if result["lib"] != "/absolute/lib" {
+	if filepath.ToSlash(result["lib"]) != "/absolute/lib" {
 		t.Errorf("lib: got %q, want /absolute/lib", result["lib"])
 	}
 }

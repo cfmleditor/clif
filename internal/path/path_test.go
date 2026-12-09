@@ -239,3 +239,21 @@ func TestCleanedIsFilepathClean(t *testing.T) {
 		t.Errorf("only %d of the paths were already clean: the generator does not exercise the fast path", clean)
 	}
 }
+
+func TestUnderComparesSlashed(t *testing.T) {
+	for _, c := range []struct {
+		path, dir, rel string
+		ok             bool
+	}{
+		{"/p/models/User.cfc", "/p", "models/User.cfc", true},
+		{"/p/models/User.cfc", "/p/", "models/User.cfc", true},
+		{"/pp/User.cfc", "/p", "", false},
+		{"/p", "/p", "", false},
+		{"/p/x.cfc", "", "", false},
+	} {
+		rel, ok := Under(filepath.FromSlash(c.path), filepath.FromSlash(c.dir))
+		if rel != c.rel || ok != c.ok {
+			t.Errorf("Under(%q, %q) = %q, %v; want %q, %v", c.path, c.dir, rel, ok, c.rel, c.ok)
+		}
+	}
+}

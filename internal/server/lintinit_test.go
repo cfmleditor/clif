@@ -300,8 +300,8 @@ func TestMalformedEditorSettingsAreIgnored(t *testing.T) {
 	s := NewServer(nil, cflog.NewLogger(false))
 
 	// A JSON string where an object is expected.
-	raw := []byte(`{"processId":null,"rootUri":"file://` + dir + `","capabilities":{},` +
-		`"workspaceFolders":[{"uri":"file://` + dir + `","name":"w"}],` +
+	raw := []byte(`{"processId":null,"rootUri":"` + string(uri.File(dir)) + `","capabilities":{},` +
+		`"workspaceFolders":[{"uri":"` + string(uri.File(dir)) + `","name":"w"}],` +
 		`"initializationOptions":"not-an-object"}`)
 
 	if _, err := s.handleInitialize(context.Background(), raw); err != nil {

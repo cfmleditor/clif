@@ -50,7 +50,7 @@ func TestPropertyDefinition_BeanLookupViaInject(t *testing.T) {
 		t.Fatal("expected component ref for userDAO")
 	}
 
-	if !strings.HasSuffix(ref.Component, "dao/UserDAO.cfc") {
+	if !strings.HasSuffix(filepath.ToSlash(ref.Component), "dao/UserDAO.cfc") {
 		t.Errorf("expected path ending in dao/UserDAO.cfc, got %q", ref.Component)
 	}
 }
@@ -123,7 +123,7 @@ func TestPropertyDefinition_TagCFC(t *testing.T) {
 		t.Fatal("expected component ref for userDAO in tag CFC")
 	}
 
-	if !strings.HasSuffix(ref.Component, "dao/UserDAO.cfc") {
+	if !strings.HasSuffix(filepath.ToSlash(ref.Component), "dao/UserDAO.cfc") {
 		t.Errorf("expected path ending in dao/UserDAO.cfc, got %q", ref.Component)
 	}
 

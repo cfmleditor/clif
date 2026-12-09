@@ -1044,3 +1044,16 @@ func CfcNameFromURI(fileURI string) string {
 
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
+
+// Under reports whether path lies beneath dir, and its path from dir,
+// slash-separated. Both are compared slashed: a prefix test written with "/"
+// never matched a Windows path, so a watched file under a workspace folder was
+// not indexed there, and a component's package was its bare name.
+func Under(path, dir string) (string, bool) {
+	p, d := filepath.ToSlash(path), strings.TrimRight(filepath.ToSlash(dir), "/")
+	if d == "" || !strings.HasPrefix(p, d+"/") {
+		return "", false
+	}
+
+	return p[len(d)+1:], true
+}

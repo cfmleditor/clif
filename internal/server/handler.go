@@ -1035,8 +1035,7 @@ func (s *Server) fileToPackage(filePath string) string {
 // when it is under none, where it has no path that names it.
 func (s *Server) fileToPackageIn(filePath string) (string, bool) {
 	for _, root := range s.searchRoots() {
-		if strings.HasPrefix(filePath, root+"/") {
-			rel := filePath[len(root)+1:]
+		if rel, ok := cfpath.Under(filePath, root); ok {
 			rel = strings.TrimSuffix(rel, filepath.Ext(rel))
 
 			return strings.ReplaceAll(rel, "/", "."), true
