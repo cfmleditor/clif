@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -174,7 +175,7 @@ func (e *producerEvaluation) instanceSelfReturnCompatible(fd *parser.FunctionDef
 		return true
 	}
 
-	returnType := e.resolver.ComponentPath(fd.ReturnType, filepath.Dir(fd.URI.Path()))
+	returnType := e.resolver.ComponentPath(fd.ReturnType, filepath.Dir(fileuri.Path(fd.URI)))
 
 	return returnType != "" && cfpath.SamePath(returnType, receiver)
 }
@@ -336,7 +337,7 @@ func (e *producerEvaluation) updateInstance(fd *parser.FunctionDef, method *prod
 
 	*e.budget--
 	local := *e
-	local.fd, local.receiver, local.baseDir = fd, receiver, filepath.Dir(fd.URI.Path())
+	local.fd, local.receiver, local.baseDir = fd, receiver, filepath.Dir(fileuri.Path(fd.URI))
 	local.callerArguments, local.argumentsKnown, local.instance = false, true, instance
 	local.depth++
 
@@ -553,7 +554,7 @@ func (e *producerEvaluation) instanceSetterEffect(tokens []parser.Token, env pro
 		}
 
 		method := e.resolver.producerFor(fd)
-		if method == nil || !instanceSetterContract(name, sourcePlans(e.resolver.sourceInfo(fd.URI.Path())).all(), value.instance.values, nil) {
+		if method == nil || !instanceSetterContract(name, sourcePlans(e.resolver.sourceInfo(fileuri.Path(fd.URI))).all(), value.instance.values, nil) {
 			return false
 		}
 

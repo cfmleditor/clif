@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -54,11 +55,11 @@ func TestResolvePaths(t *testing.T) {
 		"abs": "/already/absolute",
 	}, "/base/dir")
 
-	if out["rel"] != "/base/dir/models" {
+	if filepath.ToSlash(out["rel"]) != "/base/dir/models" {
 		t.Errorf("expected relative path joined with baseDir, got %q", out["rel"])
 	}
 
-	if out["abs"] != "/already/absolute" {
+	if filepath.ToSlash(out["abs"]) != "/already/absolute" {
 		t.Errorf("expected absolute path left untouched, got %q", out["abs"])
 	}
 }
@@ -71,11 +72,11 @@ func TestResolve_MappingsAndBeanPaths(t *testing.T) {
 
 	r := Resolve(cfg, "/proj")
 
-	if r.Mappings["models"] != "/proj/src/models" {
+	if filepath.ToSlash(r.Mappings["models"]) != "/proj/src/models" {
 		t.Errorf("expected resolved mapping, got %q", r.Mappings["models"])
 	}
 
-	if r.BeanPaths["UserService"] != "/proj/services/User.cfc" {
+	if filepath.ToSlash(r.BeanPaths["UserService"]) != "/proj/services/User.cfc" {
 		t.Errorf("expected resolved bean path, got %q", r.BeanPaths["UserService"])
 	}
 
@@ -377,12 +378,23 @@ func TestResolveWorkspaceFoldersAndIndexGlobs(t *testing.T) {
 	}, "/proj/app")
 
 	wantFolders := []string{"/proj/app", "/proj/shared-lib", "/abs/vendor"}
-	if !slices.Equal(r.WorkspaceFolders, wantFolders) {
+	if !slices.Equal(toSlash(r.WorkspaceFolders), wantFolders) {
 		t.Errorf("WorkspaceFolders = %v, want %v", r.WorkspaceFolders, wantFolders)
 	}
 
 	wantGlobs := []string{"/proj/shared-lib/**/*.cfc", "/abs/vendor"}
-	if !slices.Equal(r.IndexGlobs, wantGlobs) {
+	if !slices.Equal(toSlash(r.IndexGlobs), wantGlobs) {
 		t.Errorf("IndexGlobs = %v, want %v (a glob naming no workspace folder is dropped)", r.IndexGlobs, wantGlobs)
 	}
+}
+
+// toSlash is paths with forward slashes, to compare a resolved path with one
+// written POSIX-style on any platform.
+func toSlash(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = filepath.ToSlash(p)
+	}
+
+	return out
 }

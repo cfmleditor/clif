@@ -27,7 +27,7 @@ func TestVariableDefinitionsCanBeSwitchedOff(t *testing.T) {
 		srv.Features = config.ResolveFeatures(&config.Features{VariableDefinitions: &on})
 
 		abs := filepath.Join(testutil.Testdata(), "SwitchTest.cfc")
-		docURI := uri.URI("file://" + abs)
+		docURI := uri.File(abs)
 		srv.setDocument(docURI, src)
 
 		// Cursor on `thing` in the reference on line 2.

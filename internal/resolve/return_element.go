@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -123,12 +124,12 @@ func (r *Resolver) elementReturn(fd *parser.FunctionDef) string {
 
 	// Not handlerParse: that parse asks this resolver what functions return,
 	// and the parse of this very file is what is asking.
-	source := r.sourceInfo(fd.URI.Path())
+	source := r.sourceInfo(fileuri.Path(fd.URI))
 	if !source.holdsElementReturn() {
 		return ""
 	}
 
-	pr := source.plainParse(fd.URI.Path())
+	pr := source.plainParse(fileuri.Path(fd.URI))
 
 	scope := pr.FuncScopeAt(int(fd.Line))
 	if scope.Start == -1 || !strings.EqualFold(scope.Name, fd.Name) {
@@ -148,7 +149,7 @@ func (r *Resolver) elementReturn(fd *parser.FunctionDef) string {
 		return ""
 	}
 
-	dir := filepath.Dir(fd.URI.Path())
+	dir := filepath.Dir(fileuri.Path(fd.URI))
 	component := ""
 	lines := parser.NewLineTable(text)
 

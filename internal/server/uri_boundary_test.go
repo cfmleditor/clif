@@ -197,14 +197,14 @@ func TestWorkspaceRootsDecodeTheClientsURIs(t *testing.T) {
 	}{
 		{"plain posix path", "file:///tmp/plain/src", "/tmp/plain/src"},
 		{"space is decoded", "file:///tmp/uri%20demo/src", "/tmp/uri demo/src"},
-		{"canonical windows drive letter", "file:///c%3A/Users/q/proj", "c:/Users/q/proj"},
+		{"canonical windows drive letter", "file:///c%3A/Users/q/proj", "C:/Users/q/proj"}, // the drive upper case, as filepath.Abs spells it
 	}
 
 	for _, tc := range cases {
 		t.Run("rootUri: "+tc.name, func(t *testing.T) {
 			s := initializeWithRoots(t, tc.uri)
 
-			if len(s.workspaceRoots) != 1 || s.workspaceRoots[0] != tc.want {
+			if len(s.workspaceRoots) != 1 || filepath.ToSlash(s.workspaceRoots[0]) != tc.want {
 				t.Errorf("workspaceRoots = %q, want [%q]", s.workspaceRoots, tc.want)
 			}
 		})
@@ -212,7 +212,7 @@ func TestWorkspaceRootsDecodeTheClientsURIs(t *testing.T) {
 		t.Run("workspaceFolders: "+tc.name, func(t *testing.T) {
 			s := initializeWithRoots(t, "", tc.uri)
 
-			if len(s.workspaceRoots) != 1 || s.workspaceRoots[0] != tc.want {
+			if len(s.workspaceRoots) != 1 || filepath.ToSlash(s.workspaceRoots[0]) != tc.want {
 				t.Errorf("workspaceRoots = %q, want [%q]", s.workspaceRoots, tc.want)
 			}
 		})
@@ -256,7 +256,7 @@ func TestUncanonicalWindowsRootIsMangledUpstream(t *testing.T) {
 		t.Skipf("go.lsp.dev/protocol no longer lowercases the authority (%q); recheck this boundary", decoded)
 	}
 
-	if got := cfpath.FromURI(decoded); got != "/" {
+	if got := filepath.ToSlash(cfpath.FromURI(decoded)); got != "/" {
 		t.Errorf("the upstream mangling changed: FromURI(%q) = %q, want \"/\" — recheck whether this is now fixable here", decoded, got)
 	}
 }
@@ -283,7 +283,7 @@ func TestChangedWorkspaceFoldersDecodeTheirURIs(t *testing.T) {
 		t.Fatalf("handleDidChangeWorkspaceFolders: %v", err)
 	}
 
-	if !slices.Contains(s.workspaceRoots, wantAdded) {
+	if !slices.Contains(slashed(s.workspaceRoots), wantAdded) {
 		t.Errorf("workspaceRoots = %q, want it to contain %q", s.workspaceRoots, wantAdded)
 	}
 
@@ -301,7 +301,7 @@ func TestChangedWorkspaceFoldersDecodeTheirURIs(t *testing.T) {
 		t.Fatalf("handleDidChangeWorkspaceFolders: %v", err)
 	}
 
-	if slices.Contains(s.workspaceRoots, wantAdded) {
+	if slices.Contains(slashed(s.workspaceRoots), wantAdded) {
 		t.Errorf("removed folder is still a root: %q", s.workspaceRoots)
 	}
 }
@@ -335,7 +335,7 @@ func TestUsableWorkspaceRootsAreStillKept(t *testing.T) {
 	s := initializeWithRoots(t, "", "file:///tmp/a", "file:///tmp/uri%20demo/b")
 
 	want := []string{"/tmp/a", "/tmp/uri demo/b"}
-	if !slices.Equal(s.workspaceRoots, want) {
+	if !slices.Equal(slashed(s.workspaceRoots), want) {
 		t.Errorf("workspaceRoots = %q, want %q", s.workspaceRoots, want)
 	}
 }
@@ -358,11 +358,11 @@ func TestUnusableAddedFolderIsDeclined(t *testing.T) {
 		t.Fatalf("handleDidChangeWorkspaceFolders: %v", err)
 	}
 
-	if slices.Contains(s.workspaceRoots, "/") {
+	if slices.Contains(slashed(s.workspaceRoots), "/") {
 		t.Errorf("the filesystem root was added as a workspace root: %q", s.workspaceRoots)
 	}
 
-	if !slices.Equal(s.workspaceRoots, []string{"/tmp/plain/src"}) {
+	if !slices.Equal(slashed(s.workspaceRoots), []string{"/tmp/plain/src"}) {
 		t.Errorf("workspaceRoots = %q, want the original root untouched", s.workspaceRoots)
 	}
 }
@@ -400,4 +400,15 @@ func TestDefinitionFollowsAFolderNamedByThePath(t *testing.T) {
 	if want := cfpath.ToURI(header); loc.URI != want {
 		t.Errorf("resolved to %s, want %s", loc.URI, want)
 	}
+}
+
+// slashed is roots with forward slashes, to compare a decoded root with one
+// written POSIX-style on any platform.
+func slashed(roots []string) []string {
+	out := make([]string, len(roots))
+	for i, r := range roots {
+		out[i] = filepath.ToSlash(r)
+	}
+
+	return out
 }

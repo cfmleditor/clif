@@ -3,6 +3,7 @@ package resolve
 import (
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -171,7 +172,7 @@ func (r *Resolver) callbackProviderFunc(provider *parser.CallSite, pr *parser.Pa
 	component = provider.Component
 
 	if provider.Variable == "" && component == "" {
-		return r.bareFunc(provider.FuncName, pr, baseDir, provider.Caller), pr.URI.Path()
+		return r.bareFunc(provider.FuncName, pr, baseDir, provider.Caller), fileuri.Path(pr.URI)
 	}
 
 	if component == "" {

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -239,7 +240,7 @@ func (r *Resolver) fnScopeText(fd *parser.FunctionDef) (string, bool) {
 		return "", false
 	}
 
-	pr := r.handlerParse(fd.URI.Path())
+	pr := r.handlerParse(fileuri.Path(fd.URI))
 	if pr == nil {
 		return "", false
 	}
@@ -269,7 +270,7 @@ func (r *Resolver) fdReturnsLocal(fd *parser.FunctionDef) string {
 		return ""
 	}
 
-	pr := r.handlerParse(fd.URI.Path())
+	pr := r.handlerParse(fileuri.Path(fd.URI))
 	if pr == nil {
 		return ""
 	}
@@ -608,7 +609,7 @@ func (r *Resolver) constructorItemComponent(member string, item []parser.Token) 
 		return "", false
 	}
 
-	dir := filepath.Dir(fd.URI.Path())
+	dir := filepath.Dir(fileuri.Path(fd.URI))
 
 	tokens, ok := r.fnScopeTokens(fd)
 	if !ok {

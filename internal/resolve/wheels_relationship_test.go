@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -51,7 +52,7 @@ func TestWheelsModelIntegration(t *testing.T) {
 	expectReasons(t, reasonsWith(t, r, dir, "wheels/model/read.cfc"), map[string]string{"property": "", "globalOwn": ""})
 
 	d := r.ResolveFunc("app.models.User", "superProperty", dir)
-	if d == nil || d.URI.Path() != filepath.Join(dir, "wheels", "model", "properties.cfc") {
+	if d == nil || fileuri.Path(d.URI) != filepath.Join(dir, "wheels", "model", "properties.cfc") {
 		t.Fatalf("super source: %+v", d)
 	}
 }
@@ -124,7 +125,7 @@ func TestWheelsModelIntegrationSourceChanges(t *testing.T) {
 	writeFiles(t, dir, map[string]string{"wheels/model/read.cfc": f["wheels/model/read.cfc"]})
 
 	d := r.ResolveFunc("wheels.Model", "findOne", dir)
-	if d == nil || d.URI.Path() != filepath.Join(dir, "wheels", "model", "duplicate.cfc") {
+	if d == nil || fileuri.Path(d.URI) != filepath.Join(dir, "wheels", "model", "duplicate.cfc") {
 		t.Fatalf("changed access not observed: %+v", d)
 	}
 }

@@ -220,7 +220,7 @@ func openConformanceFile(t *testing.T, srv *Server, rel string) uri.URI {
 		t.Fatalf("reading %s: %v", rel, err)
 	}
 
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := string(data)
 	srv.setDocument(docURI, content)
 
@@ -263,7 +263,7 @@ func TestDefinitionConformanceWithTheExtension(t *testing.T) {
 
 	for _, c := range conformanceCases {
 		t.Run(c.name, func(t *testing.T) {
-			docURI := uri.URI("file://" + filepath.Join(root, filepath.FromSlash(c.file)))
+			docURI := uri.File(filepath.Join(root, filepath.FromSlash(c.file)))
 
 			content, ok := srv.getDocument(docURI)
 			if !ok {

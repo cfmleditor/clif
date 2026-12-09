@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -71,7 +72,7 @@ func (r *Resolver) invokeArgument(call *parser.CallSite, pr *parser.ParseResult,
 		literal := strings.Trim(parts[0][0].Value, `"'`)
 		if !strings.Contains(literal, "#") {
 			if literal == "" {
-				target = pr.URI.Path()
+				target = fileuri.Path(pr.URI)
 			} else {
 				target = r.ComponentPath(literal, dir)
 			}
@@ -105,11 +106,11 @@ func (r *Resolver) declaredInFamilyOnly(fd *parser.FunctionDef) bool {
 	}
 
 	defs := r.Index.Lookup(fd.Name)
-	root := fd.URI.Path()
+	root := fileuri.Path(fd.URI)
 
 	for _, def := range defs {
-		if def.URI.IsFile() && r.descendsFrom(root, def.URI.Path()) {
-			root = def.URI.Path()
+		if def.URI.IsFile() && r.descendsFrom(root, fileuri.Path(def.URI)) {
+			root = fileuri.Path(def.URI)
 		}
 	}
 
@@ -118,7 +119,7 @@ func (r *Resolver) declaredInFamilyOnly(fd *parser.FunctionDef) bool {
 			return false
 		}
 
-		path := def.URI.Path()
+		path := fileuri.Path(def.URI)
 		if !cfpath.SamePath(path, root) && !r.descendsFrom(path, root) {
 			return false
 		}

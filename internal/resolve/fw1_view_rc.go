@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -94,7 +95,7 @@ func (r *Resolver) fw1ViewRc(variable, funcName string, pr *parser.ParseResult, 
 		return ""
 	}
 
-	path := pr.URI.Path()
+	path := fileuri.Path(pr.URI)
 	if r.ImplicitExtends == nil || r.ImplicitExtends(path) == "" {
 		return ""
 	}

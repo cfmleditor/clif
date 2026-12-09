@@ -39,17 +39,17 @@ func TestBuildBeanMap_Namespaces(t *testing.T) {
 	}
 	for _, tt := range tests {
 		got := beans[tt.key]
-		if !strings.HasSuffix(got, tt.expectedFile) {
+		if !strings.HasSuffix(filepath.ToSlash(got), tt.expectedFile) {
 			t.Errorf("beans[%q] = %q, want suffix %q", tt.key, got, tt.expectedFile)
 		}
 	}
 
 	// Bare names should exist since they're unique across namespaces
-	if !strings.HasSuffix(beans["userdao"], "dao/UserDAO.cfc") {
+	if !strings.HasSuffix(filepath.ToSlash(beans["userdao"]), "dao/UserDAO.cfc") {
 		t.Errorf("beans[userdao] = %q, want suffix dao/UserDAO.cfc", beans["userdao"])
 	}
 
-	if !strings.HasSuffix(beans["orderdao"], "dao/OrderDAO.cfc") {
+	if !strings.HasSuffix(filepath.ToSlash(beans["orderdao"]), "dao/OrderDAO.cfc") {
 		t.Errorf("beans[orderdao] = %q, want suffix dao/OrderDAO.cfc", beans["orderdao"])
 	}
 }
@@ -64,7 +64,7 @@ func TestBuildBeanMap_DuplicateBareNames(t *testing.T) {
 	beans := cfpath.BuildBeanMap(beanPaths, vfs.OS{})
 
 	// Namespace-qualified should always work
-	if !strings.HasSuffix(beans["userdao@dao"], "dao/UserDAO.cfc") {
+	if !strings.HasSuffix(filepath.ToSlash(beans["userdao@dao"]), "dao/UserDAO.cfc") {
 		t.Errorf("beans[userdao@dao] = %q, want suffix dao/UserDAO.cfc", beans["userdao@dao"])
 	}
 }
@@ -93,7 +93,7 @@ func TestBuildBeanMap_SingleNamespace(t *testing.T) {
 		t.Error("empty namespace should not produce @-qualified entries")
 	}
 	// Bare names should be absolute paths
-	if !strings.HasSuffix(beans["userdao"], "dao/UserDAO.cfc") {
+	if !strings.HasSuffix(filepath.ToSlash(beans["userdao"]), "dao/UserDAO.cfc") {
 		t.Errorf("beans[userdao] = %q, want suffix dao/UserDAO.cfc", beans["userdao"])
 	}
 }
@@ -149,7 +149,7 @@ func TestBuildBeanMap_SameFileViaTwoNamespacesKeepsBareName(t *testing.T) {
 
 	beans := cfpath.BuildBeanMap(map[string]string{"": dir, "dao": sub}, vfs.OS{})
 
-	if !strings.HasSuffix(beans["userdao"], "dao/UserDAO.cfc") {
+	if !strings.HasSuffix(filepath.ToSlash(beans["userdao"]), "dao/UserDAO.cfc") {
 		t.Errorf("beans[userdao] = %q, want the single file it names", beans["userdao"])
 	}
 }

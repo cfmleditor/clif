@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -165,7 +166,9 @@ func TestReportsAreOwnerOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		// Windows keeps no group or other bits (access is its ACLs'), and
+		// reports every writable file 0o666.
+		if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
 			t.Errorf("%s is %v, readable beyond its owner", filepath.Base(p), perm)
 		}
 	}

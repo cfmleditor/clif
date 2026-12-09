@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 )
 
 // parseBodyVarDecl handles: var name = expr inside a function body.
@@ -136,7 +137,7 @@ func (p *scriptParser) parseBodyScopedVar(scopeTok Token, scope Scope) {
 			// `scope.x = this.prop = ...` is a chained assignment — the real
 			// component comes from the continuation, so skip the ref here.
 			if p.sc.PeekSkipComments().Kind != TokDot {
-				if selfPath := strings.TrimPrefix(p.fileURI, "file://"); selfPath != "" {
+				if selfPath := fileuri.From(p.fileURI); selfPath != "" {
 					p.addRef(&ComponentRef{
 						Variable: nameTok.Value, Component: selfPath,
 						URI: uriFromString(p.fileURI), Line: conv.Uint32(p.baseLine + int(scopeTok.Line)),

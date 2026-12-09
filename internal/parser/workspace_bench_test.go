@@ -56,7 +56,7 @@ func TestBenchWorkspaceParse(t *testing.T) {
 			continue
 		}
 
-		pr := ParseWithOptions(uri.URI("file://"+f), string(data), &ParseOptions{
+		pr := ParseWithOptions(uri.File(f), string(data), &ParseOptions{
 			Resolvers:    resolvers,
 			ExtractLinks: true,
 		})
@@ -84,7 +84,7 @@ func TestBenchWorkspaceParse(t *testing.T) {
 			continue
 		}
 
-		pr := ParseWithOptions(uri.URI("file://"+f), string(data), &ParseOptions{
+		pr := ParseWithOptions(uri.File(f), string(data), &ParseOptions{
 			Resolvers:    resolvers,
 			ExtractLinks: true,
 			ExtractCalls: true,
@@ -114,7 +114,7 @@ func TestBenchWorkspaceParse(t *testing.T) {
 			continue
 		}
 
-		pr := ParseWithOptions(uri.URI("file://"+f), string(data), &ParseOptions{
+		pr := ParseWithOptions(uri.File(f), string(data), &ParseOptions{
 			Shallow: true,
 		})
 

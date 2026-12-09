@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -98,7 +99,7 @@ func (e *producerEvaluation) read(path string, env producerEnvironment) producer
 			return producerUnknown()
 		}
 
-		value := e.concrete(ref.Component, filepath.Dir(e.fd.URI.Path()))
+		value := e.concrete(ref.Component, filepath.Dir(fileuri.Path(e.fd.URI)))
 		if !found {
 			answer = value
 			found = true
@@ -418,5 +419,5 @@ func (e *producerEvaluation) methodOwner() string {
 		return e.receiver
 	}
 
-	return e.fd.URI.Path()
+	return fileuri.Path(e.fd.URI)
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -44,7 +45,7 @@ func (r *Resolver) fieldElement(call, field string, header int, caller string, p
 
 	method, arguments := calls[0].name, calls[0].args
 
-	target := pr.URI.Path()
+	target := fileuri.Path(pr.URI)
 
 	if receiver != "" && !strings.EqualFold(receiver, "this") && !strings.EqualFold(receiver, "variables") {
 		comp, _ := r.receiverComponentD(receiver, conv.Uint32(header), caller, method, pr, baseDir, nil, lookupCtx{leaf: leaf})
@@ -60,7 +61,7 @@ func (r *Resolver) fieldElement(call, field string, header int, caller string, p
 		return ""
 	}
 
-	text, err := r.readText(fd.URI.Path())
+	text, err := r.readText(fileuri.Path(fd.URI))
 	if err != nil {
 		return ""
 	}

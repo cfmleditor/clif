@@ -2,12 +2,12 @@ package resolve
 
 import (
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/confine"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -43,7 +43,7 @@ func (r *Resolver) BeanLookup(name string) string {
 	comp := parser.ResolveFromCall(`getBean("`+name+`")`, r.Resolvers)
 	if comp == "" || strings.EqualFold(comp, name) {
 		comp = r.Index.LookupBean(name)
-	} else if !filepath.IsAbs(comp) {
+	} else if !abspath.Rooted(comp) {
 		baseDir := ""
 		if len(r.WorkspaceFolders) > 0 {
 			baseDir = r.WorkspaceFolders[0]

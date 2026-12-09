@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -425,6 +426,43 @@ func ShareCallerIndex(rs []*Resolver) (restore func()) {
 	}
 }
 
+// ShareCallerHomes tells every resolver which config's resolver governs a file,
+// for a batch scan whose configs share one caller index (ShareEmptyCallerIndex).
+// With the index shared, every config reads every config's callers, and each
+// parsed them into a handler cache of its own: ContentBox's ten application
+// configs parsed 478 caller files 1,441 times, and the scan took 68% longer
+// than before the index was shared. A caller is now parsed under its own
+// config, as the report reads it, once for every resolver that asks.
+func ShareCallerHomes(rs []*Resolver, home func(path string) *Resolver) {
+	for _, r := range rs {
+		o := r.owner()
+
+		o.mu.Lock()
+		o.callerHome = home
+		o.mu.Unlock()
+	}
+}
+
+// callerParse is the parse of a file that calls a function whose argument is
+// being typed: under the resolver of the config governing the file, in the view
+// of its own application, when the run says which that is (ShareCallerHomes),
+// and under r otherwise.
+func (r *Resolver) callerParse(path string) *parser.ParseResult {
+	o := r.owner()
+
+	o.mu.RLock()
+	home := o.callerHome
+	o.mu.RUnlock()
+
+	if home != nil {
+		if q := home(path); q != nil {
+			return q.forCaller(filepath.Dir(path)).recoveredHandlerParse(path)
+		}
+	}
+
+	return r.recoveredHandlerParse(path)
+}
+
 // ShareEmptyCallerIndex gives every resolver one empty caller index, for a
 // batch run that fills it as it indexes (IndexForBatch). A workspace of several
 // configs indexes each file under its own config's resolver, and each resolver
@@ -504,7 +542,7 @@ func (r *Resolver) argumentFromCallers(variable, caller string, pr *parser.Parse
 
 	// ctx.callers is in the key: an answer worked out without inference for
 	// the arguments its callers pass on is not the answer with it.
-	key := pr.URI.Path() + "\x00" + strconv.Itoa(int(fd.Line)) + "\x00" + strings.ToLower(name) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatBool(ctx.callers)
+	key := fileuri.Path(pr.URI) + "\x00" + strconv.Itoa(int(fd.Line)) + "\x00" + strings.ToLower(name) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatBool(ctx.callers)
 
 	o.mu.RLock()
 	cached, ok := o.argCache[key]
@@ -514,7 +552,7 @@ func (r *Resolver) argumentFromCallers(variable, caller string, pr *parser.Parse
 		return cached
 	}
 
-	answer := r.inferArgument(fd, pos, pr.URI.Path(), ctx)
+	answer := r.inferArgument(fd, pos, fileuri.Path(pr.URI), ctx)
 
 	o.mu.Lock()
 	if o.argCache == nil || len(o.argCache) >= 8192 {
@@ -913,7 +951,7 @@ func (r *Resolver) cannotHold(call *parser.CallSite, pr *parser.ParseResult, fd 
 		return false
 	}
 
-	file := fd.URI.Path()
+	file := fileuri.Path(fd.URI)
 	if strings.EqualFold(m[1], strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))) || r.Index == nil {
 		return false
 	}
@@ -931,7 +969,7 @@ func (r *Resolver) cannotHold(call *parser.CallSite, pr *parser.ParseResult, fd 
 // alternatives) is fd.
 func (r *Resolver) componentCallIs(comp, funcName string, fd *parser.FunctionDef, dir string) bool {
 	for alt := range strings.SplitSeq(comp, "|") {
-		if other := r.ResolveFunc(alt, funcName, dir); other != nil && other.URI.Path() == fd.URI.Path() && other.Line == fd.Line {
+		if other := r.ResolveFunc(alt, funcName, dir); other != nil && fileuri.Path(other.URI) == fileuri.Path(fd.URI) && other.Line == fd.Line {
 			return true
 		}
 	}
@@ -1045,8 +1083,8 @@ func (r *Resolver) argumentExprComponentSource(expr []parser.Token, line uint32,
 	// contentRenderer hands itself to its utility, and a theme's renderer
 	// extends it.
 	if len(expr) == 1 && strings.EqualFold(expr[0].Value, "this") {
-		if pr.URI.IsFile() && strings.EqualFold(filepath.Ext(pr.URI.Path()), ".cfc") {
-			return r.withSubclasses(pr.URI.Path())
+		if pr.URI.IsFile() && strings.EqualFold(filepath.Ext(fileuri.Path(pr.URI)), ".cfc") {
+			return r.withSubclasses(fileuri.Path(pr.URI))
 		}
 
 		return ""
@@ -1359,7 +1397,7 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 			path := files[i]
 			i++
 
-			return parsedFile{path: path, pr: r.recoveredHandlerParse(path)}, true
+			return parsedFile{path: path, pr: r.callerParse(path)}, true
 		}, func() {}
 	}
 
@@ -1378,7 +1416,7 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 		wg.Go(func() {
 			for path := range work {
 				select {
-				case out <- parsedFile{path: path, pr: r.recoveredHandlerParse(path)}:
+				case out <- parsedFile{path: path, pr: r.callerParse(path)}:
 				case <-done:
 					return
 				}

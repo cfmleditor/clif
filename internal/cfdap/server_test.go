@@ -22,6 +22,7 @@ type fakeDbg struct {
 	onEvent   func(cfdebug.Event)
 	opts      *cfdebug.Options
 	done      chan struct{}
+	ended     sync.Once
 	bps       []cfdebug.BreakpointInfo
 	deleted   []int
 	catches   []string
@@ -154,7 +155,15 @@ func (f *fakeDbg) LocalPath(src string) string {
 }
 
 func (f *fakeDbg) Done() <-chan struct{} { return f.done }
-func (f *fakeDbg) Detach()               { f.detached.Store(true) }
+
+// Detach ends the session, as the real debugger's does: Done is closed.
+func (f *fakeDbg) Detach() {
+	f.detached.Store(true)
+	f.end()
+}
+
+// end closes done once, whether the server or the test ends the session.
+func (f *fakeDbg) end() { f.ended.Do(func() { close(f.done) }) }
 
 // client drives a Server over pipes.
 type client struct {
@@ -266,12 +275,31 @@ func start(t *testing.T) (*client, *fakeDbg) {
 		return fake, nil
 	}
 
+	ran := make(chan struct{})
+
 	go func() {
+		defer close(ran)
+
 		_ = srv.Run(inR)
 		_ = outW.Close()
 	}()
 
-	t.Cleanup(func() { _ = inW.Close() })
+	// Run ends once its input closes, and closes what it opened then (a
+	// CLIF_DAP_TRACE file): waited for, so the test's temporary directory is
+	// removed after, which Windows refuses while the file is open.
+	t.Cleanup(func() {
+		_ = inW.Close()
+
+		// What it writes as it ends (a terminated event) has to be read,
+		// or a pipe nobody reads holds it there.
+		go func() { _, _ = io.Copy(io.Discard, outR) }()
+
+		select {
+		case <-ran:
+		case <-time.After(5 * time.Second):
+			t.Error("the server did not end when its input closed")
+		}
+	})
 
 	return &client{t: t, in: inW, out: bufio.NewReader(outR)}, fake
 }
@@ -497,7 +525,7 @@ func TestTerminatedWhenTheServerGoes(t *testing.T) {
 	c.send("initialize", nil)
 	ok(t, c.send("attach", map[string]any{}))
 	c.event("initialized")
-	close(fake.done)
+	fake.end()
 	c.event("terminated")
 }
 

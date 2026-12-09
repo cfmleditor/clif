@@ -4,14 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-
-	cfpath "github.com/cfmleditor/clif/internal/path"
 
 	"github.com/cfmleditor/clif/internal/deps"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/uri"
@@ -124,7 +123,7 @@ func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index) []gr
 		URI: string(uri.File(abs)),
 		PR:  resolver.ParseFile(abs, string(content), resolve.DepsSpec()),
 		Parse: func(fileURI uri.URI) *parser.ParseResult {
-			file := strings.TrimPrefix(string(fileURI), "file://")
+			file := fileuri.From(string(fileURI))
 
 			data, err := vfs.ReadRegular(file)
 			if err != nil {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -37,11 +38,11 @@ var wheelsIncludeWrappers = map[string]string{
 // through a Global wrapper declares it, when every such include names a
 // component that does.
 func (r *Resolver) wheelsWrappedTemplateFunc(pr *parser.ParseResult, name string) *parser.FunctionDef {
-	if !pr.URI.IsFile() || !strings.EqualFold(filepath.Ext(pr.URI.Path()), ".cfm") {
+	if !pr.URI.IsFile() || !strings.EqualFold(filepath.Ext(fileuri.Path(pr.URI)), ".cfm") {
 		return nil
 	}
 
-	hosts, ok := r.wheelsTemplateHosts(pr.URI.Path())
+	hosts, ok := r.wheelsTemplateHosts(fileuri.Path(pr.URI))
 	if !ok {
 		return nil
 	}
@@ -210,7 +211,7 @@ func (r *Resolver) wheelsWrapperHost(tokens []parser.Token, i int, caller, wrapp
 	}
 
 	def := r.lookupFunc(host, wrapper, 0)
-	if def == nil || !def.URI.IsFile() || !r.wheelsIncludeWrapperProven(def.URI.Path(), wrapper) {
+	if def == nil || !def.URI.IsFile() || !r.wheelsIncludeWrapperProven(fileuri.Path(def.URI), wrapper) {
 		return ""
 	}
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -468,7 +469,7 @@ func (r *Resolver) viewPrc(variable, funcName string, pr *parser.ParseResult, tr
 		return ""
 	}
 
-	actions := r.viewActions(pr.URI.Path())
+	actions := r.viewActions(fileuri.Path(pr.URI))
 	if len(actions) == 0 {
 		return ""
 	}
@@ -518,7 +519,7 @@ func (r *Resolver) viewPrc(variable, funcName string, pr *parser.ParseResult, tr
 // viewPrcElement is the element of the collection prc.X holds in the view pr,
 // when every handler action rendering it agrees, or "".
 func (r *Resolver) viewPrcElement(name string, pr *parser.ParseResult, depth int) string {
-	actions := r.viewActions(pr.URI.Path())
+	actions := r.viewActions(fileuri.Path(pr.URI))
 	if len(actions) == 0 {
 		return ""
 	}

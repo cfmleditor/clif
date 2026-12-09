@@ -660,11 +660,11 @@ func TestDefinitionLookup(t *testing.T) {
 </cffunction>
 </cfcomponent>`
 	_ = os.WriteFile(filepath.Join(dir, "User.cfc"), []byte(cfcContent), 0o644)
-	cfcURI := uri.URI("file://" + filepath.Join(dir, "User.cfc"))
+	cfcURI := uri.File(filepath.Join(dir, "User.cfc"))
 	srv.index.IndexFile(cfcURI, cfcContent)
 
 	callerContent := `<cfset userObj = new User()><cfset result = userObj.getUser()>`
-	callerURI := uri.URI("file://" + filepath.Join(dir, "index.cfm"))
+	callerURI := uri.File(filepath.Join(dir, "index.cfm"))
 	srv.setDocument(callerURI, callerContent)
 	srv.index.IndexFile(callerURI, callerContent)
 
@@ -1115,7 +1115,7 @@ func TestDidChangeWorkspaceFoldersAdd(t *testing.T) {
 	srv := newTestServer()
 	req := makeCall(t, protocol.MethodWorkspaceDidChangeWorkspaceFolders, protocol.DidChangeWorkspaceFoldersParams{
 		Event: protocol.WorkspaceFoldersChangeEvent{
-			Added: []protocol.WorkspaceFolder{{URI: uri.URI("file://" + dir), Name: "added"}},
+			Added: []protocol.WorkspaceFolder{{URI: uri.File(dir), Name: "added"}},
 		},
 	})
 
@@ -1133,7 +1133,7 @@ func TestDidChangeWorkspaceFoldersRemove(t *testing.T) {
 	srv := newTestServer()
 	srv.index.IndexFile("file:///workspace/A/Service.cfc", "component {\nfunction svcFunc() {}\n}")
 	srv.index.IndexFile("file:///workspace/B/Other.cfc", "component {\nfunction otherFunc() {}\n}")
-	srv.workspaceRoots = []string{"/workspace/A", "/workspace/B"}
+	srv.workspaceRoots = []string{filepath.FromSlash("/workspace/A"), filepath.FromSlash("/workspace/B")}
 
 	req := makeCall(t, protocol.MethodWorkspaceDidChangeWorkspaceFolders, protocol.DidChangeWorkspaceFoldersParams{
 		Event: protocol.WorkspaceFoldersChangeEvent{
@@ -1154,8 +1154,8 @@ func TestDidChangeWorkspaceFoldersRemove(t *testing.T) {
 		t.Error("otherFunc should still be in index")
 	}
 
-	if len(srv.workspaceRoots) != 1 || srv.workspaceRoots[0] != "/workspace/B" {
-		t.Errorf("expected workspaceRoots [/workspace/B], got %v", srv.workspaceRoots)
+	if len(srv.workspaceRoots) != 1 || srv.workspaceRoots[0] != filepath.FromSlash("/workspace/B") {
+		t.Errorf("expected workspaceRoots [%s], got %v", filepath.FromSlash("/workspace/B"), srv.workspaceRoots)
 	}
 }
 
@@ -1177,10 +1177,10 @@ func TestRemoveFilesUnder(t *testing.T) {
 
 func TestDidChangeWorkspaceFoldersRemoveProtectsWorkspaceFolders(t *testing.T) {
 	srv := newTestServer()
-	srv.WorkspaceFolders = []string{"/shared/lib"}
+	srv.WorkspaceFolders = []string{filepath.FromSlash("/shared/lib")}
 	srv.index.IndexFile("file:///shared/lib/Utils.cfc", "component {\nfunction sharedUtil() {}\n}")
 	srv.index.IndexFile("file:///workspace/App.cfc", "component {\nfunction appFunc() {}\n}")
-	srv.workspaceRoots = []string{"/shared/lib", "/workspace"}
+	srv.workspaceRoots = []string{filepath.FromSlash("/shared/lib"), filepath.FromSlash("/workspace")}
 
 	req := makeCall(t, protocol.MethodWorkspaceDidChangeWorkspaceFolders, protocol.DidChangeWorkspaceFoldersParams{
 		Event: protocol.WorkspaceFoldersChangeEvent{
@@ -1414,7 +1414,7 @@ func TestCompletionDotComponentMethods(t *testing.T) {
 
 	// Set up server with a document that references the CFC
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "userObj = new models.User()\nuserObj."
 	srv.setDocument(docURI, docContent)
 
@@ -1464,7 +1464,7 @@ func TestCompletionDotPositionAware(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "models", "Order.cfc"), []byte("component {\nfunction getTotal() {}\n}"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	// myObj assigned to User on line 0, reassigned to Order on line 2
 	docContent := "myObj = new models.User()\nmyObj.getName()\nmyObj = new models.Order()\nmyObj."
 	srv.setDocument(docURI, docContent)
@@ -1502,7 +1502,7 @@ func TestCompletionDotUnscopedFromInit(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "persist.cfc"), []byte("component {\nfunction templateFunction() {}\nfunction otherMethod() {}\n}"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "service.cfc"))
+	docURI := uri.File(filepath.Join(dir, "service.cfc"))
 	docContent := `<cfcomponent>
 	<cfset VARIABLES._parent = StructNew() />
 	<cffunction name="init" returntype="struct">
@@ -1558,7 +1558,7 @@ func TestDefinitionDotQualifiedCall(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "persist.cfc"), []byte("component {\nfunction someMethod() {}\n}"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "service.cfc"))
+	docURI := uri.File(filepath.Join(dir, "service.cfc"))
 	docContent := "VARIABLES.persist = createObject(\"component\",\"persist\").init()\npersist.someMethod()"
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -1594,7 +1594,7 @@ func TestDefinitionDotQualifiedCallViaNew(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "Widget.cfc"), []byte("component {\nfunction render() {}\n}"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "caller.cfc"))
+	docURI := uri.File(filepath.Join(dir, "caller.cfc"))
 	docContent := "widget = new Widget()\nwidget.render()"
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -1631,7 +1631,7 @@ func TestDefinitionDotQualifiedCallViaDottedNew(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "models", "User.cfc"), []byte("component {\nfunction getName() {}\n}"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "caller.cfc"))
+	docURI := uri.File(filepath.Join(dir, "caller.cfc"))
 	docContent := "user = new models.User()\nuser.getName()"
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -1667,7 +1667,7 @@ func TestDefinitionCfInvokeMethodAttribute(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "Widget.cfc"), []byte("<cfcomponent>\n<cffunction name=\"render\">\n</cffunction>\n</cfcomponent>"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "caller.cfm"))
+	docURI := uri.File(filepath.Join(dir, "caller.cfm"))
 	docContent := `<cfinvoke component="Widget" method="render">`
 	srv.setDocument(docURI, docContent)
 
@@ -1752,7 +1752,7 @@ func TestDefinitionComponentResolver(t *testing.T) {
 	}
 	srv.WorkspaceFolders = []string{dir}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "caller.cfc"))
+	docURI := uri.File(filepath.Join(dir, "caller.cfc"))
 	docContent := "svc = getService(\"timetable\")\nsvc.getSchedule()"
 	srv.setDocument(docURI, docContent)
 	pr := parser.Parse(docURI, docContent, srv.cfResolvers())
@@ -1792,11 +1792,11 @@ func TestDefinitionMultipleMatchesReturnsAll(t *testing.T) {
 	// Two CFCs with same function name
 	_ = os.WriteFile(filepath.Join(dir, "Service1.cfc"), []byte("<cfcomponent>\n<cffunction name=\"doWork\">\n</cffunction>\n</cfcomponent>"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "Service2.cfc"), []byte("<cfcomponent>\n<cffunction name=\"doWork\">\n</cffunction>\n</cfcomponent>"), 0o644)
-	srv.index.IndexFile(uri.URI("file://"+filepath.Join(dir, "Service1.cfc")), "<cfcomponent>\n<cffunction name=\"doWork\">\n</cffunction>\n</cfcomponent>")
-	srv.index.IndexFile(uri.URI("file://"+filepath.Join(dir, "Service2.cfc")), "<cfcomponent>\n<cffunction name=\"doWork\">\n</cffunction>\n</cfcomponent>")
+	srv.index.IndexFile(uri.File(filepath.Join(dir, "Service1.cfc")), "<cfcomponent>\n<cffunction name=\"doWork\">\n</cffunction>\n</cfcomponent>")
+	srv.index.IndexFile(uri.File(filepath.Join(dir, "Service2.cfc")), "<cfcomponent>\n<cffunction name=\"doWork\">\n</cffunction>\n</cfcomponent>")
 
 	// Caller assigns svc via new Service1, so it resolves to Service1
-	callerURI := uri.URI("file://" + filepath.Join(dir, "caller.cfm"))
+	callerURI := uri.File(filepath.Join(dir, "caller.cfm"))
 	callerContent := "<cfset svc = new Service1()>\n<cfset result = svc.doWork()>"
 	srv.setDocument(callerURI, callerContent)
 	srv.index.IndexFile(callerURI, callerContent)
@@ -1868,13 +1868,13 @@ func TestDefinitionQualifiedCallExcludesCurrentFile(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "Helper.cfc"), []byte("component {\nfunction doStuff() {}\n}"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "caller.cfc"))
+	docURI := uri.File(filepath.Join(dir, "caller.cfc"))
 	// helper is assigned via createObject, then we call helper.doStuff()
 	docContent := "helper = createObject(\"component\",\"Helper\")\nhelper.doStuff()"
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
 	// Also index a doStuff in the current file to verify it's excluded for qualified calls
-	srv.index.IndexFile(uri.URI("file://"+filepath.Join(dir, "caller.cfc")), docContent)
+	srv.index.IndexFile(uri.File(filepath.Join(dir, "caller.cfc")), docContent)
 
 	req := makeCall(t, protocol.MethodTextDocumentDefinition, protocol.DefinitionParams{
 		TextDocumentPositionParams: protocol.TextDocumentPositionParams{
@@ -1908,7 +1908,7 @@ func TestDefinitionCfInvokeWithDottedComponent(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "models", "Widget.cfc"), []byte("<cfcomponent>\n<cffunction name=\"render\">\n</cffunction>\n</cfcomponent>"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "caller.cfm"))
+	docURI := uri.File(filepath.Join(dir, "caller.cfm"))
 	docContent := `<cfinvoke component="models.Widget" method="render">`
 	srv.setDocument(docURI, docContent)
 
@@ -1987,7 +1987,7 @@ func TestDefinitionMappingResolution(t *testing.T) {
 	srv := newTestServer()
 	srv.Mappings = map[string]string{"models": modelsDir}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "app", "caller.cfc"))
+	docURI := uri.File(filepath.Join(dir, "app", "caller.cfc"))
 	docContent := "user = new models.User()\nuser.getName()"
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -2024,10 +2024,10 @@ func TestDefinitionCaseInsensitiveFunctionLookup(t *testing.T) {
 	srv.WorkspaceFolders = []string{dir}
 
 	_ = os.WriteFile(filepath.Join(dir, "Service.cfc"), []byte("component {\nfunction getUser() {}\n}"), 0o644)
-	cfcURI := uri.URI("file://" + filepath.Join(dir, "Service.cfc"))
+	cfcURI := uri.File(filepath.Join(dir, "Service.cfc"))
 	srv.index.IndexFile(cfcURI, "component {\nfunction getUser() {}\n}")
 
-	callerURI := uri.URI("file://" + filepath.Join(dir, "caller.cfm"))
+	callerURI := uri.File(filepath.Join(dir, "caller.cfm"))
 	callerContent := "<cfset svc = new Service()>\n<cfset result = svc.GETUSER()>"
 	srv.setDocument(callerURI, callerContent)
 	srv.index.IndexFile(callerURI, callerContent)
@@ -2065,7 +2065,7 @@ func TestCompletionDotInvokedTrigger(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "models", "User.cfc"), []byte("component {\nfunction getName() {}\n}"), 0o644)
 
 	srv := newTestServer()
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "userObj = new models.User()\nuserObj."
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -2107,7 +2107,7 @@ func TestCompletionDotAfterCallExpression(t *testing.T) {
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := `<cfset result = getService("tours").`
 	srv.setDocument(docURI, docContent)
 
@@ -2152,7 +2152,7 @@ func TestSignatureHelpQualifiedCall(t *testing.T) {
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := `<cfset var svc = getService("tours")>` + "\n" + `<cfset result = svc.getParameters(`
 	srv.setDocument(docURI, docContent)
 
@@ -2197,7 +2197,7 @@ func TestHoverUserDefinedFunction(t *testing.T) {
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "myObj = new models.User()\nmyObj.getName()"
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -2237,7 +2237,7 @@ func TestSignatureHelpInlineCallExpression(t *testing.T) {
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := `<cfset result = getService("tours").getParameters(`
 	srv.setDocument(docURI, docContent)
 
@@ -2326,7 +2326,7 @@ func TestHoverQualifiedCallExpression(t *testing.T) {
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "<cfset var svc = getService(\"general\")>\n<cfset result = svc.getYearGroups()>"
 	srv.setDocument(docURI, docContent)
 
@@ -2367,7 +2367,7 @@ func TestDocumentLinkResolve(t *testing.T) {
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	srv.setDocument(docURI, `<cfinclude template="header.cfm">`)
 
 	// Test documentLink request
@@ -2484,7 +2484,7 @@ func TestCompletionDotAfterVariableRef(t *testing.T) {
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "svc = getService(\"general\")\nsvc."
 	srv.setDocument(docURI, docContent)
 
@@ -2568,7 +2568,7 @@ func TestResolverSingleQuotesMatch(t *testing.T) {
 		{Match: `getService("$1")`, Resolve: "packages.$1.service", Prefix: "getService"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	// Single quotes in source, double quotes in resolver pattern
 	docContent := "svc = getService('teacher')\nsvc."
 	srv.setDocument(docURI, docContent)
@@ -2672,7 +2672,7 @@ func TestDefinitionViaRegexResolver(t *testing.T) {
 		{Match: `kernel\.get([A-Za-z0-9_]+)\(\)`, Resolve: "packages.$1.service", Prefix: "kernel.get"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "svc = SERVER.kernel.getFinance()\nsvc.getReport()"
 	srv.setDocument(docURI, docContent)
 
@@ -2906,7 +2906,7 @@ func TestCompletionDotAfterNewExpression(t *testing.T) {
 
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "obj = new models.User()\nobj."
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -2979,7 +2979,7 @@ func TestResolverMultipleCaptures(t *testing.T) {
 		{Match: `getBean("$1", "$2")`, Resolve: "packages.$2.dao.$1", Prefix: "getBean"},
 	}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "dao = getBean(\"UserDAO\", \"admin\")\ndao."
 	srv.setDocument(docURI, docContent)
 
@@ -3054,7 +3054,7 @@ func TestCompletionDotAfterCreateObject(t *testing.T) {
 
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "obj = createObject('component','models.Order')\nobj."
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -3211,11 +3211,11 @@ func TestResolveMappings(t *testing.T) {
 		"lib":    "/absolute/lib",
 	}, "/project")
 
-	if result["models"] != "/project/src/models" {
+	if filepath.ToSlash(result["models"]) != "/project/src/models" {
 		t.Errorf("models: got %q, want /project/src/models", result["models"])
 	}
 
-	if result["lib"] != "/absolute/lib" {
+	if filepath.ToSlash(result["lib"]) != "/absolute/lib" {
 		t.Errorf("lib: got %q, want /absolute/lib", result["lib"])
 	}
 }
@@ -3602,7 +3602,7 @@ func TestHoverQualifiedOverridesBuiltin(t *testing.T) {
 
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "widget = new models.Widget()\nwidget.len()"
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -4140,7 +4140,7 @@ func TestDefinitionViaCreateObject(t *testing.T) {
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := `<cfset obj = createObject("component","models.Order")>
 <cfset total = obj.getTotal()>`
 	srv.setDocument(docURI, docContent)
@@ -4171,7 +4171,7 @@ func TestCompletionViaCreateObject(t *testing.T) {
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
 
-	docURI := uri.URI("file://" + filepath.Join(dir, "test.cfm"))
+	docURI := uri.File(filepath.Join(dir, "test.cfm"))
 	docContent := "<cfset obj = createObject(\"component\",\"models.Order\")>\n<cfset x = obj."
 	srv.setDocument(docURI, docContent)
 	srv.index.IndexFile(docURI, docContent)
@@ -4222,7 +4222,7 @@ func TestDefinitionViaBeanProperty(t *testing.T) {
 		return variables.userDAO.getAll();
 	}
 }`
-	docURI := uri.URI("file://" + filepath.Join(dir, "Service.cfc"))
+	docURI := uri.File(filepath.Join(dir, "Service.cfc"))
 	srv.setDocument(docURI, cfcContent)
 
 	// Parse with bean lookup from Application.cfc
@@ -4271,7 +4271,7 @@ func TestCompletionViaBeanProperty(t *testing.T) {
 		variables.userDAO.
 	}
 }`
-	docURI := uri.URI("file://" + filepath.Join(dir, "Service.cfc"))
+	docURI := uri.File(filepath.Join(dir, "Service.cfc"))
 	srv.setDocument(docURI, cfcContent)
 
 	pr := parser.ParseWithOptions(docURI, cfcContent, &parser.ParseOptions{
@@ -4327,7 +4327,7 @@ func TestBeansTestdata_InjectResolution(t *testing.T) {
 	// Parse PropertyTest.cfc with bean lookup
 	ptPath := filepath.Join(dir, "PropertyTest.cfc")
 	ptContent, _ := os.ReadFile(ptPath)
-	ptURI := uri.URI("file://" + ptPath)
+	ptURI := uri.File(ptPath)
 	pr := parser.ParseWithOptions(ptURI, string(ptContent), &parser.ParseOptions{
 		BeanLookup: srv.index.LookupBean,
 	})
@@ -4337,7 +4337,7 @@ func TestBeansTestdata_InjectResolution(t *testing.T) {
 	// Index UserDAO.cfc
 	daoPath := filepath.Join(dir, "dao", "UserDAO.cfc")
 	daoContent, _ := os.ReadFile(daoPath)
-	daoURI := uri.URI("file://" + daoPath)
+	daoURI := uri.File(daoPath)
 	srv.index.IndexFile(daoURI, string(daoContent))
 
 	// Test: variables.userDAO.getById should resolve to UserDAO.cfc
@@ -4380,7 +4380,7 @@ func TestBeansTestdata_PositionalTypeResolution(t *testing.T) {
 	// Parse PositionalProps.cfc — has "property UserDAO userDAO;"
 	ppPath := filepath.Join(dir, "PositionalProps.cfc")
 	ppContent, _ := os.ReadFile(ppPath)
-	ppURI := uri.URI("file://" + ppPath)
+	ppURI := uri.File(ppPath)
 	pr := parser.ParseWithOptions(ppURI, string(ppContent), &parser.ParseOptions{
 		BeanLookup: srv.index.LookupBean,
 	})
@@ -4409,7 +4409,7 @@ func TestBeansTestdata_ServiceInjectResolution(t *testing.T) {
 	// Parse BeanUserService.cfc
 	svcPath := filepath.Join(dir, "services", "BeanUserService.cfc")
 	svcContent, _ := os.ReadFile(svcPath)
-	svcURI := uri.URI("file://" + svcPath)
+	svcURI := uri.File(svcPath)
 	pr := parser.ParseWithOptions(svcURI, string(svcContent), &parser.ParseOptions{
 		BeanLookup: srv.index.LookupBean,
 	})

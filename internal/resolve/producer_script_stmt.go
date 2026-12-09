@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -109,10 +110,10 @@ func (r *Resolver) producerScalarSelfSetter(method *producerMethod, fd *parser.F
 	}
 
 	if receiver == "" {
-		receiver = fd.URI.Path()
+		receiver = fileuri.Path(fd.URI)
 	}
 
-	if r.ResolveFunc(receiver, strings.TrimPrefix(assignment.target, "this."), filepath.Dir(fd.URI.Path())) != nil {
+	if r.ResolveFunc(receiver, strings.TrimPrefix(assignment.target, "this."), filepath.Dir(fileuri.Path(fd.URI))) != nil {
 		return false
 	}
 

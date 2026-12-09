@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 )
 
@@ -615,7 +616,7 @@ func (p *tagParser) checkSetRHSStr(rhs, varName string, line int) {
 
 	switch {
 	case strings.EqualFold(rhs, "this"):
-		if selfPath := strings.TrimPrefix(p.fileURI, "file://"); selfPath != "" {
+		if selfPath := fileuri.From(p.fileURI); selfPath != "" {
 			p.addRef(&ComponentRef{
 				Variable: varName, Component: selfPath,
 				URI: uriFromString(p.fileURI), Line: conv.Uint32(line),

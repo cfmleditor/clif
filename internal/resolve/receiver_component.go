@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -173,7 +175,7 @@ func (r *Resolver) speculativeReceiverOver(variable, comp string, member bool, c
 		return "", false
 	}
 
-	key := SpeculativeReceiver{File: pr.URI.Path(), Caller: caller, Variable: strings.ToLower(variable)}
+	key := SpeculativeReceiver{File: fileuri.Path(pr.URI), Caller: caller, Variable: strings.ToLower(variable)}
 
 	guess := r.SpeculativeReceivers[key]
 
@@ -932,7 +934,7 @@ func (r *Resolver) componentExists(component, baseDir string) bool {
 			continue
 		case strings.HasPrefix(alt, "$"):
 			return true
-		case filepath.IsAbs(alt):
+		case abspath.Rooted(alt):
 			for _, p := range []string{alt, alt + ".cfc"} {
 				if info, err := r.fs().Stat(p); err == nil && !info.IsDir() {
 					return true

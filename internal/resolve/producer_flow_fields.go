@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -18,7 +19,7 @@ func (e *producerEvaluation) sharedFieldContract(path string, allowPrimitive boo
 		return producerUnknown()
 	}
 
-	source := e.resolver.sourceInfo(e.fd.URI.Path())
+	source := e.resolver.sourceInfo(fileuri.Path(e.fd.URI))
 	methods := sourcePlans(source).all()
 	component := ""
 	found := false
@@ -218,7 +219,7 @@ func (e *producerEvaluation) guardedField(path string) bool {
 
 	name, ok := strings.CutPrefix(path, "request.")
 
-	return ok && name != "" && !strings.Contains(name, ".") && e.resolver.requestWrittenBy(name, e.fd.URI.Path())
+	return ok && name != "" && !strings.Contains(name, ".") && e.resolver.requestWrittenBy(name, fileuri.Path(e.fd.URI))
 }
 
 // requestWriterComponents is what every other file that can write the request
@@ -231,7 +232,7 @@ func (e *producerEvaluation) guardedField(path string) bool {
 // request._framework_one in their own Application.cfc.
 func (e *producerEvaluation) requestWriterComponents(path string) (files []string, ok bool) {
 	name := strings.TrimPrefix(path, "request.")
-	file := e.fd.URI.Path()
+	file := fileuri.Path(e.fd.URI)
 
 	for _, writer := range e.resolver.requestWriters()[name] {
 		if cfpath.SamePath(writer, file) || e.resolver.otherApplication(file, writer) {
