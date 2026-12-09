@@ -661,7 +661,76 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 		scan(txt[innerStart:len(txt)-1], tag.Start+innerStart)
 	}
 
+	// The #...# expressions CFML evaluates in tag regions: every CF tag's
+	// attributes (<cfloop array="#items#">) and a <cfoutput>'s body.
+	src := fc.Text()
+	outputOpen := -1
+
+	for _, tag := range parser.CFTags(src) {
+		if !tag.Close {
+			txt := tag.Text()
+			forEachHashExpression(txt, func(expr string, off int) { scan(expr, tag.Start+off) })
+		}
+
+		if strings.EqualFold(tag.Name, "cfoutput") {
+			switch {
+			case !tag.Close && !strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>"):
+				outputOpen = tag.Start + len(tag.Text())
+			case tag.Close && outputOpen >= 0 && outputOpen <= tag.Start:
+				forEachHashExpression(src[outputOpen:tag.Start], func(expr string, off int) { scan(expr, outputOpen+off) })
+
+				outputOpen = -1
+			}
+		}
+
+		// A loop's variable: <cfloop index="i">, item="oThing", index="local.x".
+		if !tag.Close && strings.EqualFold(tag.Name, "cfloop") {
+			for _, attr := range []string{"index", "item"} {
+				v, ok := tag.Attr(attr)
+				if !ok || strings.ContainsAny(v, "#") || strings.TrimSpace(v) == "" {
+					continue
+				}
+
+				v = strings.TrimSpace(v)
+				if !strings.Contains(v, ".") {
+					sites = append(sites, varNameSite{name: v, offset: tag.Start})
+				} else if scope, name, _ := strings.Cut(v, "."); cfmlScopes[strings.ToLower(scope)] {
+					sites = append(sites, varNameSite{name: name, offset: tag.Start, ignoreAllCaps: true})
+				}
+			}
+		}
+	}
+
 	return sites
+}
+
+// forEachHashExpression calls fn with every #...# expression in text and its
+// offset, a ## being a literal hash.
+func forEachHashExpression(text string, fn func(expr string, off int)) {
+	for i := 0; i < len(text); {
+		open := strings.IndexByte(text[i:], '#')
+		if open < 0 {
+			return
+		}
+
+		open += i
+		if open+1 < len(text) && text[open+1] == '#' {
+			i = open + 2
+
+			continue
+		}
+
+		closeRel := strings.IndexByte(text[open+1:], '#')
+		if closeRel < 0 {
+			return
+		}
+
+		if expr := text[open+1 : open+1+closeRel]; strings.TrimSpace(expr) != "" {
+			fn(expr, open+1)
+		}
+
+		i = open + 1 + closeRel + 1
+	}
 }
 
 func extractHashRootIdents(s string) []string {
@@ -756,6 +825,40 @@ func scanScriptVarNameSites(text string, baseOffset int, bodies *spanIndex) []va
 			ignoreCaps := low == "this" || low == "variables"
 			sites = append(sites, varNameSite{name: toks[i+2].Value, offset: baseOffset + toks[i+2].Offset, ignoreAllCaps: ignoreCaps})
 			i += 2
+
+			continue
+		}
+
+		// A `new` or `import` path names a component, not variables:
+		// `new models.User()` reads neither models nor User.
+		if (low == "new" || low == "import") && prevKind != parser.TokDot {
+			j := i + 1
+			for j < len(toks) && (toks[j].Kind == parser.TokIdent || toks[j].Kind == parser.TokDot) {
+				j++
+			}
+
+			i = j - 1
+
+			continue
+		}
+
+		// A member, at any depth, read or written (prc.oCurrentAuthor,
+		// getFoo().oAfterCall): CFLint checks every reference by name, not only
+		// a declaration. A method call (`.hasPermission(`) is no variable.
+		if prevKind == parser.TokDot {
+			if (i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen) && !cfmlKeywords[low] {
+				sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset, ignoreAllCaps: true})
+			}
+
+			continue
+		}
+
+		// The root of a dotted name (qq in qq.rrr, an argument's too), but not
+		// a scope, which case 2 took, nor ColdBox's rc and prc, which CFLint
+		// leaves alone.
+		if i+2 < len(toks) && toks[i+1].Kind == parser.TokDot && toks[i+2].Kind == parser.TokIdent &&
+			!cfmlKeywords[low] && low != "rc" && low != "prc" {
+			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset, ignoreAllCaps: true})
 
 			continue
 		}
