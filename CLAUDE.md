@@ -238,6 +238,10 @@ The binary is an LSP server by default; `os.Args[1]` selects a subcommand
 | `deps` | `deps [--mermaid] <dir-or-file> [...]` — transitive dependency graph, built through `deps.Build` so the CLI and `clif.exportDeps` answer alike |
 | `graph` | `graph [--level function\|call\|file\|package] [--format text\|json\|jsonl\|dot\|mermaid\|html] [--db <file>] [--out <f>] [--live\|--detached\|--from <id>] [--under <p>] <dir> [...]` — whole-project code map |
 | `mcp` | `mcp [--db <file>] [--root <dir>] [--allow-lint] [--allow-debug] [--map-only] [--no-explain]` — serve the workspace over MCP on stdio: unresolved, refs and explain from source, the map's tools with `--db`, CFLint with `--allow-lint`, a step debugger for a running server with `--allow-debug`. Writes nothing: the map is opened read-only (`store.OpenReadOnly`), and every path a tool is given must lie under `--root` (or the map's root, or the working directory) after symlinks |
+| `lint` | `lint [options] <path> [...]` or `lint --staged \| --changed <ref> [--changed-lines]` — lint with the engine `linting.engine` names (native by default; `--engine cflint\|native\|hybrid`), honouring `.cflintrc` and `@CFLintIgnore`. `--format report\|text\|json\|sarif\|sonar`, `--write` the config's known-issues reports, `--compare` native against CFLint (CFLint one file at a time) |
+| `suppressions` | `suppressions [--format text\|json] [--baseline <file> [--update-baseline]] <path> [...]` — count `@CFLintIgnore` and `// cflint ignore:` suppressions by rule, and fail when they rise above a baseline |
+| `hook` | `hook install\|uninstall\|check`, `hook run pre-commit` — the git pre-commit hook that lints what is staged |
+| `routes` | `routes [options] <dir> [...]` — the framework routes in a workspace and what each resolves to, to check a `routes` config block against the code |
 | `explain` | `explain [--root <dir>] [--no-infer-args] <file> <line> [call-substring]` — trace how a call site resolved, and what the unresolved report does with it |
 | `unresolved-diff` | `unresolved-diff [--show <n>] [--root <dir>] <before.json> <after.json>` — compare two `unresolved --json` runs finding by finding, the removed and added grouped by reason. How to judge a resolution change: run the old and the new build over a corpus, save each `--json`, diff them (`make resolution-report BASELINE=… SHOW=5` does the same through `unresolved.Diff`) |
 | `debug` | `debug [--map <server>=<local>] [--src <dir>] [--break <file>:<line>] [--suspend-all] [--java] [--engine adobe\|lucee] [--dap [--listen <addr>] [--trace <file>]] [--connect <host:port>] [--secret <s>] [[host:]port]` — interactive CFML debugger for a running server: Adobe ColdFusion over JDWP (`cmd/clif/debug*.go` over `internal/cfdebug`), Lucee through its own DAP debugger; `--dap` serves the Debug Adapter Protocol to an editor; see [`debugger.md`](.ai/docs/guide/debugger.md) |
@@ -404,11 +408,13 @@ the user-facing view and all `formatting` defaults.
 | `javaStubsPath` | Auto-synthesizes a `createObject("java", "X")` → `<javaStubsPath>.X` resolver |
 | `formatting` | Formatter options |
 | `linting.enabled` | Enable CFLint diagnostics |
+| `linting.engine` | Lint backend: `native` (default, in process, `internal/lint`), `cflint` (the CFLint binary) or `hybrid` (native, falling back to CFLint for rules a `.cflintrc` enables that native lacks). `config.NormalizeLintEngine` is every reader's one definition; an unknown name is an error, not CFLint |
 | `linting.minSeverity` | Least severe CFLint level reported, on CFLint's own scale (`FATAL`…`COSMETIC`); unset reports everything. See `mapSeverity` and `MeetsFloor` (`internal/lint/report`) in [`lsp.md`](.ai/docs/guide/lsp.md) |
 | `check` | What `clif check` runs (`checks`, default `["cflint"]`) and, per check, `maxFindings`, `baseline` and (cflint) `minSeverity`. Merged key by key (`mergeCheck`); `config.ResolveCheck` |
 | `references.enabled` | Answer `textDocument/references` (off by default; see [`lsp.md`](.ai/docs/guide/lsp.md)) |
 | `features` | Per-capability switches: Every switch defaults **on** (`documentHighlight`, `watchedFiles`, `rangeFormatting`, `folding`, `typeDefinition`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, `semanticTokens`, …) and is an opt-out, for when one misbehaves; `references` is the capability that is still off unless asked for. See "`features`" in [`lsp.md`](.ai/docs/guide/lsp.md) |
 | `completions` | `tagSnippets`, `functionSnippets`, `globalFunctionResolution` |
+| `docBlock` | What `/**` expands to: `gap` (a blank ` *` line between the hint and the tags, default on) and `extra` tags added to every block (`internal/server/docblock.go`) |
 | `debug` | Verbose zap development logging to stderr. Without it `Debug` records are dropped before anything is formatted, and never reach the client as `window/logMessage` (`TestDebugRecordsNeedTheDebugFlag`) |
 
 ## Debugging why a call site resolved (or didn't)
