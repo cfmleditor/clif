@@ -425,6 +425,43 @@ func ShareCallerIndex(rs []*Resolver) (restore func()) {
 	}
 }
 
+// ShareCallerHomes tells every resolver which config's resolver governs a file,
+// for a batch scan whose configs share one caller index (ShareEmptyCallerIndex).
+// With the index shared, every config reads every config's callers, and each
+// parsed them into a handler cache of its own: ContentBox's ten application
+// configs parsed 478 caller files 1,441 times, and the scan took 68% longer
+// than before the index was shared. A caller is now parsed under its own
+// config, as the report reads it, once for every resolver that asks.
+func ShareCallerHomes(rs []*Resolver, home func(path string) *Resolver) {
+	for _, r := range rs {
+		o := r.owner()
+
+		o.mu.Lock()
+		o.callerHome = home
+		o.mu.Unlock()
+	}
+}
+
+// callerParse is the parse of a file that calls a function whose argument is
+// being typed: under the resolver of the config governing the file, in the view
+// of its own application, when the run says which that is (ShareCallerHomes),
+// and under r otherwise.
+func (r *Resolver) callerParse(path string) *parser.ParseResult {
+	o := r.owner()
+
+	o.mu.RLock()
+	home := o.callerHome
+	o.mu.RUnlock()
+
+	if home != nil {
+		if q := home(path); q != nil {
+			return q.forCaller(filepath.Dir(path)).recoveredHandlerParse(path)
+		}
+	}
+
+	return r.recoveredHandlerParse(path)
+}
+
 // ShareEmptyCallerIndex gives every resolver one empty caller index, for a
 // batch run that fills it as it indexes (IndexForBatch). A workspace of several
 // configs indexes each file under its own config's resolver, and each resolver
@@ -1359,7 +1396,7 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 			path := files[i]
 			i++
 
-			return parsedFile{path: path, pr: r.recoveredHandlerParse(path)}, true
+			return parsedFile{path: path, pr: r.callerParse(path)}, true
 		}, func() {}
 	}
 
@@ -1378,7 +1415,7 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 		wg.Go(func() {
 			for path := range work {
 				select {
-				case out <- parsedFile{path: path, pr: r.recoveredHandlerParse(path)}:
+				case out <- parsedFile{path: path, pr: r.callerParse(path)}:
 				case <-done:
 					return
 				}

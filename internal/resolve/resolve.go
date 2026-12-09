@@ -79,7 +79,12 @@ type Resolver struct {
 	// The build locks are outside pathCaches: InvalidatePaths replaces that
 	// struct whole, and a lock held by a build in progress would be replaced
 	// by an unlocked one, which the build's Unlock then aborts on.
-	callerBuild     sync.Mutex        // held while callerIdx is built; see buildCallerIndexOnce
+	callerBuild sync.Mutex // held while callerIdx is built; see buildCallerIndexOnce
+	// callerHome is the resolver of the config governing a file, for a batch
+	// scan of several configs (ShareCallerHomes); nil parses a caller under
+	// the resolver asking. Outside pathCaches, as the caller index's sharing is
+	// for the whole run. Read and written under mu, on the owner.
+	callerHome      func(path string) *Resolver
 	tagSitesBuild   sync.Mutex        // one customTagSites build at a time
 	exprKeys        []string          // ExpressionMappings' keys in the order they apply
 	resolverSets    sync.Map          // resolverSetKey → *parser.ResolverSet, every parse with that slice sharing it (parseResolverSet)

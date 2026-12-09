@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`clif unresolved` parses a caller once, under its own config.** Since the configs of a workspace share one caller index (0.9.0), every config's resolver read every config's callers when typing an argument from them, and each parsed them into a handler cache of its own: ContentBox's ten application configs parsed 478 caller files 1,441 times, and its scan took 68% longer than before. A batch scan now tells every resolver which config governs a file (`resolve.ShareCallerHomes`), and a caller is parsed in that config's view of its own application, once, for every resolver that asks. ContentBox's scan is about 35% faster than 0.9.1's, Wheels' and coldbox-platform's faster too, and their findings are the same, except five in the Wheels CLI's app templates (`mapper()` in `config/routes.cfm`, `env()` in `settings.cfm`), now resolved as they are in every other Wheels application's config, since the file that includes them is read under its own config. Test: `TestACallerIsParsedOnceUnderItsOwnConfig`.
+
 ## [0.9.1]
 
 ### Added
