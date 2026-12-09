@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -60,7 +61,7 @@ func (r *Resolver) presideSuperClassField(name string, pr *parser.ParseResult) s
 		return ""
 	}
 
-	chain := r.extendsChainOf(pr.URI.Path())
+	chain := r.extendsChainOf(fileuri.Path(pr.URI))
 	if len(chain) == 0 {
 		return ""
 	}

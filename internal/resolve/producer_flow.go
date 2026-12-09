@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -162,7 +163,7 @@ func (e *producerEvaluation) call(fd *parser.FunctionDef, receiver string, argum
 
 	forwarding := false
 	if method != nil && len(instances) > 0 && instances[0] != nil && instances[0].valid {
-		forwarding = !instanceSetter(method.body) && instanceSetterContract(fd.Name, sourcePlans(e.resolver.sourceInfo(fd.URI.Path())).all(), instances[0].values, nil)
+		forwarding = !instanceSetter(method.body) && instanceSetterContract(fd.Name, sourcePlans(e.resolver.sourceInfo(fileuri.Path(fd.URI))).all(), instances[0].values, nil)
 	}
 
 	if method != nil && len(instances) > 0 && instances[0] != nil && instances[0].valid && instanceSetter(method.body) {
@@ -207,13 +208,13 @@ func (e *producerEvaluation) call(fd *parser.FunctionDef, receiver string, argum
 					ret = self
 				}
 
-				return e.concrete(ret, filepath.Dir(fd.URI.Path()))
+				return e.concrete(ret, filepath.Dir(fileuri.Path(fd.URI)))
 			}
 		}
 	}
 
 	if ret := e.resolver.argumentFreeReturn(fd); ret != "" {
-		return e.concrete(ret, filepath.Dir(fd.URI.Path()))
+		return e.concrete(ret, filepath.Dir(fileuri.Path(fd.URI)))
 	}
 
 	if method == nil || producerAugmentsReturn(method.body) && !e.resolver.producerScalarSelfSetter(method, fd, receiver) {
@@ -233,7 +234,7 @@ func (e *producerEvaluation) call(fd *parser.FunctionDef, receiver string, argum
 
 	local.receiver = receiver
 	if receiver == "" && producerReturnsThis(method.body) {
-		local.receiver = fd.URI.Path()
+		local.receiver = fileuri.Path(fd.URI)
 	}
 
 	local.depth++
@@ -253,7 +254,7 @@ func (e *producerEvaluation) declaredReturnValue(fd *parser.FunctionDef, receive
 			ret = self
 		}
 
-		return e.concrete(ret, filepath.Dir(fd.URI.Path()))
+		return e.concrete(ret, filepath.Dir(fileuri.Path(fd.URI)))
 	}
 
 	return producerUnknown()
@@ -273,7 +274,7 @@ func abstractReturnValue(ret string) producerValue {
 // parameter, when that decides it: unknown for a mode defaulted to anything
 // but a literal, the receiver when the call selects the self mode.
 func (e *producerEvaluation) selfModeReturn(fd *parser.FunctionDef, receiver string, arguments map[string]producerValue) (producerValue, bool) {
-	source := e.resolver.sourceMethods(fd.URI.Path())[strings.ToLower(fd.Name)]
+	source := e.resolver.sourceMethods(fileuri.Path(fd.URI))[strings.ToLower(fd.Name)]
 	if source.selfDefaultParam != "" && !source.literalDefaults {
 		return producerUnknown(), true
 	}
@@ -363,7 +364,7 @@ func (e *producerEvaluation) selfModeSelected(fd *parser.FunctionDef, name strin
 // plan whose parameters are not fd's describes another version of the
 // function, and binding arguments by position through it would misplace them.
 func (r *Resolver) producerFor(fd *parser.FunctionDef) *producerMethod {
-	method := sourcePlans(r.sourceInfo(fd.URI.Path())).get(strings.ToLower(fd.Name))
+	method := sourcePlans(r.sourceInfo(fileuri.Path(fd.URI))).get(strings.ToLower(fd.Name))
 	if method == nil || len(method.parameters) != len(fd.Arguments) {
 		return nil
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -173,7 +174,7 @@ func (r *Resolver) speculativeReceiverOver(variable, comp string, member bool, c
 		return "", false
 	}
 
-	key := SpeculativeReceiver{File: pr.URI.Path(), Caller: caller, Variable: strings.ToLower(variable)}
+	key := SpeculativeReceiver{File: fileuri.Path(pr.URI), Caller: caller, Variable: strings.ToLower(variable)}
 
 	guess := r.SpeculativeReceivers[key]
 

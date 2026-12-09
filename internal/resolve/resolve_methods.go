@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -306,7 +307,7 @@ func (r *Resolver) sharedGetterReturn(fd *parser.FunctionDef, startupVisiting ma
 		return ""
 	}
 
-	dir := filepath.Dir(fd.URI.Path())
+	dir := filepath.Dir(fileuri.Path(fd.URI))
 
 	comp := r.startupComponentWithVisiting(path, dir, nil, startupVisiting)
 	if comp == "" || strings.HasPrefix(comp, "$") {
@@ -347,7 +348,7 @@ func (r *Resolver) returnViaComponent(fd *parser.FunctionDef, depth int, budget 
 
 	*budget--
 
-	target := r.ResolveFunc(via.Component, via.Method, filepath.Dir(fd.URI.Path()))
+	target := r.ResolveFunc(via.Component, via.Method, filepath.Dir(fileuri.Path(fd.URI)))
 	if target == nil {
 		return ""
 	}

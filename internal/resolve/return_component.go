@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/nativetype"
@@ -93,7 +94,7 @@ func (r *Resolver) returnComponentOfCached(fd *parser.FunctionDef, startupVisiti
 	var stamp fileStamp
 
 	if fd.URI.IsFile() {
-		stamp = r.returnStamp(gen, fd.URI.Path())
+		stamp = r.returnStamp(gen, fileuri.Path(fd.URI))
 	}
 
 	r.mu.RLock()
@@ -151,7 +152,7 @@ func (r *Resolver) getterReturn(fd *parser.FunctionDef, startupVisiting map[stri
 	}
 
 	if ret := r.forwardedFieldReturn(fd); ret != "" {
-		if p := r.ComponentPath(ret, filepath.Dir(fd.URI.Path())); p != "" {
+		if p := r.ComponentPath(ret, filepath.Dir(fileuri.Path(fd.URI))); p != "" {
 			return p
 		}
 
@@ -247,7 +248,7 @@ func (r *Resolver) producerReturn(fd *parser.FunctionDef, depth int, budget *int
 	}
 
 	if method != nil && (producerNeedsSpecialization(method, fd) || (fd.ReturnComponent == "" || fd.ReturnComponent == "$any") && len(fd.ReturnSources) == 0 && fd.DocReturn == "") {
-		eval := producerEvaluation{resolver: r, fd: fd, baseDir: filepath.Dir(fd.URI.Path()), depth: depth, budget: budget}
+		eval := producerEvaluation{resolver: r, fd: fd, baseDir: filepath.Dir(fileuri.Path(fd.URI)), depth: depth, budget: budget}
 
 		ret := eval.call(fd, "", nil, false).component()
 

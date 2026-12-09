@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -100,7 +101,7 @@ func (r *Resolver) wheelsMixinHostFunc(pr *parser.ParseResult, name string, call
 		return nil
 	}
 
-	file := pr.URI.Path()
+	file := fileuri.Path(pr.URI)
 	dir := filepath.Dir(file)
 	pkg := strings.ToLower(filepath.Base(dir))
 
@@ -250,8 +251,8 @@ func (r *Resolver) inheritedFunc(pr *parser.ParseResult, name, baseDir string) *
 		return def
 	}
 
-	chain := []string{pr.URI.Path()}
-	seen := map[string]bool{pr.URI.Path(): true}
+	chain := []string{fileuri.Path(pr.URI)}
+	seen := map[string]bool{fileuri.Path(pr.URI): true}
 
 	for len(chain) < 16 && base != "" {
 		path := r.ComponentPath(base, baseDir)
@@ -281,7 +282,7 @@ func (r *Resolver) inheritedFunc(pr *parser.ParseResult, name, baseDir string) *
 		}
 
 		if def != nil && def.URI.IsFile() {
-			dir := filepath.Dir(def.URI.Path())
+			dir := filepath.Dir(fileuri.Path(def.URI))
 			if !samePath(dir, filepath.Join(filepath.Dir(path), "controller")) && !samePath(dir, filepath.Join(filepath.Dir(path), "view")) && !samePath(dir, filepath.Join(filepath.Dir(path), "model")) {
 				return def
 			}
@@ -293,7 +294,7 @@ func (r *Resolver) inheritedFunc(pr *parser.ParseResult, name, baseDir string) *
 		}
 
 		if def != nil {
-			dir := filepath.Dir(def.URI.Path())
+			dir := filepath.Dir(fileuri.Path(def.URI))
 			if samePath(dir, filepath.Join(filepath.Dir(path), "controller")) || samePath(dir, filepath.Join(filepath.Dir(path), "view")) || samePath(dir, filepath.Join(filepath.Dir(path), "model")) {
 				return nil
 			}

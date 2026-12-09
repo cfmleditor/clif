@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -71,7 +72,7 @@ func (r *Resolver) muraAdminOwner(root string) string {
 
 	for _, method := range []string{"view", "layout", "buildURL", "internalView", "internalLayout"} {
 		fd := r.ResolveFunc(app, method, root)
-		if fd == nil || pathKey(fd.URI.Path()) != pathKey(framework) {
+		if fd == nil || pathKey(fileuri.Path(fd.URI)) != pathKey(framework) {
 			return ""
 		}
 	}

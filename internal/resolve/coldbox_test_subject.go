@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -29,7 +30,7 @@ func (r *Resolver) coldboxTestSubject(variable string, pr *parser.ParseResult) s
 		return ""
 	}
 
-	path := pr.URI.Path()
+	path := fileuri.Path(pr.URI)
 	if !strings.EqualFold(filepath.Ext(path), ".cfc") {
 		return ""
 	}

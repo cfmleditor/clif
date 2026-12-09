@@ -11,6 +11,7 @@ import (
 
 	"go.lsp.dev/uri"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -102,7 +103,7 @@ func (r *Resolver) wheelsMapperFunc(path, name string) (*parser.FunctionDef, boo
 		// otherwise missing public API; included UDFs require the Adobe fallback.
 		if _, own := source.methodMap()[strings.ToLower(name)]; !own {
 			def := r.wheelsPlanFunc(global, name)
-			if def != nil && (samePath(def.URI.Path(), global) || strings.Contains(copyBody, wheelsTokens(wheelsGlobalIncludeCopy))) {
+			if def != nil && (samePath(fileuri.Path(def.URI), global) || strings.Contains(copyBody, wheelsTokens(wheelsGlobalIncludeCopy))) {
 				found = def
 			}
 		}
@@ -120,8 +121,8 @@ func (r *Resolver) wheelsIntegrationPlan(global string) bool {
 		return false
 	}
 
-	planBody := r.sourceMethods(plan.URI.Path())["$componentintegrationplan"].body
-	builderBody := r.sourceMethods(builder.URI.Path())["$buildcomponentintegrationplan"].body
+	planBody := r.sourceMethods(fileuri.Path(plan.URI))["$componentintegrationplan"].body
+	builderBody := r.sourceMethods(fileuri.Path(builder.URI))["$buildcomponentintegrationplan"].body
 	// Both the producer and consumer must agree on publicMethods. Comments and
 	// quoted descriptions cannot supply this evidence: token boundaries are kept.
 	for _, evidence := range []string{
@@ -163,7 +164,7 @@ func (r *Resolver) wheelsPlanFunc(global, name string) *parser.FunctionDef {
 		found = r.includedFunc(global, name)
 	}
 
-	if found == nil || !r.sourceMethods(found.URI.Path())[strings.ToLower(name)].public {
+	if found == nil || !r.sourceMethods(fileuri.Path(found.URI))[strings.ToLower(name)].public {
 		return nil
 	}
 
@@ -458,7 +459,7 @@ func (s *sourceInfo) includeWrappers() map[string]parser.IncludeWrapper {
 // "self" in the file, so a file without it is not asked for its function bodies,
 // which every return lookup would otherwise read.
 func (r *Resolver) hasSelfDefaultParam(fd *parser.FunctionDef) bool {
-	source := r.sourceInfo(fd.URI.Path())
+	source := r.sourceInfo(fileuri.Path(fd.URI))
 	if !source.mentionsSelf() {
 		return false
 	}
@@ -541,7 +542,7 @@ func (s *sourceInfo) startupAssignments(file uri.URI) []parser.StartupVariableAs
 	}
 
 	// The plain parse, which other lookups of the source share.
-	s.derived.startupOnce.Do(func() { s.derived.startup = s.plainParse(file.Path()).StartupVariableAssignments() })
+	s.derived.startupOnce.Do(func() { s.derived.startup = s.plainParse(fileuri.Path(file)).StartupVariableAssignments() })
 
 	return s.derived.startup
 }

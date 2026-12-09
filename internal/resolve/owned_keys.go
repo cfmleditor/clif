@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -46,7 +47,7 @@ func (r *Resolver) ownedKeyReturn(fd *parser.FunctionDef) string {
 	}
 
 	o := r.owner()
-	key := fd.URI.Path() + "\t" + strings.ToLower(fd.Name)
+	key := fileuri.Path(fd.URI) + "\t" + strings.ToLower(fd.Name)
 
 	o.mu.RLock()
 	component, known := o.ownedKeys[key]
@@ -76,7 +77,7 @@ func (r *Resolver) ownedKeyReturn(fd *parser.FunctionDef) string {
 // prefix, lowercased, when fd has the shape above and its file spells the
 // prefix in a string once; "" otherwise.
 func (r *Resolver) ownedKeyFactory(fd *parser.FunctionDef) (component, prefix string) {
-	file := fd.URI.Path()
+	file := fileuri.Path(fd.URI)
 	source := r.sourceInfo(file)
 
 	body := functionSource(&source, fd.Name)
@@ -254,7 +255,7 @@ func (r *Resolver) storedComponent(fd *parser.FunctionDef, value []parser.Token)
 
 	budget := 1024
 
-	return r.producerExpressionValue(fd, producerText(value), filepath.Dir(fd.URI.Path()), "", 0, &budget).component()
+	return r.producerExpressionValue(fd, producerText(value), filepath.Dir(fileuri.Path(fd.URI)), "", 0, &budget).component()
 }
 
 // ownedKeyShape is the key variable and scope of a body whose every return

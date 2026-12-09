@@ -16,6 +16,7 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/server"
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 func TestMCPDaemonClientSharesLiveIndex(t *testing.T) {
@@ -36,14 +37,7 @@ func TestMCPDaemonClientSharesLiveIndex(t *testing.T) {
 	idx := index.New()
 	idx.IndexFile(cfpath.ToURI(svc), content)
 
-	// macOS Unix socket paths have a 104-byte limit; t.TempDir() under /var/folders
-	// can exceed that with long test names.
-	sockDir, err := os.MkdirTemp("/tmp", "clif-mcp-*") //nolint:usetesting // t.TempDir() exceeds macOS 104-byte Unix socket path limit
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockDir := testutil.SocketDir(t, "clif-mcp-*")
 
 	sockPath := filepath.Join(sockDir, "d.sock")
 

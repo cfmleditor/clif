@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -541,7 +542,7 @@ func (r *Resolver) argumentFromCallers(variable, caller string, pr *parser.Parse
 
 	// ctx.callers is in the key: an answer worked out without inference for
 	// the arguments its callers pass on is not the answer with it.
-	key := pr.URI.Path() + "\x00" + strconv.Itoa(int(fd.Line)) + "\x00" + strings.ToLower(name) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatBool(ctx.callers)
+	key := fileuri.Path(pr.URI) + "\x00" + strconv.Itoa(int(fd.Line)) + "\x00" + strings.ToLower(name) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatBool(ctx.callers)
 
 	o.mu.RLock()
 	cached, ok := o.argCache[key]
@@ -551,7 +552,7 @@ func (r *Resolver) argumentFromCallers(variable, caller string, pr *parser.Parse
 		return cached
 	}
 
-	answer := r.inferArgument(fd, pos, pr.URI.Path(), ctx)
+	answer := r.inferArgument(fd, pos, fileuri.Path(pr.URI), ctx)
 
 	o.mu.Lock()
 	if o.argCache == nil || len(o.argCache) >= 8192 {
@@ -950,7 +951,7 @@ func (r *Resolver) cannotHold(call *parser.CallSite, pr *parser.ParseResult, fd 
 		return false
 	}
 
-	file := fd.URI.Path()
+	file := fileuri.Path(fd.URI)
 	if strings.EqualFold(m[1], strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))) || r.Index == nil {
 		return false
 	}
@@ -968,7 +969,7 @@ func (r *Resolver) cannotHold(call *parser.CallSite, pr *parser.ParseResult, fd 
 // alternatives) is fd.
 func (r *Resolver) componentCallIs(comp, funcName string, fd *parser.FunctionDef, dir string) bool {
 	for alt := range strings.SplitSeq(comp, "|") {
-		if other := r.ResolveFunc(alt, funcName, dir); other != nil && other.URI.Path() == fd.URI.Path() && other.Line == fd.Line {
+		if other := r.ResolveFunc(alt, funcName, dir); other != nil && fileuri.Path(other.URI) == fileuri.Path(fd.URI) && other.Line == fd.Line {
 			return true
 		}
 	}
@@ -1082,8 +1083,8 @@ func (r *Resolver) argumentExprComponentSource(expr []parser.Token, line uint32,
 	// contentRenderer hands itself to its utility, and a theme's renderer
 	// extends it.
 	if len(expr) == 1 && strings.EqualFold(expr[0].Value, "this") {
-		if pr.URI.IsFile() && strings.EqualFold(filepath.Ext(pr.URI.Path()), ".cfc") {
-			return r.withSubclasses(pr.URI.Path())
+		if pr.URI.IsFile() && strings.EqualFold(filepath.Ext(fileuri.Path(pr.URI)), ".cfc") {
+			return r.withSubclasses(fileuri.Path(pr.URI))
 		}
 
 		return ""

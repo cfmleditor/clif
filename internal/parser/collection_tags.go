@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"strings"
 )
 
@@ -137,7 +138,7 @@ func (pr *ParseResult) collectionValueSource(expression, function string, locals
 				return ReturnSource{Component: pr.settledComponent(ref), Methods: append([]string{collectionCallHop(c)}, c.rest...)}
 			}
 		case pr.declaresFunction(c.funcName):
-			return ReturnSource{Component: pr.URI.Path(), Methods: append([]string{collectionCallHop(c)}, c.rest...)}
+			return ReturnSource{Component: fileuri.Path(pr.URI), Methods: append([]string{collectionCallHop(c)}, c.rest...)}
 		case pr.BuiltinReturnLookup != nil:
 			// A native global the file does not shadow, as a pending call on a
 			// plain variable is typed (resolvePendingCalls): `instance.q =

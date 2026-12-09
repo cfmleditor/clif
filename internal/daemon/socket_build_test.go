@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 // shortSocketDir points socketDir at a fresh directory short enough for a
@@ -16,13 +18,7 @@ import (
 func shortSocketDir(t *testing.T) string {
 	t.Helper()
 
-	// Not t.TempDir: its path is too long for a Unix socket name on macOS.
-	base, err := os.MkdirTemp("/tmp", "cs") //nolint:usetesting // see above
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := testutil.SocketDir(t, "cs")
 	t.Setenv("TMPDIR", base)
 	t.Setenv("XDG_RUNTIME_DIR", base)
 

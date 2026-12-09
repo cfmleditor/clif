@@ -103,3 +103,10 @@ func driveInPath(rawURI string) string {
 
 	return rawURI
 }
+
+// Path is the filesystem path a document URI names: [From] for a uri.URI.
+// Use it, never u.Path(), which is the URI's path component, percent-decoded:
+// on Windows /c:/Users/q/A.cfc, which no file API reads as a path.
+func Path(u uri.URI) string {
+	return From(string(u))
+}

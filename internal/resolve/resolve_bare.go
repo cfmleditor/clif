@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -115,7 +116,7 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	}
 
 	if pr.URI.IsFile() && strings.HasPrefix(funcName, "$") {
-		if def := r.presideSuperClassFunc(r.extendsChainOf(pr.URI.Path()), funcName, 0); def != nil {
+		if def := r.presideSuperClassFunc(r.extendsChainOf(fileuri.Path(pr.URI)), funcName, 0); def != nil {
 			tr.hit(TargetExtends, "", def)
 			tr.addf("found %q on PresideSuperClass, which Preside's WireBox gives a presideService component", funcName)
 
@@ -215,7 +216,7 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 
 	def := r.bareFunc(first, pr, baseDir, call.Caller)
 	if def == nil && call.This && pr.URI.IsFile() {
-		if e := r.slatwallGatewayReturn(pr.URI.Path(), call.Chain[0], baseDir); e != "" {
+		if e := r.slatwallGatewayReturn(fileuri.Path(pr.URI), call.Chain[0], baseDir); e != "" {
 			tr.addf("this.%s() is answered by Slatwall's BaseService onMissingMethod, which returns %q", first, e)
 
 			rest := *call
@@ -238,12 +239,12 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 
 	// A method returning the class declaring it, called on this subclass,
 	// returns the subclass: as hopReturn does for a qualified call.
-	if sub := r.selfTyped(pr.URI.Path(), baseDir, def, ret); sub != "" {
+	if sub := r.selfTyped(fileuri.Path(pr.URI), baseDir, def, ret); sub != "" {
 		ret = sub
 	}
 
 	if ret == "" && expression != "" {
-		ret = r.expressionReturn(def, expression, baseDir, pr.URI.Path())
+		ret = r.expressionReturn(def, expression, baseDir, fileuri.Path(pr.URI))
 	}
 
 	if ret == "" {
@@ -270,7 +271,7 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 	}
 
 	if ret == "" {
-		if reason, done := r.closureStructHops(def, pr.URI.Path(), first, call, 0, tr); done {
+		if reason, done := r.closureStructHops(def, fileuri.Path(pr.URI), first, call, 0, tr); done {
 			return reason
 		}
 
@@ -281,7 +282,7 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 	}
 
 	if ret == "" {
-		if r.engineValueReturn(def, pr.URI.Path()) {
+		if r.engineValueReturn(def, fileuri.Path(pr.URI)) {
 			tr.addf("%q returns what a built-in function hands back — the rest of the chain is dynamic", first)
 			tr.hit(TargetDynamic, "", nil)
 
@@ -326,7 +327,7 @@ func (r *Resolver) bareFunc(name string, pr *parser.ParseResult, baseDir string,
 	}
 
 	if pr.URI.IsFile() && strings.HasPrefix(name, "$") {
-		if def := r.presideSuperClassFunc(r.extendsChainOf(pr.URI.Path()), name, 0); def != nil {
+		if def := r.presideSuperClassFunc(r.extendsChainOf(fileuri.Path(pr.URI)), name, 0); def != nil {
 			return def
 		}
 	}

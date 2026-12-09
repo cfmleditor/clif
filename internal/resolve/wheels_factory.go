@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -55,7 +56,7 @@ func (r *Resolver) wheelsFactoryReturnFor(def *parser.FunctionDef, expression, b
 		return ""
 	}
 
-	source := r.sourceMethods(def.URI.Path())[strings.ToLower(def.Name)]
+	source := r.sourceMethods(fileuri.Path(def.URI))[strings.ToLower(def.Name)]
 
 	original := r.wheelsPlanFunc(global, def.Name)
 	if original != nil && original.URI == def.URI {
@@ -78,13 +79,13 @@ func (r *Resolver) wheelsFactoryReturnFor(def *parser.FunctionDef, expression, b
 	}
 	// The mapper-spec wrapper merges literal config with call arguments. Its
 	// argument-sensitive result is not stored as an unconditional method return.
-	if strings.ReplaceAll(source.body, ";\t", "") == wheelsTokens(`local.args=Duplicate(config) StructAppend(local.args,arguments,true) return application.wo.$createObjectFromRoot(argumentCollection=local.args)`) && r.wheelsTestType(def.URI.Path()) {
+	if strings.ReplaceAll(source.body, ";\t", "") == wheelsTokens(`local.args=Duplicate(config) StructAppend(local.args,arguments,true) return application.wo.$createObjectFromRoot(argumentCollection=local.args)`) && r.wheelsTestType(fileuri.Path(def.URI)) {
 		factory := r.wheelsPlanFunc(global, "$createObjectFromRoot")
 		if factory == nil {
 			return ""
 		}
 
-		config := r.wheelsFactoryConfig(def.URI.Path())
+		config := r.wheelsFactoryConfig(fileuri.Path(def.URI))
 		if config == nil {
 			return ""
 		}
@@ -205,7 +206,7 @@ func (r *Resolver) wheelsConstructedFactory(args [][]parser.Token, baseDir strin
 		return ""
 	}
 
-	methods := r.sourceMethods(def.URI.Path())
+	methods := r.sourceMethods(fileuri.Path(def.URI))
 	if wheelsReturnsMapper(strings.ToLower(def.Name), methods) {
 		return file
 	}
@@ -284,7 +285,7 @@ func (r *Resolver) wheelsFixedMapperReturn(def *parser.FunctionDef) string {
 		return ""
 	}
 
-	global := r.ComponentPath("wheels.Global", filepath.Dir(def.URI.Path()))
+	global := r.ComponentPath("wheels.Global", filepath.Dir(fileuri.Path(def.URI)))
 	if global == "" {
 		return ""
 	}
@@ -300,7 +301,7 @@ func (r *Resolver) wheelsFixedMapperReturn(def *parser.FunctionDef) string {
 		return ""
 	}
 
-	body := r.sourceMethods(def.URI.Path())["mapper"].body
+	body := r.sourceMethods(fileuri.Path(def.URI))["mapper"].body
 	if body != wheelsTokens(`return application[$appKey()].mapper.$draw(argumentCollection=arguments);`) {
 		return ""
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -32,7 +33,7 @@ import (
 // through a local — is the element, and the consumer's keyed read
 // (extendSets[s]) types against it.
 func (r *Resolver) builtCollectionElement(fd *parser.FunctionDef) string {
-	pr := r.handlerParse(fd.URI.Path())
+	pr := r.handlerParse(fileuri.Path(fd.URI))
 	if pr == nil {
 		return ""
 	}
@@ -71,7 +72,7 @@ func (r *Resolver) builtCollectionElement(fd *parser.FunctionDef) string {
 		return ""
 	}
 
-	dir := filepath.Dir(fd.URI.Path())
+	dir := filepath.Dir(fileuri.Path(fd.URI))
 
 	var elements []string
 
@@ -292,7 +293,7 @@ func assignsExactly(tokens []parser.Token, name string) bool {
 //		</cfloop>
 //	</cffunction>
 func (r *Resolver) builtFieldElement(fd *parser.FunctionDef) string {
-	pr := r.handlerParse(fd.URI.Path())
+	pr := r.handlerParse(fileuri.Path(fd.URI))
 	if pr == nil {
 		return ""
 	}
@@ -312,7 +313,7 @@ func (r *Resolver) builtFieldElement(fd *parser.FunctionDef) string {
 		return ""
 	}
 
-	dir := filepath.Dir(fd.URI.Path())
+	dir := filepath.Dir(fileuri.Path(fd.URI))
 
 	var elements []string
 

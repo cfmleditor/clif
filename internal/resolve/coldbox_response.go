@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -24,7 +25,7 @@ func (r *Resolver) coldboxPrcResponse(variable string, pr *parser.ParseResult) s
 		return ""
 	}
 
-	path := pr.URI.Path()
+	path := fileuri.Path(pr.URI)
 	if !r.reachesEventHandler(path) {
 		return ""
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -327,7 +328,7 @@ func (s *Server) unqualifiedDefinition(word string, docURI uri.URI) any {
 // }
 
 func (s *Server) resolveComponentDef(component, funcName string, docURI uri.URI) *protocol.Location {
-	currentPath := docURI.Path()
+	currentPath := fileuri.Path(docURI)
 	baseDir := filepath.Dir(currentPath)
 
 	if d := s.getResolver().ResolveFunc(component, funcName, baseDir); d != nil {
@@ -349,7 +350,7 @@ func (s *Server) resolveSuper(funcName string, docURI uri.URI) *protocol.Locatio
 		return nil
 	}
 
-	currentPath := docURI.Path()
+	currentPath := fileuri.Path(docURI)
 	baseDir := filepath.Dir(currentPath)
 
 	if d := s.getResolver().ResolveFunc(pr.Extends, funcName, baseDir); d != nil {
@@ -385,7 +386,7 @@ func funcDefLocation(d *parser.FunctionDef) protocol.Location {
 // qualifierBeforeWord returns the identifier before the dot preceding the word at cursor.
 // Also handles createObject('component','path').init() by returning the component path prefixed with "~".
 func (s *Server) resolveComponentFileDef(component string, docURI uri.URI) *protocol.Location {
-	currentPath := docURI.Path()
+	currentPath := fileuri.Path(docURI)
 	baseDir := filepath.Dir(currentPath)
 
 	s.log.Debug("definition: resolveComponentFileDef", cflog.String("component", component), cflog.String("baseDir", baseDir))

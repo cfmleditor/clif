@@ -149,11 +149,11 @@ func (pr *ParseResult) pendingCallComponent(c *pendingCall, funcReturns map[stri
 	// `variables.inherited()` are the same call on the same object.
 	selfCall := c.baseVar == "" || strings.EqualFold(c.baseVar, "this") || strings.EqualFold(c.baseVar, "variables")
 	if comp == "" && selfCall && pr.FuncLookup != nil && pr.URI.IsFile() {
-		comp = pr.FuncLookup(pr.URI.Path(), c.funcName)
+		comp = pr.FuncLookup(fileuri.Path(pr.URI), c.funcName)
 	}
 
 	if comp == "" && selfCall && c.expression != "" && pr.FuncLookup != nil && pr.URI.IsFile() {
-		comp = pr.FuncLookup(pr.URI.Path(), CallHop(c.expression))
+		comp = pr.FuncLookup(fileuri.Path(pr.URI), CallHop(c.expression))
 	}
 
 	// Native globals are typed only after declared functions have had priority.

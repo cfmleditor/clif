@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -246,7 +247,7 @@ func (r *Resolver) initArgGetter(def *parser.FunctionDef) string {
 		return ""
 	}
 
-	pr := r.handlerParse(def.URI.Path())
+	pr := r.handlerParse(fileuri.Path(def.URI))
 	if pr == nil {
 		return ""
 	}
