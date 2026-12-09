@@ -25,7 +25,7 @@ func TestDidCloseReleasesEverythingHeldForTheDocument(t *testing.T) {
 	srv := newTestServer()
 
 	abs := testutil.Testdata() + "/CloseRelease.cfc"
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := "component {\n\tfunction thing() { var x = 1; }\n}\n"
 
 	open := func() {

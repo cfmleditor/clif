@@ -35,7 +35,7 @@ func parseFile(t *testing.T, path string) *parser.ParseResult {
 		t.Fatalf("read %s: %v", path, err)
 	}
 
-	return parser.ParseWithOptions(uri.URI("file://"+absPath), string(content), &parser.ParseOptions{ExtractCalls: true})
+	return parser.ParseWithOptions(uri.File(absPath), string(content), &parser.ParseOptions{ExtractCalls: true})
 }
 
 func buildIndex(t *testing.T, dir string) *index.Index {
@@ -82,7 +82,7 @@ func TestBuild_FunctionDeps(t *testing.T) {
 	}
 
 	result := Build(&Options{
-		DocURI:   "file://" + controllerPath,
+		DocURI:   string(uri.File(controllerPath)),
 		FuncName: "BuildReport",
 		Calls:    calls,
 		Index:    idx,
@@ -135,7 +135,7 @@ func TestBuild_FileDeps(t *testing.T) {
 	copy(refs, pr.ComponentRefs)
 
 	result := Build(&Options{
-		DocURI:   "file://" + controllerPath,
+		DocURI:   string(uri.File(controllerPath)),
 		Refs:     refs,
 		Index:    idx,
 		Resolver: &testResolver{dir: dir},
@@ -182,7 +182,7 @@ func TestBuild_CleanupDeps(t *testing.T) {
 	copy(refs, pr.ComponentRefs)
 
 	result := Build(&Options{
-		DocURI:   "file://" + controllerPath,
+		DocURI:   string(uri.File(controllerPath)),
 		FuncName: "Cleanup",
 		Refs:     refs,
 		Index:    idx,

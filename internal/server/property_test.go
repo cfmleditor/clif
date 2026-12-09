@@ -28,7 +28,7 @@ func TestPropertyDefinition_BeanLookupViaInject(t *testing.T) {
 
 	// Parse PropertyTest.cfc which has inject="UserDAO@dao"
 	abs := filepath.Join(dir, "PropertyTest.cfc")
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := readTestFile(t, abs)
 	srv.setDocument(docURI, content)
 
@@ -39,7 +39,7 @@ func TestPropertyDefinition_BeanLookupViaInject(t *testing.T) {
 
 	// Index the target CFC
 	daoAbs := filepath.Join(dir, "dao", "UserDAO.cfc")
-	daoURI := uri.URI("file://" + daoAbs)
+	daoURI := uri.File(daoAbs)
 	daoContent := readTestFile(t, daoAbs)
 	srv.setDocument(daoURI, daoContent)
 	srv.index.IndexFile(daoURI, daoContent)
@@ -61,7 +61,7 @@ func TestPropertyDefinition_TypeBasedRef(t *testing.T) {
 	srv.WorkspaceFolders = []string{dir}
 
 	abs := filepath.Join(dir, "PropertyTest.cfc")
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := readTestFile(t, abs)
 	srv.setDocument(docURI, content)
 
@@ -84,7 +84,7 @@ func TestPropertyDefinition_PrimitiveTypeNoRef(t *testing.T) {
 	srv := newTestServer()
 
 	abs := filepath.Join(dir, "PropertyTest.cfc")
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := readTestFile(t, abs)
 	srv.setDocument(docURI, content)
 
@@ -108,7 +108,7 @@ func TestPropertyDefinition_TagCFC(t *testing.T) {
 	srv.index.SetBeans(beans)
 
 	abs := filepath.Join(dir, "PropertyTestTag.cfc")
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := readTestFile(t, abs)
 	srv.setDocument(docURI, content)
 
@@ -143,7 +143,7 @@ func TestPropertyDefinition_AccessorsGenerated(t *testing.T) {
 	srv := newTestServer()
 
 	abs := filepath.Join(dir, "PropertyTest.cfc")
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := readTestFile(t, abs)
 	srv.setDocument(docURI, content)
 

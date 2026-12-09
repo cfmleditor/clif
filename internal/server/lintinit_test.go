@@ -1,6 +1,8 @@
 package server
 
 import (
+	"go.lsp.dev/uri"
+
 	"context"
 	"encoding/json"
 	"os"
@@ -25,9 +27,9 @@ func initializeWithConfig(t *testing.T, configJSON string) *Server {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + dir,
+		"rootUri":          string(uri.File(dir)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)
@@ -91,9 +93,9 @@ func initializeWithRoot(t *testing.T, root string) *Server {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + root,
+		"rootUri":          string(uri.File(root)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + root, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(root)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)
@@ -202,9 +204,9 @@ func initializeWith(t *testing.T, root, initOptions string) *Server {
 
 	params := map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + root,
+		"rootUri":          string(uri.File(root)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + root, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(root)), "name": "w"}},
 	}
 
 	if initOptions != "" {
@@ -338,9 +340,9 @@ func TestCompletionDefaultsWithoutAnyConfig(t *testing.T) {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + dir,
+		"rootUri":          string(uri.File(dir)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)

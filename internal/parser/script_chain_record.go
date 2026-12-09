@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 )
 
 func (p *scriptParser) addRef(ref *ComponentRef) {
@@ -597,7 +598,7 @@ func (p *scriptParser) checkVarRHS(varName string, line int) {
 		p.sc.NextSkipComments()
 
 		if p.sc.PeekSkipComments().Kind != TokDot {
-			if selfPath := strings.TrimPrefix(p.fileURI, "file://"); selfPath != "" {
+			if selfPath := fileuri.From(p.fileURI); selfPath != "" {
 				p.addRef(&ComponentRef{
 					Variable: varName, Component: selfPath,
 					URI: uriFromString(p.fileURI), Line: conv.Uint32(p.baseLine + line),

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/uri"
@@ -55,7 +56,7 @@ type Result struct {
 // If Calls is provided, traces function-level dependencies.
 // Otherwise falls back to component-level refs.
 func Build(opts *Options) Result {
-	filePath := strings.TrimPrefix(opts.DocURI, "file://")
+	filePath := fileuri.From(opts.DocURI)
 	baseDir := filepath.Dir(filePath)
 
 	maxDepth := opts.MaxDepth
@@ -168,7 +169,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 				seen[targetKey] = true
 
 				// Get calls for the target function from the index
-				targetURI := uri.URI("file://" + resolved)
+				targetURI := fileuri.To(resolved)
 
 				targetCalls, targetRefs := getFuncCalls(opts, targetURI, call.FuncName)
 				if len(targetCalls) == 0 {
@@ -272,7 +273,7 @@ func buildFromRefs(opts *Options, startLabel, baseDir string, maxDepth int, seen
 					continue
 				}
 
-				targetURI := "file://" + resolved
+				targetURI := string(fileuri.To(resolved))
 				if seen[targetURI] {
 					continue
 				}

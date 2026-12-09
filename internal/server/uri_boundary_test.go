@@ -197,7 +197,7 @@ func TestWorkspaceRootsDecodeTheClientsURIs(t *testing.T) {
 	}{
 		{"plain posix path", "file:///tmp/plain/src", "/tmp/plain/src"},
 		{"space is decoded", "file:///tmp/uri%20demo/src", "/tmp/uri demo/src"},
-		{"canonical windows drive letter", "file:///c%3A/Users/q/proj", "c:/Users/q/proj"},
+		{"canonical windows drive letter", "file:///c%3A/Users/q/proj", "C:/Users/q/proj"}, // the drive upper case, as filepath.Abs spells it
 	}
 
 	for _, tc := range cases {

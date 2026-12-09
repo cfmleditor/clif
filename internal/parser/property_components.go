@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/cfmleditor/clif/internal/fileuri"
 )
 
 // extractBeanName strips framework namespace prefixes from an inject value.
@@ -80,7 +82,7 @@ func (pr *ParseResult) generatePropertyAccessors() {
 
 	// A generated setter returns the component, for chaining — Lucee's and
 	// Adobe's alike — so it is typed as `return this;` is: by the file's path.
-	self, _ := strings.CutPrefix(string(u), "file://")
+	self := fileuri.From(string(u))
 
 	fieldComponents := pr.propertyFieldComponents()
 

@@ -16,7 +16,7 @@ import (
 func openInlineComponent(t *testing.T, srv *Server, name, content string) uri.URI {
 	t.Helper()
 
-	docURI := uri.URI("file://" + filepath.Join(testutil.Testdata(), name))
+	docURI := uri.File(filepath.Join(testutil.Testdata(), name))
 	srv.setDocument(docURI, content)
 
 	pr := parser.Parse(docURI, content, srv.cfResolvers())

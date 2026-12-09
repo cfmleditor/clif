@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
-
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -1027,8 +1027,8 @@ func cleaned(p string) string {
 
 // CfcNameFromURI extracts the CFC filename without extension from a URI.
 func CfcNameFromURI(fileURI string) string {
-	path := strings.TrimPrefix(fileURI, "file://")
-	if decoded, err := url.PathUnescape(path); err == nil {
+	path := FromURI(fileURI)
+	if decoded, err := url.PathUnescape(path); err == nil && !strings.HasPrefix(fileURI, fileuri.Scheme) {
 		path = decoded
 	}
 

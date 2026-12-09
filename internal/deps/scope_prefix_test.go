@@ -1,6 +1,8 @@
 package deps
 
 import (
+	"go.lsp.dev/uri"
+
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,7 +43,7 @@ func TestFunctionDepsFollowScopePrefixedReceivers(t *testing.T) {
 	// fix that depended on Options.Refs being populated here would pass its
 	// test and do nothing in production.
 	result := Build(&Options{
-		DocURI:   "file://" + controllerPath,
+		DocURI:   string(uri.File(controllerPath)),
 		FuncName: "BuildReport",
 		Calls:    calls,
 		Index:    idx,

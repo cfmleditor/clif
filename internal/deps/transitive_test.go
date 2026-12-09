@@ -38,7 +38,7 @@ func TestFunctionDepsTraceBeyondTheFirstHop(t *testing.T) {
 	}
 
 	result := Build(&Options{
-		DocURI:    "file://" + controllerPath,
+		DocURI:    string(uri.File(controllerPath)),
 		FuncName:  "BuildReport",
 		Calls:     calls,
 		Index:     idx,
@@ -128,7 +128,7 @@ func TestFunctionDepsTerminateOnACycle(t *testing.T) {
 
 	go func() {
 		result := Build(&Options{
-			DocURI:    "file://" + aPath,
+			DocURI:    string(uri.File(aPath)),
 			FuncName:  "Ping",
 			Calls:     calls,
 			Index:     index.New(),
@@ -197,7 +197,7 @@ func TestFunctionDepsGraphIsConnected(t *testing.T) {
 	}
 
 	result := Build(&Options{
-		DocURI:    "file://" + controllerPath,
+		DocURI:    string(uri.File(controllerPath)),
 		FuncName:  "BuildReport",
 		Calls:     calls,
 		Index:     idx,
@@ -217,7 +217,7 @@ func TestFileDepsGraphIsConnected(t *testing.T) {
 	pr := parseFile(t, filepath.Join(dir, "controller.cfc"))
 
 	result := Build(&Options{
-		DocURI:   "file://" + controllerPath,
+		DocURI:   string(uri.File(controllerPath)),
 		Refs:     pr.ComponentRefs,
 		Index:    idx,
 		Resolver: &testResolver{dir: dir},

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -265,7 +266,7 @@ func dedupEntries(entries []Entry) []Entry {
 
 // FormatResult builds a summary and graph from trace entries.
 func FormatResult(entries []Entry, funcName, sourceURI string, roots []string) TraceResult {
-	sourceRel := relativePath(strings.TrimPrefix(sourceURI, "file://"), roots)
+	sourceRel := relativePath(fileuri.From(sourceURI), roots)
 
 	return TraceResult{
 		Entries: entries,

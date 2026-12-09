@@ -83,7 +83,7 @@ func TestOnePassAgreesWithPerScopeSearch(t *testing.T) {
 // times over, when the answer is usually in the first scope or nowhere.
 func TestVariableLookupDoesNotCopyTheDocument(t *testing.T) {
 	content, vars := varCorpus(t, 4000)
-	docURI := uri.URI("file://" + testutil.Testdata() + "/VarPerf.cfc")
+	docURI := uri.File(testutil.Testdata() + "/VarPerf.cfc")
 
 	r := testing.Benchmark(func(b *testing.B) {
 		for b.Loop() {

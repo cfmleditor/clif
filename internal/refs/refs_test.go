@@ -1,6 +1,8 @@
 package refs
 
 import (
+	"go.lsp.dev/uri"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -418,7 +420,7 @@ func TestTrace_DepthAndViaAnnotateChain(t *testing.T) {
 		t.Errorf("expected report_view.cfm entry Via = RunReport, got %q", reportViewEntry.Via)
 	}
 
-	result := FormatResult(entries, "GetReport", "file://"+controllerPath, roots)
+	result := FormatResult(entries, "GetReport", string(uri.File(controllerPath)), roots)
 
 	if !strings.Contains(result.Summary, "Direct calls:") {
 		t.Errorf("expected Summary to contain a Direct calls section, got:\n%s", result.Summary)
@@ -467,7 +469,7 @@ func TestFind_UnresolvedEntryCarriesReason(t *testing.T) {
 		t.Errorf("expected Reason %q, got %q", wantReason, e.Reason)
 	}
 
-	result := FormatResult(entries, "GetReport", "file://"+filepath.Join(dir, "x.cfm"), roots)
+	result := FormatResult(entries, "GetReport", string(uri.File(filepath.Join(dir, "x.cfm"))), roots)
 	if !strings.Contains(result.Summary, "[unresolved: "+wantReason+"]") {
 		t.Errorf("expected Summary to contain reason marker, got:\n%s", result.Summary)
 	}

@@ -7,10 +7,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
-	"go.lsp.dev/uri"
 )
 
 // parsedArgs holds cfparse's parsed command-line arguments.
@@ -85,7 +85,7 @@ func runBenchmark(files []string, out, errOut io.Writer) benchStats {
 			continue
 		}
 
-		fileURI := uri.URI("file://" + f)
+		fileURI := fileuri.To(f)
 		start := time.Now()
 		pr := parser.Parse(fileURI, string(content))
 		dur := time.Since(start)

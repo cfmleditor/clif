@@ -5,6 +5,9 @@ package parser
 import (
 	"slices"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/fileuri"
+	"go.lsp.dev/uri"
 )
 
 // resolvePendingCalls resolves varName = funcCall(...) assignments against same-file functions.
@@ -299,8 +302,8 @@ func (pr *ParseResult) receiverIsThisFile(c *pendingCall) bool {
 		return false
 	}
 
-	self, ok := strings.CutPrefix(string(pr.URI), "file://")
-	if !ok || self == "" {
+	self, ok := filePath(pr.URI)
+	if !ok {
 		return false
 	}
 
@@ -337,7 +340,7 @@ func (pr *ParseResult) pendingReturnVars() []returnPending {
 		// `return this;` returns the component that declares the function:
 		// its file, named by path, which is how the resolver takes it.
 		if f.returnVar == returnsThis {
-			if path, ok := strings.CutPrefix(string(f.URI), "file://"); ok && path != "" {
+			if path, ok := filePath(f.URI); ok {
 				f.ReturnComponent = pr.componentReturnFor(f, path)
 			}
 
@@ -807,4 +810,16 @@ func firstRefNamed(refs []ComponentRef, name string) *ComponentRef {
 	}
 
 	return nil
+}
+
+// filePath is the filesystem path a file:// URI names, and false for any other
+// URI or an empty path.
+func filePath(u uri.URI) (string, bool) {
+	if !strings.HasPrefix(string(u), fileuri.Scheme) {
+		return "", false
+	}
+
+	p := fileuri.From(string(u))
+
+	return p, p != ""
 }
