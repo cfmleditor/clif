@@ -52,10 +52,8 @@ func TestHoverConformanceWithTheExtension(t *testing.T) {
 			line, char := cursorPosition(t, content, c.at)
 
 			res, err := srv.handleHover(context.Background(), conformanceRequest(t, protocol.HoverParams{
-				TextDocumentPositionParams: protocol.TextDocumentPositionParams{
-					TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
-					Position:     protocol.Position{Line: line, Character: char},
-				},
+				TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
+				Position:     protocol.Position{Line: line, Character: char},
 			}))
 			if err != nil {
 				t.Fatal(err)
@@ -76,10 +74,8 @@ func TestDocumentHighlightConformanceWithTheExtension(t *testing.T) {
 	char += utf16Len("variables.")
 
 	res, err := srv.handleDocumentHighlight(context.Background(), conformanceRequest(t, protocol.DocumentHighlightParams{
-		TextDocumentPositionParams: protocol.TextDocumentPositionParams{
-			TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
-			Position:     protocol.Position{Line: line, Character: char},
-		},
+		TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
+		Position:     protocol.Position{Line: line, Character: char},
 	}))
 	if err != nil {
 		t.Fatal(err)
