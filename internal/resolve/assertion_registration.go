@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -22,7 +23,7 @@ func (r *Resolver) registeredAssertion(comp string, call *parser.CallSite, pr *p
 		return nil
 	}
 
-	self := pr.URI.Path()
+	self := fileuri.Path(pr.URI)
 
 	registrar, ok := r.assertionRegistrar(comp, self, dir)
 	if !ok {
@@ -47,11 +48,11 @@ func (r *Resolver) registeredAssertion(comp string, call *parser.CallSite, pr *p
 // BaseSpec's constructor builds, and nothing replaces that field.
 func (r *Resolver) assertionRegistrar(comp, self, dir string) (*parser.FunctionDef, bool) {
 	registrar := r.ResolveFunc(self, "addAssertions", dir)
-	if registrar == nil || len(registrar.Arguments) != 1 || !strings.EqualFold(registrar.Arguments[0].Name, "assertions") || !strings.EqualFold(filepath.Base(registrar.URI.Path()), "BaseSpec.cfc") {
+	if registrar == nil || len(registrar.Arguments) != 1 || !strings.EqualFold(registrar.Arguments[0].Name, "assertions") || !strings.EqualFold(filepath.Base(fileuri.Path(registrar.URI)), "BaseSpec.cfc") {
 		return nil, false
 	}
 
-	source := r.sourceInfo(registrar.URI.Path())
+	source := r.sourceInfo(fileuri.Path(registrar.URI))
 	api := source.methodMap()["addassertions"]
 
 	contract := wheelsTokens(`if(isStruct(arguments.assertions)){structAppend(this.$assert,arguments.assertions,true);return this;}`)
@@ -63,7 +64,7 @@ func (r *Resolver) assertionRegistrar(comp, self, dir string) (*parser.FunctionD
 		return nil, false
 	}
 
-	assertion := r.ComponentPath("testbox.system.Assertion", filepath.Dir(registrar.URI.Path()))
+	assertion := r.ComponentPath("testbox.system.Assertion", filepath.Dir(fileuri.Path(registrar.URI)))
 	if assertion == "" || !cfpath.SamePath(assertion, r.ComponentPath(comp, dir)) {
 		return nil, false
 	}
@@ -87,7 +88,7 @@ func (r *Resolver) assertionHook(self, dir string, registrar *parser.FunctionDef
 		return nil, wheelsMethod{}, nil, false
 	}
 
-	method = r.sourceMethods(hook.URI.Path())["beforetests"]
+	method = r.sourceMethods(fileuri.Path(hook.URI))["beforetests"]
 	if !method.public || !method.literalDefaults {
 		return nil, wheelsMethod{}, nil, false
 	}
@@ -98,10 +99,10 @@ func (r *Resolver) assertionHook(self, dir string, registrar *parser.FunctionDef
 	}
 
 	if len(tokens) >= 6 && wheelsTokens(producerText(tokens[:6])) == wheelsTokens(`super.beforeTests();`) {
-		parent, _ := r.extendsOf(hook.URI.Path(), hook.URI)
+		parent, _ := r.extendsOf(fileuri.Path(hook.URI), hook.URI)
 
-		parentFile := r.ComponentPath(parent, filepath.Dir(hook.URI.Path()))
-		if !r.harmlessAssertionHook(r.ResolveFunc(parentFile, "beforeTests", filepath.Dir(hook.URI.Path()))) {
+		parentFile := r.ComponentPath(parent, filepath.Dir(fileuri.Path(hook.URI)))
+		if !r.harmlessAssertionHook(r.ResolveFunc(parentFile, "beforeTests", filepath.Dir(fileuri.Path(hook.URI)))) {
 			return nil, wheelsMethod{}, nil, false
 		}
 
@@ -130,15 +131,15 @@ func (r *Resolver) assertionChainStable(self string, hook, registrar *parser.Fun
 		// The known registrar implementation handles both literal and runtime
 		// records. It is not an arbitrary child writer.
 		expectedRegistrations := 0
-		if cfpath.SamePath(file, hook.URI.Path()) {
+		if cfpath.SamePath(file, fileuri.Path(hook.URI)) {
 			expectedRegistrations = assertionRegistrationCount(method.body)
 		}
 
-		if !cfpath.SamePath(file, registrar.URI.Path()) && (!assertionStorageStable(current.Content) || assertionRegistrationCount(current.Content) != expectedRegistrations) {
+		if !cfpath.SamePath(file, fileuri.Path(registrar.URI)) && (!assertionStorageStable(current.Content) || assertionRegistrationCount(current.Content) != expectedRegistrations) {
 			return false
 		}
 
-		if cfpath.SamePath(file, registrar.URI.Path()) {
+		if cfpath.SamePath(file, fileuri.Path(registrar.URI)) {
 			break
 		}
 
@@ -153,7 +154,7 @@ func (r *Resolver) assertionChainStable(self string, hook, registrar *parser.Fun
 		}
 	}
 
-	return seen[pathKey(registrar.URI.Path())]
+	return seen[pathKey(fileuri.Path(registrar.URI))]
 }
 
 // assertionCallStable reports whether nothing between the start of the calling

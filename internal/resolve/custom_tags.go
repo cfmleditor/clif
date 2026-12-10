@@ -187,8 +187,16 @@ func (r *Resolver) tagRootDir(dir, appDir string) string {
 		return dir
 	}
 
-	rel := strings.TrimPrefix(filepath.ToSlash(dir), "/")
-	if rel == "" || filepath.VolumeName(dir) != "" {
+	// On Windows a path rooted at a separator is read on the application's
+	// drive (abspath.From), so "/tags" arrives as "C:\tags": strip that drive
+	// to get back what was written. Any other drive was written out.
+	vol := filepath.VolumeName(dir)
+	if vol != "" && !strings.EqualFold(vol, filepath.VolumeName(appDir)) {
+		return dir
+	}
+
+	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimPrefix(dir, vol)), "/")
+	if rel == "" {
 		return dir
 	}
 

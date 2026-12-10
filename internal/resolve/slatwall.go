@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -56,7 +57,7 @@ func (r *Resolver) slatwallGatewayReturn(path, method, baseDir string) string {
 		return ""
 	}
 
-	declaring := omm.URI.Path()
+	declaring := fileuri.Path(omm.URI)
 	if !samePath(r.ComponentPath(slatwallBaseService, filepath.Dir(declaring)), declaring) {
 		return ""
 	}

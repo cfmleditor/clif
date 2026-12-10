@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -22,7 +23,7 @@ func (r *Resolver) commentedOutNote(comp, funcName, baseDir string) string {
 	}
 
 	path := comp
-	if !filepath.IsAbs(path) {
+	if !abspath.Rooted(path) {
 		path = r.ComponentPath(strings.TrimPrefix(comp, parser.EntityPrefix), baseDir)
 	}
 

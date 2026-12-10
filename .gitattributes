@@ -1,3 +1,11 @@
+# Every text file LF in every checkout, a Windows core.autocrlf one included:
+# tests read Go sources and fixtures and compare them byte for byte, and a CRLF
+# checkout failed them on Windows (formatter output, a fixture's line count,
+# main.go read by help_test.go). CRLF handling is tested with CRLF built in
+# the test, never by the checkout.
+* text=auto eol=lf
+# Vendored from CFLint byte for byte, CRLF where upstream has it.
+internal/lint/testdata/cflint/** -text
 # Read line by line by scripts/generate_docs.go and internal/docs tests, which
 # compare each line exactly: keep them LF on a core.autocrlf checkout.
 internal/docs/generated_sources.txt text eol=lf

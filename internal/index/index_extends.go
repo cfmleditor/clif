@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/uri"
 )
@@ -29,7 +30,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 		// LuceeTestCase.cfc came back as luceetestcase.cfc, which the extends
 		// walk could not read.
 		if u, ok := idx.fileURIs[key]; ok {
-			if p := strings.TrimPrefix(string(u), "file://"); p != "" {
+			if p := fileuri.From(string(u)); p != "" {
 				paths = append(paths, p)
 
 				continue
@@ -38,7 +39,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 
 		// Recover the real (correctly-cased) path from a stored definition's URI.
 		if len(defs) > 0 {
-			if p := strings.TrimPrefix(string(defs[0].URI), "file://"); p != "" {
+			if p := fileuri.From(string(defs[0].URI)); p != "" {
 				paths = append(paths, p)
 
 				continue
@@ -46,7 +47,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 		}
 
 		// File has no functions — fall back to the lowercased key (works on case-insensitive FSes).
-		if p := strings.TrimPrefix(key, "file://"); p != "" {
+		if p := fileuri.From(key); p != "" {
 			paths = append(paths, p)
 		}
 	}

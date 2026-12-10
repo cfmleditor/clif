@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -252,7 +253,7 @@ func (r *Resolver) componentMissingBase(comp, baseDir string) (base string, impl
 	}
 
 	p := comp
-	if !filepath.IsAbs(p) {
+	if !abspath.Rooted(p) {
 		p = r.ComponentPath(comp, baseDir)
 	}
 

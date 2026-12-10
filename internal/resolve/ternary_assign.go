@@ -1,10 +1,10 @@
 package resolve
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -175,7 +175,7 @@ func (r *Resolver) distinctComponents(comps []string, baseDir string) []string {
 		}
 
 		if i, ok := seen[key]; ok {
-			if filepath.IsAbs(out[i]) && !filepath.IsAbs(c) {
+			if abspath.Rooted(out[i]) && !abspath.Rooted(c) {
 				out[i] = c
 			}
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -63,8 +64,12 @@ func fakeCFLint(t *testing.T, file string, rules ...string) []string {
 		t.Fatal(err)
 	}
 
-	script := filepath.Join(bin, "cflint")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat '"+out+"'\n"), 0o700); err != nil {
+	script, body := filepath.Join(bin, "cflint"), "#!/bin/sh\ncat '"+out+"'\n"
+	if runtime.GOOS == "windows" {
+		script, body = filepath.Join(bin, "cflint.cmd"), "@type \""+out+"\"\r\n"
+	}
+
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 

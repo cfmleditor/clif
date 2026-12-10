@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -121,7 +122,7 @@ func (e *producerEvaluation) createObjectResult(tokens []parser.Token, open, end
 		}
 
 		if kind.literalKnown && strings.EqualFold(kind.literal, "component") && name.literalKnown {
-			dir := filepath.Dir(e.fd.URI.Path())
+			dir := filepath.Dir(fileuri.Path(e.fd.URI))
 			if e.callerArguments {
 				dir = e.baseDir
 			}

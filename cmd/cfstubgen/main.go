@@ -28,12 +28,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/confine"
-
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/confine"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
-	"go.lsp.dev/uri"
 )
 
 func main() {
@@ -338,7 +337,7 @@ func (g *generator) load(path string) (*source, error) {
 		path:  path,
 		text:  text,
 		lines: strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n"),
-		pr: parser.ParseWithOptions(uri.URI("file://"+filepath.ToSlash(path)), text, &parser.ParseOptions{
+		pr: parser.ParseWithOptions(fileuri.To(path), text, &parser.ParseOptions{
 			Resolvers:  getInstanceResolvers,
 			FuncLookup: g.funcLookup(filepath.Dir(path)),
 		}),
@@ -422,7 +421,7 @@ func (g *generator) signatures(abs string) *parser.ParseResult {
 	var pr *parser.ParseResult
 
 	if data, err := os.ReadFile(abs); err == nil {
-		pr = parser.Parse(uri.URI("file://"+filepath.ToSlash(abs)), strings.TrimPrefix(string(data), "\ufeff"))
+		pr = parser.Parse(fileuri.To(abs), strings.TrimPrefix(string(data), "\ufeff"))
 	}
 
 	if g.parsed == nil {

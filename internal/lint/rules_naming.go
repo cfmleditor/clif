@@ -661,7 +661,76 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 		scan(txt[innerStart:len(txt)-1], tag.Start+innerStart)
 	}
 
+	// The #...# expressions CFML evaluates in tag regions: every CF tag's
+	// attributes (<cfloop array="#items#">) and a <cfoutput>'s body.
+	src := fc.Text()
+	outputOpen := -1
+
+	for _, tag := range parser.CFTags(src) {
+		if !tag.Close {
+			txt := tag.Text()
+			forEachHashExpression(txt, func(expr string, off int) { scan(expr, tag.Start+off) })
+		}
+
+		if strings.EqualFold(tag.Name, "cfoutput") {
+			switch {
+			case !tag.Close && !strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>"):
+				outputOpen = tag.Start + len(tag.Text())
+			case tag.Close && outputOpen >= 0 && outputOpen <= tag.Start:
+				forEachHashExpression(src[outputOpen:tag.Start], func(expr string, off int) { scan(expr, outputOpen+off) })
+
+				outputOpen = -1
+			}
+		}
+
+		// A loop's variable: <cfloop index="i">, item="oThing", index="local.x".
+		if !tag.Close && strings.EqualFold(tag.Name, "cfloop") {
+			for _, attr := range []string{"index", "item"} {
+				v, ok := tag.Attr(attr)
+				if !ok || strings.ContainsAny(v, "#") || strings.TrimSpace(v) == "" {
+					continue
+				}
+
+				v = strings.TrimSpace(v)
+				if !strings.Contains(v, ".") {
+					sites = append(sites, varNameSite{name: v, offset: tag.Start})
+				} else if scope, name, _ := strings.Cut(v, "."); cfmlScopes[strings.ToLower(scope)] {
+					sites = append(sites, varNameSite{name: name, offset: tag.Start, ignoreAllCaps: true})
+				}
+			}
+		}
+	}
+
 	return sites
+}
+
+// forEachHashExpression calls fn with every #...# expression in text and its
+// offset, a ## being a literal hash.
+func forEachHashExpression(text string, fn func(expr string, off int)) {
+	for i := 0; i < len(text); {
+		open := strings.IndexByte(text[i:], '#')
+		if open < 0 {
+			return
+		}
+
+		open += i
+		if open+1 < len(text) && text[open+1] == '#' {
+			i = open + 2
+
+			continue
+		}
+
+		closeRel := strings.IndexByte(text[open+1:], '#')
+		if closeRel < 0 {
+			return
+		}
+
+		if expr := text[open+1 : open+1+closeRel]; strings.TrimSpace(expr) != "" {
+			fn(expr, open+1)
+		}
+
+		i = open + 1 + closeRel + 1
+	}
 }
 
 func extractHashRootIdents(s string) []string {
@@ -708,99 +777,129 @@ func scanScriptVarNameSites(text string, baseOffset int, bodies *spanIndex) []va
 		toks = append(toks, tok)
 	}
 
-	var (
-		sites      []varNameSite
-		braceStack []bool
-	)
+	sc2 := varNameScan{toks: toks, baseOffset: baseOffset, bodies: bodies}
 
 	for i := 0; i < len(toks); i++ {
-		tok := toks[i]
-
-		switch tok.Kind {
+		switch toks[i].Kind {
 		case parser.TokLBrace:
 			isStruct := i > 0 && isStructLiteralPredecessor(toks[i-1])
-			braceStack = append(braceStack, isStruct)
-
-			continue
+			sc2.braceStack = append(sc2.braceStack, isStruct)
 		case parser.TokRBrace:
-			if len(braceStack) > 0 {
-				braceStack = braceStack[:len(braceStack)-1]
+			if len(sc2.braceStack) > 0 {
+				sc2.braceStack = sc2.braceStack[:len(sc2.braceStack)-1]
 			}
-
-			continue
+		case parser.TokIdent:
+			i = sc2.ident(i)
 		default:
-		}
-
-		if tok.Kind != parser.TokIdent {
-			continue
-		}
-
-		low := strings.ToLower(tok.Value)
-
-		prevKind := parser.TokEOF
-		if i > 0 {
-			prevKind = toks[i-1].Kind
-		}
-
-		// 1. `var name`
-		if low == "var" && prevKind != parser.TokDot && i+1 < len(toks) && toks[i+1].Kind == parser.TokIdent {
-			sites = append(sites, varNameSite{name: toks[i+1].Value, offset: baseOffset + toks[i+1].Offset})
-			i++
-
-			continue
-		}
-
-		// 2. `local.name` / `variables.name` / `this.name`
-		if prevKind != parser.TokDot && cfmlScopes[low] && i+2 < len(toks) &&
-			toks[i+1].Kind == parser.TokDot && toks[i+2].Kind == parser.TokIdent {
-			ignoreCaps := low == "this" || low == "variables"
-			sites = append(sites, varNameSite{name: toks[i+2].Value, offset: baseOffset + toks[i+2].Offset, ignoreAllCaps: ignoreCaps})
-			i += 2
-
-			continue
-		}
-
-		// 3. Struct literal key `key = val` (inside `{ ... }`)
-		if len(braceStack) > 0 && braceStack[len(braceStack)-1] &&
-			i+1 < len(toks) && (toks[i+1].Kind == parser.TokEquals || toks[i+1].Kind == parser.TokColon) &&
-			(i == 0 || toks[i-1].Kind == parser.TokLBrace || toks[i-1].Kind == parser.TokComma) {
-			if !cfmlKeywords[low] {
-				sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset})
-			}
-
-			continue
-		}
-
-		// 4. Bare assignment `name = ...` (outside functions -> ignoreAllCaps, e.g. `VARIABLE = 10` in component body)
-		if prevKind != parser.TokDot && isDirectAssignLHS(toks, i) && !cfmlKeywords[low] && !cfmlScopes[low] {
-			inFn := bodies.inBody(baseOffset + tok.Offset)
-			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset, ignoreAllCaps: !inFn})
-
-			continue
-		}
-
-		// 5. Bare read of an identifier with a `$` in its name inside a function
-		// (TestBox's `$assert.isEqual( ... )`): CFLint checks it where it is read,
-		// and no name with a `$` passes the rules, so the read is the only place a
-		// variable a base class declares is seen.
-		if prevKind != parser.TokDot && strings.Contains(tok.Value, "$") &&
-			(i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen) &&
-			bodies.inBody(baseOffset+tok.Offset) {
-			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset})
-
-			continue
-		}
-
-		// 6. Bare read of an uppercase-starting identifier inside a function (e.g. `LocalData` in sample1_228.cfc)
-		if prevKind != parser.TokDot && !cfmlKeywords[low] && !cfmlScopes[low] &&
-			tok.Value[0] >= 'A' && tok.Value[0] <= 'Z' && !isAllCapsName(tok.Value) &&
-			(i+1 >= len(toks) || toks[i+1].Kind != parser.TokLParen) &&
-			bodies.inBody(baseOffset+tok.Offset) {
-			sites = append(sites, varNameSite{name: tok.Value, offset: baseOffset + tok.Offset})
 		}
 	}
 
-	return sites
+	return sc2.sites
+}
+
+// varNameScan is scanScriptVarNameSites' state: the tokens, the open braces
+// (true for a struct literal's) and the sites found so far.
+type varNameScan struct {
+	toks       []parser.Token
+	baseOffset int
+	bodies     *spanIndex
+	braceStack []bool
+	sites      []varNameSite
+}
+
+func (s *varNameScan) add(tok parser.Token, ignoreAllCaps bool) {
+	s.sites = append(s.sites, varNameSite{name: tok.Value, offset: s.baseOffset + tok.Offset, ignoreAllCaps: ignoreAllCaps})
+}
+
+// callsAt reports whether the token after i opens a call's arguments.
+func (s *varNameScan) callsAt(i int) bool {
+	return i+1 < len(s.toks) && s.toks[i+1].Kind == parser.TokLParen
+}
+
+// dottedAt reports whether tokens i+1 and i+2 are `.name`.
+func (s *varNameScan) dottedAt(i int) bool {
+	return i+2 < len(s.toks) && s.toks[i+1].Kind == parser.TokDot && s.toks[i+2].Kind == parser.TokIdent
+}
+
+// ident records the sites the identifier at i makes, and returns the index of
+// the last token it consumed.
+func (s *varNameScan) ident(i int) int {
+	toks := s.toks
+	tok := toks[i]
+	low := strings.ToLower(tok.Value)
+
+	prevKind := parser.TokEOF
+	if i > 0 {
+		prevKind = toks[i-1].Kind
+	}
+
+	if prevKind == parser.TokDot {
+		// A member, at any depth, read or written (prc.oCurrentAuthor,
+		// getFoo().oAfterCall): CFLint checks every reference by name, not
+		// only a declaration. A method call (`.hasPermission(`) is no variable.
+		if !s.callsAt(i) && !cfmlKeywords[low] {
+			s.add(tok, true)
+		}
+
+		return i
+	}
+
+	switch {
+	// 1. `var name`
+	case low == "var" && i+1 < len(toks) && toks[i+1].Kind == parser.TokIdent:
+		s.add(toks[i+1], false)
+
+		return i + 1
+
+	// 2. `local.name` / `variables.name` / `this.name`
+	case cfmlScopes[low] && s.dottedAt(i):
+		s.add(toks[i+2], low == "this" || low == "variables")
+
+		return i + 2
+
+	// A `new` or `import` path names a component, not variables:
+	// `new models.User()` reads neither models nor User.
+	case low == "new" || low == "import":
+		j := i + 1
+		for j < len(toks) && (toks[j].Kind == parser.TokIdent || toks[j].Kind == parser.TokDot) {
+			j++
+		}
+
+		return j - 1
+
+	// The root of a dotted name (qq in qq.rrr, an argument's too), but not a
+	// scope, which case 2 took, nor ColdBox's rc and prc, which CFLint leaves
+	// alone.
+	case s.dottedAt(i) && !cfmlKeywords[low] && low != "rc" && low != "prc":
+		s.add(tok, true)
+
+	// 3. Struct literal key `key = val` (inside `{ ... }`)
+	case len(s.braceStack) > 0 && s.braceStack[len(s.braceStack)-1] &&
+		i+1 < len(toks) && (toks[i+1].Kind == parser.TokEquals || toks[i+1].Kind == parser.TokColon) &&
+		(i == 0 || prevKind == parser.TokLBrace || prevKind == parser.TokComma):
+		if !cfmlKeywords[low] {
+			s.add(tok, false)
+		}
+
+	// 4. Bare assignment `name = ...` (outside functions -> ignoreAllCaps, e.g. `VARIABLE = 10` in component body)
+	case isDirectAssignLHS(toks, i) && !cfmlKeywords[low] && !cfmlScopes[low]:
+		s.add(tok, !s.bodies.inBody(s.baseOffset+tok.Offset))
+
+	// 5. Bare read of an identifier with a `$` in its name inside a function
+	// (TestBox's `$assert.isEqual( ... )`): CFLint checks it where it is read,
+	// and no name with a `$` passes the rules, so the read is the only place a
+	// variable a base class declares is seen.
+	case strings.Contains(tok.Value, "$") && !s.callsAt(i) && s.bodies.inBody(s.baseOffset+tok.Offset):
+		s.add(tok, false)
+
+	// 6. Bare read of an uppercase-starting identifier inside a function (e.g. `LocalData` in sample1_228.cfc)
+	case !cfmlKeywords[low] && !cfmlScopes[low] &&
+		tok.Value[0] >= 'A' && tok.Value[0] <= 'Z' && !isAllCapsName(tok.Value) &&
+		!s.callsAt(i) && s.bodies.inBody(s.baseOffset+tok.Offset):
+		s.add(tok, false)
+	}
+
+	return i
 }
 
 func checkVarNames(fc *FileContext, pred func(site varNameSite) (bool, string)) []report.Issue {

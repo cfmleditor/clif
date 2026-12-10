@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -43,7 +44,7 @@ func callbackInvocationComponent(eval *producerEvaluation, nodes []producerNode,
 	}
 
 	// Keep a source-relative result tied to the provider's actual declaration.
-	if path := eval.resolver.ComponentPath(w.answer, filepath.Dir(eval.fd.URI.Path())); path != "" {
+	if path := eval.resolver.ComponentPath(w.answer, filepath.Dir(fileuri.Path(eval.fd.URI))); path != "" {
 		return path
 	}
 
@@ -412,7 +413,7 @@ func (w *callbackWalk) forwardTarget(eval *producerEvaluation, tokens []parser.T
 		return nil, nil, args, false
 	}
 
-	target := eval.fd.URI.Path()
+	target := fileuri.Path(eval.fd.URI)
 	if eval.receiver != "" {
 		target = eval.receiver
 	}

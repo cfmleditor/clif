@@ -833,7 +833,7 @@ func (s *Server) isIncludedPath(rawURI string) bool {
 	}
 	// Otherwise, any .cfc under a workspace folder is included
 	for _, f := range s.WorkspaceFolders {
-		if strings.HasPrefix(filePath, f+"/") {
+		if _, ok := cfpath.Under(filePath, f); ok {
 			return true
 		}
 	}

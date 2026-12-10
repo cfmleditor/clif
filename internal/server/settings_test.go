@@ -11,6 +11,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/route"
+	"go.lsp.dev/uri"
 )
 
 // Every field of Settings must reach the Server. The failure this guards was
@@ -112,9 +113,9 @@ func initializeIn(t *testing.T, s *Server, dir string) {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + dir,
+		"rootUri":          string(uri.File(dir)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)
@@ -229,10 +230,10 @@ func TestEditorSettingsReachASessionWithNoConfigPath(t *testing.T) {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":             nil,
-		"rootUri":               "file://" + dir,
+		"rootUri":               string(uri.File(dir)),
 		"capabilities":          map[string]any{},
 		"initializationOptions": map[string]any{"linting": map[string]any{"enabled": true}},
-		"workspaceFolders":      []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders":      []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)
@@ -255,9 +256,9 @@ func initializeServerWith(t *testing.T, s *Server, dir, initOptions string) {
 
 	params := map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + dir,
+		"rootUri":          string(uri.File(dir)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	}
 
 	if initOptions != "" {

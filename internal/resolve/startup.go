@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -105,7 +106,7 @@ func (r *Resolver) componentFromConstruction(name, baseDir string) string {
 	}
 
 	file := filepath.Join(baseDir, name+".cfc")
-	if filepath.IsAbs(file) {
+	if abspath.Rooted(file) {
 		if info, err := r.fs().Stat(file); err == nil && !info.IsDir() {
 			return file
 		}

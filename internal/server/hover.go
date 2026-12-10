@@ -9,6 +9,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
@@ -131,7 +132,7 @@ func (s *Server) resolveUserFunc(qualifier, funcName string, docURI uri.URI, lin
 }
 
 func isComponentThis(qualifier string, docURI uri.URI) bool {
-	return strings.EqualFold(qualifier, "this") && strings.EqualFold(filepath.Ext(docURI.Path()), ".cfc")
+	return strings.EqualFold(qualifier, "this") && strings.EqualFold(filepath.Ext(fileuri.Path(docURI)), ".cfc")
 }
 
 func (s *Server) doResolveUserFunc(qualifier, funcName string, docURI uri.URI, line uint32) *parser.FunctionDef {
@@ -186,7 +187,7 @@ func (s *Server) doResolveUserFunc(qualifier, funcName string, docURI uri.URI, l
 		return nil
 	}
 
-	currentPath := docURI.Path()
+	currentPath := fileuri.Path(docURI)
 	baseDir := filepath.Dir(currentPath)
 
 	return s.getResolver().ResolveFunc(comp, funcName, baseDir)
@@ -238,5 +239,5 @@ func (s *Server) componentOfAt(docURI uri.URI, variable string, line uint32) str
 		return ""
 	}
 
-	return s.getResolver().ComponentOf(variable, line, pr, filepath.Dir(docURI.Path()))
+	return s.getResolver().ComponentOf(variable, line, pr, filepath.Dir(fileuri.Path(docURI)))
 }

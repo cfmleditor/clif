@@ -35,9 +35,9 @@ func initializeWithResolve(t *testing.T, props []string) (*Server, protocol.Serv
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + dir,
+		"rootUri":          string(uri.File(dir)),
 		"capabilities":     caps,
-		"workspaceFolders": []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatal(err)

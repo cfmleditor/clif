@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -26,7 +27,7 @@ func (r *Resolver) presideObjectReturn(fd *parser.FunctionDef) string {
 		return ""
 	}
 
-	file := fd.URI.Path()
+	file := fileuri.Path(fd.URI)
 	if !strings.EqualFold(filepath.Base(file), "PresideObjectService.cfc") {
 		return ""
 	}

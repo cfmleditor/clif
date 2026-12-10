@@ -3,6 +3,7 @@ package resolve
 import (
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -40,7 +41,7 @@ func (r *Resolver) absentArgumentComponent(fd *parser.FunctionDef, expression, b
 		return ""
 	}
 
-	field := r.sourceMethods(fd.URI.Path())[strings.ToLower(fd.Name)].noArgsReturn
+	field := r.sourceMethods(fileuri.Path(fd.URI))[strings.ToLower(fd.Name)].noArgsReturn
 	if field == "" || r.ResolveFunc(component, "structKeyExists", baseDir) != nil {
 		return ""
 	}

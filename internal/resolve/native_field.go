@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -33,7 +34,7 @@ import (
 // bare `x` the calling function does not hold itself) always is in the
 // component pr, for a call of method on it, or "".
 func (r *Resolver) emptyCollectionField(variable string, line uint32, caller, method string, pr *parser.ParseResult, tr *callTrace) string {
-	if pr == nil || !pr.URI.IsFile() || r.Index == nil || !strings.EqualFold(filepath.Ext(pr.URI.Path()), ".cfc") {
+	if pr == nil || !pr.URI.IsFile() || r.Index == nil || !strings.EqualFold(filepath.Ext(fileuri.Path(pr.URI)), ".cfc") {
 		return ""
 	}
 
@@ -46,7 +47,7 @@ func (r *Resolver) emptyCollectionField(variable string, line uint32, caller, me
 		return ""
 	}
 
-	kind := r.collectionFieldKind(pr.URI.Path(), name)
+	kind := r.collectionFieldKind(fileuri.Path(pr.URI), name)
 	if kind == "" {
 		return ""
 	}

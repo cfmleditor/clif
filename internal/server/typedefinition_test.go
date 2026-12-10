@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/testutil"
 	"go.lsp.dev/protocol"
@@ -83,7 +84,7 @@ func typeDefinitionAt(t *testing.T, srv *Server, docURI uri.URI, src string, lin
 		return ""
 	}
 
-	return filepath.Base(loc.URI.Path())
+	return filepath.Base(fileuri.Path(loc.URI))
 }
 
 // Each shape the extension answers, plus the ones that must answer nothing: a

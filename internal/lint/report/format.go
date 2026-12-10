@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/confine"
 )
 
@@ -241,7 +242,7 @@ func WriteSARIF(w io.Writer, run *Run, root string) error {
 			loc := &issue.Locations[j]
 			al := artifactLocation{URI: filepath.ToSlash(loc.File)}
 
-			if rel, err := filepath.Rel(root, loc.File); err == nil && root != "" && filepath.IsAbs(loc.File) && confine.Within(loc.File, []string{root}) {
+			if rel, err := filepath.Rel(root, loc.File); err == nil && root != "" && abspath.Rooted(loc.File) && confine.Within(loc.File, []string{root}) {
 				al = artifactLocation{URI: (&url.URL{Path: filepath.ToSlash(rel)}).EscapedPath(), URIBaseID: "SRCROOT"}
 			}
 

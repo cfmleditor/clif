@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -76,7 +77,7 @@ func subclassFuncComponents(defs []*parser.FunctionDef) string {
 	var names []string
 
 	for _, def := range defs {
-		name := strings.TrimSuffix(filepath.Base(def.URI.Path()), filepath.Ext(def.URI.Path()))
+		name := strings.TrimSuffix(filepath.Base(fileuri.Path(def.URI)), filepath.Ext(fileuri.Path(def.URI)))
 		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
@@ -102,7 +103,7 @@ func (r *Resolver) abstractOverridesReturn(fd *parser.FunctionDef, depth int, bu
 	// most methods have none, while abstractBody makes the method's plan. It
 	// was asked of every method whose return was looked up, and the plans it
 	// made for methods nothing overrides were 160MB of an acmeweb scan's heap.
-	defs := r.subclassFuncs(fd.URI.Path(), fd.Name)
+	defs := r.subclassFuncs(fileuri.Path(fd.URI), fd.Name)
 	if len(defs) == 0 || !r.abstractBody(fd) {
 		return ""
 	}
@@ -123,7 +124,7 @@ func (r *Resolver) abstractOverridesReturn(fd *parser.FunctionDef, depth int, bu
 			return "$any"
 		}
 
-		if p := r.ComponentPath(comp, filepath.Dir(def.URI.Path())); p != "" {
+		if p := r.ComponentPath(comp, filepath.Dir(fileuri.Path(def.URI))); p != "" {
 			comp = p
 		}
 
@@ -168,7 +169,7 @@ func (r *Resolver) subclassesDeclare(pr *parser.ParseResult, funcName string, tr
 		return ""
 	}
 
-	defs := r.subclassFuncs(pr.URI.Path(), funcName)
+	defs := r.subclassFuncs(fileuri.Path(pr.URI), funcName)
 	if defs == nil {
 		return ""
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"go.lsp.dev/uri"
 )
 
 // initializeWithConfig drives handleInitialize the way an editor does in
@@ -25,9 +26,9 @@ func initializeWithConfig(t *testing.T, configJSON string) *Server {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + dir,
+		"rootUri":          string(uri.File(dir)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)
@@ -91,9 +92,9 @@ func initializeWithRoot(t *testing.T, root string) *Server {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + root,
+		"rootUri":          string(uri.File(root)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + root, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(root)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)
@@ -202,9 +203,9 @@ func initializeWith(t *testing.T, root, initOptions string) *Server {
 
 	params := map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + root,
+		"rootUri":          string(uri.File(root)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + root, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(root)), "name": "w"}},
 	}
 
 	if initOptions != "" {
@@ -299,8 +300,8 @@ func TestMalformedEditorSettingsAreIgnored(t *testing.T) {
 	s := NewServer(nil, cflog.NewLogger(false))
 
 	// A JSON string where an object is expected.
-	raw := []byte(`{"processId":null,"rootUri":"file://` + dir + `","capabilities":{},` +
-		`"workspaceFolders":[{"uri":"file://` + dir + `","name":"w"}],` +
+	raw := []byte(`{"processId":null,"rootUri":"` + string(uri.File(dir)) + `","capabilities":{},` +
+		`"workspaceFolders":[{"uri":"` + string(uri.File(dir)) + `","name":"w"}],` +
 		`"initializationOptions":"not-an-object"}`)
 
 	if _, err := s.handleInitialize(context.Background(), raw); err != nil {
@@ -338,9 +339,9 @@ func TestCompletionDefaultsWithoutAnyConfig(t *testing.T) {
 
 	raw, err := json.Marshal(map[string]any{
 		"processId":        nil,
-		"rootUri":          "file://" + dir,
+		"rootUri":          string(uri.File(dir)),
 		"capabilities":     map[string]any{},
-		"workspaceFolders": []map[string]any{{"uri": "file://" + dir, "name": "w"}},
+		"workspaceFolders": []map[string]any{{"uri": string(uri.File(dir)), "name": "w"}},
 	})
 	if err != nil {
 		t.Fatalf("marshalling params: %v", err)

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -38,7 +39,7 @@ func TestFunctionDepsTraceBeyondTheFirstHop(t *testing.T) {
 	}
 
 	result := Build(&Options{
-		DocURI:    "file://" + controllerPath,
+		DocURI:    string(uri.File(controllerPath)),
 		FuncName:  "BuildReport",
 		Calls:     calls,
 		Index:     idx,
@@ -71,7 +72,7 @@ func fileLoader(t *testing.T) func(uri.URI, string) ([]parser.CallSite, []parser
 	t.Helper()
 
 	return func(fileURI uri.URI, funcName string) ([]parser.CallSite, []parser.ComponentRef) {
-		path := strings.TrimPrefix(string(fileURI), "file://")
+		path := fileuri.Path(fileURI)
 
 		pr := parseFile(t, path)
 		for _, sc := range pr.Scopes {
@@ -128,7 +129,7 @@ func TestFunctionDepsTerminateOnACycle(t *testing.T) {
 
 	go func() {
 		result := Build(&Options{
-			DocURI:    "file://" + aPath,
+			DocURI:    string(uri.File(aPath)),
 			FuncName:  "Ping",
 			Calls:     calls,
 			Index:     index.New(),
@@ -197,7 +198,7 @@ func TestFunctionDepsGraphIsConnected(t *testing.T) {
 	}
 
 	result := Build(&Options{
-		DocURI:    "file://" + controllerPath,
+		DocURI:    string(uri.File(controllerPath)),
 		FuncName:  "BuildReport",
 		Calls:     calls,
 		Index:     idx,
@@ -217,7 +218,7 @@ func TestFileDepsGraphIsConnected(t *testing.T) {
 	pr := parseFile(t, filepath.Join(dir, "controller.cfc"))
 
 	result := Build(&Options{
-		DocURI:   "file://" + controllerPath,
+		DocURI:   string(uri.File(controllerPath)),
 		Refs:     pr.ComponentRefs,
 		Index:    idx,
 		Resolver: &testResolver{dir: dir},

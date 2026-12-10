@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -47,7 +48,7 @@ func (r *Resolver) viewArgs(variable string, pr *parser.ParseResult, tr *callTra
 		return ""
 	}
 
-	module, view, ok := viewNameOf(pr.URI.Path())
+	module, view, ok := viewNameOf(fileuri.Path(pr.URI))
 	if !ok {
 		return ""
 	}
@@ -299,7 +300,7 @@ func (r *Resolver) viewArgsElement(name string, pr *parser.ParseResult, depth in
 		return ""
 	}
 
-	module, view, ok := viewNameOf(pr.URI.Path())
+	module, view, ok := viewNameOf(fileuri.Path(pr.URI))
 	if !ok {
 		return ""
 	}

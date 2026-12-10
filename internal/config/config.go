@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/route"
 )
@@ -267,9 +268,7 @@ func ResolveKnownIssues(block *KnownIssuesConfig, dir string) []KnownIssues {
 			continue
 		}
 
-		if !filepath.IsAbs(k.File) {
-			k.File = filepath.Join(dir, filepath.FromSlash(k.File))
-		}
+		k.File = abspath.From(dir, filepath.FromSlash(k.File))
 
 		k.File = filepath.Clean(k.File)
 		k.Scope = settle(k.Scope, scope)
@@ -1183,11 +1182,7 @@ func ResolvePathList(raw []string, baseDir string) []string {
 	out := make([]string, 0, len(raw))
 
 	for _, p := range raw {
-		if filepath.IsAbs(p) {
-			out = append(out, p)
-		} else {
-			out = append(out, filepath.Join(baseDir, p))
-		}
+		out = append(out, abspath.From(baseDir, p))
 	}
 
 	return out
@@ -1202,11 +1197,7 @@ func ResolvePaths(raw map[string]string, baseDir string) map[string]string {
 	out := make(map[string]string, len(raw))
 
 	for k, v := range raw {
-		if filepath.IsAbs(v) {
-			out[k] = v
-		} else {
-			out[k] = filepath.Join(baseDir, v)
-		}
+		out[k] = abspath.From(baseDir, v)
 	}
 
 	return out
@@ -1589,9 +1580,7 @@ func resolveDebuggerMaps(d *DebuggerConfig, dir string) []PathMap {
 		}
 
 		local := m.LocalRoot
-		if !filepath.IsAbs(local) {
-			local = filepath.Join(dir, local)
-		}
+		local = abspath.From(dir, local)
 
 		out = append(out, PathMap{Remote: m.RemoteRoot, Local: filepath.Clean(local)})
 	}

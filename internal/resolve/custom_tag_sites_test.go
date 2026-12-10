@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/cfmleditor/clif/internal/index"
@@ -120,6 +121,16 @@ func TestCustomTagSitesDoNotHoldTheFile(t *testing.T) {
 // after recursiveMissTTL.
 func TestTagFileInForgetsWhatChanged(t *testing.T) {
 	dir := t.TempDir()
+
+	// A directory's time moves in steps of the filesystem's clock, about
+	// 15ms on Windows: one made, listed and added to in the same step
+	// keeps its time, and no stamp can see the change. Set back, it is a
+	// directory last changed before the miss, as a real one is.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatal(err)
+	}
+
 	fsys := &readDirCounter{FS: vfs.OS{}}
 	r := &Resolver{FS: fsys}
 

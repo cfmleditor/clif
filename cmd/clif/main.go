@@ -15,6 +15,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/formatter"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/language"
@@ -26,7 +27,6 @@ import (
 	"github.com/cfmleditor/clif/internal/vfs"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	"go.lsp.dev/jsonrpc2"
-	"go.lsp.dev/uri"
 )
 
 var version = "dev"
@@ -340,7 +340,7 @@ func cmdParse(args []string) {
 		}
 
 		absPath, _ := filepath.Abs(f)
-		fileURI := uri.URI("file://" + absPath)
+		fileURI := fileuri.To(absPath)
 		start := time.Now()
 		pr := parser.Parse(fileURI, string(content))
 		dur := time.Since(start)

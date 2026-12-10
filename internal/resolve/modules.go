@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -48,7 +49,7 @@ func (r *Resolver) moduleHelper(pr *parser.ParseResult, funcName, baseDir string
 		return "", false
 	}
 
-	return module, r.reachesColdBox(pr.URI.Path(), baseDir)
+	return module, r.reachesColdBox(fileuri.Path(pr.URI), baseDir)
 }
 
 // reachesColdBox reports whether the component at path extends one of

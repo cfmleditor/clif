@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -45,7 +46,7 @@ func (r *Resolver) closureStructDepth(fd *parser.FunctionDef, component string, 
 		}
 
 		if method := forwardedNoArgMethod(r.producerFor(fd)); method != "" {
-			called := r.ResolveFunc(component, method, filepath.Dir(fd.URI.Path()))
+			called := r.ResolveFunc(component, method, filepath.Dir(fileuri.Path(fd.URI)))
 			if called != nil && len(called.Arguments) == 0 {
 				return r.closureStructDepth(called, component, depth+1)
 			}
@@ -234,7 +235,7 @@ func (r *Resolver) fnBody(fd *parser.FunctionDef) (pr *parser.ParseResult, token
 		return nil, nil, 0, 0, false
 	}
 
-	pr = r.handlerParse(fd.URI.Path())
+	pr = r.handlerParse(fileuri.Path(fd.URI))
 	if pr == nil {
 		return nil, nil, 0, 0, false
 	}
@@ -298,7 +299,7 @@ func (r *Resolver) engineValueReturnDepth(fd *parser.FunctionDef, component stri
 			kind := returnKind(tokens, i+1, end, pr)
 			if kind == retOther {
 				if method := forwardedNoArgMethod(r.producerFor(fd)); method != "" {
-					called := r.ResolveFunc(component, method, filepath.Dir(fd.URI.Path()))
+					called := r.ResolveFunc(component, method, filepath.Dir(fileuri.Path(fd.URI)))
 					if called != nil && len(called.Arguments) == 0 {
 						return r.engineValueReturnDepth(called, component, depth+1)
 					}

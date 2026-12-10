@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -92,7 +93,7 @@ func (r *Resolver) defaultedArguments(fd *parser.FunctionDef, pr *parser.ParseRe
 // a structKeyExists (arguments, "name") branch that then assigns
 // arguments.name a construction.
 func (r *Resolver) defaultedFromGuard(tokens []parser.Token, name string, pr *parser.ParseResult) string {
-	dir := filepath.Dir(pr.URI.Path())
+	dir := filepath.Dir(fileuri.Path(pr.URI))
 
 	for i := 0; i+5 < len(tokens); i++ {
 		if tokens[i].Kind != parser.TokIdent || !strings.EqualFold(tokens[i].Value, "structKeyExists") ||

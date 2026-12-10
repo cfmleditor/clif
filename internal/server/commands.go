@@ -14,6 +14,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/deps"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -462,7 +463,7 @@ func (s *Server) cmdFindRefs(ctx context.Context, args []protocol.LSPAny) (any, 
 
 	s.log.Debug("findRefs: searching", cflog.String("funcName", funcName), cflog.Strings("roots", s.searchRoots()))
 
-	sourceFile := uri.URI(sourceURI).Path()
+	sourceFile := fileuri.Path(uri.URI(sourceURI))
 
 	findOpts := refs.Options{
 		FuncName:   funcName,

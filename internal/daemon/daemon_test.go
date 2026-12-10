@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/cfmleditor/clif/internal/index"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/server"
+	"github.com/cfmleditor/clif/internal/testutil"
 	"go.lsp.dev/jsonrpc2"
 )
 
@@ -267,18 +267,7 @@ func TestMultipleConnectionsShareIndex(t *testing.T) {
 func shortSock(t *testing.T) string {
 	t.Helper()
 
-	// Not t.TempDir: a Unix socket path is limited to about 104 bytes, and a
-	// directory named after the test overruns it on macOS.
-	dir, err := os.MkdirTemp("/tmp", "cfe") //nolint:usetesting // see above
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		_ = os.RemoveAll(dir)
-	})
-
-	return filepath.Join(dir, "d.sock")
+	return filepath.Join(testutil.SocketDir(t, "cfe"), "d.sock")
 }
 
 func waitForSocket(t *testing.T, sock string) {

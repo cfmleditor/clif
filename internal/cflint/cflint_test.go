@@ -270,12 +270,14 @@ func TestFetchAssetUnpacks(t *testing.T) {
 			}
 
 			// Downloaded and unpacked is no use if it cannot be executed.
+			// Windows has no execute bit (a file runs by its extension), and
+			// reports every file 0o666.
 			info, err := os.Stat(binPath)
 			if err != nil {
 				t.Fatalf("stat: %v", err)
 			}
 
-			if info.Mode().Perm()&0o111 == 0 {
+			if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 				t.Errorf("mode = %v, want an executable", info.Mode().Perm())
 			}
 		})

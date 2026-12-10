@@ -11,6 +11,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -728,9 +729,9 @@ func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error)
 
 	docURI := params.TextDocument.URI
 
-	s.invalidateSourceFile(docURI.Path())
+	s.invalidateSourceFile(fileuri.Path(docURI))
 
-	filePath := docURI.Path()
+	filePath := fileuri.Path(docURI)
 
 	// A saved file's known issues are anchored again, since an edit above one
 	// moves the line it is on.
@@ -835,7 +836,7 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 	scanCtx, finish := s.beginLintScan(ctx, docURI)
 	defer finish()
 
-	filePath := docURI.Path()
+	filePath := fileuri.Path(docURI)
 
 	s.warnIncludesShadow(ctx, filePath)
 
@@ -1038,8 +1039,7 @@ func (s *Server) fileToPackage(filePath string) string {
 // when it is under none, where it has no path that names it.
 func (s *Server) fileToPackageIn(filePath string) (string, bool) {
 	for _, root := range s.searchRoots() {
-		if strings.HasPrefix(filePath, root+"/") {
-			rel := filePath[len(root)+1:]
+		if rel, ok := cfpath.Under(filePath, root); ok {
 			rel = strings.TrimSuffix(rel, filepath.Ext(rel))
 
 			return strings.ReplaceAll(rel, "/", "."), true

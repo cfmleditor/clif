@@ -10,8 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -417,7 +419,7 @@ func (s *Server) superCompletion(docURI uri.URI) []protocol.CompletionItem {
 		return nil
 	}
 
-	currentPath := docURI.Path()
+	currentPath := fileuri.Path(docURI)
 	baseDir := filepath.Dir(currentPath)
 
 	cfcPath := s.getResolver().ComponentPath(pr.Extends, baseDir)
@@ -480,7 +482,7 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 			return nil
 		}
 
-		cfcPath := s.getResolver().ComponentPath(comp, filepath.Dir(docURI.Path()))
+		cfcPath := s.getResolver().ComponentPath(comp, filepath.Dir(fileuri.Path(docURI)))
 		if cfcPath == "" {
 			return nil
 		}
@@ -567,11 +569,11 @@ func callExprBeforeDot(lineText string, char int) string {
 // component, resolved relative to the requesting document.
 func (s *Server) componentMemberItems(component string, docURI uri.URI) []protocol.CompletionItem {
 	// Resolve the dot-path to a CFC file relative to the current file's directory
-	baseDir := filepath.Dir(docURI.Path())
+	baseDir := filepath.Dir(fileuri.Path(docURI))
 
 	var cfcPath string
 
-	if filepath.IsAbs(component) {
+	if abspath.Rooted(component) {
 		if _, err := s.FS.Stat(component); err == nil {
 			cfcPath = component
 		}

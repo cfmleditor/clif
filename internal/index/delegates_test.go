@@ -1,6 +1,7 @@
 package index
 
 import (
+	"path/filepath"
 	"testing"
 
 	"go.lsp.dev/uri"
@@ -45,13 +46,13 @@ func TestAFileWithNoFunctionsIsFoundInItsOwnCase(t *testing.T) {
 
 	idx.IndexFile(u, `component extends="testbox.system.compat.framework.TestCase" {}`)
 
-	if got := idx.FindFilesByBasename("LuceeTestCase"); len(got) != 1 || got[0] != "/w/Org/LuceeTestCase.cfc" {
+	if got := idx.FindFilesByBasename("LuceeTestCase"); len(got) != 1 || got[0] != filepath.FromSlash("/w/Org/LuceeTestCase.cfc") {
 		t.Errorf("IndexFile: %v", got)
 	}
 
 	idx.IndexFileFromResult(u, nil, nil)
 
-	if got := idx.FindFilesByBasename("org/luceetestcase"); len(got) != 1 || got[0] != "/w/Org/LuceeTestCase.cfc" {
+	if got := idx.FindFilesByBasename("org/luceetestcase"); len(got) != 1 || got[0] != filepath.FromSlash("/w/Org/LuceeTestCase.cfc") {
 		t.Errorf("IndexFileFromResult: %v", got)
 	}
 

@@ -45,13 +45,13 @@ func TestBareComponentNamePicksTheNearestThenTheLowestPath(t *testing.T) {
 		nearer bool
 		want   string
 	}{
-		{"equally near: the lowest path", false, "/proj/patches/d0/Widget.cfc"},
-		{"one nearer: the nearest", true, "/proj/patches/zz/sub/Widget.cfc"},
+		{"equally near: the lowest path", false, filepath.FromSlash("/proj/patches/d0/Widget.cfc")},
+		{"one nearer: the nearest", true, filepath.FromSlash("/proj/patches/zz/sub/Widget.cfc")},
 	} {
 		for range 20 {
 			r := &Resolver{FS: vfs.OS{}, Index: build(c.nearer)}
 
-			if got := r.ComponentPath("Widget", "/proj/patches/zz"); got != c.want {
+			if got := r.ComponentPath("Widget", filepath.FromSlash("/proj/patches/zz")); got != c.want {
 				t.Fatalf("%s: got %q, want %q", c.name, got, c.want)
 			}
 		}

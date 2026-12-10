@@ -3,6 +3,7 @@ package resolve
 import (
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -48,7 +49,7 @@ func (r *Resolver) forwardedFieldReturn(fd *parser.FunctionDef) string {
 		return ""
 	}
 
-	file := fd.URI.Path()
+	file := fileuri.Path(fd.URI)
 	source := r.sourceInfo(file)
 	methods := sourcePlans(source).all()
 
