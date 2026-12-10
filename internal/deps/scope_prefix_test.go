@@ -7,6 +7,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/testutil"
+	"go.lsp.dev/uri"
 )
 
 // A call written `VARIABLES.svc.GetData()` is recorded with Variable
@@ -41,7 +42,7 @@ func TestFunctionDepsFollowScopePrefixedReceivers(t *testing.T) {
 	// fix that depended on Options.Refs being populated here would pass its
 	// test and do nothing in production.
 	result := Build(&Options{
-		DocURI:   "file://" + controllerPath,
+		DocURI:   string(uri.File(controllerPath)),
 		FuncName: "BuildReport",
 		Calls:    calls,
 		Index:    idx,

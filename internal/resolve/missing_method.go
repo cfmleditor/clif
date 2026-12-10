@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -44,7 +45,7 @@ func (r *Resolver) selfTyped(receiver, baseDir string, fd *parser.FunctionDef, r
 		return ""
 	}
 
-	declaring := fd.URI.Path()
+	declaring := fileuri.Path(fd.URI)
 
 	if !samePath(r.ComponentPath(ret, filepath.Dir(declaring)), declaring) {
 		return ""

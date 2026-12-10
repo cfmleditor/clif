@@ -12,7 +12,7 @@ import (
 
 // openText opens content as a document of the testdata workspace.
 func openText(srv *Server, name, content string) uri.URI {
-	docURI := uri.URI("file://" + filepath.Join(testutil.Testdata(), name))
+	docURI := uri.File(filepath.Join(testutil.Testdata(), name))
 	srv.setDocument(docURI, content)
 
 	return docURI

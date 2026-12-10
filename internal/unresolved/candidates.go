@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -74,7 +75,7 @@ func (a *annotator) methodEvidence(c *Call) *MethodEvidence {
 	source := 0
 
 	for _, def := range a.resolver.Index.Lookup(name) {
-		if def.URI.IsFile() && !frameworkapi.IsStub(def.URI.Path()) {
+		if def.URI.IsFile() && !frameworkapi.IsStub(fileuri.Path(def.URI)) {
 			source++
 		}
 	}
@@ -353,7 +354,7 @@ func (a *annotator) receiverCandidates(call *parser.CallSite) []Candidate {
 			continue
 		}
 
-		path := def.URI.Path()
+		path := fileuri.Path(def.URI)
 		if seen[pathKey(path)] || !strings.EqualFold(filepath.Ext(path), ".cfc") || frameworkapi.IsStub(path) {
 			continue
 		}
@@ -402,11 +403,11 @@ func (a *annotator) methodCandidates(call *parser.CallSite, reason string) []Can
 
 	name := missingMethodName(&Call{Function: call.FuncName, Reason: reason})
 	for _, def := range a.resolver.Index.Lookup(name) {
-		if !def.URI.IsFile() || frameworkapi.IsStub(def.URI.Path()) {
+		if !def.URI.IsFile() || frameworkapi.IsStub(fileuri.Path(def.URI)) {
 			continue
 		}
 
-		path := def.URI.Path()
+		path := fileuri.Path(def.URI)
 		basis := []string{"declares " + def.Name}
 
 		if known != "" && descendsFrom(a.resolver, path, known) {

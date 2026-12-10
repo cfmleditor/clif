@@ -81,7 +81,7 @@ func TestTransitiveDepsResolveAgainstTheirOwnDirectory(t *testing.T) {
 	// The refs path: file-level `new` refs carry a resolvable Component, which
 	// is what the traversal follows between files.
 	result := Build(&Options{
-		DocURI:   "file://" + filepath.Join(root, "Start.cfc"),
+		DocURI:   string(uri.File(filepath.Join(root, "Start.cfc"))),
 		Refs:     startPR.ComponentRefs,
 		Index:    idx,
 		Resolver: dirResolver{},

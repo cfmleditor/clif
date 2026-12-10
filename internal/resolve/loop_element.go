@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -454,7 +455,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 		}
 	}
 
-	self := pr.URI.Path()
+	self := fileuri.Path(pr.URI)
 
 	if receiver, calls, ok := callChain(expression); ok {
 		return r.collectionExpressionElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
@@ -482,7 +483,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 	// The same through a key the subclass spells: results[ variables.entityPlural ],
 	// where each subclass sets entityPlural to the name its service's struct uses.
 	if f := keyedField(expression); f != nil && !isScopeWord(f[1]) && leaf != "" {
-		key := r.leafLiteral(leaf, pr.URI.Path(), f[2])
+		key := r.leafLiteral(leaf, fileuri.Path(pr.URI), f[2])
 		if key == "" {
 			return ""
 		}
@@ -615,7 +616,7 @@ func (r *Resolver) methodElement(comp, method, arguments, baseDir string) string
 	}
 
 	if fd.ElementComponent != "" {
-		return r.withSubclasses(r.ComponentPath(fd.ElementComponent, filepath.Dir(fd.URI.Path())))
+		return r.withSubclasses(r.ComponentPath(fd.ElementComponent, filepath.Dir(fileuri.Path(fd.URI))))
 	}
 
 	if fd.CollectionValues != nil {

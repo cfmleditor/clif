@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -527,7 +528,7 @@ func (r *Resolver) typeBareCallExpr(method, args string, line uint32, caller str
 		}
 	}
 
-	ret := r.expressionReturn(def, method+"("+args+")", baseDir, pr.URI.Path())
+	ret := r.expressionReturn(def, method+"("+args+")", baseDir, fileuri.Path(pr.URI))
 	if strings.HasPrefix(ret, "$") && !strings.HasPrefix(ret, "$builtin.") {
 		return ""
 	}

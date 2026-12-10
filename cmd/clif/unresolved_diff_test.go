@@ -21,10 +21,12 @@ func TestUnresolvedDiffNamesWhatMoved(t *testing.T) {
 	}
 
 	root := filepath.Join(dir, "app")
-	write(before, `[{"file":"`+root+`/a.cfc","line":1,"function":"save","variable":"svc","reason":"variable 'svc' has no component ref","text":""},
-{"file":"`+root+`/b.cfc","line":2,"function":"load","variable":"svc","reason":"variable 'svc' has no component ref","text":""}]`)
-	write(after, `[{"file":"`+root+`/b.cfc","line":2,"function":"load","variable":"svc","reason":"variable 'svc' has no component ref","text":""},
-{"file":"`+root+`/c.cfc","line":4,"function":"drop","variable":"dao","reason":"method 'drop' not found in Dao","text":""}]`)
+	// Slashed, as a backslash in a JSON string is an escape: C:\Users is \U.
+	jroot := filepath.ToSlash(root)
+	write(before, `[{"file":"`+jroot+`/a.cfc","line":1,"function":"save","variable":"svc","reason":"variable 'svc' has no component ref","text":""},
+{"file":"`+jroot+`/b.cfc","line":2,"function":"load","variable":"svc","reason":"variable 'svc' has no component ref","text":""}]`)
+	write(after, `[{"file":"`+jroot+`/b.cfc","line":2,"function":"load","variable":"svc","reason":"variable 'svc' has no component ref","text":""},
+{"file":"`+jroot+`/c.cfc","line":4,"function":"drop","variable":"dao","reason":"method 'drop' not found in Dao","text":""}]`)
 
 	out := captureStdout(t, func() { cmdUnresolvedDiff([]string{"--root", root, before, after}) })
 

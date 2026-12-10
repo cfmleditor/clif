@@ -6,6 +6,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/nativetype"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -131,7 +132,7 @@ func (r *Resolver) collectionCallbackElement(provider *parser.CallSite, closure 
 	// A guessed collection family cannot establish callback ownership: a guessed
 	// array's index could actually be a struct's CFC value. Preserve that unknown
 	// instead of promoting a receiver-family assumption to an invocation contract.
-	key := SpeculativeReceiver{File: pr.URI.Path(), Caller: provider.Caller, Variable: strings.ToLower(provider.Variable)}
+	key := SpeculativeReceiver{File: fileuri.Path(pr.URI), Caller: provider.Caller, Variable: strings.ToLower(provider.Variable)}
 	if r.SpeculativeReceivers[key] != "" {
 		return ""
 	}

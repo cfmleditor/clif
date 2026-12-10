@@ -3,12 +3,10 @@ package path
 import (
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"go.lsp.dev/uri"
 )
-
-// uriScheme is the only scheme this codebase maps onto the filesystem.
-const uriScheme = "file://"
 
 // ToURI converts a filesystem path into a document URI fit to send to an LSP
 // client. Use it for every URI that crosses the wire: a Location, a
@@ -26,7 +24,7 @@ const uriScheme = "file://"
 // The last one is what a Windows client is handed, and it cannot open it. The
 // canonical form is file:///c%3A/Users/q/Application.cfc.
 func ToURI(path string) uri.URI {
-	return uri.File(path)
+	return fileuri.To(path)
 }
 
 // ToURIFor is [ToURI] for an explicitly chosen platform rather than the host's.
@@ -36,7 +34,7 @@ func ToURI(path string) uri.URI {
 // runtime.GOOS, so on Linux it percent-escapes a Windows path's backslashes
 // (%5C) instead of converting them to slashes.
 func ToURIFor(platform uri.Platform, path string) uri.URI {
-	return uri.FileFor(platform, path)
+	return fileuri.ToFor(platform, path)
 }
 
 // FromURI converts a document URI received from a client into a filesystem
@@ -59,50 +57,13 @@ func ToURIFor(platform uri.Platform, path string) uri.URI {
 // did too: a bare path stays a bare path, and an untitled: document keeps its
 // scheme instead of being mangled into a path that does not exist.
 func FromURI(rawURI string) string {
-	if !strings.HasPrefix(rawURI, uriScheme) {
-		return rawURI
-	}
-
-	rawURI = driveInPath(rawURI)
-
-	if p := uri.URI(rawURI).FsPath(); p != "" {
-		return p
-	}
-
-	return strings.TrimPrefix(rawURI, uriScheme)
+	return fileuri.From(rawURI)
 }
 
 // FromURIFor is [FromURI] for an explicitly chosen platform rather than the
 // host's, for the same reason as [ToURIFor].
 func FromURIFor(platform uri.Platform, rawURI string) string {
-	if !strings.HasPrefix(rawURI, uriScheme) {
-		return rawURI
-	}
-
-	rawURI = driveInPath(rawURI)
-
-	if p := uri.FsPathFor(uri.URI(rawURI), platform, false); p != "" {
-		return p
-	}
-
-	return strings.TrimPrefix(rawURI, uriScheme)
-}
-
-// driveInPath moves a drive letter out of a file URI's authority:
-// file://C:/x.cfm is file:///C:/x.cfm. IntelliJ's VirtualFile.getUrl()
-// spells a Windows file that way, and parsed as written the C: is a host, so
-// the path came out as the UNC \\C:\x.cfm, which names nothing; clif.format
-// then did nothing on Windows (intellilucee#13). A drive letter cannot be a
-// host name, so nothing else is read differently.
-func driveInPath(rawURI string) string {
-	rest := rawURI[len(uriScheme):]
-	// Only the forward-slash spelling: file://C:\x.cfm already reads as the
-	// path through FromURI's fallback, with its drive's case kept.
-	if len(rest) >= 3 && rest[1] == ':' && rest[2] == '/' && lex.IsASCIILetter(rest[0]) {
-		return uriScheme + "/" + rest
-	}
-
-	return rawURI
+	return fileuri.FromFor(platform, rawURI)
 }
 
 // URIDistance reports how far apart two document URIs are in the directory

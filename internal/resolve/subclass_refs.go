@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -56,7 +57,7 @@ func (r *Resolver) subclassComponent(variable string, line uint32, pr *parser.Pa
 		}
 	}
 
-	base := pr.URI.Path()
+	base := fileuri.Path(pr.URI)
 	leaves := r.leafSubclasses(base)
 
 	if leaf != "" {

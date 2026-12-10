@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/abspath"
 )
 
 // CustomTagPath is one customTagPaths entry: a directory the engine searches
@@ -69,9 +71,7 @@ func ResolveCustomTagPaths(raw []CustomTagPath, baseDir string) []CustomTagPath 
 		}
 
 		dir := filepath.FromSlash(p.Directory)
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(baseDir, dir)
-		}
+		dir = abspath.From(baseDir, dir)
 
 		out = append(out, CustomTagPath{Directory: filepath.Clean(dir), Prefix: strings.ToLower(strings.TrimSpace(p.Prefix)), Recursive: p.Recursive})
 	}

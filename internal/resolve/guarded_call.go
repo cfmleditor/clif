@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -41,7 +42,7 @@ var (
 func (r *Resolver) guardCalls(pr *parser.ParseResult, from, to int, names ...string) []parsedCall {
 	if !pr.RecordsCallsOf(names...) {
 		if pr.URI.IsFile() {
-			pr = r.plainParseOf(pr.URI.Path(), pr.Content)
+			pr = r.plainParseOf(fileuri.Path(pr.URI), pr.Content)
 		} else {
 			pr = parser.ParseWithOptions(pr.URI, pr.Content, &parser.ParseOptions{FindCalls: readerCallNames})
 		}

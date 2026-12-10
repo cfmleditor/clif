@@ -351,6 +351,7 @@ func NewResolver(fsys vfs.FS, files []string, opt *Options) *resolve.Resolver {
 		}
 
 		resolve.ShareEmptyCallerIndex(rs)
+		resolve.ShareCallerHomes(rs, func(f string) *resolve.Resolver { return under[f] })
 	}
 
 	resolve.IndexFilesUnder(files, func(f string) *resolve.Resolver { return under[f] }, nil)

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/abspath"
 )
 
 // The checks `clif check` can run, by the name the config and --checks use.
@@ -140,8 +142,8 @@ func resolveCheckRule(rule *CheckRule, dir string) ResolvedCheckRule {
 		Baseline:    rule.Baseline,
 	}
 
-	if r.Baseline != "" && r.Baseline != BaselineNone && !filepath.IsAbs(r.Baseline) {
-		r.Baseline = filepath.Join(dir, filepath.FromSlash(r.Baseline))
+	if r.Baseline != "" && r.Baseline != BaselineNone {
+		r.Baseline = abspath.From(dir, filepath.FromSlash(r.Baseline))
 	}
 
 	return r

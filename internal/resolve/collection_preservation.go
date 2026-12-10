@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -53,7 +54,7 @@ func (r *Resolver) collectionExpressionElement(receiver string, calls []chainCal
 		return ""
 	}
 
-	self := pr.URI.Path()
+	self := fileuri.Path(pr.URI)
 	if receiver == "" && !pr.Declares(last.name) && r.ResolveFunc(self, last.name, baseDir) == nil {
 		if strings.EqualFold(last.name, "structValueArray") {
 			pieces := producerSplit(producerTokens(last.args))
@@ -199,14 +200,14 @@ func collectionLocalUntouched(content, name string, assigned, header int) bool {
 // In particular a speculative family, a custom method with the same spelling,
 // and a failed intermediate call cannot establish the native operation.
 func (r *Resolver) collectionExpressionComponent(receiver string, calls []chainCall, header int, caller string, pr *parser.ParseResult, baseDir, leaf string) string {
-	key := SpeculativeReceiver{File: pr.URI.Path(), Caller: caller, Variable: strings.ToLower(receiver)}
+	key := SpeculativeReceiver{File: fileuri.Path(pr.URI), Caller: caller, Variable: strings.ToLower(receiver)}
 	if r.SpeculativeReceivers[key] != "" {
 		return ""
 	}
 
 	call := &parser.CallSite{Variable: receiver, Caller: caller, Line: conv.Uint32(header), FuncName: "keyArray"}
 
-	comp := pr.URI.Path()
+	comp := fileuri.Path(pr.URI)
 	if receiver != "" {
 		comp, _ = r.receiverComponentD(receiver, call.Line, caller, call.FuncName, pr, baseDir, nil, lookupCtx{leaf: leaf, call: call})
 		if comp == "" || comp == "$any" {

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/cfmleditor/clif/internal/abspath"
 )
 
 // Server mappings are application defaults. Application declarations and
@@ -90,9 +92,7 @@ func decodeServerFacts(appDir string) *serverFacts {
 			continue
 		}
 
-		if !filepath.IsAbs(physical) {
-			physical = filepath.Join(filepath.Dir(config), filepath.FromSlash(physical))
-		}
+		physical = abspath.From(filepath.Dir(config), filepath.FromSlash(physical))
 
 		f.mappings[key] = filepath.Clean(physical)
 	}
@@ -106,9 +106,7 @@ func decodeServerFacts(appDir string) *serverFacts {
 		}
 
 		physical = filepath.FromSlash(physical)
-		if !filepath.IsAbs(physical) {
-			physical = filepath.Join(filepath.Dir(config), physical)
-		}
+		physical = abspath.From(filepath.Dir(config), physical)
 
 		f.tagRoots = append(f.tagRoots, TagRoot{Dir: filepath.Clean(physical), Recursive: f.deep})
 	}
@@ -139,9 +137,7 @@ func serverConfig(appDir string) (path string, data []byte, ok bool) {
 				selected = true
 
 				config = server.CFConfig.File
-				if !filepath.IsAbs(config) {
-					config = filepath.Join(dir, filepath.FromSlash(config))
-				}
+				config = abspath.From(dir, filepath.FromSlash(config))
 
 				// Clean, as every path probeRead is given: it is the key WasProbed
 				// looks up, and an event names the file cleaned.

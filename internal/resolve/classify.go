@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -326,7 +327,7 @@ func (r *Resolver) assignedFromUntypedFunction(call *parser.CallSite, reason str
 		return false
 	}
 
-	fd := r.ResolveFunc(pr.URI.Path(), calls[0].name, baseDir)
+	fd := r.ResolveFunc(fileuri.Path(pr.URI), calls[0].name, baseDir)
 
 	return fd != nil && declaresNoReturnType(fd) && fd.ReturnComponent == "" && fd.DocReturn == "" && len(fd.ReturnSources) == 0
 }

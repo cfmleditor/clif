@@ -135,7 +135,7 @@ func TestRoutesFeatureSwitchStopsTheScan(t *testing.T) {
 		t.Error("expected no route at position with the feature off")
 	}
 
-	docURI := uri.URI("file://" + testutil.Testdata() + "/FeatureOff.cfm")
+	docURI := uri.File(testutil.Testdata() + "/FeatureOff.cfm")
 	srv.setDocument(docURI, content)
 
 	if got := definitionAt(t, srv, docURI, 0, 16); got != nil {

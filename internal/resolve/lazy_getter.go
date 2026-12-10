@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -33,7 +34,7 @@ import (
 // It reads the file's text, not a parse of it: a parse asks for return types,
 // which is how this was reached.
 func (r *Resolver) lazyGetterReturn(fd *parser.FunctionDef) string {
-	path := fd.URI.Path()
+	path := fileuri.Path(fd.URI)
 	o := r.owner()
 	key := pathKey(path) + "\x00" + strings.ToLower(fd.Name)
 

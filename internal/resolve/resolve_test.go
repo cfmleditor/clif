@@ -40,7 +40,7 @@ func TestCanResolveCall_ResolverFallbackWhenRefDerivesWrongComponent(t *testing.
 </cffunction>
 </cfcomponent>`
 
-	fileURI := uri.URI("file://" + filepath.Join(dir, "test_resolve_fallback.cfc"))
+	fileURI := uri.File(filepath.Join(dir, "test_resolve_fallback.cfc"))
 	pr := parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{
 		Resolvers:    resolvers,
 		ExtractCalls: true,
@@ -86,7 +86,7 @@ func TestCanResolveCall_ResolverFallbackWhenRefDerivesWrongComponent(t *testing.
 			t.Fatalf("read %s: %v", rel, err)
 		}
 
-		idx.IndexFile(uri.URI("file://"+abs), string(data))
+		idx.IndexFile(uri.File(abs), string(data))
 	}
 
 	r := &resolve.Resolver{
@@ -145,7 +145,7 @@ func TestCanResolveCall_DeepChainWalksEachHopsReturnType(t *testing.T) {
 	}
 }`
 
-	fileURI := uri.URI("file://" + filepath.Join(dir, "chain", "test_chain.cfc"))
+	fileURI := uri.File(filepath.Join(dir, "chain", "test_chain.cfc"))
 	pr := parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{
 		Resolvers:    resolvers,
 		ExtractCalls: true,
@@ -162,7 +162,7 @@ func TestCanResolveCall_DeepChainWalksEachHopsReturnType(t *testing.T) {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 
-		idx.IndexFile(uri.URI("file://"+abs), string(data))
+		idx.IndexFile(uri.File(abs), string(data))
 	}
 
 	r := &resolve.Resolver{
@@ -214,7 +214,7 @@ func TestCanResolveCall_ExtendsChainRefLookupWithoutPreIndex(t *testing.T) {
 		t.Fatalf("read FileObject.cfc: %v", err)
 	}
 
-	idx.IndexFile(uri.URI("file://"+objPath), string(data))
+	idx.IndexFile(uri.File(objPath), string(data))
 
 	r := &resolve.Resolver{
 		FS:               fsys,
@@ -234,7 +234,7 @@ func TestCanResolveCall_ExtendsChainRefLookupWithoutPreIndex(t *testing.T) {
 	}
 }`
 	parentPath := filepath.Join(dir, "FakeParent.cfc")
-	parentURI := uri.URI("file://" + parentPath)
+	parentURI := uri.File(parentPath)
 
 	// Write temp parent file
 	if err := os.WriteFile(parentPath, []byte(parentContent), 0o644); err != nil {
@@ -249,7 +249,7 @@ func TestCanResolveCall_ExtendsChainRefLookupWithoutPreIndex(t *testing.T) {
 		objFile.open();
 	}
 }`
-	childURI := uri.URI("file://" + filepath.Join(dir, "FakeChild.cfc"))
+	childURI := uri.File(filepath.Join(dir, "FakeChild.cfc"))
 	pr := parser.ParseWithOptions(childURI, childContent, &parser.ParseOptions{ExtractCalls: true})
 
 	// Confirm objFile has no ref in the child itself.
@@ -328,7 +328,7 @@ func TestCanResolveCall_ExtendsChainTwoLevels_ThisVarRef(t *testing.T) {
 		t.Fatalf("read FileObject.cfc: %v", err)
 	}
 
-	idx.IndexFile(uri.URI("file://"+objPath), string(data))
+	idx.IndexFile(uri.File(objPath), string(data))
 
 	r := &resolve.Resolver{
 		FS:               fsys,
@@ -342,7 +342,7 @@ func TestCanResolveCall_ExtendsChainTwoLevels_ThisVarRef(t *testing.T) {
 		$assert.open();
 	}
 }`
-	childURI := uri.URI("file://" + filepath.Join(dir, "ChildSpec.cfc"))
+	childURI := uri.File(filepath.Join(dir, "ChildSpec.cfc"))
 	pr := parser.ParseWithOptions(childURI, childContent, &parser.ParseOptions{ExtractCalls: true})
 
 	calls := pr.AllCalls()
@@ -384,7 +384,7 @@ func TestComponentPath_BareNameIndexFallback(t *testing.T) {
 		t.Fatalf("read FileObject.cfc: %v", err)
 	}
 
-	idx.IndexFile(uri.URI("file://"+cfcPath), string(data))
+	idx.IndexFile(uri.File(cfcPath), string(data))
 
 	r := &resolve.Resolver{
 		FS:               fsys,
@@ -411,7 +411,7 @@ func TestCanResolveCall_ArgumentsTypedDirectLookup(t *testing.T) {
 		ARGUMENTS.doc.open();
 	}
 }`
-	fileURI := uri.URI("file://" + filepath.Join(dir, "test_arg_lookup.cfc"))
+	fileURI := uri.File(filepath.Join(dir, "test_arg_lookup.cfc"))
 	pr := parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{
 		ExtractCalls:  true,
 		ScanAllScopes: true,
@@ -427,7 +427,7 @@ func TestCanResolveCall_ArgumentsTypedDirectLookup(t *testing.T) {
 		t.Fatalf("read FileObject.cfc: %v", err)
 	}
 
-	idx.IndexFile(uri.URI("file://"+cfcPath), string(data))
+	idx.IndexFile(uri.File(cfcPath), string(data))
 
 	r := &resolve.Resolver{
 		FS:               fsys,
@@ -469,7 +469,7 @@ func TestCanResolveCall_ArgumentsPrimitiveTypeMemberMethod(t *testing.T) {
 		var chars = ARGUMENTS.password.toCharArray();
 	}
 }`
-	fileURI := uri.URI("file://" + filepath.Join(dir, "test_arg_primitive.cfc"))
+	fileURI := uri.File(filepath.Join(dir, "test_arg_primitive.cfc"))
 	pr := parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{
 		ExtractCalls:  true,
 		ScanAllScopes: true,
@@ -516,7 +516,7 @@ func TestCanResolveCall_OnMissingMethodSkipsVerification(t *testing.T) {
 </cffunction>
 </cfcomponent>`
 
-	fileURI := uri.URI("file://" + filepath.Join(dir, "test_onmissingmethod.cfc"))
+	fileURI := uri.File(filepath.Join(dir, "test_onmissingmethod.cfc"))
 	pr := parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{
 		ExtractCalls: true,
 	})
@@ -531,7 +531,7 @@ func TestCanResolveCall_OnMissingMethodSkipsVerification(t *testing.T) {
 		t.Fatalf("read JavaProxy.cfc: %v", err)
 	}
 
-	idx.IndexFile(uri.URI("file://"+proxyPath), string(data))
+	idx.IndexFile(uri.File(proxyPath), string(data))
 
 	r := &resolve.Resolver{
 		FS:               fsys,
@@ -578,7 +578,7 @@ func TestCanResolveCall_NoFollowSkipsMethodVerification(t *testing.T) {
 </cffunction>
 </cfcomponent>`
 
-	fileURI := uri.URI("file://" + filepath.Join(dir, "test_nofollow.cfc"))
+	fileURI := uri.File(filepath.Join(dir, "test_nofollow.cfc"))
 	pr := parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{
 		ExtractCalls: true,
 	})

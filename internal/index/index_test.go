@@ -2,6 +2,7 @@ package index
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -189,7 +190,7 @@ func TestFindFilesByBasename(t *testing.T) {
 	idx.IndexFileFromResult(uri.URI("file:///proj/models/Empty.cfc"), nil, nil)
 
 	paths := idx.FindFilesByBasename("user")
-	if len(paths) != 1 || paths[0] != "/proj/models/User.cfc" {
+	if len(paths) != 1 || paths[0] != filepath.FromSlash("/proj/models/User.cfc") {
 		t.Errorf("expected case-insensitive basename match with real casing preserved, got %v", paths)
 	}
 

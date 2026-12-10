@@ -88,6 +88,50 @@ jobs:
       - name: Folding scan work
         run: go test -short -tags passcount -run '^TestFoldingUnterminatedTagsBoundsQuoteSearch$' ./internal/parser/
 
+  # Releases are built for Windows and macOS (release.yml), but until this job
+  # nothing ran the tests there: platform code (the Windows file lock, Windows
+  # paths in the debugger's remote mapping, the daemon's socket, config
+  # ownership checks that apply on unix only) was tested on Linux alone.
+  test-other-os:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # The tree-sitter grammar is C: CGO is required. The Windows runners
+      # carry MinGW's gcc on PATH.
+      CGO_ENABLED: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Locate the Go build cache
+        id: go-build-cache
+        run: echo "path=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go build artifacts for this job
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-build-cache.outputs.path }}
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -short ./...
+
   race:
     name: Race detector
     runs-on: ubuntu-latest

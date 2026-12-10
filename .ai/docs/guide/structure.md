@@ -34,6 +34,15 @@ code lines before and after), then `unresolved` byte-identical on a corpus.
 - `internal/parser/ast.go` — resolver matching: `BuildResolverSet`, `ResolveFromCall(Full)`,
   `matchResolverWithCache`, `splitPrefix`/`findPrefixPos`, `substitutePlaceholder`
 - `internal/server/server.go` — `Server` struct, capabilities, per-URI caches
+- The debugger (`clif debug`; design and engine setup in [`debugger.md`](debugger.md)):
+  `internal/jdwp` speaks the Java Debug Wire Protocol (handshake, packets capped at 64 MB,
+  commands and events); `internal/cfdebug` is the CFML debugger over it for Adobe ColdFusion
+  (templates as JVM classes, breakpoints, CFML-only stepping, scopes and expressions), and
+  `internal/cfdebug/dapsession` the same `Debugger` over Lucee's Extension Debugger through
+  `internal/dapclient`, a DAP client; `internal/cfdap` is the DAP server editors talk to
+  (`clif debug --dap`), and its proxy to Lucee's debugger, with the redacting trace
+  (`trace.go`). `cmd/clif/debug.go` is the prompt, `cmd/clif/mcp_debug.go` the MCP `debug`
+  tool, which attaches to loopback hosts only.
 - `internal/lint/engine.go` — `Engine`, `Rule`, `Registry`, `FileContext` (the per-file text,
   regions, parse and line table every rule reads, each made once); `native.go` — `NativeRunner`;
   `hybrid.go` — `HybridRunner`; `factory.go` — `NewEngine`; `rc.go` — `.cflintrc` loading;

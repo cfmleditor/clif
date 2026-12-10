@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/codemap"
 	"github.com/cfmleditor/clif/internal/confine"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -216,7 +217,9 @@ func (s *Server) codeMapOutputPath(req *codeMapRequest, root string) (string, er
 	out := req.Out
 	if out == "" {
 		out = filepath.Join(root, ".clif", "codemap"+codeMapExt(req.Format))
-	} else if !filepath.IsAbs(out) {
+	} else if !abspath.Rooted(out) {
+		// Rooted, not IsAbs: on Windows /tmp/x has no drive, and joined it
+		// was quietly written inside the workspace rather than refused.
 		out = filepath.Join(root, out)
 	}
 

@@ -718,7 +718,9 @@ func adminHalves(fsys vfs.FS, file string) (cfmlAdmin, javaAdmin string, ok bool
 	cfmlMark := "core/src/main/cfml/context/admin"
 	javaMark := "core/src/main/java/resource/context/admin"
 
-	lower := strings.ToLower(file)
+	// Slashed, as the marks are: on Windows the path holds backslashes.
+	// ToSlash keeps every byte's index, so lower's offsets are file's.
+	lower := strings.ToLower(filepath.ToSlash(file))
 
 	var root string
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -169,7 +170,7 @@ func (e *producerEvaluation) query(node *producerNode, env producerEnvironment) 
 
 func (e *producerEvaluation) rootCall(tokens []parser.Token, open, end int, before string, construct bool, env producerEnvironment) producerValue {
 	if construct {
-		dir := filepath.Dir(e.fd.URI.Path())
+		dir := filepath.Dir(fileuri.Path(e.fd.URI))
 		if e.callerArguments {
 			dir = e.baseDir
 		}
@@ -230,7 +231,7 @@ func (e *producerEvaluation) rootCall(tokens []parser.Token, open, end int, befo
 
 	instance := e.instance
 	if target == "" {
-		target = e.fd.URI.Path()
+		target = fileuri.Path(e.fd.URI)
 	}
 
 	// this.f() and variables.f() call the component's own f(), as a bare
@@ -312,7 +313,7 @@ func (e *producerEvaluation) bindArguments(fd *parser.FunctionDef, method *produ
 			if i < len(fd.Arguments) {
 				arg := fd.Arguments[i]
 				if arg.Type != "" && !cfmlTypes[strings.ToLower(arg.Type)] {
-					value = e.concrete(arg.Type, filepath.Dir(fd.URI.Path()))
+					value = e.concrete(arg.Type, filepath.Dir(fileuri.Path(fd.URI)))
 				}
 			}
 		}

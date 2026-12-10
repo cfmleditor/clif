@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -331,7 +332,7 @@ func bestVarDeclAnywhere(vars []parser.VarDef, name string, scope parser.Scope) 
 // varSearchDirs is where to look for the file a shared scope is declared in,
 // nearest first.
 func (s *Server) varSearchDirs(docURI uri.URI, scope parser.Scope) []string {
-	baseDir := filepath.Dir(docURI.Path())
+	baseDir := filepath.Dir(fileuri.Path(docURI))
 
 	var dirs []string
 

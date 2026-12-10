@@ -113,10 +113,18 @@ func TestFormatOneFilePreservesMode(t *testing.T) {
 	src := "component {\n        function a() {\n                return 1;\n        }\n}\n"
 	path := writeTemp(t, "modes.cfc", src)
 
-	const mode = 0o750
-	if err := os.Chmod(path, mode); err != nil {
+	if err := os.Chmod(path, 0o750); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
+
+	// The mode the file has now, not 0o750: Windows keeps only a read-only
+	// bit, and reports this file as 0o666 before formatting as after.
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+
+	mode := before.Mode().Perm()
 
 	if err := formatOneFile(path, new(cliOpts()), true, symlinkRule{}); err != nil {
 		t.Fatalf("formatOneFile: %v", err)

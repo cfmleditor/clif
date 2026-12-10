@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -49,14 +50,14 @@ func (r *Resolver) wheelsControllerReturn(global string, controller *parser.Func
 		return ""
 	}
 
-	source := r.sourceMethods(controller.URI.Path())
+	source := r.sourceMethods(fileuri.Path(controller.URI))
 	if !strings.Contains(source["controller"].body, wheelsTokens(`execute = "$createControllerClass"`)) ||
 		!strings.Contains(source["controller"].body, wheelsTokens(`local.rv = local.rv.$createControllerObject(arguments.params);`)) {
 		return ""
 	}
 
 	create := r.wheelsPlanFunc(global, "$createControllerClass")
-	if create == nil || r.sourceMethods(create.URI.Path())["$createcontrollerclass"].body != wheelsTokens(wheelsCreateControllerClass) {
+	if create == nil || r.sourceMethods(fileuri.Path(create.URI))["$createcontrollerclass"].body != wheelsTokens(wheelsCreateControllerClass) {
 		return ""
 	}
 

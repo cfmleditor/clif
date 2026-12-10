@@ -10,6 +10,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/lex"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -168,7 +169,7 @@ func (r *Resolver) componentPathUncached(component, baseDir string) string {
 	}
 	// A component already named by its file: what a function returning
 	// `this` returns.
-	if filepath.IsAbs(component) && strings.HasSuffix(strings.ToLower(component), ".cfc") {
+	if abspath.Rooted(component) && strings.HasSuffix(strings.ToLower(component), ".cfc") {
 		if info, err := r.fs().Stat(component); err == nil && !info.IsDir() {
 			return component
 		}
@@ -325,7 +326,7 @@ func (r *Resolver) lastResortPath(component, baseDir string) string {
 	// A bean by name: DI/1's getBean( "userService" ) and the beanPaths a
 	// configuration names, aliases included (cfpath.BuildBeanMap).
 	if !strings.ContainsAny(component, "./") && r.Index != nil {
-		if p := r.Index.LookupBean(component); p != "" && filepath.IsAbs(p) {
+		if p := r.Index.LookupBean(component); p != "" && abspath.Rooted(p) {
 			return p
 		}
 	}

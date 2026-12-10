@@ -43,7 +43,7 @@ func openTestdataFile(t *testing.T, srv *Server, relPath string) uri.URI {
 		t.Fatalf("failed to read %s: %v", relPath, err)
 	}
 
-	docURI := uri.URI("file://" + abs)
+	docURI := uri.File(abs)
 	content := string(data)
 	srv.setDocument(docURI, content)
 	pr := parser.Parse(docURI, content, srv.cfResolvers())

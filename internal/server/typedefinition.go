@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -97,7 +98,7 @@ func (s *Server) typeAt(content string, line, char int, docURI uri.URI) string {
 		return ""
 	}
 
-	baseDir := filepath.Dir(docURI.Path())
+	baseDir := filepath.Dir(fileuri.Path(docURI))
 
 	return s.getResolver().ComponentOf(variable, conv.Uint32(line), pr, baseDir)
 }
@@ -119,7 +120,7 @@ func (s *Server) returnComponent(qualifier, name string, docURI uri.URI, line ui
 		}
 
 		if def == nil && pr.Extends != "" {
-			def = s.getResolver().ResolveFunc(pr.Extends, name, filepath.Dir(docURI.Path()))
+			def = s.getResolver().ResolveFunc(pr.Extends, name, filepath.Dir(fileuri.Path(docURI)))
 		}
 	}
 

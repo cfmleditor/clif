@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -136,7 +137,7 @@ func TestSharedScopeDefinitionInScriptSyntax(t *testing.T) {
 			continue
 		}
 
-		if base := filepath.Base(loc.URI.Path()); base != c.file || loc.Range.Start.Line != c.line {
+		if base := filepath.Base(fileuri.Path(loc.URI)); base != c.file || loc.Range.Start.Line != c.line {
 			t.Errorf("%s: %s line %d, want %s line %d", c.cursor, base, loc.Range.Start.Line, c.file, c.line)
 		}
 	}
