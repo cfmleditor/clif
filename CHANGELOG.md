@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.2]
+
 ### Added
 
 - **`textDocument/inlineValue` (LSP 3.17).** Advertises `inlineValueProvider` and returns case-insensitive variable lookups and scoped evaluatable expressions inside the enclosing function up to `StoppedLocation.End`, pairing directly with `clif debug --dap` to display live values inline while stopped at a breakpoint (#543).
