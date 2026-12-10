@@ -18,7 +18,7 @@ import (
 func conformanceDoc(t *testing.T, srv *Server, rel string) (uri.URI, string) {
 	t.Helper()
 
-	docURI := uri.URI("file://" + filepath.Join(conformanceDir(), filepath.FromSlash(rel)))
+	docURI := uri.File(filepath.Join(conformanceDir(), filepath.FromSlash(rel)))
 
 	content, ok := srv.getDocument(docURI)
 	if !ok {
