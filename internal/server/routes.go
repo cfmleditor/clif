@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	routepkg "github.com/cfmleditor/clif/internal/route"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 )
 
@@ -402,6 +404,12 @@ func (s *Server) handleResolveRoute(params []protocol.LSPAny) (any, error) {
 		return nil, nil
 	}
 
+	// Declarative HTTP routes (ColdBox Router.cfc, Taffy @taffy_uri, native
+	// CFML REST rest="true" restpath="...") start with "/" or "<VERB> /".
+	if routepkg.IsHTTPPathQuery(route) {
+		return s.resolveDeclarativeRoute(route), nil
+	}
+
 	r := s.routeResolver()
 	if r == nil {
 		return map[string]any{
@@ -453,4 +461,117 @@ func (s *Server) handleResolveRoute(params []protocol.LSPAny) (any, error) {
 	}
 
 	return map[string]any{"route": route, "targets": out}, nil
+}
+
+// resolveDeclarativeRoute resolves an HTTP route query (e.g. "/api/users/42" or
+// "GET /orders/55") against ColdBox Router.cfc, Taffy @taffy_uri, and native
+// CFML REST (rest="true" restpath="...") declarations in the workspace.
+func (s *Server) resolveDeclarativeRoute(query string) map[string]any {
+	roots := s.searchRoots()
+
+	var declared []routepkg.DeclarativeRoute
+
+	seen := make(map[string]bool)
+
+	readContent := func(p string) (string, bool) {
+		if text, ok := s.getDocument(cfpath.ToURI(p)); ok {
+			return text, true
+		}
+
+		b, err := (vfs.OS{}).ReadFile(p)
+		if err != nil {
+			return "", false
+		}
+
+		return string(b), true
+	}
+
+	for _, root := range roots {
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil //nolint:nilerr // skip unreadable workspace entries
+			}
+
+			if d.IsDir() {
+				name := d.Name()
+				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "target" {
+					return filepath.SkipDir
+				}
+
+				return nil
+			}
+
+			if !strings.EqualFold(filepath.Ext(p), ".cfc") {
+				return nil
+			}
+
+			if seen[p] {
+				return nil
+			}
+
+			seen[p] = true
+
+			content, ok := readContent(p)
+			if !ok {
+				return nil
+			}
+
+			declared = append(declared, routepkg.ScanDeclarativeRoutes(p, content)...)
+
+			return nil
+		})
+	}
+
+	matches := routepkg.MatchDeclarativeRoute(declared, query)
+	out := make([]any, 0, len(matches))
+
+	base := ""
+	if len(roots) > 0 {
+		base = roots[0]
+	}
+
+	for i := range matches {
+		m := &matches[i]
+		targetPath := m.File
+		targetMethod := m.Action
+
+		// For ColdBox Router.cfc entries, resolve Handler ("users" or "api.users")
+		// to the actual handler CFC when present in the workspace.
+		if m.Framework == "coldbox" && m.Handler != "" {
+			candidates := []string{
+				"handlers." + m.Handler,
+				m.Handler,
+			}
+			for _, cand := range candidates {
+				if resolved := s.getResolver().ComponentPath(cand, base); resolved != "" {
+					targetPath = resolved
+
+					break
+				}
+			}
+		}
+
+		entry := map[string]any{
+			"kind":      string(routepkg.KindController),
+			"framework": m.Framework,
+			"http":      m.Method,
+			"pattern":   m.Pattern,
+			"uri":       string(cfpath.ToURI(targetPath)),
+			"path":      targetPath,
+		}
+		if m.Handler != "" {
+			entry["component"] = m.Handler
+		}
+
+		if targetMethod != "" {
+			entry["method"] = targetMethod
+			if rng := s.findMethodPosition(targetPath, targetMethod); rng != nil {
+				entry["range"] = *rng
+			}
+		}
+
+		out = append(out, entry)
+	}
+
+	return map[string]any{"route": query, "targets": out}
 }

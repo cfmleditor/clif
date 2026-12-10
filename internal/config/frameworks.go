@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/route"
 )
 
 // A framework preset is what naming a framework in `frameworks` adds to a
@@ -26,6 +27,9 @@ type frameworkPreset struct {
 	// helperDirs are the directories whose files the framework mixes its
 	// helper templates into; the resolver finds the templates (helpers.go).
 	helperDirs []string
+	// routes are the framework's default convention-based routing rules, used
+	// when the project's .clif.json does not define its own `routes` block.
+	routes route.Config
 }
 
 // implicitBase is the component a file extends when it names none: a
@@ -191,6 +195,18 @@ var frameworkPresets = map[string]frameworkPreset{
 		// ColdBox's application helpers — its own config, each module's
 		// ModuleConfig, and a view's own helpers — reach these.
 		helperDirs: []string{"handlers", "interceptors", "views", "layouts"},
+		routes: route.Config{
+			QueryParams: []string{"event"},
+			Functions:   []string{"setNextEvent", "relocate", "runEvent", "view", "setView", "buildLink", "to"},
+			Controllers: []route.ControllerRule{
+				{Component: "handlers.${1}", Method: "${2}"},
+				{Component: "handlers.${1}.${2}", Method: "${3}"},
+			},
+			Views: []route.ViewRule{
+				{Path: "views/${1}/${2}.cfm"},
+				{Path: "views/${1}/${2}/${3}.cfm"},
+			},
+		},
 	},
 
 	// TestBox: the assertion and MockBox objects a spec is handed, a
@@ -300,6 +316,15 @@ var frameworkPresets = map[string]frameworkPreset{
 		// The application's global/functions.cfm reaches every controller,
 		// model and view (resolve.wheelsGlobals).
 		helperDirs: []string{"controllers", "models", "views", "layouts"},
+		routes: route.Config{
+			Functions: []string{"renderView", "renderPartial", "includePartial", "redirectTo", "urlFor", "linkTo"},
+			Controllers: []route.ControllerRule{
+				{Component: "controllers.${1}", Method: "${2}"},
+			},
+			Views: []route.ViewRule{
+				{Path: "views/${1}/${2}.cfm"},
+			},
+		},
 	},
 
 	// Mura / Masa CMS: the Mura scope, which Mura's documentation spells $, m
@@ -402,6 +427,18 @@ var frameworkPresets = map[string]frameworkPreset{
 			{dir: "views", ext: ".cfm", component: parser.ApplicationBase + "framework.one"},
 			{dir: "layouts", ext: ".cfm", component: parser.ApplicationBase + "framework.one"},
 		},
+		routes: route.Config{
+			QueryParams: []string{"action"},
+			Functions:   []string{"redirect", "buildURL", "view", "setView", "setNextEvent"},
+			Controllers: []route.ControllerRule{
+				{Component: "controllers.${1}", Method: "${2}"},
+				{Component: "subsystems.${1}.controllers.${2}", Method: "${3}"},
+			},
+			Views: []route.ViewRule{
+				{Path: "views/${1}/${2}.cfm"},
+				{Path: "subsystems/${1}/views/${2}/${3}.cfm"},
+			},
+		},
 	},
 }
 
@@ -462,6 +499,38 @@ func FrameworkResolvers(frameworks []string) []Resolver {
 	}
 
 	return slices.Concat(lists...)
+}
+
+// FrameworkRoutes merges the default convention-based routing rules supplied
+// by the named frameworks, in the order they are listed. Used when a project's
+// .clif.json does not specify its own `routes` block.
+func FrameworkRoutes(frameworks []string) route.Config {
+	var out route.Config
+
+	appendUnique := func(dst *[]string, src []string) {
+		for _, v := range src {
+			if !slices.Contains(*dst, v) {
+				*dst = append(*dst, v)
+			}
+		}
+	}
+
+	for _, f := range frameworks {
+		rc := frameworkPresets[strings.ToLower(f)].routes
+		if !rc.Enabled() {
+			continue
+		}
+
+		appendUnique(&out.Attributes, rc.Attributes)
+		appendUnique(&out.QueryParams, rc.QueryParams)
+		appendUnique(&out.Properties, rc.Properties)
+		appendUnique(&out.Functions, rc.Functions)
+		appendUnique(&out.Suffixes, rc.Suffixes)
+		out.Controllers = append(out.Controllers, rc.Controllers...)
+		out.Views = append(out.Views, rc.Views...)
+	}
+
+	return out
 }
 
 // HelperScope returns whether the named frameworks mix their helper templates

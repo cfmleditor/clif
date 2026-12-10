@@ -994,6 +994,8 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 
 	if cfg.Routes.Enabled() {
 		r.Routes = cfg.Routes
+	} else if fr := FrameworkRoutes(cfg.Frameworks); fr.Enabled() {
+		r.Routes = fr
 	}
 
 	if len(cfg.CodeMap.Entry)+len(cfg.CodeMap.Utility) > 0 || cfg.CodeMap.HideUtility {

@@ -184,6 +184,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 	change := protocol.TextDocumentSyncKindIncremental
 	resolveProvider := true
 	supported := true
+	fileScheme := "file"
 
 	return protocol.ServerCapabilities{
 		TextDocumentSync: &protocol.TextDocumentSyncOptions{
@@ -213,6 +214,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		ImplementationProvider: protocol.Boolean(true),
 		TypeDefinitionProvider: protocol.Boolean(s.Features.TypeDefinition),
 		InlayHintProvider:      protocol.Boolean(s.Features.InlayHints),
+		InlineValueProvider:    protocol.Boolean(true),
 		RenameProvider:         s.renameProvider(),
 		SemanticTokensProvider: s.semanticTokensProvider(),
 		// Advertised only when opted in. A client that is told the server has
@@ -247,6 +249,19 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 			WorkspaceFolders: &protocol.WorkspaceFoldersServerCapabilities{
 				Supported:           &supported,
 				ChangeNotifications: protocol.Boolean(true),
+			},
+			FileOperations: &protocol.FileOperationOptions{
+				WillRename: protocol.FileOperationRegistrationOptions{
+					Filters: []protocol.FileOperationFilter{
+						{
+							Scheme: &fileScheme,
+							Pattern: protocol.FileOperationPattern{
+								Glob:    "**/*.{cfc,cfm,cfml}",
+								Matches: protocol.FileOperationPatternKindFile,
+							},
+						},
+					},
+				},
 			},
 		},
 	}
