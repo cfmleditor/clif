@@ -169,6 +169,9 @@ type FileContext struct {
 	funcArgsOnce sync.Once
 	funcArgs     []namedArg
 
+	querySyntaxOnce sync.Once
+	querySyntax     *querySyntaxAnalysis
+
 	treeOnce sync.Once
 	tree     *sitter.Tree
 }
@@ -233,6 +236,16 @@ func (fc *FileContext) functionArgs() []namedArg {
 	})
 
 	return fc.funcArgs
+}
+
+// querySyntaxAnalysis lazily scans SQL query bodies once so SQL_SEMICOLON,
+// SQL_COMMENT, and future query-syntax rules share a single pass over the file.
+func (fc *FileContext) querySyntaxAnalysis() *querySyntaxAnalysis {
+	fc.querySyntaxOnce.Do(func() {
+		fc.querySyntax = analyzeQuerySyntax(fc)
+	})
+
+	return fc.querySyntax
 }
 
 // ParseResult lazily parses the file with clif's internal parser and caches

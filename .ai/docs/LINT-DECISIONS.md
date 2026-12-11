@@ -567,3 +567,28 @@ workspace's components, as its other features use it; the command line's,
 every CFML file, as `clif unresolved` does. Calls `clif unresolved` leaves
 open until the whole scan has run are settled per file against the complete
 index; `TestLintCheckerMatchesScan` holds the two to the same findings.
+
+## SQL_SEMICOLON and SQL_COMMENT: clif's own query-syntax rules
+
+**Decision:** added at the user's request (2026-12-11), in
+`rules_query_syntax.go`. Both rules share a single per-file SQL query scan
+cached on `FileContext` (`querySyntaxAnalysis`), covering `<cfquery>` bodies
+(including `dbtype="query"`) and script `queryExecute()` / `setSQL()` SQL
+string arguments (positional or named `sql =`, including `&`-concatenated
+literals). Both report at `WARNING` severity.
+
+- **`SQL_SEMICOLON`**: reports each `;` in SQL outside SQL string literals
+  (`'...'`), quoted identifiers (`"..."`, `` `...` ``), SQL comments, CFML
+  comments (`<!--- --->`), embedded `<cf...>` tags, and `#expr#`
+  interpolations.
+- **`SQL_COMMENT`**: reports each `--` line comment and `/* ... */` block
+  comment in SQL outside those same safe contexts, recommending CFML comments
+  (`<!--- --->`) instead.
+
+**CFLint:** has no such rules. Like `IF_WITHOUT_BRACES`,
+`INVALID_SOURCE_CHARACTER`, and `CLOSURE_IN_TAG_CODE`, they run where no
+includes list is set; a project with one turns them on in `linting.rules` or
+its includes list.
+
+**Test:** `TestSQLSemicolon_*`, `TestSQLComment_*`,
+`TestQuerySyntaxRules_SuppressedByCFLintIgnore` (`rules_query_syntax_test.go`).

@@ -1,0 +1,549 @@
+package lint
+
+import (
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/parser"
+)
+
+const (
+	sqlSemicolonMessage = "Avoid using semicolons in CFML queries."
+	sqlCommentMessage   = "Avoid using SQL comments in CFML queries; use CFML comments (<!--- --->) instead."
+)
+
+func init() {
+	registerQuerySyntaxRules(DefaultRegistry)
+}
+
+func registerQuerySyntaxRules(reg *Registry) {
+	reg.Register(Rule{
+		Code:            "SQL_SEMICOLON",
+		DefaultSeverity: "WARNING",
+		Check:           checkSQLSemicolon,
+	})
+	reg.Register(Rule{
+		Code:            "SQL_COMMENT",
+		DefaultSeverity: "WARNING",
+		Check:           checkSQLComment,
+	})
+}
+
+type querySyntaxAnalysis struct {
+	semicolons []int
+	comments   []sqlCommentMatch
+}
+
+type sqlCommentMatch struct {
+	offset int
+	kind   string // "--" or "/*"
+}
+
+func checkSQLSemicolon(fc *FileContext) []report.Issue {
+	a := fc.querySyntaxAnalysis()
+	if len(a.semicolons) == 0 {
+		return nil
+	}
+
+	out := make([]report.Issue, 0, len(a.semicolons))
+	for _, off := range a.semicolons {
+		out = append(out, fc.IssueAt(off, sqlSemicolonMessage, ";"))
+	}
+
+	return out
+}
+
+func checkSQLComment(fc *FileContext) []report.Issue {
+	a := fc.querySyntaxAnalysis()
+	if len(a.comments) == 0 {
+		return nil
+	}
+
+	out := make([]report.Issue, 0, len(a.comments))
+	for _, cm := range a.comments {
+		out = append(out, fc.IssueAt(cm.offset, sqlCommentMessage, cm.kind))
+	}
+
+	return out
+}
+
+// analyzeQuerySyntax scans every <cfquery> body and every queryExecute()/setSQL()
+// SQL string argument in the file once, recording undesired SQL syntax outside
+// SQL string literals, quoted identifiers, CFML comments, CFML tags, and
+// `#expr#` interpolations.
+func analyzeQuerySyntax(fc *FileContext) *querySyntaxAnalysis {
+	a := &querySyntaxAnalysis{}
+	src := fc.Text()
+
+	hasTag := parser.IndexFold(src, "<cfquery") >= 0
+	hasScript := parser.IndexFold(src, "queryExecute") >= 0 || parser.IndexFold(src, "setSQL") >= 0
+
+	if !hasTag && !hasScript {
+		return a
+	}
+
+	if hasTag {
+		scanCFQueryTagBodies(fc, src, a)
+	}
+
+	if hasScript {
+		scanScriptQueryBodies(fc, a)
+	}
+
+	return a
+}
+
+func scanCFQueryTagBodies(fc *FileContext, src string, out *querySyntaxAnalysis) {
+	openEnd := -1
+
+	for _, tag := range fc.Tags("cfquery") {
+		if !tag.Close {
+			openEnd = tag.End
+
+			continue
+		}
+
+		if openEnd >= 0 && tag.Start > openEnd {
+			body := src[openEnd:tag.Start]
+			scanSQLBody(body, openEnd, nil, true, out)
+		}
+
+		openEnd = -1
+	}
+}
+
+func scanScriptQueryBodies(fc *FileContext, out *querySyntaxAnalysis) {
+	for _, r := range fc.Regions() {
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		if parser.IndexFold(r.Text, "queryExecute") < 0 && parser.IndexFold(r.Text, "setSQL") < 0 {
+			continue
+		}
+
+		scanScriptRegionQueries(r, out)
+	}
+}
+
+func scanScriptRegionQueries(r parser.Region, out *querySyntaxAnalysis) {
+	sc := parser.NewSourceScanner(r.Text)
+	prev := parser.Token{Kind: parser.TokEOF}
+
+	for {
+		cur := nextCode(sc)
+		if cur.Kind == parser.TokEOF {
+			return
+		}
+
+		if cur.Kind == parser.TokIdent && isScriptQueryFunc(cur.Value, prev.Kind) && peekCode(sc).Kind == parser.TokLParen {
+			_ = nextCode(sc) // consume '('
+
+			buf, offsets := readScriptSQLArg(sc, r.Offset)
+			if len(buf) > 0 {
+				scanSQLBody(string(buf), 0, offsets, false, out)
+			}
+		}
+
+		prev = cur
+	}
+}
+
+func isScriptQueryFunc(name string, prevKind parser.TokenKind) bool {
+	if strings.EqualFold(name, "setSQL") {
+		return true
+	}
+
+	return prevKind != parser.TokDot && strings.EqualFold(name, "queryExecute")
+}
+
+// consumeNamedArgSep consumes a named-argument separator (`=` or `:`) if one
+// immediately follows in sc, leaving `==` untouched so equality expressions in a
+// positional argument are not misread as named arguments.
+func consumeNamedArgSep(sc *parser.Scanner) bool {
+	st := sc.Save()
+	sep := nextCode(sc)
+
+	switch sep.Kind {
+	case parser.TokColon:
+		return true
+	case parser.TokEquals:
+		after := peekCode(sc)
+		if after.Kind == parser.TokEquals && after.Offset == sep.Offset+1 {
+			sc.Restore(st)
+
+			return false
+		}
+
+		return true
+	default:
+		sc.Restore(st)
+
+		return false
+	}
+}
+
+// readScriptSQLArg reads the SQL argument from a queryExecute(...) or setSQL(...)
+// call right after its opening '('. It accepts either the positional first
+// argument or a named `sql = ...` argument, concatenating `&`-joined string
+// literals while preserving each decoded byte's source file offset.
+func readScriptSQLArg(sc *parser.Scanner, regionOffset int) ([]byte, []int) {
+	var (
+		buf     []byte
+		offsets []int
+	)
+
+	argIdx := 0
+	atArgStart := true
+	inSQLArg := false
+
+	var depth nestingDepth
+
+	for {
+		tok := nextCode(sc)
+		if tok.Kind == parser.TokEOF {
+			return buf, offsets
+		}
+
+		atTop := depth.atTop()
+
+		if atTop && tok.Kind == parser.TokRParen {
+			return buf, offsets
+		}
+
+		if atTop && tok.Kind == parser.TokComma {
+			if inSQLArg {
+				return buf, offsets
+			}
+
+			argIdx++
+			atArgStart = true
+
+			continue
+		}
+
+		if atArgStart && atTop {
+			atArgStart = false
+
+			if tok.Kind == parser.TokIdent && consumeNamedArgSep(sc) {
+				inSQLArg = strings.EqualFold(tok.Value, "sql")
+
+				continue
+			}
+
+			inSQLArg = argIdx == 0
+		}
+
+		if inSQLArg && atTop {
+			buf, offsets = appendSQLArgToken(buf, offsets, tok, regionOffset)
+		}
+
+		depth.update(tok.Kind)
+	}
+}
+
+func appendSQLArgToken(buf []byte, offsets []int, tok parser.Token, regionOffset int) ([]byte, []int) {
+	switch tok.Kind {
+	case parser.TokString:
+		return appendCFStringSQL(buf, offsets, tok.Value, regionOffset+tok.Offset)
+	case parser.TokAmpersand:
+		return buf, offsets
+	default:
+		if len(buf) > 0 && buf[len(buf)-1] != ' ' {
+			buf = append(buf, ' ')
+			offsets = append(offsets, -1)
+		}
+
+		return buf, offsets
+	}
+}
+
+type nestingDepth struct {
+	paren   int
+	bracket int
+	brace   int
+}
+
+func (d *nestingDepth) atTop() bool {
+	return d.paren == 0 && d.bracket == 0 && d.brace == 0
+}
+
+func (d *nestingDepth) update(kind parser.TokenKind) {
+	switch kind {
+	case parser.TokLParen:
+		d.paren++
+	case parser.TokRParen:
+		if d.paren > 0 {
+			d.paren--
+		}
+	case parser.TokLBracket:
+		d.bracket++
+	case parser.TokRBracket:
+		if d.bracket > 0 {
+			d.bracket--
+		}
+	case parser.TokLBrace:
+		d.brace++
+	case parser.TokRBrace:
+		if d.brace > 0 {
+			d.brace--
+		}
+	default:
+	}
+}
+
+// appendCFStringSQL decodes a CFScript string literal (unescaping doubled
+// quotes) into buf while recording each byte's source offset in offsets.
+func appendCFStringSQL(buf []byte, offsets []int, lit string, litOffset int) ([]byte, []int) {
+	if len(lit) < 2 {
+		return buf, offsets
+	}
+
+	quote := lit[0]
+	end := len(lit) - 1
+
+	for i := 1; i < end; i++ {
+		c := lit[i]
+		if c == quote && i+1 < end && lit[i+1] == quote {
+			buf = append(buf, quote)
+			offsets = append(offsets, litOffset+i)
+			i++
+
+			continue
+		}
+
+		buf = append(buf, c)
+		offsets = append(offsets, litOffset+i)
+	}
+
+	return buf, offsets
+}
+
+// scanSQLBody scans a SQL query body for semicolons and SQL comments (`--` and
+// `/* ... */`), skipping SQL quoted strings/identifiers, `#expr#`
+// interpolations, and (when inTag is true) CFML comments and embedded `<cf...>`
+// tags.
+func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *querySyntaxAnalysis) {
+	fileOff := func(i int) int {
+		if offsets != nil {
+			return offsets[i]
+		}
+
+		return baseOffset + i
+	}
+
+	for i := 0; i < len(body); {
+		switch body[i] {
+		case '<':
+			if inTag {
+				if strings.HasPrefix(body[i:], "<!---") {
+					i = parser.SkipCFMLComment(body, i)
+
+					continue
+				}
+
+				if isCFQueryEmbeddedTag(body, i) {
+					if end := skipTag(body, i); end > i {
+						i = end
+
+						continue
+					}
+				}
+			}
+
+			i++
+		case '#':
+			if i+1 < len(body) && body[i+1] == '#' {
+				i += 2
+
+				continue
+			}
+
+			if end := hashExprEnd(body, i+1); end >= 0 {
+				i = end + 1
+
+				continue
+			}
+
+			i++
+		case '\'', '"', '`':
+			i = skipSQLQuoted(body, i, body[i], inTag)
+		case '-':
+			if i+1 < len(body) && body[i+1] == '-' {
+				if off := fileOff(i); off >= 0 {
+					out.comments = append(out.comments, sqlCommentMatch{offset: off, kind: "--"})
+				}
+
+				i = skipSQLLineComment(body, i+2)
+
+				continue
+			}
+
+			i++
+		case '/':
+			if i+1 < len(body) && body[i+1] == '*' {
+				if off := fileOff(i); off >= 0 {
+					out.comments = append(out.comments, sqlCommentMatch{offset: off, kind: "/*"})
+				}
+
+				i = skipSQLBlockComment(body, i+2)
+
+				continue
+			}
+
+			i++
+		case ';':
+			if off := fileOff(i); off >= 0 {
+				out.semicolons = append(out.semicolons, off)
+			}
+
+			i++
+		default:
+			i++
+		}
+	}
+}
+
+var cfQueryEmbeddedTags = map[string]bool{
+	"cfabort":               true,
+	"cfassociate":           true,
+	"cfbreak":               true,
+	"cfcase":                true,
+	"cfcatch":               true,
+	"cfcontinue":            true,
+	"cfdefaultcase":         true,
+	"cfdump":                true,
+	"cfelse":                true,
+	"cfelseif":              true,
+	"cfexit":                true,
+	"cffinally":             true,
+	"cfif":                  true,
+	"cfinclude":             true,
+	"cflog":                 true,
+	"cfloop":                true,
+	"cfmodule":              true,
+	"cfoutput":              true,
+	"cfparam":               true,
+	"cfprocessingdirective": true,
+	"cfprocparam":           true,
+	"cfqueryparam":          true,
+	"cfrethrow":             true,
+	"cfreturn":              true,
+	"cfsavecontent":         true,
+	"cfscript":              true,
+	"cfset":                 true,
+	"cfsetting":             true,
+	"cfswitch":              true,
+	"cfthrow":               true,
+	"cftry":                 true,
+}
+
+// isCFQueryEmbeddedTag reports whether s[i:] starts a `<cf...>` or `</cf...>`
+// tag (not a SQL comparison operator like `a<b` or `x<cfid`).
+func isCFQueryEmbeddedTag(s string, i int) bool {
+	nameStart := i + 1
+	if nameStart < len(s) && s[nameStart] == '/' {
+		nameStart++
+	}
+
+	if !lex.HasPrefixFold(s[nameStart:], "cf") {
+		return false
+	}
+
+	nameEnd := nameStart + 2
+	for nameEnd < len(s) && (isASCIIAlpha(s[nameEnd]) || s[nameEnd] == '_') {
+		nameEnd++
+	}
+
+	if nameEnd == nameStart+2 || nameEnd >= len(s) {
+		return false
+	}
+
+	switch s[nameEnd] {
+	case ' ', '\t', '\r', '\n', '>', '/':
+	default:
+		return false
+	}
+
+	lower := strings.ToLower(s[nameStart:nameEnd])
+
+	return cfQueryEmbeddedTags[lower] || strings.HasPrefix(lower, "cf_")
+}
+
+func isASCIIAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// skipSQLQuoted advances past a SQL single-quoted string or double/backtick
+// quoted identifier starting at start, handling doubled quote escapes, `#expr#`
+// interpolations, and embedded CFML comments/tags when inTag is true.
+func skipSQLQuoted(s string, start int, quote byte, inTag bool) int {
+	for i := start + 1; i < len(s); {
+		c := s[i]
+
+		if inTag && c == '<' {
+			if strings.HasPrefix(s[i:], "<!---") {
+				i = parser.SkipCFMLComment(s, i)
+
+				continue
+			}
+
+			if isCFQueryEmbeddedTag(s, i) {
+				if end := skipTag(s, i); end > i {
+					i = end
+
+					continue
+				}
+			}
+		}
+
+		if c == '#' {
+			if i+1 < len(s) && s[i+1] == '#' {
+				i += 2
+
+				continue
+			}
+
+			if end := hashExprEnd(s, i+1); end >= 0 {
+				i = end + 1
+
+				continue
+			}
+		}
+
+		if c == quote {
+			if i+1 < len(s) && s[i+1] == quote {
+				i += 2
+
+				continue
+			}
+
+			return i + 1
+		}
+
+		i++
+	}
+
+	return len(s)
+}
+
+func skipSQLLineComment(s string, i int) int {
+	for i < len(s) && s[i] != '\n' {
+		i++
+	}
+
+	return i
+}
+
+func skipSQLBlockComment(s string, i int) int {
+	for i+1 < len(s) {
+		if s[i] == '*' && s[i+1] == '/' {
+			return i + 2
+		}
+
+		i++
+	}
+
+	return len(s)
+}

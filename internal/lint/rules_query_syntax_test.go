@@ -1,0 +1,248 @@
+package lint
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestSQLSemicolon_CFQuery(t *testing.T) {
+	src := `<cfquery name="q1" datasource="dsn">
+	SELECT id FROM users;
+</cfquery>
+<cfquery name="q2" datasource="dsn">
+	DELETE FROM temp;
+	INSERT INTO temp VALUES (1);
+</cfquery>
+<cfquery name="q3" dbtype="query">
+	SELECT id FROM q1;
+</cfquery>
+<cfquery name="q4" datasource="dsn">
+	SELECT id FROM users
+	WHERE a<b AND c>d;
+</cfquery>
+<cfquery name="q5" datasource="dsn">
+	SELECT id FROM users
+	WHERE x<cfid AND y>1;
+</cfquery>
+`
+
+	issues := runNativeRuleIssues(t, "queries.cfm", "SQL_SEMICOLON", src)
+
+	var lines []int
+
+	for i := range issues {
+		for j := range issues[i].Locations {
+			lines = append(lines, issues[i].Locations[j].Line)
+		}
+	}
+
+	want := []int{2, 5, 6, 9, 13, 17}
+	if !slices.Equal(lines, want) {
+		t.Errorf("SQL_SEMICOLON lines = %v, want %v", lines, want)
+	}
+}
+
+func TestSQLSemicolon_IgnoresSafeContexts(t *testing.T) {
+	src := `<cfquery name="q" datasource="dsn">
+	<!--- SELECT id FROM users; <!--- nested; ---> --->
+	SELECT 'a;b' AS semi,
+	       'it''s;fine' AS escaped,
+	       "col;name" AS dq,
+	       ` + "`bt;name`" + ` AS bt,
+	       '#listAppend(a, b, ";")#' AS exprInStr,
+	       '<cfif x eq "a">;inside</cfif>' AS tagInStr
+	FROM users
+	WHERE id IN (<cfqueryparam value="#ids#" cfsqltype="cf_sql_integer" list="true" separator=";">)
+	  AND code = #listFirst(items, ";")#
+	  AND note = '##;##'
+</cfquery>
+<cfscript>
+	var x = 1;
+	var y = "SELECT id FROM users;";
+</cfscript>
+`
+
+	if issues := runNativeRuleIssues(t, "clean.cfm", "SQL_SEMICOLON", src); len(issues) != 0 {
+		t.Errorf("expected no SQL_SEMICOLON findings, got %+v", issues)
+	}
+}
+
+func TestSQLSemicolon_NotReportedInsideSQLComments(t *testing.T) {
+	src := `<cfquery name="q" datasource="dsn">
+	-- SELECT id FROM old_users;
+	/* DELETE FROM old_users; */
+	SELECT id FROM users
+</cfquery>
+`
+
+	if issues := runNativeRuleIssues(t, "commented.cfm", "SQL_SEMICOLON", src); len(issues) != 0 {
+		t.Errorf("expected no SQL_SEMICOLON inside SQL comments, got %+v", issues)
+	}
+}
+
+func TestSQLSemicolon_ScriptQueries(t *testing.T) {
+	src := `component {
+	function run() {
+		queryExecute("SELECT id FROM users;");
+		queryExecute("SELECT id FROM users");
+		queryExecute('SELECT ''a;b'' FROM users');
+		queryExecute('SELECT ''a'' FROM users;');
+		q.setSQL("SELECT id FROM users;");
+		queryExecute(params = {}, sql = "SELECT id FROM users;");
+		queryExecute("SELECT id " & "FROM users;");
+		queryExecute("SELECT 'a" & ";b' FROM users");
+		queryExecute("SELECT id FROM " & tableName & ";");
+		queryExecute(params: {}, sql: "SELECT id FROM users;");
+		queryExecute(useAlt == true ? "SELECT 1;" : "SELECT 2;");
+	}
+}
+`
+
+	issues := runNativeRuleIssues(t, "svc.cfc", "SQL_SEMICOLON", src)
+
+	var lines []int
+
+	for i := range issues {
+		for j := range issues[i].Locations {
+			lines = append(lines, issues[i].Locations[j].Line)
+		}
+	}
+
+	want := []int{3, 6, 7, 8, 9, 11, 12, 13, 13}
+	if !slices.Equal(lines, want) {
+		t.Errorf("SQL_SEMICOLON script lines = %v, want %v", lines, want)
+	}
+}
+
+func TestSQLComment_CFQuery(t *testing.T) {
+	src := `<cfquery name="q" datasource="dsn">
+	-- fetch active users
+	SELECT /* all ids */ id
+	FROM users
+	/*
+	   multi-line SQL comment
+	*/
+	WHERE active = 1 -- inline comment
+</cfquery>
+`
+
+	issues := runNativeRuleIssues(t, "comments.cfm", "SQL_COMMENT", src)
+
+	type hit struct {
+		line int
+		kind string
+	}
+
+	var got []hit
+
+	for i := range issues {
+		for j := range issues[i].Locations {
+			loc := issues[i].Locations[j]
+			got = append(got, hit{line: loc.Line, kind: loc.Variable})
+		}
+	}
+
+	want := []hit{
+		{line: 2, kind: "--"},
+		{line: 3, kind: "/*"},
+		{line: 5, kind: "/*"},
+		{line: 8, kind: "--"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("SQL_COMMENT hits = %+v, want %+v", got, want)
+	}
+}
+
+func TestSQLComment_IgnoresCFMLCommentsAndSafeContexts(t *testing.T) {
+	src := `<cfquery name="q" datasource="dsn">
+	<!--- CFML comment <!--- nested CFML comment ---> --->
+	SELECT '-- not a comment' AS a,
+	       '/* also not a comment */' AS b,
+	       "col--name" AS c,
+	       '<cfif x eq "a">--tag</cfif>' AS d
+	FROM users
+	WHERE label = <cfqueryparam value="a--b/*c*/" cfsqltype="cf_sql_varchar">
+	  AND n = #count--#
+</cfquery>
+<cfscript>
+	// CFScript line comment outside SQL
+	/* CFScript block comment outside SQL */
+	queryExecute(/* arg comment */ "SELECT id FROM users");
+</cfscript>
+`
+
+	if issues := runNativeRuleIssues(t, "clean_comments.cfm", "SQL_COMMENT", src); len(issues) != 0 {
+		t.Errorf("expected no SQL_COMMENT findings, got %+v", issues)
+	}
+}
+
+func TestSQLComment_ScriptQueries(t *testing.T) {
+	src := `component {
+	function run() {
+		queryExecute("SELECT id FROM users -- trailing");
+		q.setSQL("SELECT /* hint */ id FROM users");
+		queryExecute("SELECT '-- safe' FROM users");
+		queryExecute(params = {}, sql = "SELECT id FROM users /* block */");
+	}
+}
+`
+
+	issues := runNativeRuleIssues(t, "svc_comments.cfc", "SQL_COMMENT", src)
+
+	var lines []int
+
+	for i := range issues {
+		for j := range issues[i].Locations {
+			lines = append(lines, issues[i].Locations[j].Line)
+		}
+	}
+
+	want := []int{3, 4, 6}
+	if !slices.Equal(lines, want) {
+		t.Errorf("SQL_COMMENT script lines = %v, want %v", lines, want)
+	}
+}
+
+func TestQuerySyntaxRules_SuppressedByCFLintIgnore(t *testing.T) {
+	src := `<cfquery name="q" datasource="dsn">
+	<!--- @CFLintIgnore SQL_COMMENT --->
+	-- intentional comment
+	<!--- @CFLintIgnore SQL_SEMICOLON --->
+	SELECT id FROM users;
+</cfquery>
+`
+
+	if issues := runNativeRuleIssues(t, "suppressed.cfm", "SQL_COMMENT", src); len(issues) != 0 {
+		t.Errorf("expected SQL_COMMENT to be suppressed, got %+v", issues)
+	}
+
+	if issues := runNativeRuleIssues(t, "suppressed.cfm", "SQL_SEMICOLON", src); len(issues) != 0 {
+		t.Errorf("expected SQL_SEMICOLON to be suppressed, got %+v", issues)
+	}
+}
+
+func TestQuerySyntaxRules_ExactColumns(t *testing.T) {
+	src := "component {\n\tfunction run() {\n\t\tqueryExecute('SELECT ''a'' FROM users;');\n\t\tqueryExecute(\"SELECT id FROM users -- note\");\n\t}\n}\n"
+
+	semiIssues := runNativeRuleIssues(t, "cols.cfc", "SQL_SEMICOLON", src)
+	if len(semiIssues) != 1 || len(semiIssues[0].Locations) != 1 {
+		t.Fatalf("expected 1 SQL_SEMICOLON issue, got %+v", semiIssues)
+	}
+
+	loc := semiIssues[0].Locations[0]
+	// Line 3: `\t\tqueryExecute('SELECT ''a'' FROM users;');` — `;` is at 1-based column 40.
+	if loc.Line != 3 || loc.Column != 40 {
+		t.Errorf("SQL_SEMICOLON pos = %d:%d, want 3:40", loc.Line, loc.Column)
+	}
+
+	commentIssues := runNativeRuleIssues(t, "cols.cfc", "SQL_COMMENT", src)
+	if len(commentIssues) != 1 || len(commentIssues[0].Locations) != 1 {
+		t.Fatalf("expected 1 SQL_COMMENT issue, got %+v", commentIssues)
+	}
+
+	cloc := commentIssues[0].Locations[0]
+	// Line 4: `\t\tqueryExecute("SELECT id FROM users -- note");` — `--` starts at 1-based column 38.
+	if cloc.Line != 4 || cloc.Column != 38 {
+		t.Errorf("SQL_COMMENT pos = %d:%d, want 4:38", cloc.Line, cloc.Column)
+	}
+}
