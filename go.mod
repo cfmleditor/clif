@@ -1,6 +1,6 @@
 module github.com/cfmleditor/clif
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/cfmleditor/tree-sitter-cfml v0.26.47
