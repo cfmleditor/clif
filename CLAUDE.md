@@ -219,7 +219,7 @@ not its contents), or an added line that accepts nothing (a typo, a removal sinc
 step. `DOCS_BASELINE_REF` must name a commit; a value starting with `-` is refused, as git would
 read it as an option.
 
-Go toolchain is pinned at **1.27.4** (`go.mod`). CGO is required (tree-sitter grammar).
+Go toolchain is pinned at **1.27.5** (`go.mod`). CGO is required (tree-sitter grammar).
 
 ### CLI subcommands
 
