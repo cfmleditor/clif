@@ -592,3 +592,33 @@ its includes list.
 
 **Test:** `TestSQLSemicolon_*`, `TestSQLComment_*`,
 `TestQuerySyntaxRules_SuppressedByCFLintIgnore` (`rules_query_syntax_test.go`).
+
+## Tag-shaped text inside string literals is never linted as a CF tag
+
+**Decision:** fixed (2026-12-11) in `internal/parser/cf_tags.go`,
+`internal/parser/tag_ends.go`, `internal/parser/tagstructure.go`,
+`internal/lint/engine.go`, and the script-function guards in `rules_scope.go`,
+`rules_unused.go`, `rules_implicit_struct.go`, and `rules_naming.go`.
+
+**Why:** `parser.CFTags(content, names...)` previously stepped by 1 byte
+(`pos = i + 1`) when a `<cf...>` tag's name was not in `names`, so a filtered
+scan like `CFTags(body, outputBindingTagNames...)` walked straight into
+`<cfset var content = '<cfquery name="q" ...>SELECT 1</cfquery>' />` and
+matched `<cfquery name="q">` as a real tag, firing a false `MISSING_VAR` (and
+any other tag-based rule) where CFLint did not. `CFTags` also walked into
+`<cfscript>...</cfscript>` bodies, `fc.Tags()` scanned pure script files as
+tag markup, and several per-function lint passes called `CFTags(body, ...)`
+even on script functions (`span.Params >= 0`). In addition, `tagEnds.hashAware`
+and `tagStartOutsideQuotes` missed `#...#` expressions containing quotes when a
+`>` appeared earlier in the same string literal.
+
+**Fix:** `parser.CFTags` now advances past every `<cf...>` tag via `tagEnd`
+regardless of `names` and skips `<cfscript>...</cfscript>` bodies via
+`cfscriptClose`; `tagEnds.hashAware` and `tagStartOutsideQuotes` handle `#...#`
+expressions inside quoted strings even after a `>`; `fc.Tags()` only scans
+`RegionTag` regions for script files; and per-function tag scans run only for
+tag functions (`span.Params < 0`).
+
+**Test:** `TestCFTagsSkipsOtherCFTagsAndCFScriptBodies` (`cf_tags_test.go`),
+`TestTagsInsideStringLiteralsAreNotLintedAsTags` and
+`TestRealCFQueryWithoutVarStillFlagsMissingVar` (`rules_tag_in_string_test.go`).

@@ -434,16 +434,16 @@ func collectAllFunctionArgs(fc *FileContext) []namedArg {
 					out = append(out, namedArg{name: p.name, offset: p.offset, funcName: sp.Name})
 				}
 			}
-		}
+		} else {
+			body := sp.BodyText(src)
+			for _, tag := range parser.CFTags(body, "cfargument") {
+				if tag.Close {
+					continue
+				}
 
-		body := sp.BodyText(src)
-		for _, tag := range parser.CFTags(body, "cfargument") {
-			if tag.Close {
-				continue
-			}
-
-			if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
-				out = append(out, namedArg{name: strings.TrimSpace(name), offset: sp.Body + tag.Start, funcName: sp.Name})
+				if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
+					out = append(out, namedArg{name: strings.TrimSpace(name), offset: sp.Body + tag.Start, funcName: sp.Name})
+				}
 			}
 		}
 	}

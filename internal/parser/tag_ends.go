@@ -424,12 +424,16 @@ func (t *tagEnds) hashAware(from int) int {
 	window := t.s[from:min(len(t.s), from+hashAwareWindow)]
 
 	gt := strings.IndexByte(window, '>')
-	if gt < 0 || strings.IndexByte(window[:gt], '#') < 0 || !readingCFTag(t.s, from) {
+	if gt < 0 || !readingCFTag(t.s, from) {
 		return -1
 	}
 
 	head := window[:gt]
 	if strings.Count(head, `"`)%2 == 0 && strings.Count(head, "'")%2 == 0 {
+		return -1
+	}
+
+	if strings.IndexByte(window, '#') < 0 {
 		return -1
 	}
 

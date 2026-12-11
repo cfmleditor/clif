@@ -180,48 +180,50 @@ func analyzeFunctionScope(content string, span *parser.FunctionSpan) *funcScopeA
 	}
 
 	// 1. Collect parameter names (script params or <cfargument>).
-	if pText := span.ParamsText(content); pText != "" {
-		collectScriptParamNames(pText, a.params)
-	}
-
-	for _, tag := range parser.CFTags(body, "cfargument", "cfcatch") {
-		if tag.Close {
-			continue
+	if span.Params >= 0 {
+		if pText := span.ParamsText(content); pText != "" {
+			collectScriptParamNames(pText, a.params)
 		}
-
-		name, ok := tag.Attr("name")
-		if !ok || name == "" {
-			continue
-		}
-
-		low := strings.ToLower(strings.TrimSpace(name))
-		if strings.EqualFold(tag.Name, "cfcatch") {
-			a.catchVars[low] = true
-		} else {
-			a.params[low] = true
-		}
-	}
-
-	// 2. Collect tag output attributes inside the function body.
-	for _, tag := range parser.CFTags(body, outputBindingTagNames...) {
-		if tag.Close {
-			continue
-		}
-
-		attrs := scriptTagOutputAttrs[strings.ToLower(tag.Name)]
-		for attr := range attrs {
-			val, ok := tag.Attr(attr)
-			if !ok {
+	} else {
+		for _, tag := range parser.CFTags(body, "cfargument", "cfcatch") {
+			if tag.Close {
 				continue
 			}
 
-			recordOutputVarName(val, span.Body+tag.Start, a)
-		}
-	}
+			name, ok := tag.Attr("name")
+			if !ok || name == "" {
+				continue
+			}
 
-	collectCustomTagReturnVars(body, span.Body, func(val string, off int) {
-		recordOutputVarName(val, off, a)
-	})
+			low := strings.ToLower(strings.TrimSpace(name))
+			if strings.EqualFold(tag.Name, "cfcatch") {
+				a.catchVars[low] = true
+			} else {
+				a.params[low] = true
+			}
+		}
+
+		// 2. Collect tag output attributes inside the function body.
+		for _, tag := range parser.CFTags(body, outputBindingTagNames...) {
+			if tag.Close {
+				continue
+			}
+
+			attrs := scriptTagOutputAttrs[strings.ToLower(tag.Name)]
+			for attr := range attrs {
+				val, ok := tag.Attr(attr)
+				if !ok {
+					continue
+				}
+
+				recordOutputVarName(val, span.Body+tag.Start, a)
+			}
+		}
+
+		collectCustomTagReturnVars(body, span.Body, func(val string, off int) {
+			recordOutputVarName(val, off, a)
+		})
+	}
 
 	// 3. Scan script regions inside the function body (or <cfset> tags in tag functions).
 	if span.Params >= 0 {
