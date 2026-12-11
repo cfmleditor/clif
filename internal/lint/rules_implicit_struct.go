@@ -54,21 +54,23 @@ func checkImplicitStructCreation(fc *FileContext) []report.Issue {
 		}
 
 		// Parameters & <cfargument>/<cfcatch> are initialized.
-		if pText := sp.ParamsText(src); pText != "" {
-			collectScriptParamNames(pText, initialized)
-		}
+		if sp.Params >= 0 {
+			if pText := sp.ParamsText(src); pText != "" {
+				collectScriptParamNames(pText, initialized)
+			}
+		} else {
+			for _, tag := range parser.CFTags(body, "cfargument", "cfcatch") {
+				if tag.Close {
+					continue
+				}
 
-		for _, tag := range parser.CFTags(body, "cfargument", "cfcatch") {
-			if tag.Close {
-				continue
+				if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
+					initialized[strings.ToLower(strings.TrimSpace(name))] = true
+				}
 			}
 
-			if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
-				initialized[strings.ToLower(strings.TrimSpace(name))] = true
-			}
+			collectTagInitVars(body, initialized)
 		}
-
-		collectTagInitVars(body, initialized)
 
 		reported := map[string]bool{}
 
@@ -216,13 +218,15 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 			continue
 		}
 
-		if pText := sp.ParamsText(src); pText != "" {
-			collectScriptParamNames(pText, vars)
-		}
-
-		for _, tag := range parser.CFTags(body, "cfargument") {
-			if name, ok := tag.Attr("name"); ok && !tag.Close && strings.TrimSpace(name) != "" {
-				vars[strings.ToLower(strings.TrimSpace(name))] = true
+		if sp.Params >= 0 {
+			if pText := sp.ParamsText(src); pText != "" {
+				collectScriptParamNames(pText, vars)
+			}
+		} else {
+			for _, tag := range parser.CFTags(body, "cfargument") {
+				if name, ok := tag.Attr("name"); ok && !tag.Close && strings.TrimSpace(name) != "" {
+					vars[strings.ToLower(strings.TrimSpace(name))] = true
+				}
 			}
 		}
 	}

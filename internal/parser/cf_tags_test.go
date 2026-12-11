@@ -53,3 +53,34 @@ func TestCFTagsReadTagsAsTheParseDoes(t *testing.T) {
 		t.Errorf("WithoutCFTags = %q", got)
 	}
 }
+
+func TestCFTagsSkipsOtherCFTagsAndCFScriptBodies(t *testing.T) {
+	src := `<cfcomponent>
+	<cffunction name="f">
+		<cfset var a = '<cfquery name="q1" datasource="x">SELECT 1</cfquery>' />
+		<cfset var b = "<cfquery name='q2' datasource='x'>SELECT 1</cfquery>" />
+		<cfset var c = '<cfquery name="q3">#ListQualify(codes, "'")#</cfquery>' />
+		<cfset var d = '<cffunction name="x"><cfquery name="q4">SELECT 1</cfquery></cffunction>'
+			& '<cffunction name="y"><cfquery name="q5">SELECT 2</cfquery></cffunction>' />
+		<cfscript>
+			var e = '<cfquery name="q6">SELECT 1</cfquery>';
+			var f = "</cfscript><cfquery name='q7'>SELECT 1</cfquery>";
+		</cfscript>
+		<cfquery name="real" datasource="x">SELECT 1</cfquery>
+	</cffunction>
+</cfcomponent>`
+
+	queries := CFTags(src, "cfquery")
+	if len(queries) != 2 {
+		t.Fatalf("cfquery tags = %d (%+v), want 2 (open + close of real query)", len(queries), queries)
+	}
+
+	if name, _ := queries[0].Attr("name"); name != "real" {
+		t.Errorf("query name = %q, want real", name)
+	}
+
+	scripts := CFTags(src, "cfscript")
+	if len(scripts) != 2 || scripts[0].Close || !scripts[1].Close {
+		t.Errorf("cfscript tags = %+v, want open + close pair", scripts)
+	}
+}

@@ -89,7 +89,7 @@ func CFTags(content string, names ...string) []CFTag {
 		}
 
 		name := content[j:k]
-		if !lex.HasPrefixFold(name, "cf") || !namedTag(name, names) {
+		if !lex.HasPrefixFold(name, "cf") {
 			pos = i + 1
 
 			continue
@@ -100,8 +100,20 @@ func CFTags(content string, names ...string) []CFTag {
 		}
 
 		end := tagEnd(&ends, k)
-		out = append(out, CFTag{Name: strings.ToLower(name), Close: closing, Start: i, End: end, text: content[i:end]})
+		if namedTag(name, names) {
+			out = append(out, CFTag{Name: strings.ToLower(name), Close: closing, Start: i, End: end, text: content[i:end]})
+		}
+
 		pos = end
+
+		if !closing && strings.EqualFold(name, "cfscript") {
+			closeRel := cfscriptClose(content[pos:])
+			if closeRel < 0 {
+				break
+			}
+
+			pos += closeRel
+		}
 	}
 
 	return out

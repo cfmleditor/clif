@@ -262,11 +262,25 @@ func tagStartOutsideQuotes(span string, first int) int {
 
 	inQuote := -1 // the first '<' starting a tag inside a quote, for when quotes do not pair
 
-	for i := range len(span) {
+	for i := 0; i < len(span); i++ {
 		c := span[i]
 
 		switch {
 		case quote != 0:
+			if c == '#' {
+				if i+1 < len(span) && span[i+1] == '#' {
+					i++
+
+					continue
+				}
+
+				if end := hashExprEnd(span, i, quote); end >= 0 {
+					i = end
+
+					continue
+				}
+			}
+
 			if c == quote {
 				quote = 0
 			} else if c == '<' && inQuote < 0 && i >= first && startsTag(span[i+1:]) {

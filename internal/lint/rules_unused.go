@@ -93,18 +93,18 @@ func analyzeFuncUnused(src string, sp *parser.FunctionSpan) *unusedFuncAnalysis 
 		if pText := sp.ParamsText(src); pText != "" {
 			collectUnusedScriptParams(pText, sp.Params+1, a)
 		}
-	}
+	} else {
+		for _, tag := range parser.CFTags(body, "cfargument") {
+			if tag.Close {
+				continue
+			}
 
-	for _, tag := range parser.CFTags(body, "cfargument") {
-		if tag.Close {
-			continue
-		}
-
-		if name, ok := tag.Attr("name"); ok {
-			trimmed := strings.TrimSpace(name)
-			if trimmed != "" {
-				a.params = append(a.params, localDecl{name: trimmed, offset: sp.Body + tag.Start})
-				a.paramNames[strings.ToLower(trimmed)] = true
+			if name, ok := tag.Attr("name"); ok {
+				trimmed := strings.TrimSpace(name)
+				if trimmed != "" {
+					a.params = append(a.params, localDecl{name: trimmed, offset: sp.Body + tag.Start})
+					a.paramNames[strings.ToLower(trimmed)] = true
+				}
 			}
 		}
 	}

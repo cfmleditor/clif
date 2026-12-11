@@ -292,7 +292,26 @@ func (fc *FileContext) BlankedText() string {
 // at most once per FileContext and is shared across all rules.
 func (fc *FileContext) Tags(names ...string) []parser.CFTag {
 	fc.tagsOnce.Do(func() {
-		all := parser.CFTags(fc.Text())
+		src := fc.Text()
+
+		var all []parser.CFTag
+
+		if parser.IsScriptSource(src) {
+			for _, r := range fc.Regions() {
+				if r.Kind != parser.RegionTag {
+					continue
+				}
+
+				for _, t := range parser.CFTags(r.Text) {
+					t.Start += r.Offset
+					t.End += r.Offset
+					all = append(all, t)
+				}
+			}
+		} else {
+			all = parser.CFTags(src)
+		}
+
 		if len(all) == 0 {
 			return
 		}
