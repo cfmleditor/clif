@@ -41,6 +41,10 @@ func init() {
 	contracts["thread"]["getthreadgroup"] = Type("threadgroup")
 	contracts["threadgroup"] = contract(methods(Type("string"), "getname"), methods(Type("threadgroup"), "getparent"), methods(Type("numeric"), "activecount activegroupcount getmaxpriority"))
 	contracts["pool"]["getfactory"] = Type("lucee.datasourcefactory")
+	// Lucee DatasourceConnPool extends Commons Pool GenericObjectPool.
+	maps.Copy(contracts["pool"], methods(Type("numeric"), "getlastborrowed getmaxtotal"))
+	maps.Copy(contracts["pool"], methods(Type("void"), "setlastborrowed setminevictableidletimemillis"))
+	contracts["pool"]["getjmxname"] = "$any" // javax.management.ObjectName or null.
 	contracts["lucee.datasourcefactory"] = methods(Type("lucee.datasource"), "getdatasource")
 	contracts["lucee.datasource"] = methods(Type("string"), "getname")
 }

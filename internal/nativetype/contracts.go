@@ -387,7 +387,10 @@ func init() {
 		contracts[family]["isequal"] = Type("boolean")
 	}
 
-	maps.Copy(contracts["duration"], methods(Type("duration"), "abs negated multipliedby withnanos withseconds from"))
+	maps.Copy(contracts["localdatetime"], methods(Type("localdatetime"), "plusnanos minusnanos"))
+	// The Temporal returned depends on the argument supplied to Duration.
+	maps.Copy(contracts["duration"], methods("$any", "addto subtractfrom"))
+	maps.Copy(contracts["duration"], methods(Type("duration"), "abs negated multipliedby withnanos withseconds from of"))
 
 	contracts["duration"]["dividedby"] = "$any" // Duration and numeric overloads.
 	contracts["duration"]["compareto"] = Type("numeric")
