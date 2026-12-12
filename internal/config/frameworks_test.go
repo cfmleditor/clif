@@ -369,12 +369,20 @@ func TestWheelsRoutesRunInGlobal(t *testing.T) {
 		implicit := ImplicitExtends(frameworks)
 
 		for path, route := range map[string]bool{
-			"/app/config/routes.cfm":               true,
-			"/app/examples/blog/config/routes.cfm": true,
-			"/app/CONFIG/ROUTES.CFM":               true,
-			"/app/config/settings.cfm":             false,
-			"/app/other/routes.cfm":                false,
-			"/app/config/routes.cfc":               false,
+			"/app/vendor/wheels/public/routes.cfm":                  true,
+			"/app/vendor/wheels/tests/routes.cfm":                   true,
+			"/app/vendor/WHEELS/public/browser-fixtures/ROUTES.CFM": true,
+			"/app/public/routes.cfm":                                false,
+			"/app/tests/routes.cfm":                                 false,
+			"/app/notwheels/public/routes.cfm":                      false,
+			"/app/wheels/public/nested/routes.cfm":                  false,
+			"/app/wheels/public/other.cfm":                          false,
+			"/app/config/routes.cfm":                                true,
+			"/app/examples/blog/config/routes.cfm":                  true,
+			"/app/CONFIG/ROUTES.CFM":                                true,
+			"/app/config/settings.cfm":                              false,
+			"/app/other/routes.cfm":                                 false,
+			"/app/config/routes.cfc":                                false,
 		} {
 			got, want := "", ""
 			if implicit != nil {

@@ -605,6 +605,7 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 	}
 
 	bases := slices.Concat(lists...)
+	wheels := slices.ContainsFunc(frameworks, func(name string) bool { return strings.EqualFold(name, "wheels") })
 	muraViews := slices.ContainsFunc(frameworks, func(name string) bool { return strings.EqualFold(name, "mura") })
 
 	if len(bases) == 0 {
@@ -614,7 +615,19 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 	return func(path string) string {
 		ext := strings.ToLower(filepath.Ext(path))
 		name := filepath.Base(path)
-		dirs := strings.Split(filepath.ToSlash(filepath.Dir(path)), "/")
+		dirPath := filepath.ToSlash(filepath.Dir(path))
+
+		// Global.$lockedLoadRoutes includes the internal GUI and browser
+		// fixtures. The test runner includes its routes through application.wo.
+		// Other applications' public and tests directories are unrelated.
+		if wheels && strings.EqualFold(name, "routes.cfm") {
+			dir := "/" + strings.ToLower(dirPath)
+			if strings.HasSuffix(dir, "/wheels/public") || strings.HasSuffix(dir, "/wheels/public/browser-fixtures") || strings.HasSuffix(dir, "/wheels/tests") {
+				return "wheels.Global"
+			}
+		}
+
+		dirs := strings.Split(dirPath, "/")
 
 		for _, dir := range slices.Backward(dirs) {
 			for _, b := range bases {

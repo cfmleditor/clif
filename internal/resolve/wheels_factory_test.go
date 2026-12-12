@@ -18,15 +18,18 @@ mapper().route("/").end();
 mapper().missing();
 missingGlobal();
 </cfscript>`
+	files["wheels/public/routes.cfm"] = files["examples/blog/config/routes.cfm"]
 	writeFiles(t, dir, files)
 
 	r := &Resolver{ImplicitExtends: config.ImplicitExtends([]string{"wheels"})}
-	got := reasonsWith(t, r, dir, "examples/blog/config/routes.cfm")
-	expectReasons(t, got, map[string]string{
-		"mapper.route.end": "",
-		"mapper.missing":   "method 'missing' not found in Mapper",
-		"missingGlobal":    "not found in extends chain",
-	})
+	for _, page := range []string{"examples/blog/config/routes.cfm", "wheels/public/routes.cfm"} {
+		got := reasonsWith(t, r, dir, page)
+		expectReasons(t, got, map[string]string{
+			"mapper.route.end": "",
+			"mapper.missing":   "method 'missing' not found in Mapper",
+			"missingGlobal":    "not found in extends chain",
+		})
+	}
 }
 
 func wheelsFactoryFiles() map[string]string {
