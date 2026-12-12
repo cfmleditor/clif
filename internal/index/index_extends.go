@@ -22,7 +22,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 	// Callers can supply a package suffix such as "config/ColdBox".
 	// Narrow by filename first, then enforce the entire path boundary.
 	base := suffix[strings.LastIndexByte(suffix, '/')+1:]
-	for key := range idx.cfcByBase[base] {
+	for key := range idx.cfcByBase[base].keys {
 		if !strings.HasSuffix(key, suffix) {
 			continue
 		}
