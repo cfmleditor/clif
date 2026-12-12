@@ -13,6 +13,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -505,6 +506,12 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 		comp = r.lateReceiverComponent(call, pr, baseDir, tr)
 	}
 
+	if comp == "" && r.requestListConversion(call) {
+		comp = nativetype.Type("string")
+
+		tr.addf("checking %q as a delimited request value before listToArray", variable)
+	}
+
 	if comp == "" {
 		tr.addf("no ComponentRef and no componentResolver matched %q", variable)
 	}
@@ -525,4 +532,22 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 	}
 
 	return r.checkMethodOn(comp, softComp, call, pr, baseDir, tr)
+}
+
+// An untyped request field converted with listToArray supplies the array
+// contract for subsequent calls. Avoid guessing when the workspace has a
+// component method with the same name or the field is a deeper path.
+func (r *Resolver) requestListConversion(call *parser.CallSite) bool {
+	if len(call.Chain) == 0 || r.Index == nil {
+		return false
+	}
+
+	first := parser.CallHopName(call.Chain[0])
+	if !strings.EqualFold(first, "listToArray") {
+		return false
+	}
+
+	scope, field, ok := strings.Cut(call.Variable, ".")
+
+	return ok && strings.EqualFold(scope, "rc") && field != "" && !strings.ContainsAny(field, ".[") && r.Index.CountFunctions(first) == 0
 }
