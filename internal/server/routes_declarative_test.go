@@ -130,8 +130,13 @@ func TestColdBoxHandlerBelongsToRouterWorkspace(t *testing.T) {
 		s.WorkspaceFolders = roots
 		result := s.resolveDeclarativeRoute("/users")
 
-		targets := result["targets"].([]any)
-		if len(targets) != 1 || targets[0].(map[string]any)["path"] != filepath.Join(b, "handlers", "users.cfc") {
+		targets, ok := result["targets"].([]any)
+		if !ok || len(targets) != 1 {
+			t.Fatalf("unexpected targets: %v", result)
+		}
+
+		first, ok := targets[0].(map[string]any)
+		if !ok || first["path"] != filepath.Join(b, "handlers", "users.cfc") {
 			t.Errorf("roots %v got %v, want handler under %s", roots, targets, b)
 		}
 	}
