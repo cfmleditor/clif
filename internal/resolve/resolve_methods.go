@@ -27,6 +27,12 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 			return ""
 		}
 
+		if r.boxLangAssertion(pr, call) {
+			tr.hit(TargetBuiltin, "", nil)
+
+			return ""
+		}
+
 		if name := installedCallback(pr, call); name != "" {
 			tr.addf("%q was assigned the function %q — accepted as dynamic", funcName, name)
 			tr.hit(TargetDynamic, "", nil)
