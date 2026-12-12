@@ -190,3 +190,24 @@ func TestAWrapperHandsTheFactoryItsArgumentsStruct(t *testing.T) {
 		"other.getPlugins":     "variable 'other' has no component ref",
 	})
 }
+
+func TestWheelsEngineAdapterUsesSharedAPI(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"wheels/engineAdapters/Base.cfc": `component { public boolean function supportsImageInfo(){return true;} }`,
+		"Dispatch.cfc": `component {
+ function dispatch(){
+  application.wheels.engineAdapter.supportsImageInfo();
+  application.$wheels.engineAdapter.supportsImageInfo();
+  application.wheels.engineAdapter.supportsImageInf();
+ }
+}`,
+	})
+
+	r := &Resolver{Resolvers: config.ParserResolvers(config.FrameworkResolvers([]string{"wheels"}))}
+	expectReasons(t, reasonsWith(t, r, dir, "Dispatch.cfc"), map[string]string{
+		"application.wheels.engineAdapter.supportsImageInfo":  "",
+		"application.$wheels.engineAdapter.supportsImageInfo": "",
+		"application.wheels.engineAdapter.supportsImageInf":   "method 'supportsImageInf' not found in wheels.engineAdapters.Base",
+	})
+}
