@@ -270,3 +270,38 @@ func TestWheelsMapperMappedFrameworkRoot(t *testing.T) {
 		t.Fatalf("mapped mixin source: %+v", def)
 	}
 }
+
+func TestWheelsMapperNullGuard(t *testing.T) {
+	const (
+		appendMethod = `ArrayAppend(local.publicMethods, {name = local.fns[local.f].name, ref = local.ref});`
+		guarded      = `if (!IsNull(local.ref)) {
+		` + appendMethod + `
+	} else {
+		$warnNullIntegrationPlanRefs("#arguments.path#.#local.componentName# (build)");
+	}`
+	)
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"pinned loader", guarded, true},
+		{"inverted guard", strings.Replace(guarded, "!IsNull", "IsNull", 1), false},
+		{"different reference", strings.Replace(guarded, "ref = local.ref", "ref = other", 1), false},
+		{"comment only", "/*" + guarded + "*/", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			files := mapperFiles()
+
+			const path = "wheels/global/objects.cfm"
+
+			files[path] = strings.Replace(files[path], appendMethod, tc.body, 1)
+			writeFiles(t, dir, files)
+
+			r := &Resolver{FS: vfs.OS{}, Index: index.New(), WorkspaceFolders: []string{dir}}
+			if got := r.ResolveFunc("wheels.Mapper", "$draw", dir); (got != nil) != tc.want {
+				t.Fatalf("guarded $draw = %v, want resolved %v", got, tc.want)
+			}
+		})
+	}
+}

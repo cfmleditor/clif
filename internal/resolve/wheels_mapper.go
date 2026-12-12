@@ -139,10 +139,11 @@ func (r *Resolver) wheelsIntegrationPlan(global string) bool {
 
 	// The member name and reference must stay paired inside the public filter.
 	// Requiring a contiguous body excludes intervening rewrites and escapes.
+	guarded := `if (local.fns[local.f].access == "public") { local.ref = local.instance[local.fns[local.f].name]; if (!IsNull(local.ref)) { ArrayAppend(local.publicMethods, {name = local.fns[local.f].name, ref = local.ref}); } else { $warnNullIntegrationPlanRefs("#arguments.path#.#local.componentName# (build)"); } }`
 	split := `if (local.fns[local.f].access == "public") { local.ref = local.instance[local.fns[local.f].name]; ArrayAppend(local.publicMethods, {name = local.fns[local.f].name, ref = local.ref}); }`
 	inline := `if (local.fns[local.f].access == "public") { ArrayAppend(local.publicMethods, {name = local.fns[local.f].name, ref = local.instance[local.fns[local.f].name]}); }`
 
-	return (strings.Contains(builderBody, wheelsTokens(split)) || strings.Contains(builderBody, wheelsTokens(inline))) && strings.Contains(planBody, wheelsTokens(`$buildComponentIntegrationPlan(arguments.path)`))
+	return (strings.Contains(builderBody, wheelsTokens(guarded)) || strings.Contains(builderBody, wheelsTokens(split)) || strings.Contains(builderBody, wheelsTokens(inline))) && strings.Contains(planBody, wheelsTokens(`$buildComponentIntegrationPlan(arguments.path)`))
 }
 
 // Global's known integration helpers are declared directly or in literal
