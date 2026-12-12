@@ -352,6 +352,10 @@ func (r *Resolver) untypedReceiverComponent(variable, lookupVar string, line uin
 // `y = z.g()`, and the subclass a handoff reads on behalf of.
 func (r *Resolver) receiverComponentD(variable string, line uint32, caller, funcName string, pr *parser.ParseResult, baseDir string, tr *callTrace, ctx lookupCtx) (comp string, member bool) {
 	defer func() {
+		if comp == "" {
+			comp = r.wheelsDatabaseOrLifecycle(variable, caller, funcName, pr, baseDir)
+		}
+
 		if guess, ok := r.speculativeReceiverOver(variable, comp, member, caller, pr); ok {
 			comp = guess
 			tr.addf("speculative receiver %q -> %q (origin unproven)", variable, guess)
