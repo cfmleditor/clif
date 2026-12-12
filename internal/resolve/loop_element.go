@@ -73,6 +73,10 @@ func (r *Resolver) loopElementD(call *parser.CallSite, pr *parser.ParseResult, b
 	}
 
 	comp := r.elementOf(collection, loop.header, start, caller, pr, baseDir, depth, "")
+	if comp == "" {
+		comp = r.binderMapping(pr, collection)
+	}
+
 	if comp != "" {
 		tr.addf("%q is the variable of a loop over %q, whose elements are %q", call.Variable, collection, comp)
 	}

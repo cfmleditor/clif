@@ -22,12 +22,16 @@ type Source struct {
 // a bare id a module injects — `inject="FileSystem"` in a CommandBox module —
 // is the class of that name in one of them.
 var idPackages = map[string][]string{
+	// Masa registers its optional legacy JavaLoader as the javaLoader bean.
+	"mura":       {"javaloader"},
 	"commandbox": {"commandbox.system.services", "commandbox.system.util"},
 }
 
 // Sources lists every framework the stubs cover. Moving a commit means
 // running `make framework-stubs` and reviewing the diff under stubs/.
 var Sources = []Source{
+	{"docbox", "https://github.com/Ortus-Solutions/DocBox", "20133b8d0bb13f433a4946c94ad82d8ad440695d", "docbox", "", []string{"docbox.DocBox"}},
+	{"javaloader", "https://github.com/markmandel/JavaLoader", "8c27e326d1b6b8bde807811e9f48c69c039ad151", "javaloader", "javaloader", []string{"javaloader.JavaLoader"}},
 	{"coldbox", "https://github.com/ColdBox/coldbox-platform", "c318d8d9a48a3ab48241d031d6d8b643e6e88393", "coldbox", "", []string{
 		"coldbox.system.Bootstrap",
 		"coldbox.system.RestHandler",

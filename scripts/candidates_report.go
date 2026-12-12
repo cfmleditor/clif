@@ -92,7 +92,7 @@ func main() {
 			fail(fmt.Errorf("%s: %w", path, err))
 		}
 
-		md := report(name, findings)
+		md := report(name, findings) + negativeTestSection(root, findings)
 		if err := os.WriteFile(filepath.Join(*out, name+".md"), []byte(md), 0o644); err != nil {
 			fail(err)
 		}
@@ -389,4 +389,71 @@ func cell(s string) string {
 	}
 
 	return s
+}
+
+// negativeTestSection labels evidence in the report only. Keep the original
+// findings in the candidate groups, baseline comparisons and editor.
+func negativeTestSection(root string, findings []finding) string {
+	if root == "" {
+		return ""
+	}
+	base, err := filepath.Abs(root)
+	if err != nil {
+		return ""
+	}
+	dir, err := os.OpenRoot(base)
+	if err != nil {
+		return ""
+	}
+	defer dir.Close()
+	var b strings.Builder
+	var last string
+	var lines []string
+	for i := range findings {
+		f := &findings[i]
+		path, err := filepath.Rel(base, f.File)
+		if err != nil || !filepath.IsLocal(path) {
+			continue
+		}
+		lower := "/" + strings.ToLower(filepath.ToSlash(path))
+		if !strings.Contains(lower, "/test/") && !strings.Contains(lower, "/tests/") && !strings.HasSuffix(lower, "spec.cfc") {
+			continue
+		}
+		if path != last {
+			last = path
+			lines = nil
+			info, err := dir.Stat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
+				continue
+			}
+			data, err := dir.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			lines = strings.Split(string(data), "\n")
+		}
+		if !expectedMissingCall(lines, int(f.Line), f.Function) {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\n## Likely intentional missing calls\n\nThese tests explicitly expect a missing method or function. They remain in the totals above.\n\n")
+		}
+		fmt.Fprintf(&b, "- `%s:%d` — `%s`\n", cell(filepath.ToSlash(path)), f.Line+1, cell(f.Function))
+	}
+	return b.String()
+}
+
+func expectedMissingCall(lines []string, n int, name string) bool {
+	if n < 0 || n+2 >= len(lines) || name == "" {
+		return false
+	}
+	compact := func(line string) string { return strings.ToLower(strings.Join(strings.Fields(line), "")) }
+	if !strings.Contains(compact(lines[n]), strings.ToLower(name)+"(") {
+		return false
+	}
+	next := compact(lines[n+1])
+	if !strings.HasPrefix(next, "fail(") || !strings.HasPrefix(compact(lines[n+2]), "}catch(") {
+		return false
+	}
+	return strings.Contains(next, "missingmethod") || strings.Contains(next, "missingfunction") || strings.Contains(next, "nonexistentmethod")
 }

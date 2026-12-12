@@ -235,7 +235,12 @@ func (r *Resolver) initArgMember(variable string, pr *parser.ParseResult, ctx lo
 		return ""
 	}
 
-	return r.initArgType(pr, initStoredArg(pr, name), ctx)
+	param := initStoredArg(pr, name)
+	if comp := r.initArgType(pr, param, ctx); comp != "" || param == "" {
+		return comp
+	}
+
+	return r.lucliDependency(pr, param)
 }
 
 // initArgGetter is what the generated getter def returns when its property is
