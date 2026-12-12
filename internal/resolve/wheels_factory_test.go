@@ -86,6 +86,34 @@ func TestWheelsBoundFactories(t *testing.T) {
 	}
 }
 
+func TestWheelsFactoryGlobalAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name, setup string
+		known       bool
+	}{
+		{"global", "g = application.wo;", true},
+		{"rebound", "g = application.wo; g = other;", false},
+		{"local", "var g = application.wo;", false},
+		{"comment", "/* g = application.wo; */", false},
+		{"unrelated", "g = application.other;", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := wheelsFactoryFiles()
+			source := strings.Replace(files["Spec.cfc"], "return application.wo.$createObjectFromRoot", "return g.$createObjectFromRoot", 1)
+			files["Spec.cfc"] = strings.Replace(source, "function run(){", "function run(){"+tc.setup, 1)
+			dir := t.TempDir()
+			writeFiles(t, dir, files)
+
+			got := reasonsWith(t, &Resolver{}, dir, "Spec.cfc")
+			if tc.known {
+				expectReasons(t, got, map[string]string{"b.route": "", "b.missing": "method 'missing' not found in Mapper", "c.work": "", "c.route": "method 'route' not found in Service"})
+			} else if got["b.route"] == "" {
+				t.Errorf("unexpected mapper for %s: %v", tc.name, got)
+			}
+		})
+	}
+}
+
 func TestWheelsFactoryBoundaries(t *testing.T) {
 	cases := []struct {
 		name, file, from, to string

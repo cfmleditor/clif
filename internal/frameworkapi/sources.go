@@ -25,7 +25,7 @@ var idPackages = map[string][]string{
 	"commandbox": {"commandbox.system.services", "commandbox.system.util"},
 }
 
-// Sources lists every framework the stubs cover. Moving a commit means
+// Sources lists the frameworks generated from CFML. Moving a commit means
 // running `make framework-stubs` and reviewing the diff under stubs/.
 var Sources = []Source{
 	{"coldbox", "https://github.com/ColdBox/coldbox-platform", "c318d8d9a48a3ab48241d031d6d8b643e6e88393", "coldbox", "", []string{
@@ -135,7 +135,8 @@ var Helpers = map[string][]Helper{
 }
 
 // implied are the frameworks whose stubs a preset brings with it: ContentBox
-// depends on cbmessagebox.
+// depends on cbmessagebox and Wheels browser tests use Playwright Java.
 var implied = map[string][]string{
+	"wheels":     {"playwright"},
 	"contentbox": {"cbmessagebox", "cbvalidation", "cbsecurity"},
 }

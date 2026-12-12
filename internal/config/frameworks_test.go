@@ -460,3 +460,24 @@ func TestColdBoxHelperScope(t *testing.T) {
 		t.Error("a preset with no helper directories should give no scope")
 	}
 }
+
+func TestWheelsGeneratedViews(t *testing.T) {
+	implicit := ImplicitExtends([]string{"Wheels"})
+	for path, want := range map[string]string{
+		"app/snippets/bootstrap/layout.cfm":                   wheelsView,
+		"/p/cli/src/templates/bootstrap/layout.cfm":           wheelsView,
+		"/p/cli/lucli/templates/codegen/bootstrap/layout.cfm": wheelsView,
+		"/p/tools/vscode-ext/assets/templates/view-new.cfm":   wheelsView,
+		"/p/templates/view-new.cfm":                           "",
+		"/p/app/snippets/bootstrap/other.cfm":                 "",
+		"/p/tools/vscode-ext/assets/templates/view-new.cfc":   "",
+	} {
+		if got := implicit(path); got != want {
+			t.Errorf("%s: got %q, want %q", path, got, want)
+		}
+
+		if got := ImplicitExtends([]string{"coldbox"})(path); got == wheelsView {
+			t.Errorf("Wheels disabled for %s", path)
+		}
+	}
+}

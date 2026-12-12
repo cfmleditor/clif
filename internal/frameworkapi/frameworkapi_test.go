@@ -118,9 +118,22 @@ func TestStubsParseAndTheirBasesResolve(t *testing.T) {
 		}
 
 		fw, _, _ := strings.Cut(strings.TrimPrefix(p, "stubs/"), "/")
-		src := Sources[slices.IndexFunc(Sources, func(s Source) bool { return s.Framework == fw })]
+		// The Playwright signatures are maintained from Java interfaces,
+		// outside the CFML generator's Sources list.
+		prefix := "com.microsoft.playwright"
 
-		if ext := pr.Extends; strings.HasPrefix(strings.ToLower(ext), strings.ToLower(src.Prefix)+".") && all.Path(ext) == "" {
+		if fw != "playwright" {
+			i := slices.IndexFunc(Sources, func(s Source) bool { return s.Framework == fw })
+			if i < 0 {
+				t.Errorf("%s: missing stub source", p)
+
+				return nil
+			}
+
+			prefix = Sources[i].Prefix
+		}
+
+		if ext := pr.Extends; strings.HasPrefix(strings.ToLower(ext), strings.ToLower(prefix)+".") && all.Path(ext) == "" {
 			t.Errorf("%s: extends %s, which has no stub", p, ext)
 		}
 

@@ -645,6 +645,11 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 			}
 		}
 
+		// Wheels ships view source outside views/ in its generators.
+		if ext == ".cfm" && wheelsViewTemplate(path) && slices.ContainsFunc(frameworks, func(f string) bool { return strings.EqualFold(f, "wheels") }) {
+			return wheelsView
+		}
+
 		if muraViews && ext == ".cfm" && slices.ContainsFunc(dirs, func(dir string) bool {
 			return strings.EqualFold(dir, "views") || strings.EqualFold(dir, "layouts")
 		}) {
@@ -653,6 +658,20 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 
 		return ""
 	}
+}
+
+func wheelsViewTemplate(path string) bool {
+	p := "/" + strings.ToLower(filepath.ToSlash(path))
+	switch filepath.Base(p) {
+	case "layout.cfm":
+		return strings.HasSuffix(p, "/app/snippets/bootstrap/layout.cfm") ||
+			strings.HasSuffix(p, "/cli/src/templates/bootstrap/layout.cfm") ||
+			strings.HasSuffix(p, "/cli/lucli/templates/codegen/bootstrap/layout.cfm")
+	case "view-edit.cfm", "view-new.cfm", "view-index.cfm":
+		return strings.HasSuffix(filepath.ToSlash(filepath.Dir(p)), "/tools/vscode-ext/assets/templates")
+	}
+
+	return false
 }
 
 // boxDependencyPresets maps a box.json dependency, or a package's own slug,
