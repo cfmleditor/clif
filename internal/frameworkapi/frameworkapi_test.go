@@ -316,3 +316,15 @@ func TestMXUnitIsTestBoxsCompatibilityLayer(t *testing.T) {
 		t.Errorf("a class compat lacks: %q", got)
 	}
 }
+
+func TestContentBoxFileBrowserDisk(t *testing.T) {
+	for _, component := range []string{"cbfs.models.IDisk", "cbfs.models.File"} {
+		if For([]string{"contentbox"}).Path(component) == "" {
+			t.Errorf("ContentBox missing %s", component)
+		}
+
+		if For([]string{"coldbox"}).Path(component) != "" {
+			t.Errorf("ColdBox alone loaded %s", component)
+		}
+	}
+}

@@ -277,6 +277,7 @@ var frameworkPresets = map[string]frameworkPreset{
 			variableResolver(contentboxModels+"system.CBHelper", "cb"),
 			variableResolver(contentboxModels+"security.Author", "prc.oCurrentAuthor", "prc.oAuthor", "author", "prc.author"),
 			variableResolver(contentboxModels+"system.Site", "prc.oCurrentSite", "prc.oSite", "site"),
+			variableResolver("cbfs.models.IDisk", "prc.activeDisk"),
 			variableResolver(contentboxModels+"content.Category", "category", "oCategory"),
 			variableResolver(contentboxModels+"content.Page", "prc.page", "page"),
 			variableResolver(contentboxModels+"content.Entry", "prc.entry", "entry"),

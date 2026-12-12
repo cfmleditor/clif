@@ -94,6 +94,10 @@ var Sources = []Source{
 	{"cbmessagebox", "https://github.com/coldbox-modules/cbmessagebox", "4bbbf8c84c53540332158b01fa39f0153faceee8", "cbmessagebox", "", []string{
 		"cbmessagebox.models.MessageBox",
 	}},
+	// ContentBox file browser handlers store the selected cbfs disk in prc.activeDisk.
+	{"cbfs", "https://github.com/coldbox-modules/cbfs", "ee5bd833df6177cfd75442c77e4e31f48a9bb137", "cbfs", "", []string{
+		"cbfs.models.IDisk",
+	}},
 	// cbvalidation is another module ContentBox depends on and does not ship.
 	// Its validate() helper reaches every handler; what it returns is the
 	// result handlers then ask hasErrors() of.
@@ -142,5 +146,5 @@ var Helpers = map[string][]Helper{
 // depends on cbmessagebox and Wheels browser tests use Playwright Java.
 var implied = map[string][]string{
 	"wheels":     {"playwright"},
-	"contentbox": {"cbmessagebox", "cbvalidation", "cbsecurity"},
+	"contentbox": {"cbmessagebox", "cbvalidation", "cbsecurity", "cbfs"},
 }
