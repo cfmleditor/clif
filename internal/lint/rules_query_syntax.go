@@ -114,6 +114,15 @@ func scanCFQueryTagBodies(fc *FileContext, src string, out *querySyntaxAnalysis)
 }
 
 func scanScriptQueryBodies(fc *FileContext, out *querySyntaxAnalysis) {
+	// The tag scanner excludes comments and quoted markup. Feed only the
+	// expression to the same call reader, keeping file-relative positions.
+	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
+		if !tag.Close {
+			start := tag.Start + 1 + len(tag.Name)
+			scanScriptRegionQueries(parser.Region{Text: tag.Text()[start-tag.Start:], Offset: start}, out)
+		}
+	}
+
 	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript {
 			continue
@@ -198,7 +207,12 @@ func readScriptSQLArg(sc *parser.Scanner, regionOffset int) ([]byte, []int) {
 	atArgStart := true
 	inSQLArg := false
 
-	var depth nestingDepth
+	var (
+		depth  nestingDepth
+		groups int
+	)
+
+	canGroup := true
 
 	for {
 		tok := nextCode(sc)
@@ -207,6 +221,13 @@ func readScriptSQLArg(sc *parser.Scanner, regionOffset int) ([]byte, []int) {
 		}
 
 		atTop := depth.atTop()
+
+		if atTop && tok.Kind == parser.TokRParen && groups > 0 {
+			groups--
+			canGroup = false
+
+			continue
+		}
 
 		if atTop && tok.Kind == parser.TokRParen {
 			return buf, offsets
@@ -235,7 +256,16 @@ func readScriptSQLArg(sc *parser.Scanner, regionOffset int) ([]byte, []int) {
 			inSQLArg = argIdx == 0
 		}
 
+		// Grouping around a literal or concatenation is transparent. A
+		// parenthesis after an identifier starts a nested call instead.
 		if inSQLArg && atTop {
+			if canGroup && tok.Kind == parser.TokLParen {
+				groups++
+
+				continue
+			}
+
+			canGroup = tok.Kind == parser.TokAmpersand
 			buf, offsets = appendSQLArgToken(buf, offsets, tok, regionOffset)
 		}
 
@@ -369,6 +399,9 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 			i++
 		case '\'', '"', '`':
 			i = skipSQLQuoted(body, i, body[i], inTag)
+		case '[':
+			// SQL Server escapes a closing bracket by doubling it.
+			i = skipSQLQuoted(body, i, ']', inTag)
 		case '-':
 			if i+1 < len(body) && body[i+1] == '-' {
 				if off := fileOff(i); off >= 0 {

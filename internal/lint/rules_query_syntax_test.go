@@ -2,6 +2,7 @@ package lint
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -244,5 +245,32 @@ func TestQuerySyntaxRules_ExactColumns(t *testing.T) {
 	// Line 4: `\t\tqueryExecute("SELECT id FROM users -- note");` — `--` starts at 1-based column 38.
 	if cloc.Line != 4 || cloc.Column != 38 {
 		t.Errorf("SQL_COMMENT pos = %d:%d, want 4:38", cloc.Line, cloc.Column)
+	}
+}
+
+func TestSQLExpressionContexts(t *testing.T) {
+	for _, src := range []string{
+		`<cfscript>q = queryExecute(("SELECT 1; -- note"));</cfscript>`,
+		`<cfset q = queryExecute("SELECT 1; -- note")>`,
+		`<cfscript>q.setSQL(sql = ("SELECT " & ("1; -- note")));</cfscript>`,
+		`<cfquery name="q">SELECT [part]];--name] FROM items; -- note</cfquery>`,
+		`<cfscript>queryExecute("SELECT [a;/*b*/] FROM items; -- note");</cfscript>`,
+	} {
+		for code, marker := range map[string]string{"SQL_SEMICOLON": "; -- note", "SQL_COMMENT": "-- note"} {
+			issues := runNativeRuleIssues(t, "queries.cfm", code, src)
+			if len(issues) != 1 || len(issues[0].Locations) != 1 || issues[0].Locations[0].Column != strings.Index(src, marker)+1 {
+				t.Errorf("%s in %s got %+v", code, src, issues)
+			}
+		}
+	}
+}
+
+func TestSQLIgnoresNonQueryStrings(t *testing.T) {
+	const src = `<cfset text = 'queryExecute("SELECT 1; -- note")'>
+	<cfscript>queryExecute(build("x; -- note"), {label:"y; -- note"});</cfscript>`
+	for _, code := range []string{"SQL_SEMICOLON", "SQL_COMMENT"} {
+		if issues := runNativeRuleIssues(t, "queries.cfm", code, src); len(issues) > 0 {
+			t.Errorf("%s got %+v", code, issues)
+		}
 	}
 }
