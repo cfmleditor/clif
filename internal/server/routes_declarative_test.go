@@ -108,3 +108,31 @@ func TestResolveRoute_DeclarativeColdBoxAndREST(t *testing.T) {
 		t.Fatalf("unexpected REST target: %+v", first)
 	}
 }
+
+func TestColdBoxHandlerBelongsToRouterWorkspace(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	for _, root := range []string{a, b} {
+		if err := os.Mkdir(filepath.Join(root, "handlers"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(filepath.Join(root, "handlers", "users.cfc"), []byte("component { function show() {} }"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(b, "Router.cfc"), []byte(`component { function configure(){ route("/users").to("users.show"); } }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, roots := range [][]string{{a, b}, {b, a}} {
+		s := newTestServer()
+		s.WorkspaceFolders = roots
+		result := s.resolveDeclarativeRoute("/users")
+
+		targets := result["targets"].([]any)
+		if len(targets) != 1 || targets[0].(map[string]any)["path"] != filepath.Join(b, "handlers", "users.cfc") {
+			t.Errorf("roots %v got %v, want handler under %s", roots, targets, b)
+		}
+	}
+}
