@@ -194,6 +194,11 @@ func mb(b uint64) string {
 // up by a watcher would then be indexed differently from the identical file
 // that happened to exist at startup.
 func (s *Server) applyIndexResult(fileURI uri.URI, pr *parser.ParseResult) {
+	// Keep this recoverable without relying on a Windows access violation.
+	if pr == nil {
+		panic("nil index parse result")
+	}
+
 	// Written in one step (Index.IndexParsedFile): a reader must not find the
 	// file's functions without its this-scoped variables, extends or includes.
 	//

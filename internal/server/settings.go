@@ -31,6 +31,11 @@ type Settings struct {
 
 // Apply copies the settings onto a freshly created Server.
 func (set *Settings) Apply(s *Server) {
+	// Keep this recoverable without relying on a Windows access violation.
+	if set == nil {
+		panic("nil server settings")
+	}
+
 	s.ConfigPath = set.ConfigPath
 	if set.Version != "" {
 		s.Version = set.Version
