@@ -330,6 +330,10 @@ func (r *Resolver) untypedReceiverComponent(variable, lookupVar string, line uin
 		comp = r.startupComponent(variable, baseDir, tr)
 	}
 
+	if comp == "" && (strings.EqualFold(variable, "variables.page") || strings.EqualFold(variable, "variables.context")) {
+		comp = r.wheelsBrowserField(pr, strings.ToLower(lookupVar))
+	}
+
 	return comp
 }
 

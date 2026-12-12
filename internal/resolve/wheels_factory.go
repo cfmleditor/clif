@@ -79,7 +79,7 @@ func (r *Resolver) wheelsFactoryReturnFor(def *parser.FunctionDef, expression, b
 	}
 	// The mapper-spec wrapper merges literal config with call arguments. Its
 	// argument-sensitive result is not stored as an unconditional method return.
-	if strings.ReplaceAll(source.body, ";\t", "") == wheelsTokens(`local.args=Duplicate(config) StructAppend(local.args,arguments,true) return application.wo.$createObjectFromRoot(argumentCollection=local.args)`) && r.wheelsTestType(fileuri.Path(def.URI)) {
+	if r.wheelsConfigWrapper(def, source.body) && r.wheelsTestType(fileuri.Path(def.URI)) {
 		factory := r.wheelsPlanFunc(global, "$createObjectFromRoot")
 		if factory == nil {
 			return ""
@@ -441,3 +441,52 @@ if (local.method EQ 'init') {
  local.rv = Invoke(local.instance, local.method, local.argumentCollection);
 }
 return local.rv;`
+
+// wheelsConfigWrapper accepts the standard test helper and a helper using a
+// shared alias assigned at the start of run. A local, parameter or second
+// assignment gives no evidence about what the separate helper sees.
+func (r *Resolver) wheelsConfigWrapper(def *parser.FunctionDef, body string) bool {
+	before := wheelsTokens(`local.args=Duplicate(config) StructAppend(local.args,arguments,true) return`)
+	after := wheelsTokens(`.$createObjectFromRoot(argumentCollection=local.args)`)
+
+	middle, ok := strings.CutPrefix(strings.ReplaceAll(body, ";\t", ""), before)
+	if !ok {
+		return false
+	}
+
+	receiver, ok := strings.CutSuffix(middle, after)
+	if !ok {
+		return false
+	}
+
+	if receiver == wheelsTokens("application.wo") {
+		return true
+	}
+
+	alias := strings.TrimSuffix(receiver, "\t")
+	if alias == "" || strings.Contains(alias, "\t") {
+		return false
+	}
+
+	for i := range def.Arguments {
+		if strings.EqualFold(def.Arguments[i].Name, alias) {
+			return false
+		}
+	}
+
+	path := fileuri.Path(def.URI)
+
+	src := r.sourceInfo(path)
+	if !strings.HasPrefix(src.methodMap()["run"].body, wheelsTokens(alias+"=application.wo")) {
+		return false
+	}
+
+	pr := src.plainParse(path)
+	if argumentOf(pr, "run", alias) != nil {
+		return false
+	}
+
+	writes := writesTo(src.assignments(), alias, writeRule{scopes: []string{"variables", "local", "arguments"}, compound: true})
+
+	return len(writes) == 1 && writes[0].StartsStatement() && !writes[0].Local && strings.EqualFold(writes[0].Target, alias) && wheelsTokens(writes[0].ValueText(src.content)) == wheelsTokens("application.wo")
+}
