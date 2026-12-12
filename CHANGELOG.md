@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.9.3]
+
+### Added
+
+- The SQL_SEMICOLON and SQL_COMMENT lint rules report semicolons and SQL comments in query tags and script calls. They recognise grouped expressions, query calls in expression tags, SQL Server bracketed identifiers and PostgreSQL ARRAY constructors (#557).
+
+### Fixed
+
+- Resolve Wheels methods copied through the public method loader with an IsNull guard (#554).
+- Keep ColdBox handler navigation in the router's workspace. Make session and indexing panic recovery independent of Windows nil access faults (#555).
+- Position inline debugger values correctly when script regions share a line (#556).
+- Limit file rename edits to component references and static includes. Respect nested workspaces and preserve relative paths when moving callers and templates together (#558).
+- Ignore tag-shaped text inside CFML string literals during linting (#545).
+
+### Performance
+
+- Index CFC basenames for component lookups (#559). The median Wheels scan took 4.97 seconds, down from 6.54 seconds, with roughly 13 MiB more peak memory in the benchmark.
+- Reduce allocations when checking SQL literals and mixed CFML tags (#557).
+
 ## [0.9.2]
 
 ### Added
