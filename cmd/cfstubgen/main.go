@@ -149,7 +149,7 @@ func generate(src *frameworkapi.Source, repo, out string) error {
 	g := &generator{
 		src:   src,
 		root:  filepath.Join(repo, filepath.FromSlash(src.Dir)),
-		out:   filepath.Join(out, src.Framework, src.Prefix),
+		out:   filepath.Join(out, src.Framework, strings.ReplaceAll(src.Prefix, ".", "/")),
 		stubs: out,
 		done:  map[string]bool{},
 	}
@@ -248,8 +248,14 @@ func (g *generator) resolve(dotted, dir string) (abs, qualified string) {
 
 	segs := strings.Split(dotted, ".")
 
-	if len(segs) > 1 && strings.EqualFold(segs[0], g.src.Prefix) {
-		abs = findFold(g.root, segs[1:])
+	prefix := g.src.Prefix + "."
+	if len(dotted) > len(prefix) && strings.EqualFold(dotted[:len(prefix)], prefix) {
+		ext := ".cfc"
+		if g.src.Framework == "bxai" {
+			ext = ".bx"
+		}
+
+		abs = findFoldExt(g.root, strings.Split(dotted[len(prefix):], "."), ext)
 	}
 
 	if abs == "" {
@@ -277,9 +283,13 @@ func (g *generator) qualify(abs string) string {
 // findFold walks segs from dir matching names case-insensitively, the last
 // with .cfc added.
 func findFold(dir string, segs []string) string {
+	return findFoldExt(dir, segs, ".cfc")
+}
+
+func findFoldExt(dir string, segs []string, ext string) string {
 	for i, seg := range segs {
 		if i == len(segs)-1 {
-			seg += ".cfc"
+			seg += ext
 		}
 
 		entries, err := os.ReadDir(dir)
@@ -501,7 +511,7 @@ func (g *generator) emit(abs string) error {
 	b.WriteString("}\n")
 
 	target := filepath.Join(g.out, filepath.FromSlash(strings.TrimPrefix(
-		strings.ReplaceAll(g.qualify(abs), ".", "/"), g.src.Prefix+"/")+".cfc"))
+		strings.ReplaceAll(g.qualify(abs), ".", "/"), strings.ReplaceAll(g.src.Prefix, ".", "/")+"/")+".cfc"))
 
 	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return err
@@ -622,19 +632,28 @@ func (g *generator) writeFuncs(b *strings.Builder, src *source, seen map[string]
 		}
 
 		access := accessOf(src, def)
-		if src.publicOnly && access == "private" {
+		// Only the public static entry points of the pinned BoxLang processors
+		// are callable from ColdBox. Keep their signatures, without private helpers.
+		box := g.src.Framework == "bxai"
+		if box && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(src.lines[def.Line])), "static ") {
+			continue
+		}
+
+		if (src.publicOnly || box) && access == "private" {
 			continue
 		}
 
 		seen[strings.ToLower(def.Name)] = true
 
-		if doc := funcDoc(src, def); doc != "" {
+		if doc := funcDoc(src, def); doc != "" && !box {
 			b.WriteString(docBlock(doc, "\t"))
 		}
 
 		b.WriteString("\t")
 
-		if access != "" {
+		if box {
+			b.WriteString("static ")
+		} else if access != "" {
 			b.WriteString(access + " ")
 		}
 

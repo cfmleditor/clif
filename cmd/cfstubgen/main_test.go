@@ -215,3 +215,31 @@ func TestExplicitInterfaceContractPrecedesFactoryBranchInference(t *testing.T) {
 		t.Fatalf("factory branch displaced explicit interface: %s", data)
 	}
 }
+
+func TestBoxLangProcessorSignatures(t *testing.T) {
+	root, out := t.TempDir(), t.TempDir()
+	src := &frameworkapi.Source{Framework: "bxai", Prefix: "bxModules.bxai", Extra: []string{"bxModules.bxai.Processor"}}
+
+	err := os.WriteFile(filepath.Join(root, "Processor.bx"), []byte(`class {
+ static struct function process(required string name) {}
+ private static any function hidden() {}
+ function instance() {}
+ }`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := generate(src, root, out); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(out, "bxai", "bxModules", "bxai", "Processor.cfc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := string(data)
+	if !strings.Contains(s, "static struct function process( required string name )") || strings.Contains(s, "hidden") || strings.Contains(s, "instance") {
+		t.Fatal(s)
+	}
+}
