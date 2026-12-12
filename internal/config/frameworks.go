@@ -656,6 +656,13 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 			return parser.MuraAdminBase
 		}
 
+		// contentRenderer includes this toolbar under the configured admin
+		// directory. Its script URLs interpolate calls on the renderer.
+		if muraViews && strings.EqualFold(name, "toolbar.cfm") &&
+			strings.HasSuffix("/"+strings.ToLower(filepath.ToSlash(path)), "/core/utilities/modal/toolbar.cfm") {
+			return "mura.content.contentRenderer"
+		}
+
 		return ""
 	}
 }

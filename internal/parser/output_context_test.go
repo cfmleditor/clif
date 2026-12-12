@@ -64,6 +64,8 @@ func TestTextIsScannedOnlyWhereColdFusionEvaluatesIt(t *testing.T) {
 		{"cfoutput text", `<cfoutput>#a()#</cfoutput>`, []string{"a"}},
 		{"html attribute in cfoutput", `<cfoutput><div title="#a()#"></div></cfoutput>`, []string{"a"}},
 		{"script in cfoutput", "<cfoutput><script>var x = \"#a()#\";<cfif b()></cfif></script></cfoutput>", []string{"a", "b"}},
+		{"toolbar script URL", `<cfoutput><script>$.getScript("tools.js?editor=#getShowInlineEditor()#&v=" + Math.random());</script></cfoutput>`, []string{"getShowInlineEditor"}},
+		{"inline event argument", `<cfoutput><button onclick="openPanel('#panelID()#')">Open</button></cfoutput>`, []string{"panelID"}},
 		{"cf tag attribute", `<cfparam name="x" default="#a()#">`, []string{"a"}},
 		{"cf_ custom tag attribute", `<cf_echo v="#a()#">`, []string{"a"}},
 		{"cfimport prefix tag attribute", `<cfimport taglib="tags" prefix="t"><t:echo v="#a()#">`, []string{"a"}},
