@@ -325,3 +325,22 @@ func TestSQLTagWalkDefersNameIndex(t *testing.T) {
 		t.Fatalf("subsequent single-name lookup returned %v", tags)
 	}
 }
+
+func TestSQLArrayExpressions(t *testing.T) {
+	for _, src := range []string{
+		`<cfquery name="q">SELECT ARRAY[[1,2],[3,4]]; -- note</cfquery>`,
+		`<cfscript>queryExecute("SELECT array [1 /* note */, 2];");</cfscript>`,
+		`<cfquery name="q">SELECT ARRAY['a]', '[b'], [myArray]];--name]; -- note</cfquery>`,
+	} {
+		got := analyzeQuerySyntax(&FileContext{Content: []byte(src)})
+
+		end := strings.LastIndex(src, "; -- note")
+		if end < 0 {
+			end = strings.Index(src, `;"`)
+		}
+
+		if len(got.semicolons) != 1 || got.semicolons[0] != end || len(got.comments) != 1 || got.comments[0].offset != strings.Index(src, "note")-3 {
+			t.Errorf("%s: unexpected SQL findings %+v", src, got)
+		}
+	}
+}

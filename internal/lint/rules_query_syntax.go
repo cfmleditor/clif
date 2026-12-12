@@ -394,6 +394,8 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 		return baseOffset + i
 	}
 
+	arrayDepth := 0
+
 	for i := 0; i < len(body); {
 		switch body[i] {
 		case '<':
@@ -431,8 +433,23 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 		case '\'', '"', '`':
 			i = skipSQLQuoted(body, i, body[i], inTag)
 		case '[':
+			// PostgreSQL ARRAY constructors contain expressions. Their
+			// nested closing brackets are not escaped SQL Server quotes.
+			if arrayDepth > 0 || startsSQLArray(body, i) {
+				arrayDepth++
+				i++
+
+				continue
+			}
+
 			// SQL Server escapes a closing bracket by doubling it.
 			i = skipSQLQuoted(body, i, ']', inTag)
+		case ']':
+			if arrayDepth > 0 {
+				arrayDepth--
+			}
+
+			i++
 		case '-':
 			if i+1 < len(body) && body[i+1] == '-' {
 				if off := fileOff(i); off >= 0 {
@@ -467,6 +484,19 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 			i++
 		}
 	}
+}
+
+func startsSQLArray(body string, bracket int) bool {
+	const keyword = "array"
+
+	end := bracket
+	for end > 0 && lex.IsRegexpSpace(body[end-1]) {
+		end--
+	}
+
+	start := end - len(keyword)
+
+	return start >= 0 && lex.AtWordBoundary(body, start) && strings.EqualFold(body[start:end], keyword)
 }
 
 var cfQueryEmbeddedTags = map[string]bool{
