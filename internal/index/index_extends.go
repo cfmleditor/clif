@@ -19,7 +19,10 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 
 	var paths []string
 
-	for key, defs := range idx.fileFuncs {
+	// Callers can supply a package suffix such as "config/ColdBox".
+	// Narrow by filename first, then enforce the entire path boundary.
+	base := suffix[strings.LastIndexByte(suffix, '/')+1:]
+	for key := range idx.cfcByBase[base] {
 		if !strings.HasSuffix(key, suffix) {
 			continue
 		}
@@ -38,7 +41,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 		}
 
 		// Recover the real (correctly-cased) path from a stored definition's URI.
-		if len(defs) > 0 {
+		if defs := idx.fileFuncs[key]; len(defs) > 0 {
 			if p := fileuri.From(string(defs[0].URI)); p != "" {
 				paths = append(paths, p)
 
@@ -52,8 +55,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 		}
 	}
 
-	// The loop ranges over a map, so without this the order changed from call
-	// to call — and a caller choosing among equals took whichever came first.
+	// Keep tie-breaking independent of insertion and reindex order.
 	slices.Sort(paths)
 
 	return paths

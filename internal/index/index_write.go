@@ -54,6 +54,20 @@ func (idx *Index) storeFileFunctionsLocked(fk string, funcs []parser.FunctionDef
 	}
 
 	idx.fileFuncs[fk] = fileDefs
+
+	// storeFileLocked always removes the previous entry first. Include
+	// empty CFCs too, since they can still be inheritance targets.
+	if strings.HasSuffix(fk, ".cfc") {
+		base := fk[strings.LastIndexByte(fk, '/')+1:]
+
+		keys := idx.cfcByBase[base]
+		if keys == nil {
+			keys = make(map[string]struct{})
+			idx.cfcByBase[base] = keys
+		}
+
+		keys[fk] = struct{}{}
+	}
 }
 
 // ParsedFile is a parse a caller indexes whole: IndexParsedFile writes every
@@ -332,7 +346,7 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 			idx.dropExtendsLocked(key)
 			delete(idx.delegates, key)
 			delete(idx.implements, key)
-			delete(idx.fileFuncs, key)
+			idx.dropFileFunctionsLocked(key)
 			delete(idx.fileURIs, key)
 			delete(idx.diskRevisions, key)
 			idx.shapeEnd(key, &mark)
@@ -495,7 +509,7 @@ func (idx *Index) removeFileEntries(fileURI uri.URI) {
 		}
 	}
 
-	delete(idx.fileFuncs, key)
+	idx.dropFileFunctionsLocked(key)
 	delete(idx.fileURIs, key)
 
 	for _, r := range idx.fileRefs[key] {
@@ -532,4 +546,22 @@ func dropEntry[T comparable](entries []T, target T) []T {
 	clear(entries[last:])
 
 	return entries[:last]
+}
+
+// dropFileFunctionsLocked keeps basename membership in step with fileFuncs
+// for both individual edits and workspace folder removal.
+func (idx *Index) dropFileFunctionsLocked(key string) {
+	delete(idx.fileFuncs, key)
+
+	if !strings.HasSuffix(key, ".cfc") {
+		return
+	}
+
+	base := key[strings.LastIndexByte(key, '/')+1:]
+	keys := idx.cfcByBase[base]
+	delete(keys, key)
+
+	if len(keys) == 0 {
+		delete(idx.cfcByBase, base)
+	}
 }
