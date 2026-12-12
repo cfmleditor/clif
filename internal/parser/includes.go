@@ -651,3 +651,26 @@ func spellsDirectory(content, tail string) bool {
 
 	return false
 }
+
+// StaticIncludeLinks gives rename operations the exact spans of include paths,
+// excluding markup links, module templates and computed paths.
+func StaticIncludeLinks(content string) []DocumentLink {
+	if IndexFold(content, "include") < 0 {
+		return nil
+	}
+
+	rec := readRefs("", content, false, false)
+	if rec == nil {
+		return nil
+	}
+
+	refs := rec.refs[:0]
+	for i := range rec.refs {
+		ref := &rec.refs[i]
+		if ref.kind == refInclude && !strings.ContainsRune(content[ref.start:ref.end], '#') {
+			refs = append(refs, *ref)
+		}
+	}
+
+	return linksOf(refs, content, 0, 0, nil)
+}

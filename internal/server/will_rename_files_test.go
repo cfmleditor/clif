@@ -120,3 +120,114 @@ component extends="models.User" {
 		t.Errorf("root-relative cfinclude: want /views/top_header.cfm, got %q", pageEdits[1].NewText)
 	}
 }
+
+func TestRenameComponentCodeOnly(t *testing.T) {
+	const src = `component extends="models.User" {
+		function run() {
+			msg = "Use new models.User()";
+			payload.component = "models.User";
+			// new models.User()
+			/* createObject("component", "models.User"); */
+			return new models.User();
+		}
+	}`
+
+	edits := findComponentPathEdits(src, "models.User", "models.Account")
+	if len(edits) != 2 || edits[0].Range.Start.Line != 0 || edits[1].Range.Start.Line != 6 {
+		t.Fatalf("expected only extends and new, got %+v", edits)
+	}
+}
+
+func TestRenameComponentIndependentRoots(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	s := newTestServer()
+
+	s.WorkspaceFolders = []string{a, b}
+	for _, root := range s.WorkspaceFolders {
+		if err := os.Mkdir(filepath.Join(root, "models"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(filepath.Join(root, "models", "User.cfc"), []byte("component {}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		s.documents[cfpath.ToURI(filepath.Join(root, "Caller.cfc"))] = "component {function f(){ return new models.User(); }}"
+	}
+
+	params := protocol.RenameFilesParams{Files: []protocol.FileRename{{
+		OldURI: string(cfpath.ToURI(filepath.Join(a, "models", "User.cfc"))),
+		NewURI: string(cfpath.ToURI(filepath.Join(a, "models", "Account.cfc"))),
+	}}}
+
+	result, err := s.handleWillRenameFiles(context.Background(), mustMarshal(params))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := result.(*protocol.WorkspaceEdit)
+	if w == nil || len(w.Changes) != 1 || len(w.Changes[cfpath.ToURI(filepath.Join(a, "Caller.cfc"))]) != 1 {
+		t.Fatalf("expected only A to change, got %+v", w)
+	}
+}
+
+func TestRenameRelativeIncludes(t *testing.T) {
+	dir := t.TempDir()
+
+	for _, tc := range []struct {
+		caller, target bool
+		want           string
+	}{
+		{true, true, ""},
+		{true, false, "../../old/header.cfm"},
+		{false, true, "../new/sub/header.cfm"},
+	} {
+		s := newTestServer()
+		s.WorkspaceFolders = []string{dir}
+		u := cfpath.ToURI(filepath.Join(dir, "old", "index.cfm"))
+		s.documents[u] = `<cfinclude template="header.cfm">
+<cfscript>include "header.cfm";</cfscript>
+<!--- <cfinclude template="header.cfm"> --->`
+
+		var params protocol.RenameFilesParams
+
+		for file, move := range map[string]bool{"index.cfm": tc.caller, "header.cfm": tc.target} {
+			if move {
+				params.Files = append(params.Files, protocol.FileRename{OldURI: string(cfpath.ToURI(filepath.Join(dir, "old", file))), NewURI: string(cfpath.ToURI(filepath.Join(dir, "new", "sub", file)))})
+			}
+		}
+
+		result, err := s.handleWillRenameFiles(context.Background(), mustMarshal(params))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		w := result.(*protocol.WorkspaceEdit)
+		if tc.want == "" {
+			if w != nil {
+				t.Errorf("siblings should stay unchanged: %+v", w)
+			}
+
+			continue
+		}
+
+		if w == nil || len(w.Changes[u]) != 2 || w.Changes[u][0].NewText != tc.want || w.Changes[u][1].NewText != tc.want {
+			t.Errorf("want two edits to %s, got %+v", tc.want, w)
+		}
+	}
+}
+
+func TestRenameTagReferences(t *testing.T) {
+	const src = `<cfcomponent implements="Other, models.User">
+<cfinvoke
+ component="models.User" method="get">
+<cfset x = createObject("component", "models.User")>
+<cfset s = "new models.User()">
+<cfset payload.extends = "models.User">
+</cfcomponent>`
+
+	edits := findComponentPathEdits(src, "models.User", "models.Account")
+	if len(edits) != 3 || edits[0].Range.Start.Line != 0 || edits[1].Range.Start.Line != 2 || edits[2].Range.Start.Line != 3 {
+		t.Fatalf("expected implements, cfinvoke and createObject, got %+v", edits)
+	}
+}
