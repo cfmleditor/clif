@@ -264,6 +264,12 @@ func (r *Resolver) argumentHolderType(variable, name string, arg *parser.Argumen
 		return path, false
 	}
 
+	if strings.EqualFold(caller, "configure") && strings.EqualFold(name, "injector") && r.wheelsBinderArgument(pr, arg) {
+		tr.addf("wheels.Injector.init passes itself to wheels.Bindings.configure")
+
+		return "wheels.Injector", false
+	}
+
 	if parser.IsMemberMethod(funcName) {
 		return "$any", true
 	}

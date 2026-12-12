@@ -90,3 +90,43 @@ g.missing();
 		})
 	}
 }
+
+// Only the Wheels binder receives the live Injector as configure's argument.
+func TestWheelsBinderInjector(t *testing.T) {
+	const initBody = `local.binder = createObject("component", arguments.binderPath);
+ local.binder.configure(this); return this;`
+	for _, tc := range []struct {
+		name, body, file, extra string
+		known                   bool
+	}{
+		{"binder", initBody, "wheels/Bindings.cfc", "", true},
+		{"other binder", initBody, "other/Bindings.cfc", "", false},
+		{"different argument", strings.Replace(initBody, "configure(this)", "configure({})", 1), "wheels/Bindings.cfc", "", false},
+		{"reassigned", initBody, "wheels/Bindings.cfc", "arguments.injector = {};", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{
+				"wheels/Injector.cfc": `component {
+ public Injector function init(required string binderPath){` + tc.body + `}
+ public Injector function bind(required string name){ return this; }
+ public Injector function to(required string path){ return this; }
+ }`,
+				tc.file: `component {
+ public void function configure(required any injector){
+ ` + tc.extra + `
+ arguments.injector.bind("one").to("One");
+ arguments.injector.badAlias();
+ }
+ }`,
+			})
+
+			got := reasonsWith(t, &Resolver{}, dir, tc.file)
+			if tc.known {
+				expectReasons(t, got, map[string]string{"arguments.injector.bind.to": "", "arguments.injector.badAlias": "method 'badAlias' not found in wheels.Injector"})
+			} else if got["arguments.injector.bind.to"] == "" {
+				t.Errorf("unexpected binder inference: %v", got)
+			}
+		})
+	}
+}
