@@ -617,3 +617,47 @@ func instanceGuards(calls []parsedCall, variable string) []instanceGuard {
 
 	return out
 }
+
+// directCallbackGuard recognises an optional callback even when the receiver
+// has no known component. Require the check to be the whole condition and
+// the call to start the block, with no intervening writes or other statements.
+func (r *Resolver) directCallbackGuard(pr *parser.ParseResult, call *parser.CallSite) string {
+	if pr == nil || !call.HasSpan || len(call.Chain) != 0 || int(call.StartByte) > len(pr.Content) {
+		return ""
+	}
+
+	at, ok := receiverWrittenBefore(pr.Content, int(call.StartByte), call.Variable)
+	if !ok {
+		return ""
+	}
+
+	const space = " \t\r\n"
+
+	before, ok := strings.CutSuffix(strings.TrimRight(pr.Content[:at], space), "{")
+	if !ok {
+		return ""
+	}
+
+	before, ok = strings.CutSuffix(strings.TrimRight(before, space), ")")
+	if !ok {
+		return ""
+	}
+
+	// Only a check ending just before the condition's closing parenthesis
+	// can guard this call. Keep offsets relative to the full source.
+	end := len(strings.TrimRight(before, space))
+	calls := r.guardCalls(pr, 0, end, existsGuardNames...)
+
+	for _, m := range existsGuards(pr.Content, calls, call.Variable, call.FuncName) {
+		if m[1] != end {
+			continue
+		}
+
+		head, open := strings.CutSuffix(strings.TrimRight(pr.Content[:m[0]], space), "(")
+		if open && hasWordSuffix(strings.TrimRight(head, space), "if") {
+			return pr.Content[m[0]:end]
+		}
+	}
+
+	return ""
+}

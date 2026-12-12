@@ -60,13 +60,7 @@ func (idx *Index) storeFileFunctionsLocked(fk string, funcs []parser.FunctionDef
 	if strings.HasSuffix(fk, ".cfc") {
 		base := fk[strings.LastIndexByte(fk, '/')+1:]
 
-		keys := idx.cfcByBase[base]
-		if keys == nil {
-			keys = make(map[string]struct{})
-			idx.cfcByBase[base] = keys
-		}
-
-		keys[fk] = struct{}{}
+		idx.cfcByBase[base] = idx.cfcByBase[base].withKey(fk)
 	}
 }
 
@@ -558,10 +552,58 @@ func (idx *Index) dropFileFunctionsLocked(key string) {
 	}
 
 	base := key[strings.LastIndexByte(key, '/')+1:]
-	keys := idx.cfcByBase[base]
-	delete(keys, key)
+	bucket := idx.cfcByBase[base]
 
-	if len(keys) == 0 {
+	if bucket.many == nil {
+		if bucket.one == key {
+			delete(idx.cfcByBase, base)
+		}
+
+		return
+	}
+
+	delete(bucket.many, key)
+
+	if len(bucket.many) == 0 {
 		delete(idx.cfcByBase, base)
+	}
+}
+
+// Most filenames occur once. Store that URI directly and allocate a set
+// only on a collision. Keep the set until empty so reindexing one of two
+// namesakes doesn't allocate a new map on every edit.
+type basenameBucket struct {
+	one  string
+	many map[string]struct{}
+}
+
+func (b basenameBucket) withKey(key string) basenameBucket {
+	if b.many == nil {
+		if b.one == "" || b.one == key {
+			b.one = key
+
+			return b
+		}
+
+		b.many = map[string]struct{}{b.one: {}}
+		b.one = ""
+	}
+
+	b.many[key] = struct{}{}
+
+	return b
+}
+
+func (b basenameBucket) keys(yield func(string) bool) {
+	if b.one != "" {
+		yield(b.one)
+
+		return
+	}
+
+	for key := range b.many {
+		if !yield(key) {
+			return
+		}
 	}
 }

@@ -18,15 +18,18 @@ mapper().route("/").end();
 mapper().missing();
 missingGlobal();
 </cfscript>`
+	files["wheels/public/routes.cfm"] = files["examples/blog/config/routes.cfm"]
 	writeFiles(t, dir, files)
 
 	r := &Resolver{ImplicitExtends: config.ImplicitExtends([]string{"wheels"})}
-	got := reasonsWith(t, r, dir, "examples/blog/config/routes.cfm")
-	expectReasons(t, got, map[string]string{
-		"mapper.route.end": "",
-		"mapper.missing":   "method 'missing' not found in Mapper",
-		"missingGlobal":    "not found in extends chain",
-	})
+	for _, page := range []string{"examples/blog/config/routes.cfm", "wheels/public/routes.cfm"} {
+		got := reasonsWith(t, r, dir, page)
+		expectReasons(t, got, map[string]string{
+			"mapper.route.end": "",
+			"mapper.missing":   "method 'missing' not found in Mapper",
+			"missingGlobal":    "not found in extends chain",
+		})
+	}
 }
 
 func wheelsFactoryFiles() map[string]string {
@@ -213,5 +216,26 @@ func TestAWrapperHandsTheFactoryItsArgumentsStruct(t *testing.T) {
 		"PluginObj.getPlugins": "",
 		"PluginObj.nope":       "method 'nope' not found in Plugins",
 		"other.getPlugins":     "variable 'other' has no component ref",
+	})
+}
+
+func TestWheelsEngineAdapterUsesSharedAPI(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"wheels/engineAdapters/Base.cfc": `component { public boolean function supportsImageInfo(){return true;} }`,
+		"Dispatch.cfc": `component {
+ function dispatch(){
+  application.wheels.engineAdapter.supportsImageInfo();
+  application.$wheels.engineAdapter.supportsImageInfo();
+  application.wheels.engineAdapter.supportsImageInf();
+ }
+}`,
+	})
+
+	r := &Resolver{Resolvers: config.ParserResolvers(config.FrameworkResolvers([]string{"wheels"}))}
+	expectReasons(t, reasonsWith(t, r, dir, "Dispatch.cfc"), map[string]string{
+		"application.wheels.engineAdapter.supportsImageInfo":  "",
+		"application.$wheels.engineAdapter.supportsImageInfo": "",
+		"application.wheels.engineAdapter.supportsImageInf":   "method 'supportsImageInf' not found in wheels.engineAdapters.Base",
 	})
 }

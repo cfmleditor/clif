@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -196,4 +197,49 @@ func (r *Resolver) wheelsStartupComponent(variable, dir string, tr *callTrace) (
 	}
 
 	return "", false
+}
+
+// wheelsBinderArgument recognises the conventional wheels.Bindings entry
+// point. Injector.init passes itself to configure. This says nothing about
+// which components are bound or what getInstance will return.
+func (r *Resolver) wheelsBinderArgument(pr *parser.ParseResult, arg *parser.Argument) bool {
+	if !pr.URI.IsFile() || !arg.Required || arg.Type != "" && !strings.EqualFold(arg.Type, "any") {
+		return false
+	}
+
+	file := fileuri.Path(pr.URI)
+
+	dir := filepath.Dir(file)
+	if !strings.EqualFold(filepath.Base(file), "Bindings.cfc") || r.ComponentPath("wheels.Bindings", dir) != file {
+		return false
+	}
+
+	if len(pr.Funcs) != 1 || len(pr.Funcs[0].Arguments) != 1 {
+		return false
+	}
+
+	scope, ok := funcScope(pr, "configure")
+	if !ok {
+		return false
+	}
+
+	writes := onLines(pr.Assignments(), scope.Start, scope.End)
+	for i := range writes {
+		w := &writes[i]
+		if strings.EqualFold(w.Target, "injector") || strings.EqualFold(w.Target, "arguments.injector") || strings.EqualFold(w.Target, "arguments") {
+			return false
+		}
+	}
+
+	injector := r.ComponentPath("wheels.Injector", dir)
+	if injector == "" {
+		return false
+	}
+
+	initMethod := r.sourceMethods(injector)["init"]
+	tail := wheelsTokens(`local.binder = createObject("component",arguments.binderPath);
+ local.binder.configure(this);
+ return this;`)
+
+	return initMethod.public && (initMethod.body == tail || strings.HasSuffix(initMethod.body, ";\t"+tail))
 }

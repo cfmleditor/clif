@@ -17,7 +17,7 @@ type Index struct {
 	mu            writeCountingMutex
 	funcGen       uint64                                       // protected by mu; advances when function buckets change
 	funcs         map[string][]*parser.FunctionDef             // lowercase name -> definitions
-	cfcByBase     map[string]map[string]struct{}               // lowercased CFC filename -> fileFuncs keys
+	cfcByBase     map[string]basenameBucket                    // lowercased CFC filename -> fileFuncs keys
 	fileFuncs     map[string][]*parser.FunctionDef             // lowercase URI -> definitions in that file
 	comprefs      map[string][]*parser.ComponentRef            // lowercase variable -> refs
 	fileRefs      map[string][]*parser.ComponentRef            // lowercase URI -> refs in that file
@@ -104,7 +104,7 @@ type fileIncludes struct {
 func New() *Index {
 	return &Index{
 		funcs:           make(map[string][]*parser.FunctionDef),
-		cfcByBase:       make(map[string]map[string]struct{}),
+		cfcByBase:       make(map[string]basenameBucket),
 		fileFuncs:       make(map[string][]*parser.FunctionDef),
 		comprefs:        make(map[string][]*parser.ComponentRef),
 		fileRefs:        make(map[string][]*parser.ComponentRef),

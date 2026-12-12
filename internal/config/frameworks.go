@@ -294,6 +294,14 @@ var frameworkPresets = map[string]frameworkPreset{
 	"wheels": {
 		resolvers: []Resolver{
 			variableResolver("wheels.Global", "application.wo"),
+			// Startup selects an engine-specific subclass on application.$wheels,
+			// then publishes that struct as application.wheels.
+			variableResolver("wheels.engineAdapters.Base", "application.wheels.engineAdapter", "application.$wheels.engineAdapter"),
+			variableResolver("wheels.Dispatch", "application.wheels.dispatch", "application.$wheels.dispatch"),
+			// Migrator and Seeder are installed after publication when enabled.
+			variableResolver("wheels.Migrator", "application.wheels.migrator"),
+			variableResolver("wheels.Seeder", "application.wheels.seeder"),
+			variableResolver("wheels.Injector", "application.wheelsdi"),
 			// model( "User" ) is the class in the application's models
 			// directory: by file name, nearest the calling file, which is how
 			// a test's own models are found before the application's.
@@ -606,6 +614,7 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 	}
 
 	bases := slices.Concat(lists...)
+	wheels := slices.ContainsFunc(frameworks, func(name string) bool { return strings.EqualFold(name, "wheels") })
 	muraViews := slices.ContainsFunc(frameworks, func(name string) bool { return strings.EqualFold(name, "mura") })
 
 	if len(bases) == 0 {
@@ -615,7 +624,19 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 	return func(path string) string {
 		ext := strings.ToLower(filepath.Ext(path))
 		name := filepath.Base(path)
-		dirs := strings.Split(filepath.ToSlash(filepath.Dir(path)), "/")
+		dirPath := filepath.ToSlash(filepath.Dir(path))
+
+		// Global.$lockedLoadRoutes includes the internal GUI and browser
+		// fixtures. The test runner includes its routes through application.wo.
+		// Other applications' public and tests directories are unrelated.
+		if wheels && strings.EqualFold(name, "routes.cfm") {
+			dir := "/" + strings.ToLower(dirPath)
+			if strings.HasSuffix(dir, "/wheels/public") || strings.HasSuffix(dir, "/wheels/public/browser-fixtures") || strings.HasSuffix(dir, "/wheels/tests") {
+				return "wheels.Global"
+			}
+		}
+
+		dirs := strings.Split(dirPath, "/")
 
 		for _, dir := range slices.Backward(dirs) {
 			for _, b := range bases {

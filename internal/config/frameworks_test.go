@@ -154,6 +154,20 @@ func TestEveryPresetResolverMatchesItsOwnNames(t *testing.T) {
 		{"contentbox", "prc.oCurrentAuthor", "contentbox.models.security.Author"},
 		{"contentbox", "prcXoCurrentAuthor", ""},
 		{"wheels", "application.wo", "wheels.Global"},
+		{"wheels", "application.wheels.engineAdapter", "wheels.engineAdapters.Base"},
+		{"wheels", "APPLICATION.$WHEELS.engineAdapter", "wheels.engineAdapters.Base"},
+		{"wheels", "application.wheels.engineAdapterExtra", ""},
+		{"wheels", "application.other.engineAdapter", ""},
+		{"wheels", "engineAdapter", ""},
+		{"wheels", "application.wheelsdi", "wheels.Injector"},
+		{"wheels", "application.wheels.dispatch", "wheels.Dispatch"},
+		{"wheels", "application.wheels.public", ""},
+		{"wheels", "application.wheels.migrator", "wheels.Migrator"},
+		{"wheels", "application.wheels.seeder", "wheels.Seeder"},
+		{"wheels", "application.wheelsdiOther", ""},
+		{"wheels", "arguments.injector", ""},
+		{"wheels", "application.wheels.dispatch.extra", ""},
+		{"coldbox", "application.wheels.engineAdapter", ""},
 		{"fw1", "variables.fw", "framework.one"},
 		// What WireBox builds is the component its id names; a DSL string
 		// is ColdBox's own class; a computed id, or a call chained on the
@@ -372,12 +386,20 @@ func TestWheelsRoutesRunInGlobal(t *testing.T) {
 		implicit := ImplicitExtends(frameworks)
 
 		for path, route := range map[string]bool{
-			"/app/config/routes.cfm":               true,
-			"/app/examples/blog/config/routes.cfm": true,
-			"/app/CONFIG/ROUTES.CFM":               true,
-			"/app/config/settings.cfm":             false,
-			"/app/other/routes.cfm":                false,
-			"/app/config/routes.cfc":               false,
+			"/app/vendor/wheels/public/routes.cfm":                  true,
+			"/app/vendor/wheels/tests/routes.cfm":                   true,
+			"/app/vendor/WHEELS/public/browser-fixtures/ROUTES.CFM": true,
+			"/app/public/routes.cfm":                                false,
+			"/app/tests/routes.cfm":                                 false,
+			"/app/notwheels/public/routes.cfm":                      false,
+			"/app/wheels/public/nested/routes.cfm":                  false,
+			"/app/wheels/public/other.cfm":                          false,
+			"/app/config/routes.cfm":                                true,
+			"/app/examples/blog/config/routes.cfm":                  true,
+			"/app/CONFIG/ROUTES.CFM":                                true,
+			"/app/config/settings.cfm":                              false,
+			"/app/other/routes.cfm":                                 false,
+			"/app/config/routes.cfc":                                false,
 		} {
 			got, want := "", ""
 			if implicit != nil {
