@@ -8,6 +8,7 @@ import (
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -19,6 +20,20 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 	funcName, variable := call.FuncName, call.Variable
 
 	if comp == "" {
+		if guard := r.directCallbackGuard(pr, call); guard != "" {
+			tr.addf("%q is called immediately after `%s` checks for it — accepted as dynamic", funcName, guard)
+			tr.hit(TargetDynamic, "", nil)
+
+			return ""
+		}
+
+		if name := installedCallback(pr, call); name != "" {
+			tr.addf("%q was assigned the function %q — accepted as dynamic", funcName, name)
+			tr.hit(TargetDynamic, "", nil)
+
+			return ""
+		}
+
 		return r.receiverlessReason(variable, call.Line, pr, baseDir, tr)
 	}
 
@@ -419,5 +434,81 @@ func namedRefs(refs []parser.ComponentRef, name string) func() []*parser.Compone
 		}
 
 		return found
+	}
+}
+
+// installedCallback recognises bean.$inject = _inject followed by a call
+// on an untyped bean. A member write alone doesn't make the value callable.
+func installedCallback(pr *parser.ParseResult, call *parser.CallSite) string {
+	if pr == nil || !call.HasSpan || call.Variable == "" || len(call.Chain) != 0 || int(call.StartByte) > len(pr.Content) || !pr.AssignsMember(call.Variable, call.FuncName, call.Line) {
+		return ""
+	}
+
+	line := int(call.Line)
+	scope := pr.FuncScopeAt(line)
+	target := call.Variable + "." + call.FuncName
+
+	writes := onLines(pr.Assignments(), scope.Start, line)
+	for i := len(writes) - 1; i >= 0; i-- {
+		w := &writes[i]
+		if w.At >= int(call.StartByte) {
+			continue
+		}
+
+		if !strings.EqualFold(w.Target, target) {
+			// A replacement of the receiver or any of its parents loses the method.
+			if len(w.Target) < len(target) && target[len(w.Target)] == '.' && strings.EqualFold(target[:len(w.Target)], w.Target) {
+				return ""
+			}
+
+			continue
+		}
+
+		if w.Op != parser.AssignSet || (!w.Local && !w.StartsStatement()) || w.Tag != "" || w.Value[1] > int(call.StartByte) {
+			return ""
+		}
+
+		start, ok := lineOffset(pr.Content, scope.Start)
+		if !ok || start > w.Statement || !callbackStatement(pr.Content[start:w.Statement]) {
+			return ""
+		}
+
+		after := pr.Content[w.Value[1]:call.StartByte]
+		if !scriptSameBlock(after) || mentions(after, "structDelete") || mentions(after, "delete") || mentions(after, "clear") {
+			return ""
+		}
+
+		name := w.ValueText(pr.Content)
+		if lex.HasPrefixFold(name, "variables.") {
+			name = name[len("variables."):]
+		} else if pr.FuncDeclares(scope.Start, scope.End, name) {
+			return ""
+		}
+
+		for j := range pr.Funcs {
+			if strings.EqualFold(pr.Funcs[j].Name, name) {
+				return name
+			}
+		}
+
+		return ""
+	}
+
+	return ""
+}
+
+// callbackStatement rejects a conditional assignment without braces.
+// Comments before a statement do not change its control flow.
+func callbackStatement(before string) bool {
+	sc := parser.NewScriptScanner(before)
+	prev := parser.TokEOF
+
+	for {
+		next := sc.NextSkipComments()
+		if next.Kind == parser.TokEOF {
+			return prev == parser.TokLBrace || prev == parser.TokRBrace || prev == parser.TokSemicolon
+		}
+
+		prev = next.Kind
 	}
 }
