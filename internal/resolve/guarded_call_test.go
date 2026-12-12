@@ -141,3 +141,70 @@ func TestAGuardOnAChainedReceiverGuardsTheSameChain(t *testing.T) {
 		"arguments.context.getUser.setOutside":    "method 'setOutside' not found in User",
 	})
 }
+
+// Optional hooks are called on untyped callback bags in TestBox runners.
+func TestDirectGuardOnUntypedCallback(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"Runner.cfc": `
+  component {
+ function run(any callbacks, any other, boolean force=false) {
+  if ( structKeyExists( arguments.callbacks, "onSpecStart" ) ) {
+   arguments.callbacks.onSpecStart(this);
+  }
+  if ( attributes.callbacks.keyExists("onSpecEnd") ) { attributes.callbacks.onSpecEnd(); }
+  if ( structKeyExists(arguments.callbacks,"onDone") ) { arguments.callbacks.onDon(); }
+  if ( structKeyExists(arguments.other,"onOther") ) { arguments.callbacks.onOther(); }
+  if ( !structKeyExists(arguments.callbacks,"onAbsent") ) { arguments.callbacks.onAbsent(); }
+  if ( structKeyExists(arguments.callbacks,"onMaybe") || force ) { arguments.callbacks.onMaybe(); }
+  if ( structKeyExists(arguments.callbacks,"onOutside") ) {} arguments.callbacks.onOutside();
+  if ( structKeyExists(arguments.callbacks,"onChange") ) { arguments.callbacks = {}; arguments.callbacks.onChange(); }
+ }
+}`})
+	got := reasonsWith(t, &Resolver{}, dir, "Runner.cfc")
+
+	expectReasons(t, got, map[string]string{"arguments.callbacks.onSpecStart": "", "attributes.callbacks.onSpecEnd": ""})
+
+	for _, name := range []string{"onDon", "onOther", "onAbsent", "onMaybe", "onOutside", "onChange"} {
+		if got["arguments.callbacks."+name] == "" {
+			t.Errorf("expected finding for %s, got %v", name, got)
+		}
+	}
+}
+
+// FW/1 installs a method on an untyped bean and invokes it by its new name.
+func TestCallbackAssignedFromDeclaredFunction(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"Proxy.cfc": `component {
+	function install() {}
+	function run(any target, boolean accept) {
+		// Install the proxy.
+		arguments.target.$inject = variables.install;
+		arguments.target.$inject();
+		local.a.b.c.d = install;
+		local.a.b.c.d();
+		arguments.target.typo = unknown;
+		arguments.target.typo();
+		arguments.target.scalar = 42;
+		arguments.target.scalar();
+		arguments.target.changed = install;
+		arguments.target.changed = 1;
+		arguments.target.changed();
+		if (accept) { arguments.target.maybe = install; }
+		arguments.target.maybe();
+		arguments.target.removed = install;
+		structDelete(arguments.target, "removed");
+		arguments.target.removed();
+		arguments.target.lost = install;
+		arguments.target = {};
+		arguments.target.lost();
+	}
+}`})
+	got := reasonsWith(t, &Resolver{}, dir, "Proxy.cfc")
+	expectReasons(t, got, map[string]string{"arguments.target.$inject": "", "local.a.b.c.d": ""})
+
+	for _, name := range []string{"typo", "scalar", "changed", "maybe", "removed", "lost"} {
+		if got["arguments.target."+name] == "" {
+			t.Errorf("expected finding for %s, got %v", name, got)
+		}
+	}
+}
