@@ -11,6 +11,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
@@ -44,6 +45,9 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 
 	var plans []fileRenamePlan
 
+	roots := s.searchRoots()
+	moves := make(map[string]string)
+
 	for _, f := range params.Files {
 		oldPath := cfpath.FromURI(f.OldURI)
 
@@ -62,10 +66,11 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 			isCFC:   strings.EqualFold(filepath.Ext(oldPath), ".cfc") && strings.EqualFold(filepath.Ext(newPath), ".cfc"),
 		}
 		if plan.isCFC {
-			plan.oldDotPath = s.fileToPackage(plan.oldPath)
-			plan.newDotPath = s.fileToPackage(plan.newPath)
+			plan.oldDotPath = renamePackage(plan.oldPath, roots)
+			plan.newDotPath = renamePackage(plan.newPath, roots)
 		}
 
+		moves[plan.oldPath] = plan.newPath
 		plans = append(plans, plan)
 	}
 
@@ -73,7 +78,6 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		return nil, nil
 	}
 
-	roots := s.searchRoots()
 	editsByURI := make(map[uri.URI][]protocol.TextEdit)
 	visited := make(map[string]bool)
 
@@ -87,13 +91,9 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 
 		fileURI := cfpath.ToURI(filePath)
 
-		for _, plan := range plans {
-			if plan.isCFC && plan.oldDotPath != "" && plan.newDotPath != "" && !strings.EqualFold(plan.oldDotPath, plan.newDotPath) {
-				editsByURI[fileURI] = append(editsByURI[fileURI], findComponentPathEdits(content, plan.oldDotPath, plan.newDotPath)...)
-			}
-
-			editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, roots, plan.oldPath, plan.newPath)...)
-		}
+		root := renameRoot(filePath, roots)
+		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, root, roots, plans)
+		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, root, moves)...)
 	}
 
 	// Scan open documents first (unsaved buffer contents win over disk).
@@ -206,459 +206,239 @@ func (s *Server) buildFileRenameWorkspaceEdit(editsByURI map[uri.URI][]protocol.
 	return &protocol.WorkspaceEdit{DocumentChanges: docChanges}
 }
 
-// findComponentPathEdits finds all references to oldDotPath in import, extends,
-// implements, new, createObject("component", ...), and component="..." forms,
-// returning TextEdits replacing only the dot-path span with newDotPath.
-func findComponentPathEdits(content, oldDotPath, newDotPath string) []protocol.TextEdit {
-	lines := strings.Split(content, "\n")
-	edits := make([]protocol.TextEdit, 0, 4)
+// Compute the package relative to the same innermost root that owns the edit.
+func renamePackage(file string, roots []string) string {
+	root := renameRoot(file, roots)
+	if root == "" {
+		return ""
+	}
 
-	for lineIdx, line := range lines {
-		// 1. Attribute forms: extends="...", implements="...", component="..."
-		for _, attr := range []string{"extends", "implements", "component"} {
-			edits = append(edits, replaceAttrDotPath(line, lineIdx, attr, oldDotPath, newDotPath)...)
+	rel, _ := cfpath.Under(file, root)
+
+	return strings.ReplaceAll(strings.TrimSuffix(rel, filepath.Ext(rel)), "/", ".")
+}
+
+func renameRoot(file string, roots []string) string {
+	var best string
+	for _, root := range roots {
+		if _, ok := cfpath.Under(file, root); ok && len(root) > len(best) {
+			best = root
+		}
+	}
+
+	return best
+}
+
+func findIncludePathEdits(content, file, root string, moves map[string]string) []protocol.TextEdit {
+	var edits []protocol.TextEdit
+
+	links := parser.StaticIncludeLinks(content)
+	if len(links) == 0 {
+		return nil
+	}
+
+	lines := strings.Split(content, "\n")
+
+	for _, link := range links {
+		updated := movedInclude(link.Path, file, root, moves)
+		if updated == "" || updated == link.Path {
+			continue
 		}
 
-		// 2. Script `import old.Dot.Path;` or `import "old.Dot.Path";`
-		edits = append(edits, replaceImportDotPath(line, lineIdx, oldDotPath, newDotPath)...)
-
-		// 3. `new old.Dot.Path(` or `new "old.Dot.Path"(`
-		edits = append(edits, replaceNewDotPath(line, lineIdx, oldDotPath, newDotPath)...)
-
-		// 4. `createObject("component", "old.Dot.Path")`
-		edits = append(edits, replaceCreateObjectDotPath(line, lineIdx, oldDotPath, newDotPath)...)
+		line := lines[link.Line]
+		edits = append(edits, protocol.TextEdit{NewText: updated, Range: protocol.Range{
+			Start: protocol.Position{Line: link.Line, Character: conv.Uint32(lex.UTF16Len(line[:link.Start]))},
+			End:   protocol.Position{Line: link.Line, Character: conv.Uint32(lex.UTF16Len(line[:link.End]))},
+		}})
 	}
 
 	return edits
 }
 
-func makeLineEdit(line string, lineIdx, startByte, endByte int, replacement string) protocol.TextEdit {
-	return protocol.TextEdit{
-		Range: protocol.Range{
-			Start: protocol.Position{Line: conv.Uint32(lineIdx), Character: conv.Uint32(lex.UTF16Len(line[:startByte]))},
-			End:   protocol.Position{Line: conv.Uint32(lineIdx), Character: conv.Uint32(lex.UTF16Len(line[:endByte]))},
-		},
-		NewText: replacement,
+// Resolve in the original tree, then express the destination relative to the
+// caller's final directory. Each move in a batch applies exactly once.
+func movedInclude(raw, file, root string, moves map[string]string) string {
+	base := filepath.Dir(file)
+	finalBase := base
+	prefix := ""
+
+	if strings.HasPrefix(raw, "/") {
+		if root == "" {
+			return ""
+		}
+
+		base, finalBase, prefix = root, root, "/"
+	} else if dest, ok := moves[file]; ok {
+		finalBase = filepath.Dir(dest)
 	}
+
+	target := filepath.Join(base, filepath.FromSlash(strings.TrimPrefix(raw, "/")))
+
+	dest, ok := moves[target]
+	if !ok {
+		if base == finalBase {
+			return ""
+		}
+
+		dest = target
+	}
+
+	if cfpath.SamePath(filepath.Join(finalBase, filepath.FromSlash(strings.TrimPrefix(raw, "/"))), dest) && base != finalBase {
+		return ""
+	}
+
+	rel, err := filepath.Rel(finalBase, dest)
+	if err != nil || (prefix != "" && strings.HasPrefix(filepath.ToSlash(rel), "../")) {
+		return ""
+	}
+
+	return prefix + filepath.ToSlash(rel)
 }
 
-func replaceAttrDotPath(line string, lineIdx int, attr, oldDotPath, newDotPath string) []protocol.TextEdit {
-	var out []protocol.TextEdit
+func findComponentPathEdits(content, oldPath, newPath string) []protocol.TextEdit {
+	var edits []protocol.TextEdit
 
-	lower := strings.ToLower(line)
-	pos := 0
+	lines := parser.NewLineTable(content)
+	add := func(start, end int) {
+		edits = append(edits, protocol.TextEdit{Range: offsetRange(content, lines, start, end), NewText: newPath})
+	}
 
-	for pos < len(lower) {
-		idx := strings.Index(lower[pos:], attr)
-		if idx < 0 {
-			break
-		}
+	header, open, ok := parser.ComponentDeclarationSpan(content)
+	if !ok {
+		header, open = -1, -1
+	}
 
-		abs := pos + idx
-		pos = abs + len(attr)
-
-		if abs > 0 && lex.IsIdent(line[abs-1]) {
-			continue
-		}
-
-		if pos < len(line) && lex.IsIdent(line[pos]) {
-			continue
-		}
-
-		j := lex.SkipSpace(line, pos)
-		if j >= len(line) || line[j] != '=' {
-			continue
-		}
-
-		j = lex.SkipSpace(line, j+1)
-		if j >= len(line) || (line[j] != '"' && line[j] != '\'') {
-			continue
-		}
-
-		q := line[j]
-		valStart := j + 1
-
-		valEnd := strings.IndexByte(line[valStart:], q)
-		if valEnd < 0 {
-			continue
-		}
-
-		valEnd += valStart
-		val := line[valStart:valEnd]
-
-		// `implements` can be a comma-separated list of dot-paths.
-		if attr == "implements" && strings.ContainsRune(val, ',') {
-			segStart := valStart
-			for segStart < valEnd {
-				comma := strings.IndexByte(line[segStart:valEnd], ',')
-
-				segEnd := valEnd
-				if comma >= 0 {
-					segEnd = segStart + comma
+	for _, reg := range parser.ClassifyRegions(content) {
+		switch reg.Kind {
+		case parser.RegionScript:
+			componentTokens(reg.Text, reg.Offset, header, open, oldPath, add)
+		case parser.RegionTag:
+			for _, tag := range parser.CFTags(reg.Text, "cfcomponent", "cfinterface", "cfinvoke", "cfobject", "cfset", "cfreturn", "cfif", "cfelseif") {
+				if tag.Close {
+					continue
 				}
 
-				trimmedStart := segStart
-				for trimmedStart < segEnd && (line[trimmedStart] == ' ' || line[trimmedStart] == '\t') {
-					trimmedStart++
+				start := reg.Offset + tag.Start
+				end := start
+
+				switch tag.Name {
+				case "cfcomponent", "cfinterface", "cfinvoke", "cfobject":
+					end = reg.Offset + tag.End
 				}
 
-				trimmedEnd := segEnd
-				for trimmedEnd > trimmedStart && (line[trimmedEnd-1] == ' ' || line[trimmedEnd-1] == '\t') {
-					trimmedEnd--
-				}
-
-				if strings.EqualFold(line[trimmedStart:trimmedEnd], oldDotPath) {
-					out = append(out, makeLineEdit(line, lineIdx, trimmedStart, trimmedEnd, newDotPath))
-				}
-
-				segStart = segEnd + 1
+				componentTokens(tag.Text(), start, start, end, oldPath, add)
 			}
-
-			continue
-		}
-
-		if strings.EqualFold(strings.TrimSpace(val), oldDotPath) {
-			out = append(out, makeLineEdit(line, lineIdx, valStart, valEnd, newDotPath))
+		case parser.RegionSkip:
 		}
 	}
 
-	return out
+	return edits
 }
 
-func replaceImportDotPath(line string, lineIdx int, oldDotPath, newDotPath string) []protocol.TextEdit {
-	trimmed := strings.TrimSpace(line)
-	if !lex.HasPrefixFold(trimmed, "import ") && !lex.HasPrefixFold(trimmed, "import\t") {
-		return nil
-	}
+type componentEdit func(int, int)
 
-	impIdx := strings.Index(strings.ToLower(line), "import")
-	if impIdx < 0 {
-		return nil
-	}
-
-	j := lex.SkipSpace(line, impIdx+len("import"))
-	if j >= len(line) {
-		return nil
-	}
-
-	if line[j] == '"' || line[j] == '\'' {
-		q := line[j]
-		valStart := j + 1
-
-		valEnd := strings.IndexByte(line[valStart:], q)
-		if valEnd < 0 {
-			return nil
-		}
-
-		valEnd += valStart
-		if strings.EqualFold(line[valStart:valEnd], oldDotPath) {
-			return []protocol.TextEdit{makeLineEdit(line, lineIdx, valStart, valEnd, newDotPath)}
-		}
-
-		return nil
-	}
-
-	valStart := j
-
-	valEnd := valStart
-	for valEnd < len(line) && (lex.IsIdent(line[valEnd]) || line[valEnd] == '.') {
-		valEnd++
-	}
-
-	if strings.EqualFold(line[valStart:valEnd], oldDotPath) {
-		return []protocol.TextEdit{makeLineEdit(line, lineIdx, valStart, valEnd, newDotPath)}
-	}
-
-	return nil
-}
-
-func replaceNewDotPath(line string, lineIdx int, oldDotPath, newDotPath string) []protocol.TextEdit {
-	var out []protocol.TextEdit
-
-	lower := strings.ToLower(line)
-	pos := 0
-
-	for pos < len(lower) {
-		idx := strings.Index(lower[pos:], "new")
-		if idx < 0 {
-			break
-		}
-
-		abs := pos + idx
-		pos = abs + 3
-
-		if abs > 0 && (lex.IsIdent(line[abs-1]) || line[abs-1] == '.') {
+// Only tokens in a reference context qualify. String tokens remain opaque
+// except when they are the actual argument or attribute being renamed.
+func componentTokens(src string, base, header, open int, old string, add componentEdit) {
+	tokens := scanAllTokens(src)
+	for i := range tokens {
+		t := &tokens[i]
+		if t.Kind != parser.TokIdent || (i > 0 && tokens[i-1].Kind == parser.TokDot) {
 			continue
 		}
 
-		if pos >= len(line) || (line[pos] != ' ' && line[pos] != '\t') {
-			continue
-		}
+		rest := tokens[i+1:]
 
-		j := lex.SkipSpace(line, pos)
-		if j >= len(line) {
-			break
-		}
-
-		if line[j] == '"' || line[j] == '\'' {
-			q := line[j]
-			valStart := j + 1
-
-			valEnd := strings.IndexByte(line[valStart:], q)
-			if valEnd < 0 {
+		switch strings.ToLower(t.Value) {
+		case "import", "new":
+			if len(rest) > 0 {
+				componentOperand(src, rest, base, old, strings.EqualFold(t.Value, "new"), add)
+			}
+		case "createobject":
+			if isComponentCreation(rest) {
+				componentLiteral(&rest[3], base, old, false, add)
+			}
+		case "component", "extends", "implements":
+			if base+t.Offset < header || base+t.Offset >= open || len(rest) < 2 || rest[0].Kind != parser.TokEquals || rest[1].Kind != parser.TokString {
 				continue
 			}
 
-			valEnd += valStart
-			if strings.EqualFold(line[valStart:valEnd], oldDotPath) {
-				out = append(out, makeLineEdit(line, lineIdx, valStart, valEnd, newDotPath))
+			if strings.EqualFold(t.Value, "component") && !lex.HasPrefixFold(src, "<cfinvoke") && !lex.HasPrefixFold(src, "<cfobject") {
+				continue
 			}
 
-			continue
-		}
-
-		valStart := j
-
-		valEnd := valStart
-		for valEnd < len(line) && (lex.IsIdent(line[valEnd]) || line[valEnd] == '.') {
-			valEnd++
-		}
-
-		next := lex.SkipSpace(line, valEnd)
-		if next < len(line) && line[next] == '(' && strings.EqualFold(line[valStart:valEnd], oldDotPath) {
-			out = append(out, makeLineEdit(line, lineIdx, valStart, valEnd, newDotPath))
+			componentLiteral(&rest[1], base, old, strings.EqualFold(t.Value, "implements"), add)
 		}
 	}
-
-	return out
 }
 
-func replaceCreateObjectDotPath(line string, lineIdx int, oldDotPath, newDotPath string) []protocol.TextEdit {
-	var out []protocol.TextEdit
+func isComponentCreation(rest []parser.Token) bool {
+	return len(rest) >= 5 && rest[0].Kind == parser.TokLParen && rest[1].Kind == parser.TokString && strings.EqualFold(strings.Trim(rest[1].Value, "\"'"), "component") && rest[2].Kind == parser.TokComma && rest[3].Kind == parser.TokString && (rest[4].Kind == parser.TokRParen || rest[4].Kind == parser.TokComma)
+}
 
-	lower := strings.ToLower(line)
-	pos := 0
-
-	for pos < len(lower) {
-		idx := strings.Index(lower[pos:], "createobject")
-		if idx < 0 {
-			break
+func componentOperand(src string, tokens []parser.Token, base int, old string, constructor bool, add componentEdit) {
+	if tokens[0].Kind == parser.TokString {
+		if !constructor || (len(tokens) > 1 && tokens[1].Kind == parser.TokLParen) {
+			componentLiteral(&tokens[0], base, old, false, add)
 		}
 
-		abs := pos + idx
-		pos = abs + len("createobject")
-
-		if abs > 0 && lex.IsIdent(line[abs-1]) {
-			continue
-		}
-
-		j := lex.SkipSpace(line, pos)
-		if j >= len(line) || line[j] != '(' {
-			continue
-		}
-
-		j = lex.SkipSpace(line, j+1)
-		if j >= len(line) || (line[j] != '"' && line[j] != '\'') {
-			continue
-		}
-
-		q1 := line[j]
-		a1Start := j + 1
-
-		a1End := strings.IndexByte(line[a1Start:], q1)
-		if a1End < 0 {
-			continue
-		}
-
-		a1End += a1Start
-		if !strings.EqualFold(line[a1Start:a1End], "component") {
-			continue
-		}
-
-		k := lex.SkipSpace(line, a1End+1)
-		if k >= len(line) || line[k] != ',' {
-			continue
-		}
-
-		k = lex.SkipSpace(line, k+1)
-		if k >= len(line) || (line[k] != '"' && line[k] != '\'') {
-			continue
-		}
-
-		q2 := line[k]
-		a2Start := k + 1
-
-		a2End := strings.IndexByte(line[a2Start:], q2)
-		if a2End < 0 {
-			continue
-		}
-
-		a2End += a2Start
-		if strings.EqualFold(line[a2Start:a2End], oldDotPath) {
-			out = append(out, makeLineEdit(line, lineIdx, a2Start, a2End, newDotPath))
-		}
+		return
 	}
 
-	return out
+	if tokens[0].Kind != parser.TokIdent {
+		return
+	}
+
+	n := 1
+	for n+1 < len(tokens) && tokens[n].Kind == parser.TokDot && tokens[n+1].Kind == parser.TokIdent {
+		n += 2
+	}
+
+	if constructor && (n == len(tokens) || tokens[n].Kind != parser.TokLParen) {
+		return
+	}
+
+	start, end := tokens[0].Offset, tokens[n-1].Offset+len(tokens[n-1].Value)
+	if strings.EqualFold(src[start:end], old) {
+		add(base+start, base+end)
+	}
 }
 
-// findIncludePathEdits finds <cfinclude template="..."> and script `include "..."`
-// references in content that resolve to oldPath and rewrites them to newPath.
-func findIncludePathEdits(content, currentFile string, roots []string, oldPath, newPath string) []protocol.TextEdit {
+func componentLiteral(t *parser.Token, base int, old string, list bool, add componentEdit) {
+	if len(t.Value) < 2 || t.Value[0] != t.Value[len(t.Value)-1] || (!list && strings.Contains(t.Value, ",")) {
+		return
+	}
+
+	start := base + t.Offset + 1
+	for part := range strings.SplitSeq(t.Value[1:len(t.Value)-1], ",") {
+		value := strings.TrimSpace(part)
+		if strings.EqualFold(value, old) {
+			pos := start + strings.Index(part, value)
+			add(pos, pos+len(value))
+		}
+
+		start += len(part) + 1
+	}
+}
+
+func (s *Server) componentRenameEdits(filePath, content, root string, roots []string, plans []fileRenamePlan) []protocol.TextEdit {
 	var edits []protocol.TextEdit
 
-	lines := strings.Split(content, "\n")
-	currentDir := filepath.Dir(currentFile)
-
-	for lineIdx, line := range lines {
-		edits = append(edits, scanCFIncludeLineEdits(line, lineIdx, currentDir, roots, oldPath, newPath)...)
-		if edit, ok := scanScriptIncludeLineEdit(line, lineIdx, currentDir, roots, oldPath, newPath); ok {
-			edits = append(edits, edit)
+	for _, plan := range plans {
+		if !plan.isCFC || plan.oldDotPath == "" || plan.newDotPath == "" || strings.EqualFold(plan.oldDotPath, plan.newDotPath) || parser.IndexFold(content, plan.oldDotPath) < 0 {
+			continue
 		}
+
+		if root == "" || root != renameRoot(plan.oldPath, roots) || root != renameRoot(plan.newPath, roots) {
+			continue
+		}
+
+		if resolved := s.getResolver().ComponentPath(plan.oldDotPath, filepath.Dir(filePath)); resolved != "" && !cfpath.SamePath(resolved, plan.oldPath) {
+			continue
+		}
+
+		edits = append(edits, findComponentPathEdits(content, plan.oldDotPath, plan.newDotPath)...)
 	}
 
 	return edits
-}
-
-func rewriteIncludeTarget(raw, currentDir string, roots []string, oldPath, newPath string) (string, bool) {
-	if raw == "" || strings.ContainsRune(raw, '#') {
-		return "", false
-	}
-
-	if after, ok := strings.CutPrefix(raw, "/"); ok {
-		rel := after
-		for _, r := range roots {
-			cand := filepath.Clean(filepath.Join(r, filepath.FromSlash(rel)))
-			if strings.EqualFold(cand, oldPath) {
-				updated, err := filepath.Rel(r, newPath)
-				if err != nil {
-					return "", false
-				}
-
-				return "/" + filepath.ToSlash(updated), true
-			}
-		}
-
-		return "", false
-	}
-
-	cand := filepath.Clean(filepath.Join(currentDir, filepath.FromSlash(raw)))
-	if !strings.EqualFold(cand, oldPath) {
-		return "", false
-	}
-
-	updated, err := filepath.Rel(currentDir, newPath)
-	if err != nil {
-		return "", false
-	}
-
-	return filepath.ToSlash(updated), true
-}
-
-func scanCFIncludeLineEdits(line string, lineIdx int, currentDir string, roots []string, oldPath, newPath string) []protocol.TextEdit {
-	var edits []protocol.TextEdit
-
-	lower := strings.ToLower(line)
-	pos := 0
-
-	for pos < len(lower) {
-		idx := strings.Index(lower[pos:], "<cfinclude")
-		if idx < 0 {
-			break
-		}
-
-		abs := pos + idx
-		pos = abs + len("<cfinclude")
-		gt := strings.IndexByte(line[pos:], '>')
-
-		tagEnd := len(line)
-		if gt >= 0 {
-			tagEnd = pos + gt
-		}
-
-		if s, e, ok := findQuotedTagAttr(line, pos, tagEnd, "template"); ok {
-			if updated, changed := rewriteIncludeTarget(line[s:e], currentDir, roots, oldPath, newPath); changed {
-				edits = append(edits, makeLineEdit(line, lineIdx, s, e, updated))
-			}
-		}
-	}
-
-	return edits
-}
-
-func scanScriptIncludeLineEdit(line string, lineIdx int, currentDir string, roots []string, oldPath, newPath string) (protocol.TextEdit, bool) {
-	trimmed := strings.TrimSpace(line)
-	if !lex.HasPrefixFold(trimmed, "include ") && !lex.HasPrefixFold(trimmed, "include\t") {
-		return protocol.TextEdit{}, false
-	}
-
-	incIdx := strings.Index(strings.ToLower(line), "include")
-
-	j := lex.SkipSpace(line, incIdx+len("include"))
-	if j >= len(line) || (line[j] != '"' && line[j] != '\'') {
-		return protocol.TextEdit{}, false
-	}
-
-	q := line[j]
-	valStart := j + 1
-
-	relEnd := strings.IndexByte(line[valStart:], q)
-	if relEnd < 0 {
-		return protocol.TextEdit{}, false
-	}
-
-	valEnd := valStart + relEnd
-
-	updated, changed := rewriteIncludeTarget(line[valStart:valEnd], currentDir, roots, oldPath, newPath)
-	if !changed {
-		return protocol.TextEdit{}, false
-	}
-
-	return makeLineEdit(line, lineIdx, valStart, valEnd, updated), true
-}
-
-func findQuotedTagAttr(line string, from, to int, attrName string) (valStart, valEnd int, ok bool) {
-	lower := strings.ToLower(line[from:to])
-	want := strings.ToLower(attrName)
-
-	pos := 0
-	for pos < len(lower) {
-		idx := strings.Index(lower[pos:], want)
-		if idx < 0 {
-			return 0, 0, false
-		}
-
-		abs := from + pos + idx
-		pos += idx + len(want)
-
-		if abs > from && lex.IsIdent(line[abs-1]) {
-			continue
-		}
-
-		if abs+len(want) < to && lex.IsIdent(line[abs+len(want)]) {
-			continue
-		}
-
-		j := lex.SkipSpace(line, abs+len(want))
-		if j >= to || line[j] != '=' {
-			continue
-		}
-
-		j = lex.SkipSpace(line, j+1)
-		if j >= to || (line[j] != '"' && line[j] != '\'') {
-			continue
-		}
-
-		q := line[j]
-		valStart := j + 1
-
-		relEnd := strings.IndexByte(line[valStart:to], q)
-		if relEnd < 0 {
-			continue
-		}
-
-		return valStart, valStart + relEnd, true
-	}
-
-	return 0, 0, false
 }

@@ -651,3 +651,55 @@ func spellsDirectory(content, tail string) bool {
 
 	return false
 }
+
+// StaticIncludeLinks gives rename operations the exact spans of include paths,
+// excluding markup links, module templates and computed paths.
+func StaticIncludeLinks(content string) []DocumentLink {
+	if IndexFold(content, "include") < 0 {
+		return nil
+	}
+
+	rec := readRefs("", content, false, false)
+	if rec == nil {
+		return nil
+	}
+
+	refs := rec.refs[:0]
+	for i := range rec.refs {
+		ref := &rec.refs[i]
+		if ref.kind == refInclude && staticIncludeLiteral(content, ref) {
+			refs = append(refs, *ref)
+		}
+	}
+
+	return linksOf(refs, content, 0, 0, nil)
+}
+
+// DocumentLink columns are relative to one line. Never use a multiline
+// span as a single-line edit, or a literal prefix as an entire expression.
+func staticIncludeLiteral(content string, ref *fileRef) bool {
+	if strings.ContainsAny(content[ref.start:ref.end], "#\r\n") {
+		return false
+	}
+
+	if ref.end >= len(content) || content[ref.end] != content[ref.start-1] {
+		return false
+	}
+
+	if content[ref.at] == '<' {
+		return true
+	}
+
+	// Accept only a complete script argument or statement. Skip trivia
+	// so an operator on the next line still disqualifies a literal.
+	next := NewScanner(content[ref.end+1:]).NextSkipComments()
+
+	switch next.Kind {
+	case TokSemicolon, TokComma, TokRParen, TokRBrace, TokEOF:
+		return true
+	case TokLT:
+		return HasPrefixFold(content[ref.end+1+next.Offset:], "</cfscript")
+	default:
+		return false
+	}
+}
