@@ -141,3 +141,35 @@ func TestColdBoxHandlerBelongsToRouterWorkspace(t *testing.T) {
 		}
 	}
 }
+
+func TestColdBoxMissingHandlerKeepsRouter(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(a, "handlers"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(a, "handlers", "users.cfc"), []byte("component {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	router := filepath.Join(b, "Router.cfc")
+	if err := os.WriteFile(router, []byte(`component { function configure(){ route("/users").to("users.show"); } }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, roots := range [][]string{{a, b}, {b, a}} {
+		s := newTestServer()
+		s.WorkspaceFolders = roots
+		result := s.resolveDeclarativeRoute("/users")
+
+		targets, ok := result["targets"].([]any)
+		if !ok || len(targets) != 1 {
+			t.Fatalf("unexpected targets: %v", result)
+		}
+
+		first, ok := targets[0].(map[string]any)
+		if !ok || first["path"] != router {
+			t.Errorf("roots %v got %v, want router %s", roots, targets, router)
+		}
+	}
+}

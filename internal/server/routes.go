@@ -540,7 +540,12 @@ func (s *Server) resolveDeclarativeRoute(query string) map[string]any {
 				m.Handler,
 			}
 			for _, cand := range candidates {
-				if resolved := s.getResolver().ComponentPath(cand, base); resolved != "" {
+				// ComponentPath falls back to every workspace. A handler
+				// from another project must not replace the router location.
+				resolved := s.getResolver().ComponentPath(cand, base)
+				owner := routerWorkspace(resolved, roots)
+
+				if resolved != "" && (owner == "" || owner == base) {
 					targetPath = resolved
 
 					break
