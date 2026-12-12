@@ -145,6 +145,9 @@ func TestEveryPresetResolverMatchesItsOwnNames(t *testing.T) {
 		{"commandbox", "task()", ""}, // a ColdBox scheduler's task() is not CommandBox's
 		{"commandbox", `getInstance( "DetailOutputService@wheels-cli" )`, "DetailOutputService@wheels-cli"},
 		{"coldbox", "task()", "coldbox.system.web.tasks.ColdBoxScheduledTask"},
+		{"contentbox", "prc.activeDisk", "cbfs.models.IDisk"},
+		{"contentbox", "activeDisk", ""},
+		{"coldbox", "prc.activeDisk", ""},
 		{"contentbox", "prc.oContent", "contentbox.models.content.BaseContent|contentbox.models.content.Entry|contentbox.models.content.Page|contentbox.models.content.ContentStore"},
 		{"cfmigrations", "table", "qb.models.Schema.Blueprint"},
 		{"cfmigrations", "arguments.qb", "qb.models.Query.QueryBuilder"},
