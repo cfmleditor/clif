@@ -233,6 +233,14 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 
 	out := make(map[string][]Entry)
 
+	// For calls already typed by the parse, only the component and
+	// method decide membership in this file's fixed source set. Keep one
+	// result local to this scan. Inferred receivers still depend on the line.
+	var (
+		lastComponent, lastMethod string
+		lastMatch                 bool
+	)
+
 	for j := range pr.Calls {
 		call := &pr.Calls[j]
 		key := strings.ToLower(call.FuncName)
@@ -240,7 +248,12 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 		// Per function: the related files are those of the name called.
 		opts := &Options{SourceFile: sourceFile, AlsoSources: also[key], Resolver: r}
 
-		resolved, ok := matchCall(call, pr, f, opts)
+		resolved, ok := call.Resolved, lastMatch
+		if call.Component == "" || call.Component != lastComponent || call.FuncName != lastMethod {
+			resolved, ok = matchCall(call, pr, f, opts)
+			lastComponent, lastMethod, lastMatch = call.Component, call.FuncName, ok
+		}
+
 		if !ok {
 			continue
 		}
