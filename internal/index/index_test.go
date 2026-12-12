@@ -675,3 +675,51 @@ func BenchmarkBasenameLookup(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkBuildBasenameIndex(b *testing.B) {
+	files := make([]uri.URI, 5000)
+	for i := range files {
+		files[i] = uri.URI(fmt.Sprintf("file:///app/Service%d.cfc", i))
+	}
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		idx := New()
+		for _, file := range files {
+			idx.IndexFileFromResult(file, nil, nil)
+		}
+	}
+}
+
+func TestBasenameBucketCollisions(t *testing.T) {
+	idx := New()
+	a, b := uri.URI("file:///a/User.cfc"), uri.URI("file:///b/User.cfc")
+	idx.IndexFileFromResult(a, nil, nil)
+
+	if bucket := idx.cfcByBase["user.cfc"]; bucket.one == "" || bucket.many != nil {
+		t.Fatal("unique basename allocated a set")
+	}
+
+	idx.RemoveFile("file:///missing/User.cfc")
+
+	if paths := idx.FindFilesByBasename("user"); len(paths) != 1 {
+		t.Fatalf("removing an absent namesake lost the original file: %v", paths)
+	}
+
+	idx.IndexFileFromResult(b, nil, nil)
+	idx.RemoveFile(a)
+	idx.IndexBufferFromResult(a, nil, nil)
+
+	if paths := idx.FindFilesByBasename("user"); len(paths) != 2 {
+		t.Fatalf("lost a duplicate during reindex: %v", paths)
+	}
+
+	idx.RemoveFile(a)
+	idx.RemoveFile(b)
+	idx.IndexFileFromResult(b, nil, nil)
+
+	if bucket := idx.cfcByBase["user.cfc"]; bucket.one == "" || bucket.many != nil {
+		t.Fatal("empty collision set survived file removal")
+	}
+}
