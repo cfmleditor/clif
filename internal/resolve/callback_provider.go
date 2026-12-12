@@ -79,6 +79,10 @@ func (r *Resolver) callbackParameterComponent(variable string, pr *parser.ParseR
 	}
 
 	if len(provider.Chain) > 0 {
+		if parameter == 0 {
+			return r.mapperCallback(provider, closure, pr, baseDir, ctx)
+		}
+
 		return ""
 	}
 

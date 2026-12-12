@@ -91,6 +91,10 @@ func (r *Resolver) receiverComponent(variable string, line uint32, caller, funcN
 // every subclass of an abstract file holds, and the call a variable was last
 // assigned from.
 func (r *Resolver) inferredReceiver(variable string, line uint32, caller, funcName string, pr *parser.ParseResult, baseDir string, tr *callTrace, ctx lookupCtx) string {
+	if comp := r.capturedSpecLocal(variable, pr, ctx.call); comp != "" {
+		return comp
+	}
+
 	if comp := r.builderMember(variable, line, caller, funcName, pr, baseDir, tr, ctx); comp != "" {
 		return comp
 	}
