@@ -87,3 +87,44 @@ func TestWheelsLargeReadOnlyPathSetting(t *testing.T) {
 		})
 	}
 }
+
+// The query proxies store the model instance passed by Wheels' model hooks.
+func TestWheelsQueryModelReference(t *testing.T) {
+	for _, tc := range []struct {
+		proxy, hook, argument, extra string
+		known                        bool
+	}{
+		{"QueryBuilder", "onMissingMethod", "this", "", true},
+		{"ScopeChain", "$onMissingMethodResolveScope", "this, specs = [local.spec]", "", true},
+		{"QueryBuilder", "onMissingMethod", "other", "", false},
+		{"QueryBuilder", "onMissingMethod", "this", "variables.modelReference = {};", false},
+	} {
+		t.Run(tc.proxy+tc.argument+tc.extra, func(t *testing.T) {
+			dir := t.TempDir()
+			path := "wheels/model/query/" + tc.proxy + ".cfc"
+			writeFiles(t, dir, map[string]string{
+				"wheels/Model.cfc": `component {
+ function findOne(){}
+ function ` + tc.hook + `(){return new wheels.model.query.` + tc.proxy + `(modelReference = ` + tc.argument + `);}
+ }`,
+				path: `component {
+ function init(required any modelReference){
+ variables.modelReference = arguments.modelReference;
+ }
+ function run(){
+ ` + tc.extra + `
+ variables.modelReference.findOne();
+ variables.modelReference.findOnne();
+ }
+ }`,
+			})
+
+			got := reasonsWith(t, &Resolver{}, dir, path)
+
+			reason, recorded := got["variables.modelReference.findOne"]
+			if !recorded || (reason == "") != tc.known || got["variables.modelReference.findOnne"] == "" {
+				t.Errorf("query proxy resolution: %v", got)
+			}
+		})
+	}
+}

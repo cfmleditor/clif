@@ -114,3 +114,48 @@ for (local.i = 1; local.i <= local.iEnd; local.i++) {
  }
 }
 return local.rv;`
+
+// wheelsQueryOwner follows the model instance passed into the query proxies
+// by the model's dynamic dispatch hooks. Require a real method on Model:
+// its onMissingMethod must not make arbitrary proxy calls appear valid.
+func (r *Resolver) wheelsQueryOwner(pr *parser.ParseResult, call *parser.CallSite, dir string) bool {
+	if !strings.EqualFold(call.Variable, "variables.modelReference") || len(call.Chain) != 0 || !pr.URI.IsFile() {
+		return false
+	}
+
+	file := fileuri.Path(pr.URI)
+
+	var proxy, hook string
+
+	switch strings.ToLower(filepath.Base(file)) {
+	case "querybuilder.cfc":
+		proxy, hook = "wheels.model.query.QueryBuilder", "onMissingMethod"
+	case "scopechain.cfc":
+		proxy, hook = "wheels.model.query.ScopeChain", "$onMissingMethodResolveScope"
+	default:
+		return false
+	}
+
+	if r.ComponentPath(proxy, dir) != file || !strings.EqualFold(initStoredArg(pr, "modelReference"), "modelReference") {
+		return false
+	}
+
+	arg := argumentOf(pr, "init", "modelReference")
+	if arg == nil || !arg.Required || arg.Type != "" && !strings.EqualFold(arg.Type, "any") {
+		return false
+	}
+
+	factory := r.ResolveFunc("wheels.Model", hook, dir)
+	if factory == nil || !factory.URI.IsFile() {
+		return false
+	}
+
+	body := "\t" + r.sourceMethods(fileuri.Path(factory.URI))[strings.ToLower(hook)].body
+
+	prefix := "new " + proxy + "(modelReference=this"
+	if !strings.Contains(body, "\t"+wheelsTokens(prefix+")")) && !strings.Contains(body, "\t"+wheelsTokens(prefix+",")) {
+		return false
+	}
+
+	return r.ResolveFunc("wheels.Model", call.FuncName, dir) != nil
+}
