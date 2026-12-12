@@ -330,6 +330,10 @@ func TestEveryPresetResolverMatchesItsOwnNames(t *testing.T) {
 func TestAMuraDisplayObjectRunsInTheContentRenderer(t *testing.T) {
 	implicit := ImplicitExtends([]string{"mura"})
 	for path, want := range map[string]string{
+		"/p/admin/core/utilities/modal/toolbar.cfm":     "mura.content.contentRenderer",
+		"/p/custom/Core/Utilities/Modal/Toolbar.CFM":    "mura.content.contentRenderer",
+		"/p/admin/core/utilities/modal/other.cfm":       "",
+		"/p/app/modal/toolbar.cfm":                      "",
 		"/p/core/modules/v1/gallery/index.cfm":          "mura.content.contentRenderer",
 		"/p/sites/default/display_objects/nav/x.cfm":    "mura.content.contentRenderer",
 		"/p/sites/default/modules/custom/index.cfm":     "mura.content.contentRenderer",
