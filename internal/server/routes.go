@@ -533,13 +533,7 @@ func (s *Server) resolveDeclarativeRoute(query string) map[string]any {
 		// For ColdBox Router.cfc entries, resolve Handler ("users" or "api.users")
 		// to the actual handler CFC when present in the workspace.
 		if m.Framework == "coldbox" && m.Handler != "" {
-			// Resolve relative to the most specific root containing this router.
-			base := ""
-			for _, root := range roots {
-				if _, ok := cfpath.Under(m.File, root); ok && len(root) > len(base) {
-					base = root
-				}
-			}
+			base := routerWorkspace(m.File, roots)
 
 			candidates := []string{
 				"handlers." + m.Handler,
@@ -577,4 +571,17 @@ func (s *Server) resolveDeclarativeRoute(query string) map[string]any {
 	}
 
 	return map[string]any{"route": query, "targets": out}
+}
+
+// routerWorkspace selects the most specific folder containing the route declaration.
+func routerWorkspace(file string, roots []string) string {
+	var base string
+
+	for _, root := range roots {
+		if _, ok := cfpath.Under(file, root); ok && len(root) > len(base) {
+			base = root
+		}
+	}
+
+	return base
 }
