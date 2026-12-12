@@ -484,7 +484,7 @@ func hopReturns(lookup func(string, string) string, comp string, c chainCall, dy
 // written into the call in its place (inlineStructArg).
 func (r *Resolver) typeBareCallExpr(method, args string, line uint32, caller string, pr *parser.ParseResult, baseDir string) string {
 	if r.builtinCallShadowed(method, line, caller, pr) {
-		return ""
+		return r.localFactory(pr, method, line)
 	}
 
 	def := r.bareFunc(method, pr, baseDir, caller)
