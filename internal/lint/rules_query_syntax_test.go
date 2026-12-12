@@ -274,3 +274,54 @@ func TestSQLIgnoresNonQueryStrings(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkSQLSyntax(b *testing.B) {
+	for _, tc := range []struct {
+		name, line string
+		count      int
+	}{
+		{"mixed", `<cfset x=1><cfset y=2><cfset q=queryExecute("select 1;")>`, 200},
+		{"sparse", strings.Repeat(`<cfset x=1>`, 99) + `<cfset q=queryExecute("select 1;")>`, 6},
+		{"script", `queryExecute("select 1;");`, 200},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			src := strings.Repeat(tc.line+"\n", tc.count)
+			if tc.name == "script" {
+				src = "<cfscript>" + src + "</cfscript>"
+			}
+
+			data := []byte(src)
+
+			b.ReportAllocs()
+
+			for b.Loop() {
+				if got := len(analyzeQuerySyntax(&FileContext{Content: data}).semicolons); got != tc.count {
+					b.Fatalf("got %d semicolons", got)
+				}
+			}
+		})
+	}
+}
+
+func TestSQLTagWalkDefersNameIndex(t *testing.T) {
+	const src = `<cfset q=queryExecute("select 1;", {ignored:";"})>
+<cfif check()><cfset q=queryExecute("select ""a;b""" & ";")></cfif>
+<cfreturn queryExecute(sql="select 3;")>`
+
+	fc := &FileContext{Content: []byte(src)}
+
+	got := analyzeQuerySyntax(fc).semicolons
+
+	want := []int{strings.Index(src, "1;") + 1, strings.Index(src, `& ";`) + 3, strings.Index(src, "3;") + 1}
+	if !slices.Equal(got, want) {
+		t.Fatalf("offsets %v, want %v", got, want)
+	}
+
+	if fc.tagsByKey != nil {
+		t.Fatal("SQL walk built the tag name index")
+	}
+
+	if tags := fc.Tags("CFSET"); len(tags) != 2 || tags[1].Start != strings.LastIndex(src, "<cfset") {
+		t.Fatalf("subsequent single-name lookup returned %v", tags)
+	}
+}

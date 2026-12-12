@@ -114,12 +114,17 @@ func scanCFQueryTagBodies(fc *FileContext, src string, out *querySyntaxAnalysis)
 }
 
 func scanScriptQueryBodies(fc *FileContext, out *querySyntaxAnalysis) {
-	// The tag scanner excludes comments and quoted markup. Feed only the
-	// expression to the same call reader, keeping file-relative positions.
-	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn") {
-		if !tag.Close {
-			start := tag.Start + 1 + len(tag.Name)
-			scanScriptRegionQueries(parser.Region{Text: tag.Text()[start-tag.Start:], Offset: start}, out)
+	// Reuse the source-ordered tag slice. Filtering several names through
+	// Tags would allocate another slice containing almost every cfset.
+	for _, tag := range fc.Tags() {
+		if tag.Close {
+			continue
+		}
+
+		switch tag.Name {
+		case "cfset", "cfif", "cfelseif", "cfreturn":
+			start := 1 + len(tag.Name)
+			scanScriptRegionQueries(parser.Region{Text: tag.Text()[start:], Offset: tag.Start + start}, out)
 		}
 	}
 
@@ -128,15 +133,15 @@ func scanScriptQueryBodies(fc *FileContext, out *querySyntaxAnalysis) {
 			continue
 		}
 
-		if parser.IndexFold(r.Text, "queryExecute") < 0 && parser.IndexFold(r.Text, "setSQL") < 0 {
-			continue
-		}
-
 		scanScriptRegionQueries(r, out)
 	}
 }
 
 func scanScriptRegionQueries(r parser.Region, out *querySyntaxAnalysis) {
+	if parser.IndexFold(r.Text, "queryExecute") < 0 && parser.IndexFold(r.Text, "setSQL") < 0 {
+		return
+	}
+
 	sc := parser.NewSourceScanner(r.Text)
 	prev := parser.Token{Kind: parser.TokEOF}
 
@@ -149,13 +154,39 @@ func scanScriptRegionQueries(r parser.Region, out *querySyntaxAnalysis) {
 		if cur.Kind == parser.TokIdent && isScriptQueryFunc(cur.Value, prev.Kind) && peekCode(sc).Kind == parser.TokLParen {
 			_ = nextCode(sc) // consume '('
 
-			buf, offsets := readScriptSQLArg(sc, r.Offset)
-			if len(buf) > 0 {
-				scanSQLBody(string(buf), 0, offsets, false, out)
-			}
+			scanSQLArgument(sc, r.Offset, out)
 		}
 
 		prev = cur
+	}
+}
+
+// A single unescaped positional literal already has a contiguous source
+// range. Only the general reader needs to map decoded bytes back to CFML.
+func scanSQLArgument(sc *parser.Scanner, base int, out *querySyntaxAnalysis) {
+	state := sc.Save()
+	tok := nextCode(sc)
+
+	if tok.Kind == parser.TokString && len(tok.Value) >= 2 {
+		lit := tok.Value
+		body := lit[1 : len(lit)-1]
+
+		if lit[0] == lit[len(lit)-1] && strings.IndexByte(body, lit[0]) < 0 {
+			switch nextCode(sc).Kind {
+			case parser.TokRParen, parser.TokComma:
+				scanSQLBody(body, base+tok.Offset+1, nil, false, out)
+
+				return
+			default:
+			}
+		}
+	}
+
+	sc.Restore(state)
+
+	buf, offsets := readScriptSQLArg(sc, base)
+	if len(buf) > 0 {
+		scanSQLBody(string(buf), 0, offsets, false, out)
 	}
 }
 
