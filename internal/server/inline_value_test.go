@@ -178,3 +178,30 @@ func TestInlineValue_TagTemplateExpressionsAndHashes(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineValueSingleLineRegions(t *testing.T) {
+	const src = "😀<cfscript>total = price;</cfscript><cfscript>tax = 1;</cfscript>"
+
+	view := protocol.Range{End: protocol.Position{Character: 66}}
+	want := map[string]uint32{"total": 12, "price": 20, "tax": 47}
+
+	for _, v := range computeInlineValues(src, nil, view, protocol.InlineValueContext{}) {
+		iv, ok := v.(*protocol.InlineValueVariableLookup)
+		if !ok {
+			continue
+		}
+
+		name := *iv.VariableName
+		if col, found := want[name]; found {
+			if iv.Range.Start.Character != col || int(iv.Range.End.Character) != int(col)+len(name) {
+				t.Errorf("%s at %v, want start %d", name, iv.Range, col)
+			}
+
+			delete(want, name)
+		}
+	}
+
+	if len(want) != 0 {
+		t.Fatalf("missing values %v", want)
+	}
+}

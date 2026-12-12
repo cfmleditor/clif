@@ -104,7 +104,7 @@ func computeInlineValues(
 		return nil
 	}
 
-	regions := parser.ClassifyRegions(content)
+	regions, starts := parser.ClassifyRegionsIdx(content)
 
 	var out []protocol.InlineValue
 
@@ -172,10 +172,18 @@ func computeInlineValues(
 			continue
 		}
 
+		// A region can end before the line does, e.g. two inline script blocks.
+		if starts == nil && reg.Offset != 0 {
+			starts = parser.NewLineTable(content)
+		}
+
+		lineOffset, _ := starts.Start(reg.StartLine)
+
+		firstColumn := reg.Offset - lineOffset
 		if reg.Kind == parser.RegionScript {
-			scanScriptInlineValues(reg.Text, reg.StartLine, lines, startLine, endLine, emit)
+			scanScriptInlineValues(reg.Text, reg.StartLine, firstColumn, startLine, endLine, emit)
 		} else {
-			scanTagInlineValues(reg.Text, reg.StartLine, lines, startLine, endLine, emit)
+			scanTagInlineValues(reg.Text, reg.StartLine, firstColumn, startLine, endLine, emit)
 		}
 	}
 
@@ -203,7 +211,7 @@ type inlineEmitFn func(lineIdx, colStart, colEnd int, expr string)
 
 // scanScriptInlineValues walks a script region tracking comments and strings,
 // emitting variable lookups and dotted expressions inside [startLine, endLine].
-func scanScriptInlineValues(text string, baseLine int, fullLines []string, startLine, endLine int, emit inlineEmitFn) {
+func scanScriptInlineValues(text string, baseLine int, firstColumn int, startLine, endLine int, emit inlineEmitFn) {
 	n := len(text)
 	line := baseLine
 	lineStart := 0
@@ -255,14 +263,14 @@ func scanScriptInlineValues(text string, baseLine int, fullLines []string, start
 
 		// String literal: scan for #expr# interpolations inside, skip the rest.
 		if c == '"' || c == '\'' {
-			i, line, lineStart = scanInlineStringLiteral(text, i, line, lineStart, fullLines, startLine, endLine, emit)
+			i, line, lineStart = scanInlineStringLiteral(text, i, line, lineStart, firstColumn, startLine, endLine, emit)
 
 			continue
 		}
 
 		// Identifier or dotted chain
 		if lex.IsWordStart(c) {
-			i = scanInlineScriptIdent(text, i, line, lineStart, fullLines, startLine, emit)
+			i = scanInlineScriptIdent(text, i, line, lineStart, firstColumn, startLine, emit)
 
 			continue
 		}
@@ -274,7 +282,7 @@ func scanScriptInlineValues(text string, baseLine int, fullLines []string, start
 func scanInlineStringLiteral(
 	text string,
 	i, line, lineStart int,
-	fullLines []string,
+	firstColumn int,
 	startLine, endLine int,
 	emit inlineEmitFn,
 ) (nextIdx, nextLine, nextLineStart int) {
@@ -318,7 +326,7 @@ func scanInlineStringLiteral(
 
 			if j < n && text[j] == '#' {
 				if line >= startLine && line <= endLine {
-					colBase := regionColOffset(fullLines, line, text, lineStart)
+					colBase := regionColOffset(firstColumn, lineStart)
 					scanExprSlice(text[hashStart:j], line, colBase+(hashStart-lineStart), emit)
 				}
 
@@ -337,7 +345,7 @@ func scanInlineStringLiteral(
 func scanInlineScriptIdent(
 	text string,
 	i, line, lineStart int,
-	fullLines []string,
+	firstColumn int,
 	startLine int,
 	emit inlineEmitFn,
 ) int {
@@ -378,7 +386,7 @@ func scanInlineScriptIdent(
 		return tokEnd
 	}
 
-	colBase := regionColOffset(fullLines, line, text, lineStart)
+	colBase := regionColOffset(firstColumn, lineStart)
 	emit(line, colBase+(tokStart-lineStart), colBase+(tokEnd-lineStart), text[tokStart:tokEnd])
 
 	return tokEnd
@@ -387,7 +395,7 @@ func scanInlineScriptIdent(
 // scanTagInlineValues scans a tag region for:
 //  1. #expr# interpolations (outside <!--- ---> CFML comments)
 //  2. Expression bodies inside <cfset ...>, <cfif ...>, <cfelseif ...>, <cfreturn ...>
-func scanTagInlineValues(text string, baseLine int, fullLines []string, startLine, endLine int, emit inlineEmitFn) {
+func scanTagInlineValues(text string, baseLine int, firstColumn int, startLine, endLine int, emit inlineEmitFn) {
 	n := len(text)
 	line := baseLine
 	lineStart := 0
@@ -444,7 +452,7 @@ func scanTagInlineValues(text string, baseLine int, fullLines []string, startLin
 
 			if j < n && text[j] == '#' {
 				if line >= startLine && line <= endLine {
-					colBase := regionColOffset(fullLines, line, text, lineStart)
+					colBase := regionColOffset(firstColumn, lineStart)
 					scanExprSlice(text[hashStart:j], line, colBase+(hashStart-lineStart), emit)
 				}
 
@@ -460,7 +468,7 @@ func scanTagInlineValues(text string, baseLine int, fullLines []string, startLin
 
 		// Expression CF tags: <cfset ...>, <cfif ...>, <cfelseif ...>, <cfreturn ...>
 		if text[i] == '<' && i+3 < n && lex.HasPrefixFold(text[i+1:], "cf") {
-			if nextIdx, ok := scanInlineExprTag(text, i, line, lineStart, fullLines, startLine, endLine, emit); ok {
+			if nextIdx, ok := scanInlineExprTag(text, i, line, lineStart, firstColumn, startLine, endLine, emit); ok {
 				i = nextIdx
 
 				continue
@@ -474,7 +482,7 @@ func scanTagInlineValues(text string, baseLine int, fullLines []string, startLin
 func scanInlineExprTag(
 	text string,
 	i, line, lineStart int,
-	fullLines []string,
+	firstColumn int,
 	startLine, endLine int,
 	emit inlineEmitFn,
 ) (int, bool) {
@@ -527,7 +535,7 @@ func scanInlineExprTag(
 	}
 
 	if line >= startLine && line <= endLine {
-		colBase := regionColOffset(fullLines, line, text, lineStart)
+		colBase := regionColOffset(firstColumn, lineStart)
 		scanExprSlice(text[bodyStart:j], line, colBase+(bodyStart-lineStart), emit)
 	}
 
@@ -592,23 +600,9 @@ func scanExprSlice(expr string, line, colOffset int, emit inlineEmitFn) {
 	}
 }
 
-// regionColOffset computes the byte column offset of a region's line start
-// relative to the full document line (handles inline <cfscript> starting mid-line).
-func regionColOffset(fullLines []string, line int, regionText string, regionLineStart int) int {
-	if line < 0 || line >= len(fullLines) || regionLineStart > 0 {
-		return 0
-	}
-
-	fullLine := fullLines[line]
-	before, _, ok := strings.Cut(regionText, "\n")
-
-	firstLine := regionText
-	if ok {
-		firstLine = before
-	}
-
-	if len(firstLine) < len(fullLine) && strings.HasSuffix(fullLine, firstLine) {
-		return len(fullLine) - len(firstLine)
+func regionColOffset(firstColumn, lineStart int) int {
+	if lineStart == 0 {
+		return firstColumn
 	}
 
 	return 0
