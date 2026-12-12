@@ -133,6 +133,12 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 // reference, a module helper, an onMissingMethod, or what every subclass
 // declares.
 func (r *Resolver) bareCallThroughContext(call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) bool {
+	if rawSSE(call, pr) {
+		tr.hit(TargetBuiltin, "", nil)
+
+		return true
+	}
+
 	funcName := call.FuncName
 
 	if def, via := r.findThroughIncludes(pr, funcName); def != nil {

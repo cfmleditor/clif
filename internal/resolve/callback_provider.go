@@ -87,6 +87,10 @@ func (r *Resolver) callbackParameterComponent(variable string, pr *parser.ParseR
 	}
 
 	fd, component := r.callbackProviderFunc(provider, pr, baseDir, ctx)
+	if parameter == 0 && provider.Variable != "" && strings.EqualFold(provider.FuncName, "sse") && firstStreamCallback(provider, closure, pr) && r.streamContext(provider, component, pr, baseDir) {
+		return "coldbox.system.web.context.SSEEmitter"
+	}
+
 	if fd == nil {
 		return ""
 	}
