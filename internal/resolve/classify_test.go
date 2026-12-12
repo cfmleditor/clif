@@ -171,6 +171,7 @@ func TestTheClassifyRulesAreInTheirDocumentedOrder(t *testing.T) {
 	want := []entry{
 		{"untypedHop", true},
 		{"undeclaredMember", false},
+		{"injectedDefault", true},
 		{"assignedFromUntypedFunction", false},
 		{"sharedMember", true},
 		{"namedComponentDeclares", true},

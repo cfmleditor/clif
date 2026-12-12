@@ -149,6 +149,7 @@ var classifyRules = []classifyRule{
 		"undeclaredMember", false, Builtin, func(r *Resolver, in *classifyInput) bool { return r.isUndeclaredMemberCall(in.call, in.reason) },
 		func(r *Resolver, in *classifyInput) bool { return r.undeclaredMemberGuard(in.call, in.reason) },
 	},
+	{"injectedDefault", true, Accepted, func(r *Resolver, in *classifyInput) bool { return r.injectedDefault(in) }, nil},
 	{"assignedFromUntypedFunction", false, Accepted, func(r *Resolver, in *classifyInput) bool {
 		return r.assignedFromUntypedFunction(in.call, in.reason, in.pr, in.baseDir)
 	}, nil},
