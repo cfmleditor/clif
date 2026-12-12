@@ -513,6 +513,10 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 	}
 
 	if comp == "" {
+		if target := r.specRunnerTarget(pr, call); target != "" && r.LookupFuncWithExtends(target, funcName) != nil {
+			return r.checkMethodOn(target, "", call, pr, baseDir, tr)
+		}
+
 		tr.addf("no ComponentRef and no componentResolver matched %q", variable)
 	}
 

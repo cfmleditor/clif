@@ -20,6 +20,12 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 	funcName, variable := call.FuncName, call.Variable
 
 	if comp == "" {
+		if r.specBodyCallback(pr, call) {
+			tr.hit(TargetDynamic, "", nil)
+
+			return ""
+		}
+
 		if guard := r.directCallbackGuard(pr, call); guard != "" {
 			tr.addf("%q is called immediately after `%s` checks for it — accepted as dynamic", funcName, guard)
 			tr.hit(TargetDynamic, "", nil)
