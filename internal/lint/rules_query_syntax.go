@@ -399,23 +399,7 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 	for i := 0; i < len(body); {
 		switch body[i] {
 		case '<':
-			if inTag {
-				if strings.HasPrefix(body[i:], "<!---") {
-					i = parser.SkipCFMLComment(body, i)
-
-					continue
-				}
-
-				if isCFQueryEmbeddedTag(body, i) {
-					if end := skipTag(body, i); end > i {
-						i = end
-
-						continue
-					}
-				}
-			}
-
-			i++
+			i = advanceSQLMarkup(body, i, inTag)
 		case '#':
 			if i+1 < len(body) && body[i+1] == '#' {
 				i += 2
@@ -484,6 +468,26 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 			i++
 		}
 	}
+}
+
+// In a query tag, skip embedded CFML without scanning its attributes as SQL.
+// Otherwise the less-than sign is an ordinary SQL operator.
+func advanceSQLMarkup(body string, i int, inTag bool) int {
+	if !inTag {
+		return i + 1
+	}
+
+	if strings.HasPrefix(body[i:], "<!---") {
+		return parser.SkipCFMLComment(body, i)
+	}
+
+	if isCFQueryEmbeddedTag(body, i) {
+		if end := skipTag(body, i); end > i {
+			return end
+		}
+	}
+
+	return i + 1
 }
 
 func startsSQLArray(body string, bracket int) bool {
