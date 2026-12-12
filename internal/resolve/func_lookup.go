@@ -439,6 +439,10 @@ func (r *Resolver) extendsFor(declared, path string) string {
 	}
 
 	ext = r.ImplicitExtends(path)
+	if ext == "" && len(r.owner().commandTasks) > 0 && r.owner().commandTasks[filepath.Clean(path)] {
+		ext = "commandbox.system.BaseTask"
+	}
+
 	if ext == parser.MuraAdminBase {
 		ext = r.muraAdminBase(path)
 	} else if fallback, ok := strings.CutPrefix(ext, parser.ApplicationBase); ok {

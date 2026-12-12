@@ -34,6 +34,12 @@ func (r *Resolver) virtualBaseFunc(pr *parser.ParseResult, name string) (*parser
 	path := cfpath.FromURI(string(pr.URI))
 
 	base := r.ImplicitExtends(path)
+	if strings.EqualFold(pr.Extends, "Controller") && strings.EqualFold(base, "wheels.Controller") {
+		if target := r.ComponentPath(base, filepath.Dir(path)); target != "" {
+			return r.lookupFunc(target, name, 0), base
+		}
+	}
+
 	if !virtualBases[strings.ToLower(base)] {
 		return nil, ""
 	}
