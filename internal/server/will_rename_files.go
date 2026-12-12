@@ -92,22 +92,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		fileURI := cfpath.ToURI(filePath)
 
 		root := renameRoot(filePath, roots)
-		for _, plan := range plans {
-			if !plan.isCFC || plan.oldDotPath == "" || plan.newDotPath == "" || strings.EqualFold(plan.oldDotPath, plan.newDotPath) || parser.IndexFold(content, plan.oldDotPath) < 0 {
-				continue
-			}
-
-			if root == "" || root != renameRoot(plan.oldPath, roots) || root != renameRoot(plan.newPath, roots) {
-				continue
-			}
-
-			if resolved := s.getResolver().ComponentPath(plan.oldDotPath, filepath.Dir(filePath)); resolved != "" && !cfpath.SamePath(resolved, plan.oldPath) {
-				continue
-			}
-
-			editsByURI[fileURI] = append(editsByURI[fileURI], findComponentPathEdits(content, plan.oldDotPath, plan.newDotPath)...)
-		}
-
+		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, root, roots, plans)
 		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, root, moves)...)
 	}
 
@@ -362,7 +347,6 @@ func componentTokens(src string, base, header, open int, old string, add compone
 				componentLiteral(&rest[3], base, old, false, add)
 			}
 		case "component", "extends", "implements":
-
 			if base+t.Offset < header || base+t.Offset >= open || len(rest) < 2 || rest[0].Kind != parser.TokEquals || rest[1].Kind != parser.TokString {
 				continue
 			}
@@ -423,4 +407,26 @@ func componentLiteral(t *parser.Token, base int, old string, list bool, add comp
 
 		start += len(part) + 1
 	}
+}
+
+func (s *Server) componentRenameEdits(filePath, content, root string, roots []string, plans []fileRenamePlan) []protocol.TextEdit {
+	var edits []protocol.TextEdit
+
+	for _, plan := range plans {
+		if !plan.isCFC || plan.oldDotPath == "" || plan.newDotPath == "" || strings.EqualFold(plan.oldDotPath, plan.newDotPath) || parser.IndexFold(content, plan.oldDotPath) < 0 {
+			continue
+		}
+
+		if root == "" || root != renameRoot(plan.oldPath, roots) || root != renameRoot(plan.newPath, roots) {
+			continue
+		}
+
+		if resolved := s.getResolver().ComponentPath(plan.oldDotPath, filepath.Dir(filePath)); resolved != "" && !cfpath.SamePath(resolved, plan.oldPath) {
+			continue
+		}
+
+		edits = append(edits, findComponentPathEdits(content, plan.oldDotPath, plan.newDotPath)...)
+	}
+
+	return edits
 }
