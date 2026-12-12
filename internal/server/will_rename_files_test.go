@@ -165,7 +165,11 @@ func TestRenameComponentIndependentRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := result.(*protocol.WorkspaceEdit)
+	w, ok := result.(*protocol.WorkspaceEdit)
+	if !ok {
+		t.Fatalf("unexpected rename result %T", result)
+	}
+
 	if w == nil || len(w.Changes) != 1 || len(w.Changes[cfpath.ToURI(filepath.Join(a, "Caller.cfc"))]) != 1 {
 		t.Fatalf("expected only A to change, got %+v", w)
 	}
@@ -202,7 +206,11 @@ func TestRenameRelativeIncludes(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		w := result.(*protocol.WorkspaceEdit)
+		w, ok := result.(*protocol.WorkspaceEdit)
+		if !ok {
+			t.Fatalf("unexpected rename result %T", result)
+		}
+
 		if tc.want == "" {
 			if w != nil {
 				t.Errorf("siblings should stay unchanged: %+v", w)
