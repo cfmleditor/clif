@@ -138,9 +138,10 @@ type FileContext struct {
 	blankedOnce sync.Once
 	blanked     string
 
-	tagsOnce  sync.Once
-	allTags   []parser.CFTag
-	tagsByKey map[string][]parser.CFTag
+	tagsOnce     sync.Once
+	tagIndexOnce sync.Once
+	allTags      []parser.CFTag
+	tagsByKey    map[string][]parser.CFTag
 
 	linesOnce sync.Once
 	lines     []string
@@ -312,24 +313,28 @@ func (fc *FileContext) Tags(names ...string) []parser.CFTag {
 			all = parser.CFTags(src)
 		}
 
-		if len(all) == 0 {
-			return
-		}
-
-		byKey := make(map[string][]parser.CFTag, 16)
-
-		for _, t := range all {
-			byKey[t.Name] = append(byKey[t.Name], t)
-		}
-
 		fc.allTags = all
-		fc.tagsByKey = byKey
 	})
 
 	switch len(names) {
 	case 0:
 		return fc.allTags
 	case 1:
+		// A full or multi-name walk only uses source order. Build the
+		// secondary index only when a rule requests a single name.
+		fc.tagIndexOnce.Do(func() {
+			if len(fc.allTags) == 0 {
+				return
+			}
+
+			byKey := make(map[string][]parser.CFTag, 16)
+			for _, t := range fc.allTags {
+				byKey[t.Name] = append(byKey[t.Name], t)
+			}
+
+			fc.tagsByKey = byKey
+		})
+
 		return fc.tagsByKey[strings.ToLower(names[0])]
 	}
 

@@ -2,6 +2,7 @@ package lint
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -244,5 +245,102 @@ func TestQuerySyntaxRules_ExactColumns(t *testing.T) {
 	// Line 4: `\t\tqueryExecute("SELECT id FROM users -- note");` — `--` starts at 1-based column 38.
 	if cloc.Line != 4 || cloc.Column != 38 {
 		t.Errorf("SQL_COMMENT pos = %d:%d, want 4:38", cloc.Line, cloc.Column)
+	}
+}
+
+func TestSQLExpressionContexts(t *testing.T) {
+	for _, src := range []string{
+		`<cfscript>q = queryExecute(("SELECT 1; -- note"));</cfscript>`,
+		`<cfset q = queryExecute("SELECT 1; -- note")>`,
+		`<cfscript>q.setSQL(sql = ("SELECT " & ("1; -- note")));</cfscript>`,
+		`<cfquery name="q">SELECT [part]];--name] FROM items; -- note</cfquery>`,
+		`<cfscript>queryExecute("SELECT [a;/*b*/] FROM items; -- note");</cfscript>`,
+	} {
+		for code, marker := range map[string]string{"SQL_SEMICOLON": "; -- note", "SQL_COMMENT": "-- note"} {
+			issues := runNativeRuleIssues(t, "queries.cfm", code, src)
+			if len(issues) != 1 || len(issues[0].Locations) != 1 || issues[0].Locations[0].Column != strings.Index(src, marker)+1 {
+				t.Errorf("%s in %s got %+v", code, src, issues)
+			}
+		}
+	}
+}
+
+func TestSQLIgnoresNonQueryStrings(t *testing.T) {
+	const src = `<cfset text = 'queryExecute("SELECT 1; -- note")'>
+	<cfscript>queryExecute(build("x; -- note"), {label:"y; -- note"});</cfscript>`
+	for _, code := range []string{"SQL_SEMICOLON", "SQL_COMMENT"} {
+		if issues := runNativeRuleIssues(t, "queries.cfm", code, src); len(issues) > 0 {
+			t.Errorf("%s got %+v", code, issues)
+		}
+	}
+}
+
+func BenchmarkSQLSyntax(b *testing.B) {
+	for _, tc := range []struct {
+		name, line string
+		count      int
+	}{
+		{"mixed", `<cfset x=1><cfset y=2><cfset q=queryExecute("select 1;")>`, 200},
+		{"sparse", strings.Repeat(`<cfset x=1>`, 99) + `<cfset q=queryExecute("select 1;")>`, 6},
+		{"script", `queryExecute("select 1;");`, 200},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			src := strings.Repeat(tc.line+"\n", tc.count)
+			if tc.name == "script" {
+				src = "<cfscript>" + src + "</cfscript>"
+			}
+
+			data := []byte(src)
+
+			b.ReportAllocs()
+
+			for b.Loop() {
+				if got := len(analyzeQuerySyntax(&FileContext{Content: data}).semicolons); got != tc.count {
+					b.Fatalf("got %d semicolons", got)
+				}
+			}
+		})
+	}
+}
+
+func TestSQLTagWalkDefersNameIndex(t *testing.T) {
+	const src = `<cfset q=queryExecute("select 1;", {ignored:";"})>
+<cfif check()><cfset q=queryExecute("select ""a;b""" & ";")></cfif>
+<cfreturn queryExecute(sql="select 3;")>`
+
+	fc := &FileContext{Content: []byte(src)}
+
+	got := analyzeQuerySyntax(fc).semicolons
+
+	want := []int{strings.Index(src, "1;") + 1, strings.Index(src, `& ";`) + 3, strings.Index(src, "3;") + 1}
+	if !slices.Equal(got, want) {
+		t.Fatalf("offsets %v, want %v", got, want)
+	}
+
+	if fc.tagsByKey != nil {
+		t.Fatal("SQL walk built the tag name index")
+	}
+
+	if tags := fc.Tags("CFSET"); len(tags) != 2 || tags[1].Start != strings.LastIndex(src, "<cfset") {
+		t.Fatalf("subsequent single-name lookup returned %v", tags)
+	}
+}
+
+func TestSQLArrayExpressions(t *testing.T) {
+	for _, src := range []string{
+		`<cfquery name="q">SELECT ARRAY[[1,2],[3,4]]; -- note</cfquery>`,
+		`<cfscript>queryExecute("SELECT array [1 /* note */, 2];");</cfscript>`,
+		`<cfquery name="q">SELECT ARRAY['a]', '[b'], [myArray]];--name]; -- note</cfquery>`,
+	} {
+		got := analyzeQuerySyntax(&FileContext{Content: []byte(src)})
+
+		end := strings.LastIndex(src, "; -- note")
+		if end < 0 {
+			end = strings.Index(src, `;"`)
+		}
+
+		if len(got.semicolons) != 1 || got.semicolons[0] != end || len(got.comments) != 1 || got.comments[0].offset != strings.Index(src, "note")-3 {
+			t.Errorf("%s: unexpected SQL findings %+v", src, got)
+		}
 	}
 }

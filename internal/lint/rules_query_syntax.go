@@ -114,12 +114,22 @@ func scanCFQueryTagBodies(fc *FileContext, src string, out *querySyntaxAnalysis)
 }
 
 func scanScriptQueryBodies(fc *FileContext, out *querySyntaxAnalysis) {
-	for _, r := range fc.Regions() {
-		if r.Kind != parser.RegionScript {
+	// Reuse the source-ordered tag slice. Filtering several names through
+	// Tags would allocate another slice containing almost every cfset.
+	for _, tag := range fc.Tags() {
+		if tag.Close {
 			continue
 		}
 
-		if parser.IndexFold(r.Text, "queryExecute") < 0 && parser.IndexFold(r.Text, "setSQL") < 0 {
+		switch tag.Name {
+		case "cfset", "cfif", "cfelseif", "cfreturn":
+			start := 1 + len(tag.Name)
+			scanScriptRegionQueries(parser.Region{Text: tag.Text()[start:], Offset: tag.Start + start}, out)
+		}
+	}
+
+	for _, r := range fc.Regions() {
+		if r.Kind != parser.RegionScript {
 			continue
 		}
 
@@ -128,6 +138,10 @@ func scanScriptQueryBodies(fc *FileContext, out *querySyntaxAnalysis) {
 }
 
 func scanScriptRegionQueries(r parser.Region, out *querySyntaxAnalysis) {
+	if parser.IndexFold(r.Text, "queryExecute") < 0 && parser.IndexFold(r.Text, "setSQL") < 0 {
+		return
+	}
+
 	sc := parser.NewSourceScanner(r.Text)
 	prev := parser.Token{Kind: parser.TokEOF}
 
@@ -140,13 +154,39 @@ func scanScriptRegionQueries(r parser.Region, out *querySyntaxAnalysis) {
 		if cur.Kind == parser.TokIdent && isScriptQueryFunc(cur.Value, prev.Kind) && peekCode(sc).Kind == parser.TokLParen {
 			_ = nextCode(sc) // consume '('
 
-			buf, offsets := readScriptSQLArg(sc, r.Offset)
-			if len(buf) > 0 {
-				scanSQLBody(string(buf), 0, offsets, false, out)
-			}
+			scanSQLArgument(sc, r.Offset, out)
 		}
 
 		prev = cur
+	}
+}
+
+// A single unescaped positional literal already has a contiguous source
+// range. Only the general reader needs to map decoded bytes back to CFML.
+func scanSQLArgument(sc *parser.Scanner, base int, out *querySyntaxAnalysis) {
+	state := sc.Save()
+	tok := nextCode(sc)
+
+	if tok.Kind == parser.TokString && len(tok.Value) >= 2 {
+		lit := tok.Value
+		body := lit[1 : len(lit)-1]
+
+		if lit[0] == lit[len(lit)-1] && strings.IndexByte(body, lit[0]) < 0 {
+			switch nextCode(sc).Kind {
+			case parser.TokRParen, parser.TokComma:
+				scanSQLBody(body, base+tok.Offset+1, nil, false, out)
+
+				return
+			default:
+			}
+		}
+	}
+
+	sc.Restore(state)
+
+	buf, offsets := readScriptSQLArg(sc, base)
+	if len(buf) > 0 {
+		scanSQLBody(string(buf), 0, offsets, false, out)
 	}
 }
 
@@ -198,7 +238,12 @@ func readScriptSQLArg(sc *parser.Scanner, regionOffset int) ([]byte, []int) {
 	atArgStart := true
 	inSQLArg := false
 
-	var depth nestingDepth
+	var (
+		depth  nestingDepth
+		groups int
+	)
+
+	canGroup := true
 
 	for {
 		tok := nextCode(sc)
@@ -207,6 +252,13 @@ func readScriptSQLArg(sc *parser.Scanner, regionOffset int) ([]byte, []int) {
 		}
 
 		atTop := depth.atTop()
+
+		if atTop && tok.Kind == parser.TokRParen && groups > 0 {
+			groups--
+			canGroup = false
+
+			continue
+		}
 
 		if atTop && tok.Kind == parser.TokRParen {
 			return buf, offsets
@@ -235,7 +287,16 @@ func readScriptSQLArg(sc *parser.Scanner, regionOffset int) ([]byte, []int) {
 			inSQLArg = argIdx == 0
 		}
 
+		// Grouping around a literal or concatenation is transparent. A
+		// parenthesis after an identifier starts a nested call instead.
 		if inSQLArg && atTop {
+			if canGroup && tok.Kind == parser.TokLParen {
+				groups++
+
+				continue
+			}
+
+			canGroup = tok.Kind == parser.TokAmpersand
 			buf, offsets = appendSQLArgToken(buf, offsets, tok, regionOffset)
 		}
 
@@ -333,26 +394,12 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 		return baseOffset + i
 	}
 
+	arrayDepth := 0
+
 	for i := 0; i < len(body); {
 		switch body[i] {
 		case '<':
-			if inTag {
-				if strings.HasPrefix(body[i:], "<!---") {
-					i = parser.SkipCFMLComment(body, i)
-
-					continue
-				}
-
-				if isCFQueryEmbeddedTag(body, i) {
-					if end := skipTag(body, i); end > i {
-						i = end
-
-						continue
-					}
-				}
-			}
-
-			i++
+			i = advanceSQLMarkup(body, i, inTag)
 		case '#':
 			if i+1 < len(body) && body[i+1] == '#' {
 				i += 2
@@ -369,6 +416,24 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 			i++
 		case '\'', '"', '`':
 			i = skipSQLQuoted(body, i, body[i], inTag)
+		case '[':
+			// PostgreSQL ARRAY constructors contain expressions. Their
+			// nested closing brackets are not escaped SQL Server quotes.
+			if arrayDepth > 0 || startsSQLArray(body, i) {
+				arrayDepth++
+				i++
+
+				continue
+			}
+
+			// SQL Server escapes a closing bracket by doubling it.
+			i = skipSQLQuoted(body, i, ']', inTag)
+		case ']':
+			if arrayDepth > 0 {
+				arrayDepth--
+			}
+
+			i++
 		case '-':
 			if i+1 < len(body) && body[i+1] == '-' {
 				if off := fileOff(i); off >= 0 {
@@ -403,6 +468,39 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 			i++
 		}
 	}
+}
+
+// In a query tag, skip embedded CFML without scanning its attributes as SQL.
+// Otherwise the less-than sign is an ordinary SQL operator.
+func advanceSQLMarkup(body string, i int, inTag bool) int {
+	if !inTag {
+		return i + 1
+	}
+
+	if strings.HasPrefix(body[i:], "<!---") {
+		return parser.SkipCFMLComment(body, i)
+	}
+
+	if isCFQueryEmbeddedTag(body, i) {
+		if end := skipTag(body, i); end > i {
+			return end
+		}
+	}
+
+	return i + 1
+}
+
+func startsSQLArray(body string, bracket int) bool {
+	const keyword = "array"
+
+	end := bracket
+	for end > 0 && lex.IsRegexpSpace(body[end-1]) {
+		end--
+	}
+
+	start := end - len(keyword)
+
+	return start >= 0 && lex.AtWordBoundary(body, start) && strings.EqualFold(body[start:end], keyword)
 }
 
 var cfQueryEmbeddedTags = map[string]bool{
