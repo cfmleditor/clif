@@ -68,6 +68,12 @@ func SettingsFromConfig(r *config.Resolved, folders []string) Settings {
 		InterpolateAllText:       !r.Features.OutputContextInterpolation,
 	}
 
+	// The shell is registered by CommandBox itself. An unrelated command
+	// named shell.cfc is not the runtime shell injected into modules.
+	if s.Stubs.Path("commandbox.system.Shell") != "" {
+		s.PropertyResolvers = append(s.PropertyResolvers, parser.PropertyResolver{Attribute: "inject", Match: "shell", Resolve: "commandbox.system.Shell"})
+	}
+
 	if len(r.ComponentResolvers) > 0 {
 		s.Resolvers = config.ParserResolvers(r.ComponentResolvers)
 	}
