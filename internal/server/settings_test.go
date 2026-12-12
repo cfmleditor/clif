@@ -406,3 +406,17 @@ func TestEditorSettingsSurviveAnUnreadableDaemonConfig(t *testing.T) {
 		t.Error("initializationOptions were dropped because the daemon's config file could not be read")
 	}
 }
+
+// Session recovery must not depend on an OS access violation becoming a
+// recoverable Go panic. Some Windows runners abort before recover can run.
+func TestNilSettingsPanicsExplicitly(t *testing.T) {
+	s := newTestServer()
+
+	defer func() {
+		if got := recover(); got != "nil server settings" {
+			t.Fatalf("expected an explicit settings panic, got %T: %v", got, got)
+		}
+	}()
+
+	(*Settings)(nil).Apply(s)
+}
