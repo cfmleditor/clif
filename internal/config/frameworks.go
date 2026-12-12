@@ -293,6 +293,14 @@ var frameworkPresets = map[string]frameworkPreset{
 	"wheels": {
 		resolvers: []Resolver{
 			variableResolver("wheels.Global", "application.wo"),
+			// Startup selects an engine-specific subclass on application.$wheels,
+			// then publishes that struct as application.wheels.
+			variableResolver("wheels.engineAdapters.Base", "application.wheels.engineAdapter", "application.$wheels.engineAdapter"),
+			variableResolver("wheels.Dispatch", "application.wheels.dispatch", "application.$wheels.dispatch"),
+			// Migrator and Seeder are installed after publication when enabled.
+			variableResolver("wheels.Migrator", "application.wheels.migrator"),
+			variableResolver("wheels.Seeder", "application.wheels.seeder"),
+			variableResolver("wheels.Injector", "application.wheelsdi"),
 			// model( "User" ) is the class in the application's models
 			// directory: by file name, nearest the calling file, which is how
 			// a test's own models are found before the application's.
