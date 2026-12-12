@@ -202,6 +202,8 @@ func (s *Set) IDPackages() []string {
 // are left to their presets: a project may well have a folder of that name.
 var namespaces = []struct{ prefix, framework string }{
 	{"coldbox.system.", "coldbox"},
+	{"docbox.", "docbox"},
+	{"javaloader.", "javaloader"},
 	{"testbox.system.", "testbox"},
 	{"commandbox.system.", "commandbox"},
 	{"qb.models.", "cfmigrations"},

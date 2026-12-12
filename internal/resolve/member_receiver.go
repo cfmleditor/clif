@@ -13,6 +13,10 @@ import (
 func (r *Resolver) memberReceiver(variable, name string, scope parser.RefScope, line uint32, caller, funcName string, pr *parser.ParseResult, baseDir string, tr *callTrace, ctx lookupCtx) string {
 	comp := r.recordReceiver(variable, name, scope, line, caller, pr, ctx.call)
 	if comp == "" {
+		comp = r.cliContextMember(pr, variable, caller)
+	}
+
+	if comp == "" {
 		comp = r.builtinResultField(variable, line, caller, pr, baseDir, ctx.call)
 	}
 

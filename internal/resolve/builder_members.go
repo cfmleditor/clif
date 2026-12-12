@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -268,10 +269,18 @@ func (r *Resolver) builderChainEndingAt(tokens []parser.Token, dot int, pr *pars
 	}
 
 	// A local holding a builder: `var c = newCriteria(); c.when( … )`.
-	if len(chain) == 1 && chain[0].Kind == parser.TokIdent {
-		if rhs, ok := r.localAssignmentIn(pr, chain[0].Value, 0, line); ok {
-			return isNewCriteriaChain(producerTokens(rhs), r.isBuilderMethod)
+	if len(chain) > 0 && chain[0].Kind == parser.TokIdent && (len(chain) == 1 || chain[1].Kind == parser.TokDot) {
+		scope, ok := enclosingScope(pr, conv.Uint32(line))
+		if !ok {
+			return false
 		}
+
+		rhs, assigned := r.localAssignmentIn(pr, chain[0].Value, scope.Start, line)
+		if !assigned || (!isNewCriteriaChain(producerTokens(rhs), r.isBuilderMethod) && !optionalCriteria(pr, chain[0].Value, line)) {
+			return false
+		}
+
+		return isNewCriteriaChain(append(producerTokens("newCriteria()"), chain[1:]...), r.isBuilderMethod)
 	}
 
 	return false
@@ -284,7 +293,7 @@ func (r *Resolver) builderMember(variable string, line uint32, caller, funcName 
 		return ""
 	}
 
-	if root, member, ok := strings.Cut(variable, "."); ok && strings.EqualFold(member, "restrictions") && !isScopeWord(root) {
+	if root, member, ok := strings.CutLast(variable, "."); ok && strings.EqualFold(member, "restrictions") && !isScopeWord(root) && (!strings.Contains(root, ".") || strings.HasPrefix(strings.ToLower(root), "arguments.")) {
 		comp, _ := r.receiverComponentD(root, line, caller, funcName, pr, baseDir, nil, ctx)
 		if isBuilderComponent(comp) {
 			tr.addf("resolved %q to %q: a criteria builder's restrictions", variable, restrictionsComponent)
@@ -301,6 +310,10 @@ func (r *Resolver) builderMember(variable string, line uint32, caller, funcName 
 		return comp
 	}
 
+	if optionalCriteria(pr, variable, int(line)) && !r.callbackParameterShadows(variable, nil, pr, ctx.call) {
+		return builderComponent
+	}
+
 	if comp := r.callbackParameterComponent(variable, pr, baseDir, ctx); comp != "" {
 		tr.addf("resolved %q to %q from the provider's callback invocation", variable, comp)
 
@@ -308,4 +321,29 @@ func (r *Resolver) builderMember(variable string, line uint32, caller, funcName 
 	}
 
 	return ""
+}
+
+// A cborm service accepts an optional existing criteria object in place of
+// a fresh builder. Keep general ternaries with an unknown arm unresolved.
+func optionalCriteria(pr *parser.ParseResult, name string, line int) bool {
+	if !strings.EqualFold(pr.Extends, "cborm.models.VirtualEntityService") || !isIdent(name) {
+		return false
+	}
+
+	scope, ok := enclosingScope(pr, conv.Uint32(line))
+	if !ok || hasWrittenFunc(pr, "newCriteria") {
+		return false
+	}
+
+	arg := argumentOf(pr, scope.Name, "criteria")
+	if arg == nil || arg.Required || (arg.Type != "" && !strings.EqualFold(arg.Type, "any") && !isBuilderComponent(arg.Type)) {
+		return false
+	}
+
+	a, rhs, ok := lastAssignmentTo(pr.Assignments(), pr.Content, name, scope.Start, line)
+	if !ok || !a.Local {
+		return false
+	}
+
+	return wheelsTokens(unwrapParens(strings.TrimSpace(rhs))) == wheelsTokens("isNull(arguments.criteria)?newCriteria():arguments.criteria")
 }
