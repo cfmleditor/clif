@@ -45,6 +45,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 
 	var plans []fileRenamePlan
 
+	roots := s.searchRoots()
 	moves := make(map[string]string)
 
 	for _, f := range params.Files {
@@ -65,8 +66,8 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 			isCFC:   strings.EqualFold(filepath.Ext(oldPath), ".cfc") && strings.EqualFold(filepath.Ext(newPath), ".cfc"),
 		}
 		if plan.isCFC {
-			plan.oldDotPath = s.fileToPackage(plan.oldPath)
-			plan.newDotPath = s.fileToPackage(plan.newPath)
+			plan.oldDotPath = renamePackage(plan.oldPath, roots)
+			plan.newDotPath = renamePackage(plan.newPath, roots)
 		}
 
 		moves[plan.oldPath] = plan.newPath
@@ -77,7 +78,6 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		return nil, nil
 	}
 
-	roots := s.searchRoots()
 	editsByURI := make(map[uri.URI][]protocol.TextEdit)
 	visited := make(map[string]bool)
 
@@ -204,6 +204,18 @@ func (s *Server) buildFileRenameWorkspaceEdit(editsByURI map[uri.URI][]protocol.
 	}
 
 	return &protocol.WorkspaceEdit{DocumentChanges: docChanges}
+}
+
+// Compute the package relative to the same innermost root that owns the edit.
+func renamePackage(file string, roots []string) string {
+	root := renameRoot(file, roots)
+	if root == "" {
+		return ""
+	}
+
+	rel, _ := cfpath.Under(file, root)
+
+	return strings.ReplaceAll(strings.TrimSuffix(rel, filepath.Ext(rel)), "/", ".")
 }
 
 func renameRoot(file string, roots []string) string {

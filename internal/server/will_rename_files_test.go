@@ -239,3 +239,58 @@ func TestRenameTagReferences(t *testing.T) {
 		t.Fatalf("expected implements, cfinvoke and createObject, got %+v", edits)
 	}
 }
+
+func TestRenameNestedWorkspace(t *testing.T) {
+	parent := t.TempDir()
+	app := filepath.Join(parent, "app")
+
+	if err := os.MkdirAll(filepath.Join(app, "models"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	old := filepath.Join(app, "models", "User.cfc")
+	if err := os.WriteFile(old, []byte("component {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, roots := range [][]string{{parent, app}, {app, parent}} {
+		s := newTestServer()
+		s.WorkspaceFolders = roots
+		u := cfpath.ToURI(filepath.Join(app, "Caller.cfc"))
+		s.documents[u] = "component { function f(){ return new models.User(); } }"
+		params := protocol.RenameFilesParams{Files: []protocol.FileRename{{
+			OldURI: string(cfpath.ToURI(old)),
+			NewURI: string(cfpath.ToURI(filepath.Join(app, "models", "Account.cfc"))),
+		}}}
+
+		result, err := s.handleWillRenameFiles(context.Background(), mustMarshal(params))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		w, ok := result.(*protocol.WorkspaceEdit)
+		if !ok || w == nil || len(w.Changes[u]) != 1 || w.Changes[u][0].NewText != "models.Account" {
+			t.Errorf("roots %v got %+v", roots, w)
+		}
+	}
+}
+
+func TestRenameOnlyStaticIncludes(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "old", "index.cfm")
+	moves := map[string]string{file: filepath.Join(root, "new", "index.cfm")}
+
+	for _, src := range []string{
+		`<cfscript>include "header.cfm" & suffix;</cfscript>`,
+		`<cfscript>cfinclude(template="header.cfm".replace("header","footer"));</cfscript>`,
+		`<cfscript>cfinclude(template="header.cfm" /* join */
+			& suffix);</cfscript>`,
+		`<cfinclude template="a
+b.cfm">`,
+	} {
+		edits := findIncludePathEdits(src+"\n"+`<cfinclude template="header.cfm">`, file, root, moves)
+		if len(edits) != 1 || edits[0].NewText != "../old/header.cfm" || edits[0].Range.Start.Line == 0 {
+			t.Errorf("%s: expected only the final literal, got %+v", src, edits)
+		}
+	}
+}
