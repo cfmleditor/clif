@@ -516,6 +516,12 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 		tr.addf("no ComponentRef and no componentResolver matched %q", variable)
 	}
 
+	// A positive Java class check is more precise than an inferred CF date.
+	if comp == nativetype.Type("date") {
+		if guarded := r.guardedReceiver(variable, pr, baseDir, lookupCtx{call: call}); strings.HasPrefix(guarded, parser.NativeTypePrefix) {
+			comp = guarded
+		}
+	}
 	// Walk any intermediate .method() hops between the resolved base and this
 	// call (e.g. "kpg.generateKeyPair().getPublic().getParams()" — comp here is
 	// kpg's own component; call.Chain lists "generateKeyPair", "getPublic", each
