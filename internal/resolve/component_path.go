@@ -233,6 +233,10 @@ func (r *Resolver) componentPathUncached(component, baseDir string) string {
 		}
 	}
 
+	if p := r.sourceLayoutPath(component, baseDir); p != "" {
+		return p
+	}
+
 	// A framework component nothing on disk answers: its API, from the stubs.
 	// Last of the dot-path lookups, so a workspace with the framework checked
 	// out resolves to the real file exactly as it did.
