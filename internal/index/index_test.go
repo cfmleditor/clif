@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/cfmleditor/clif/internal/parser"
@@ -613,5 +614,64 @@ func TestIndexParsedFileFollowsOnlyAnEntityItHolds(t *testing.T) {
 
 	if got := idx.EntityCandidates("poet"); !slices.Equal(got, []uri.URI{stray}) {
 		t.Errorf("a removed file registered an entity as a buffer: Poet is declared by %v", got)
+	}
+}
+
+func TestBasenameIndexLifecycle(t *testing.T) {
+	idx := New()
+	a := uri.URI("file:///proj/models/User.cfc")
+	b := uri.URI("file:///proj/keep/models/User.cfc")
+
+	idx.IndexFileFromResult(a, nil, nil)
+	idx.IndexFileFromResult(b, nil, nil)
+	idx.IndexBufferFromResult(a, nil, nil)
+	idx.IndexFileFromResult("file:///proj/models/User.cfm", nil, nil)
+
+	want := []string{filepath.FromSlash("/proj/keep/models/User.cfc"), filepath.FromSlash("/proj/models/User.cfc")}
+
+	got := idx.FindFilesByBasename("MODELS/user")
+	if !slices.Equal(got, want) {
+		t.Fatalf("qualified match: %v", got)
+	}
+
+	got[0] = "changed"
+
+	if paths := idx.FindFilesByBasename("User"); !slices.Equal(paths, want) {
+		t.Fatalf("caller modified index: %v", paths)
+	}
+
+	idx.RemoveFilesUnder("file:///proj", "file:///proj/keep")
+
+	if paths := idx.FindFilesByBasename("user"); !slices.Equal(paths, want[:1]) {
+		t.Fatalf("retained: %v", paths)
+	}
+
+	idx.RemoveFile(b)
+
+	if paths := idx.FindFilesByBasename("user"); len(paths) != 0 {
+		t.Fatalf("stale: %v", paths)
+	}
+
+	if len(idx.cfcByBase) != 0 {
+		t.Fatalf("empty buckets or non-CFCs left in basename index: %v", idx.cfcByBase)
+	}
+}
+
+func BenchmarkBasenameLookup(b *testing.B) {
+	for _, size := range []int{100, 10000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			idx := New()
+			for i := range size {
+				idx.IndexFileFromResult(uri.URI(fmt.Sprintf("file:///src/Service%d.cfc", i)), nil, nil)
+			}
+
+			idx.IndexFileFromResult("file:///src/config/ColdBox.cfc", nil, nil)
+			b.ReportAllocs()
+
+			for b.Loop() {
+				idx.FindFilesByBasename("ModuleConfig")
+				idx.FindFilesByBasename("config/ColdBox")
+			}
+		})
 	}
 }
