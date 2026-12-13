@@ -86,6 +86,12 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		}
 	}
 
+	if engine != "adobe" {
+		if guess := a.storageItem(site); guess != nil {
+			return guess
+		}
+	}
+
 	return a.inferReceiver(c, site, fsys)
 }
 
@@ -111,6 +117,10 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 	}
 
 	if guess := a.runtimeReceiver(site); guess != nil {
+		return guess
+	}
+
+	if guess := a.watchElement(site); guess != nil {
 		return guess
 	}
 
