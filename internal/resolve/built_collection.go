@@ -100,8 +100,17 @@ func builtArrayLocal(tokens []parser.Token) (string, bool) {
 	name := ""
 
 	for i := 1; i+2 < len(tokens); i++ {
-		if tokens[i].Kind != parser.TokEquals || tokens[i+1].Kind != parser.TokIdent ||
-			!strings.EqualFold(tokens[i+1].Value, "arrayNew") || tokens[i-1].Kind != parser.TokIdent {
+		if tokens[i].Kind != parser.TokEquals || tokens[i-1].Kind != parser.TokIdent {
+			continue
+		}
+
+		rhs := tokens[i+1:]
+		if rhs[0].Kind == parser.TokLBracket && rhs[1].Kind == parser.TokRBracket {
+			// A chained literal can return something other than an array.
+			if len(rhs) > 2 && rhs[2].Kind != parser.TokSemicolon {
+				continue
+			}
+		} else if rhs[0].Kind != parser.TokIdent || !strings.EqualFold(rhs[0].Value, "arrayNew") {
 			continue
 		}
 

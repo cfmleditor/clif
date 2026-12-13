@@ -1,6 +1,7 @@
 package unresolved
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
@@ -104,6 +105,10 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 		return guess
 	}
 
+	if path := a.resolver.LocalFactoryField(a.pr, site, filepath.Dir(a.file)); path != "" && a.visibleMethods(fsys, path, []string{site.FuncName}) {
+		return inferred(ConfidenceMedium, "factory-field", path, "Local callback returns a struct containing a constructed component", site.Variable+" exposes "+site.FuncName+"()")
+	}
+
 	rebound, separate := a.receiverWrites(site)
 	if rebound {
 		return nil
@@ -132,6 +137,10 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 	}
 
 	if guess := a.runtimeReceiver(site); guess != nil {
+		return guess
+	}
+
+	if guess := a.collectionChoice(site, fsys); guess != nil {
 		return guess
 	}
 
