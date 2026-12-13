@@ -170,6 +170,13 @@ func (r *Resolver) bareCallThroughContext(call *parser.CallSite, pr *parser.Pars
 		return true
 	}
 
+	if def := r.coldBoxConfigEnv(pr, funcName, baseDir, call.Caller); def != nil {
+		tr.hit(TargetComponent, fileuri.Path(def.URI), def)
+		tr.addf("ColdBox injects %q from Env before configure", funcName)
+
+		return true
+	}
+
 	if module, ok := r.moduleHelper(pr, funcName, baseDir); ok {
 		tr.addf("%q is a helper the %s module mixes into ColdBox components", funcName, module)
 		tr.hit(TargetDynamic, "", nil)
@@ -337,6 +344,10 @@ func (r *Resolver) bareFunc(name string, pr *parser.ParseResult, baseDir string,
 	}
 
 	if def := r.wheelsMixinHostFunc(pr, name, caller...); def != nil {
+		return def
+	}
+
+	if def := r.coldBoxConfigEnv(pr, name, baseDir, caller...); def != nil {
 		return def
 	}
 
