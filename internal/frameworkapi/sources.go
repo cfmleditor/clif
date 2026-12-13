@@ -116,6 +116,9 @@ var Sources = []Source{
 		"cbsecurity.models.validators.AuthValidator",
 		"cbsecurity.models.jwt.JwtService",
 	}},
+	// cbsecurity 3.9.0 depends on cbcsrf ^3.0.0. Its application
+	// helper exports the functions used in ContentBox handlers and views.
+	{"cbcsrf", "https://github.com/coldbox-modules/cbcsrf", "a59b647e5763879d9b94315b76dbb41ae7fdf4d4", "cbcsrf", "", nil},
 	{"fw1", "https://github.com/framework-one/fw1", "d7fb9add9b82be4d7c884ebb2d0f88ffb59ed8c9", "framework", "framework", nil},
 	{"mura", "https://github.com/MasaCMS/MasaCMS", "696383140578f8dea3ece26f80cd7bfb370ddf0f", "mura", "core/mura", nil},
 }
@@ -133,6 +136,7 @@ type Helper struct {
 // Helpers lists the helper templates to stub, by the framework whose source
 // holds them.
 var Helpers = map[string][]Helper{
+	"cbcsrf":       {{"helpers/Mixins.cfm", nil}},
 	"cbmessagebox": {{"helpers/mixins.cfm", map[string]string{"cbmessagebox": "cbmessagebox.models.MessageBox"}}},
 	// validate() is documented as the IValidationResult interface; what
 	// ValidationManager hands back is a ValidationResult.
@@ -152,5 +156,5 @@ var Helpers = map[string][]Helper{
 // depends on cbmessagebox and Wheels browser tests use Playwright Java.
 var implied = map[string][]string{
 	"wheels":     {"playwright"},
-	"contentbox": {"cbmessagebox", "cbvalidation", "cbsecurity", "cbfs"},
+	"contentbox": {"cbmessagebox", "cbvalidation", "cbsecurity", "cbcsrf", "cbfs"},
 }
