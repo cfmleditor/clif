@@ -264,7 +264,7 @@ func (r *Resolver) builderChainEndingAt(tokens []parser.Token, dot int, pr *pars
 	}
 
 	chain := tokens[start:end]
-	if isNewCriteriaChain(chain, r.isBuilderMethod) {
+	if isNewCriteriaChain(chain, r.isBuilderMethod) || r.resourceCriteria(pr, chain) || r.criteriaArgumentChain(pr, chain) {
 		return true
 	}
 
@@ -276,7 +276,7 @@ func (r *Resolver) builderChainEndingAt(tokens []parser.Token, dot int, pr *pars
 		}
 
 		rhs, assigned := r.localAssignmentIn(pr, chain[0].Value, scope.Start, line)
-		if !assigned || (!isNewCriteriaChain(producerTokens(rhs), r.isBuilderMethod) && !optionalCriteria(pr, chain[0].Value, line)) {
+		if !assigned || (!isNewCriteriaChain(producerTokens(rhs), r.isBuilderMethod) && !r.resourceCriteria(pr, producerTokens(rhs)) && !optionalCriteria(pr, chain[0].Value, line)) {
 			return false
 		}
 
@@ -305,12 +305,16 @@ func (r *Resolver) builderMember(variable string, line uint32, caller, funcName 
 	}
 
 	if comp := r.closureParamBuilder(variable, line, pr, ctx.call); comp != "" {
+		if !r.knownCriteriaMember(funcName, baseDir) && r.resourceHandler(pr) {
+			return ""
+		}
+
 		tr.addf("resolved %q to %q: the builder when() hands its closure", variable, comp)
 
 		return comp
 	}
 
-	if optionalCriteria(pr, variable, int(line)) && !r.callbackParameterShadows(variable, nil, pr, ctx.call) {
+	if (optionalCriteria(pr, variable, int(line)) || r.localResourceCriteria(pr, variable, line) && r.knownCriteriaMember(funcName, baseDir)) && !r.callbackParameterShadows(variable, nil, pr, ctx.call) {
 		return builderComponent
 	}
 
