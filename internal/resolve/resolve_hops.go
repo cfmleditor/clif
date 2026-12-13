@@ -99,6 +99,10 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 	comp := ""
 
 	if comp == "" {
+		comp = r.frameworkDependency(pr, call, baseDir)
+	}
+
+	if comp == "" {
 		comp = r.loopElement(call, pr, baseDir, tr)
 	}
 
