@@ -11,10 +11,11 @@ import (
 
 // TestBox's xUnit entry contract runs the selected beforeTests before test*
 // methods. Retain only literal closure registrations through the source-backed
-// BaseSpec API. This contract does not apply to arbitrary direct invocations,
-// callback-based registration, BDD hooks or calls through aliases.
+// BaseSpec API. BDD specs have a separate beforeAll registration contract
+// checked by bddAssertion.
 func (r *Resolver) registeredAssertion(comp string, call *parser.CallSite, pr *parser.ParseResult, dir string) *parser.FunctionDef {
-	if pr == nil || !strings.HasPrefix(strings.ToLower(call.Caller), "test") || len(call.Chain) != 0 {
+	bdd := strings.EqualFold(call.Caller, "run")
+	if pr == nil || (!bdd && !strings.HasPrefix(strings.ToLower(call.Caller), "test")) || len(call.Chain) != 0 {
 		return nil
 	}
 
@@ -28,6 +29,10 @@ func (r *Resolver) registeredAssertion(comp string, call *parser.CallSite, pr *p
 	registrar, ok := r.assertionRegistrar(comp, self, dir)
 	if !ok {
 		return nil
+	}
+
+	if bdd {
+		return r.bddAssertion(pr, call, registrar, dir)
 	}
 
 	hook, method, members, ok := r.assertionHook(self, dir, registrar)

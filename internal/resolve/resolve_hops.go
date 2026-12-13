@@ -156,6 +156,10 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 		}
 	}
 
+	if comp == "" {
+		comp = r.wheelsFinderField(pr, call, baseDir)
+	}
+
 	if comp == "" && r.wheelsRuntimeModel(pr, call, baseDir) {
 		comp = "wheels.Model"
 	}
