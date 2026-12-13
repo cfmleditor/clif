@@ -34,6 +34,13 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 			return ""
 		}
 
+		if callbackExit(pr, call) {
+			tr.addf("%q is guarded by an early return when the callback is absent", funcName)
+			tr.hit(TargetDynamic, "", nil)
+
+			return ""
+		}
+
 		if guard := r.directCallbackGuard(pr, call); guard != "" {
 			tr.addf("%q is called immediately after `%s` checks for it — accepted as dynamic", funcName, guard)
 			tr.hit(TargetDynamic, "", nil)
