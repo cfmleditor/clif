@@ -411,9 +411,11 @@ func collectErrorNodesWithLines(out []scanError, file, lang string, n *sitter.No
 	if n.IsError() || n.IsMissing() {
 		pos := n.StartPosition()
 
-		snippet := string(src[n.StartByte():n.EndByte()])
-		if len(snippet) > 50 {
-			snippet = snippet[:50] + "..."
+		span := src[n.StartByte():n.EndByte()]
+
+		snippet := string(span[:min(50, len(span))])
+		if len(span) > 50 {
+			snippet += "..."
 		}
 
 		snippet = strings.ReplaceAll(snippet, "\n", "\\n")
@@ -441,7 +443,7 @@ func collectErrorNodesWithLines(out []scanError, file, lang string, n *sitter.No
 }
 
 func buildLineStarts(src []byte) []int {
-	starts := []int{0}
+	starts := make([]int, 1, bytes.Count(src, []byte{'\n'})+1)
 
 	for pos := 0; pos < len(src); {
 		rel := bytes.IndexByte(src[pos:], '\n')
