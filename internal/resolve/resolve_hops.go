@@ -126,6 +126,10 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 		}
 	}
 
+	if comp == "" && strings.EqualFold(variable, "core") {
+		comp = r.wheelsPluginCore(pr, call, baseDir)
+	}
+
 	// A receiver built from an argument (`var item = arguments.iterator
 	// .next()`, `var result = arguments.filter`) is looked up again with
 	// inference allowed inside it: only here, for a call nothing else
