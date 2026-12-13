@@ -344,6 +344,10 @@ func (r *Resolver) untypedReceiverComponent(variable, lookupVar string, line uin
 		comp = r.wheelsBrowserField(pr, strings.ToLower(lookupVar))
 	}
 
+	if comp == "" && strings.EqualFold(variable, "variables.config") {
+		comp = r.wheelsDeployConfig(pr)
+	}
+
 	return comp
 }
 
