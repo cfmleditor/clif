@@ -40,6 +40,8 @@ does not exist. Reads the .clif.json above the first directory.
   --verbose            also list each call that resolved, on stderr
   --global-defs        resolve bare calls against functions declared anywhere
                        in the workspace
+  --confidence         separate inferred calls with evidence from unresolved calls
+  --no-confidence      restore the standard report (default)
   --candidates         give each finding a category (object, variable,
                        return-type, method) and the liberal matches a strict
                        resolver refuses, each with a confidence; they never
@@ -74,6 +76,7 @@ To see why one call resolved as it did: clif explain <file> <line>
 
 // unresolvedFlags is what cmdUnresolved's flags ask for.
 type unresolvedFlags struct {
+	confidence         bool
 	speculativeMethods bool
 	speculativeRanked  bool
 	assumeOpenWorld    bool
@@ -130,6 +133,10 @@ func parseUnresolvedFlags(args []string) (unresolvedFlags, []string) {
 		}
 
 		switch a {
+		case "--confidence":
+			fl.confidence = true
+		case "--no-confidence":
+			fl.confidence = false
 		case "--json":
 			fl.json = true
 		case "--known-issues":
@@ -185,6 +192,11 @@ func cmdUnresolved(args []string) {
 	}
 
 	fl, args := parseUnresolvedFlags(args)
+	if fl.confidence && !fl.confidenceCompatible() {
+		fmt.Fprintln(os.Stderr, "--confidence requires a strict scan and cannot be combined with speculative flags, --assume-open-world, --global-defs, --write or --known-issues")
+		os.Exit(1)
+	}
+
 	if (fl.assumeOpenWorld || fl.speculativeMethods) && (fl.write || fl.knownIssues) {
 		fmt.Fprintln(os.Stderr, "--assume-open-world and --speculative-methods need an audit report; use --json instead of --write or --known-issues")
 		os.Exit(1)
@@ -199,6 +211,15 @@ func cmdUnresolved(args []string) {
 	if rep.Err != nil {
 		fmt.Fprintf(os.Stderr, "unresolved scan incomplete: %v\n", rep.Err)
 		os.Exit(exitCheckError)
+	}
+
+	if fl.confidence {
+		if err := writeConfidence(os.Stdout, os.Stderr, &rep, fl.json); err != nil {
+			fmt.Fprintf(os.Stderr, "writing confidence report: %v\n", err)
+			os.Exit(1)
+		}
+
+		return
 	}
 
 	if (fl.assumeOpenWorld || fl.speculativeMethods) && fl.json && !fl.write {
@@ -357,7 +378,7 @@ func lintUnresolved(roots []string) lint.UnresolvedChecker {
 // unresolvedOptions builds the scan's options from the config, or from the
 // paths given when there is none.
 func unresolvedOptions(cfg *daemon.Config, args []string, fl *unresolvedFlags) *unresolved.Options {
-	opt := &unresolved.Options{SpeculativeMethods: fl.speculativeMethods, SpeculativeRanked: fl.speculativeRanked, AssumeOpenWorld: fl.assumeOpenWorld, SpeculativeNative: fl.speculativeNative, NativeEngine: fl.nativeEngine, Speculative: fl.speculative, GlobalDefs: fl.globalDefs, Candidates: fl.candidates, InferArgs: !fl.noInferArgs, NoSuppress: fl.noSuppress, WorkspaceFolders: cliWorkspaceFolders(vfs.OS{}, cfg, args)}
+	opt := &unresolved.Options{Confidence: fl.confidence, SpeculativeMethods: fl.speculativeMethods, SpeculativeRanked: fl.speculativeRanked, AssumeOpenWorld: fl.assumeOpenWorld, SpeculativeNative: fl.speculativeNative, NativeEngine: fl.nativeEngine, Speculative: fl.speculative, GlobalDefs: fl.globalDefs, Candidates: fl.candidates, InferArgs: !fl.noInferArgs, NoSuppress: fl.noSuppress, WorkspaceFolders: cliWorkspaceFolders(vfs.OS{}, cfg, args)}
 	if fl.verbose {
 		opt.Verbose = os.Stderr
 	}

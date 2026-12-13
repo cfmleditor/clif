@@ -54,6 +54,7 @@ type Call struct {
 	Definitions *int `json:"definitions,omitempty"`
 	// MethodEvidence distinguishes name availability from the missing link.
 	MethodEvidence *MethodEvidence `json:"methodEvidence,omitempty"`
+	Inference      *Inference      `json:"inference,omitempty"`
 	methodTargets  []Candidate
 }
 
@@ -78,6 +79,7 @@ type Options struct {
 	Speculative bool // opt-in sole-candidate receiver guesses; not source-proven
 
 	GlobalDefs bool // accept a bare call any indexed file defines
+	Confidence bool // Attach provisional evidence without changing the strict findings.
 	Candidates bool // annotate each finding with its category and liberal matches; see candidates.go
 	InferArgs  bool // type an untyped argument from what every caller passes it (resolve.Resolver.InferArgsFiles)
 	// NoSuppress keeps the calls an inline `@CFLintIgnore UNRESOLVED`
@@ -243,7 +245,7 @@ func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 		rep.Calls, rep.Suppressed = opt.suppress.drop(rep.Calls)
 	}
 
-	if opt.Candidates {
+	if opt.Candidates || opt.Confidence {
 		annotateAll(fsys, resolver, files, rep.Calls, opt)
 	}
 
@@ -480,7 +482,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 				entry = missingBaseCall(file, content, pr.Extends, g.base, g.calls)
 			}
 
-			if opt.Candidates {
+			if opt.Candidates || opt.Confidence {
 				entry.Category = CategoryObject
 			}
 
