@@ -14,6 +14,7 @@ type Logger = log.Logger
 // ParseResult caches a single parse of a file. It extracts function signatures
 // and component refs eagerly, but defers function body parsing until requested.
 type ParseResult struct {
+	indexedLocals map[string]indexedLocal
 	closureBodies [][2]int
 	imports       map[string]string // from the file's `import`, for a function body parsed later
 

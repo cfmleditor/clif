@@ -186,7 +186,9 @@ func (pr *ParseResult) collectionKeys(writes []collectionWrite) (*localSet, map[
 
 func (pr *ParseResult) applyCollectionReturns(calls []pendingCall) {
 	returns := collectionReturnExpressions(calls, pr.hasTagRegion())
-	if returns == nil {
+
+	indexed := pr.hasIndexedLocalCall()
+	if returns == nil && !indexed {
 		return
 	}
 
@@ -263,6 +265,14 @@ func (pr *ParseResult) applyCollectionReturns(calls []pendingCall) {
 	}
 
 	settleCollections(nodes)
+
+	if indexed {
+		pr.recordIndexedLocals(writes, ks, nodes)
+	}
+
+	if returns == nil {
+		return
+	}
 
 	// An escape only vetoes a whole-struct contract, so the escape scan, which
 	// reads every script region again, runs only when some function would
