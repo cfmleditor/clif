@@ -86,6 +86,14 @@ func Method(component, method string) (string, bool) {
 		return component, true
 	}
 
+	if name == "concurrenthashmap" {
+		if m == "keys" || m == "elements" {
+			return Type("enumeration"), true
+		}
+
+		name = "map"
+	}
+
 	if name == "hashmap" {
 		if m == "clone" {
 			return Type("hashmap"), true
@@ -184,7 +192,12 @@ var contracts = map[string]map[string]string{
 		methods("$any", "begintransaction gettransaction createcriteria createfilter enablefilter getenabledfilter getactualsession getflushmode getcachemode getlockmode dowork connection"),
 		methods(Type("void"), "setflushmode setcachemode setreadonly disablefilter lock replicate cancelquery disconnect reconnect"),
 		methods(Type("boolean"), "isreadonly isdefaultreadonly")),
-	"sessionfactory":    contract(methods(Type("statistics"), "getstatistics"), methods(Type("hibernatesession"), "opensession getcurrentsession"), methods(Type("classmetadata"), "getclassmetadata"), methods(Type("void"), "close"), methods(Type("boolean"), "isclosed")),
+	"enumeration":     contract(methods(Type("boolean"), "hasmoreelements"), methods("$any", "nextelement")),
+	"oracletimestamp": methods(Type("date"), "timestampvalue"),
+	// Hibernate exposes entity metadata through different API
+	// generations. Keep the legacy map distinct from the metamodel.
+	"metamodel":         methods(Type("array"), "getallentitynames"),
+	"sessionfactory":    contract(methods(Type("metamodel"), "getmetamodel"), methods(Type("map"), "getallclassmetadata"), methods(Type("statistics"), "getstatistics"), methods(Type("hibernatesession"), "opensession getcurrentsession"), methods(Type("classmetadata"), "getclassmetadata"), methods(Type("void"), "close"), methods(Type("boolean"), "isclosed")),
 	"sessionstatistics": contract(methods(Type("numeric"), "getentitycount getcollectioncount"), methods(Type("set"), "getentitykeys getcollectionkeys")),
 	"statistics":        contract(methods(Type("void"), "setstatisticsenabled clear"), methods(Type("boolean"), "isstatisticsenabled"), methods(Type("numeric"), "getsessionopencount getsessionclosecount getentityloadcount getentityfetchcount getentityinsertcount getentityupdatecount getentitydeletecount getqueryexecutioncount getsecondlevelcachehitcount getsecondlevelcachemisscount getsecondlevelcacheputcount"), methods("$any", "getsecondlevelcacheregionnames getentitynames getqueries"), methods(Type("cachestatistics"), "getsecondlevelcachestatistics getcacheregionstatistics")),
 	"cachestatistics":   methods(Type("numeric"), "gethitcount getmisscount getputcount getelementcountinmemory getelementcountondisk getsizeinmemory"),
@@ -221,7 +234,8 @@ var contracts = map[string]map[string]string{
 	// info, bulk writes and the search indexes. mapReduce is dispatched only
 	// to throw (removed in the 5.x driver), so it is left out and a call to it
 	// stays reported.
-	"mongodb":                contract(methods(Type("mongodbcollection"), "getcollection"), methods(Type("mongodb"), "getsiblingdb getsisterdb"), methods(Type("string"), "getname"), methods(Type("numeric"), "size"), methods(Type("boolean"), "containskey"), methods(Type("void"), "clear"), methods("$any", "authenticate")),
+	"mongo.commandresult":    contract(methods(Type("boolean"), "ok"), methods(Type("void"), "throwonerror"), methods("$any", "geterrormessage getexception")),
+	"mongodb":                contract(methods(Type("mongo.commandresult"), "command runcommand"), methods(Type("mongodbcollection"), "getcollection"), methods(Type("mongodb"), "getsiblingdb getsisterdb"), methods(Type("string"), "getname"), methods(Type("numeric"), "size"), methods(Type("boolean"), "containskey"), methods(Type("void"), "clear"), methods("$any", "authenticate")),
 	"mongodbcollection":      contract(methods(Type("mongocursor"), "find"), methods(Type("mongo.writeresult"), "insert insertmany save update remove"), methods(Type("mongoaggregationoutput"), "aggregate"), methods(Type("struct"), "findone findandmodify findandremove stats getstats bulkwrite"), methods(Type("array"), "distinct getindexes getindexinfo createsearchindexes listsearchindexes"), methods(Type("mongowriteconcern"), "getwriteconcern"), methods(Type("numeric"), "count datasize storagesize totalindexsize"), methods(Type("string"), "createsearchindex"), methods(Type("void"), "drop rename renamecollection dropsearchindex updatesearchindex"), methods("$any", "createindex ensureindex dropindex dropindexes setwriteconcern")),
 	"mongocursor":            contract(methods(Type("mongocursor"), "sort limit"), methods(Type("boolean"), "hasnext"), methods(Type("struct"), "next"), methods(Type("numeric"), "size count"), methods(Type("void"), "close remove")),
 	"mongoaggregationoutput": contract(methods(Type("boolean"), "hasnext"), methods(Type("struct"), "next results"), methods(Type("mongoaggregationoutput"), "batchsize"), methods(Type("numeric"), "getbatchsize"), methods(Type("void"), "close")),

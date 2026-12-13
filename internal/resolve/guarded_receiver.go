@@ -36,7 +36,12 @@ func (r *Resolver) guardedReceiver(variable string, pr *parser.ParseResult, base
 		return receiverTypeGuards(o.fileTokens(pr))
 	})
 	for _, guard := range spans {
-		if !strings.EqualFold(guard.variable, variable) || at < guard.from || at >= guard.to || !guardValueStable(pr.Content, guard.from, at, name) {
+		if !strings.EqualFold(guard.variable, variable) || at < guard.from || at >= guard.to {
+			continue
+		}
+
+		native := parser.NativeJavaComponent(guard.component)
+		if !guardValueStable(pr.Content, guard.from, at, name) && (native == "" || !stableJavaRHS(pr, guard.from, at, variable, name)) {
 			continue
 		}
 
@@ -55,6 +60,10 @@ func (r *Resolver) guardedReceiver(variable string, pr *parser.ParseResult, base
 
 		if path := r.ComponentPath(guard.component, baseDir); path != "" {
 			return path
+		}
+
+		if native != "" {
+			return native
 		}
 	}
 
@@ -342,4 +351,22 @@ func positiveTagEnd(tokens []parser.Token, start int) int {
 	}
 
 	return -1
+}
+
+// The target of a simple assignment still holds its previous value while the
+// RHS runs. Check both sides of the target independently for earlier writes.
+func stableJavaRHS(pr *parser.ParseResult, from, at int, variable, name string) bool {
+	if !strings.HasPrefix(strings.ToLower(variable), "local.") && !strings.HasPrefix(strings.ToLower(variable), "arguments.") {
+		return false
+	}
+
+	writes := between(pr.Assignments(), from, at)
+	for i := range writes {
+		a := &writes[i]
+		if a.Operator == "=" && a.StartsStatement() && strings.EqualFold(a.Target, variable) && a.Value[0] <= at && at < a.Value[1] {
+			return guardValueStable(pr.Content, from, a.At, name) && guardValueStable(pr.Content, a.Value[0], at, name)
+		}
+	}
+
+	return false
 }
