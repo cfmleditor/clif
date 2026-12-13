@@ -63,6 +63,7 @@ func TestConstructorTypeConflict(t *testing.T) {
 			}
 
 			opt.InferArgs = false
+
 			disabled := Scan(vfs.OS{}, files, []string{page}, &opt)
 			if disabled.Err != nil || len(disabled.Calls) != 2 || disabled.Calls[0].Inference != nil || disabled.Calls[1].Inference != nil {
 				t.Fatalf("disabled: %+v", disabled)
