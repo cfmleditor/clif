@@ -31,7 +31,7 @@ func TestConfidenceFlags(t *testing.T) {
 func TestConfidenceOutput(t *testing.T) {
 	rep := unresolved.Report{Resolved: 5, Calls: []unresolved.Call{
 		{File: "p.cfc", Function: "one", Reason: "missing"},
-		{File: "p.cfc", Function: "two", Reason: "unknown", Inference: &unresolved.Inference{Policy: "receiver-methods", Target: "Example.cfc", Ownership: "unproven"}},
+		{File: "p.cfc", Function: "two", Reason: "unknown", Inference: &unresolved.Inference{Level: "high", Policy: "receiver-methods", Target: "Example.cfc", Ownership: "unproven"}},
 	}}
 
 	var out, summary bytes.Buffer
@@ -44,6 +44,7 @@ func TestConfidenceOutput(t *testing.T) {
 		InferredCalls  []unresolved.Call `json:"inferredCalls"`
 		Resolved       int               `json:"resolved"`
 		Unresolved     int               `json:"unresolved"`
+		ByLevel        map[string]int    `json:"inferredByLevel"`
 		Inferred       int               `json:"inferred"`
 		StrictFindings int               `json:"strictFindings"`
 	}
@@ -51,7 +52,7 @@ func TestConfidenceOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if audit.Resolved != 5 || audit.StrictFindings != 2 || audit.Unresolved != 1 || audit.Inferred != 1 || len(audit.Calls) != 1 || len(audit.InferredCalls) != 1 || audit.InferredCalls[0].Reason != "unknown" || audit.Calls[0].Function != "one" || len(rep.Calls) != 2 {
+	if audit.ByLevel["high"] != 1 || audit.Resolved != 5 || audit.StrictFindings != 2 || audit.Unresolved != 1 || audit.Inferred != 1 || len(audit.Calls) != 1 || len(audit.InferredCalls) != 1 || audit.InferredCalls[0].Reason != "unknown" || audit.Calls[0].Function != "one" || len(rep.Calls) != 2 {
 		t.Fatal(out.String())
 	}
 
@@ -61,7 +62,7 @@ func TestConfidenceOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(out.String(), "[inferred]") || !strings.Contains(out.String(), "[unresolved]") || !strings.Contains(out.String(), "Example.cfc") {
+	if !strings.Contains(out.String(), "high confidence") || !strings.Contains(out.String(), "[inferred]") || !strings.Contains(out.String(), "[unresolved]") || !strings.Contains(out.String(), "Example.cfc") {
 		t.Fatal(out.String())
 	}
 

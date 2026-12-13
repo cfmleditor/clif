@@ -275,10 +275,18 @@ original diagnostic, proposed target, policy, evidence and unproven ownership.
 `calls` contains the remaining unresolved findings. The counts satisfy
 `strictFindings = inferred + unresolved`. Omit `--json` for labelled text.
 
-Inference looks for a sole high-confidence component matching multiple
-methods or a matching scoped name, a distinctive native method group,
-a Java File-to-Path handoff, or a guarded DBInfo engine fallback.
-A local DBInfo component can still shadow the runtime implementation.
+Each suggestion has an `inference.level`. The summary breaks down the
+count by level in `inferredByLevel`. Levels describe evidence strength
+and do not guarantee that the code runs.
+
+- **High** includes a sole component matching several methods or a scoped
+  receiver name, distinctive native method groups and a Java File-to-Path handoff.
+- **Medium** includes a unique receiver name match or a guarded DBInfo
+  engine fallback. A local DBInfo component can shadow the runtime version.
+- **Low** includes a single matching method, the only candidate beside
+  the caller, or a possible source for a bare call. For example, a public
+  method in another file does not establish a mixin or import.
+
 These assumptions affect only this report. They leave editor diagnostics
 and default scans unchanged. Use this mode separately from `--global-defs`,
 `--write`, `--known-issues`, speculative modes and `--assume-open-world`.

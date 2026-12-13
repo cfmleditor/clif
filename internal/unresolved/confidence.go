@@ -11,14 +11,15 @@ import (
 
 // Inference is evidence for a possible binding, never an input to resolution.
 type Inference struct {
+	Level     string   `json:"level"`
 	Policy    string   `json:"policy"`
 	Target    string   `json:"target"`
 	Ownership string   `json:"ownership"`
 	Evidence  []string `json:"evidence"`
 }
 
-func inferred(policy, target string, evidence ...string) *Inference {
-	return &Inference{Policy: policy, Target: target, Ownership: "unproven", Evidence: evidence}
+func inferred(level, policy, target string, evidence ...string) *Inference {
+	return &Inference{Level: level, Policy: policy, Target: target, Ownership: "unproven", Evidence: evidence}
 }
 
 func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine string) *Inference {
@@ -26,22 +27,33 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		return nil
 	}
 
-	if c.Category == CategoryMethod && engine != "lucee" {
-		return a.dbInfoFallback(c, site)
-	}
-
-	if c.Category != CategoryVariable || c.Variable == "" {
-		return nil
-	}
 	// A diagnostic has no byte offset. A chained call on the same line
 	// must not borrow evidence belonging to a direct call.
 	for i := range a.calls {
 		s := &a.calls[i]
 		if s.Line == c.Line && s.Caller == c.Caller && s.Variable == c.Variable && s.FuncName == c.Function && s.StartByte != site.StartByte {
+			// Repeated bare calls use the same workspace evidence regardless of offset.
+			if c.Category == CategoryMethod && c.Variable == "" && s.HasSpan && !s.This && len(s.Chain) == 0 && len(site.Chain) == 0 && openWorldPolicy(c) == "runtime-function-mixin" {
+				continue
+			}
+
 			return nil
 		}
 	}
 
+	if c.Category == CategoryMethod {
+		if engine != "lucee" {
+			if guess := a.dbInfoFallback(c, site); guess != nil {
+				return guess
+			}
+		}
+
+		return a.bareInference(c, site, fsys)
+	}
+
+	if c.Category != CategoryVariable || c.Variable == "" {
+		return nil
+	}
 	if a.receiverRebound(site) {
 		return nil
 	}
@@ -55,38 +67,99 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 	}
 
 	methods := a.receiverMethods(site)
-	if c.CandidateCount == 0 && len(methods) > 1 {
-		if family := nativetype.Guess(methods); family != "" {
-			return inferred("native-methods", family, describeMethods(methods))
+	// Keep the direct hop of a failed chain out of single-name guesses too.
+	if len(methods) == 1 {
+		for i := range a.calls {
+			s := &a.calls[i]
+			if s.Line == site.Line && s.Caller == site.Caller && s.Variable == site.Variable && len(s.Chain) > 0 && strings.EqualFold(parser.CallHopName(s.Chain[0]), site.FuncName) {
+				return nil
+			}
 		}
 	}
 
-	if c.CandidateCount != 1 || len(c.Candidates) != 1 || c.Candidates[0].Confidence != ConfidenceHigh {
-		return nil
-	}
-
-	target := c.Candidates[0].File
-	policy := "receiver-methods"
-
-	if len(methods) == 1 {
-		scope, _, scoped := strings.Cut(strings.ToLower(c.Variable), ".")
-		if !scoped || !nameAffinity(receiverName(site), target) {
+	if c.CandidateCount == 0 {
+		if c.MethodEvidence.SourceDeclarations != 0 {
 			return nil
 		}
 
+		if family := nativetype.Guess(methods); family != "" {
+			if len(methods) == 1 {
+				return inferred(ConfidenceLow, "native-name", family, describeMethods(methods), "Only one observed method")
+			}
+
+			return inferred(ConfidenceHigh, "native-methods", family, describeMethods(methods))
+		}
+
+		return nil
+	}
+
+	candidate := a.preferredSource(c)
+	if candidate == nil || !a.visibleMethods(fsys, candidate.File, methods) {
+		return nil
+	}
+
+	target := candidate.File
+	level, policy := ConfidenceLow, "sole-receiver"
+
+	switch {
+	case c.CandidateCount > 1:
+		level, policy = ConfidenceMedium, "ranked-name"
+		if candidate.Confidence != ConfidenceMedium {
+			level, policy = ConfidenceLow, "nearby-receiver"
+		}
+	case len(methods) > 1:
+		level, policy = ConfidenceHigh, "receiver-methods"
+	case nameAffinity(receiverName(site), target):
+		level, policy = ConfidenceMedium, "receiver-name"
+
+		scope, _, _ := strings.Cut(strings.ToLower(c.Variable), ".")
 		switch scope {
 		case "application", "request", "variables", "this", "rc", "prc":
-			policy = "scoped-name"
-		default:
-			return nil
+			level, policy = ConfidenceHigh, "scoped-name"
 		}
 	}
 
-	if !a.visibleMethods(fsys, target, methods) {
+	return inferred(level, policy, target, candidate.Basis...)
+}
+
+// The ranker sorts a unique name match first. Proximity alone only
+// distinguishes a single sibling from declarations outside the directory.
+func (a *annotator) preferredSource(c *Call) *Candidate {
+	if len(c.Candidates) == 0 {
 		return nil
 	}
 
-	return inferred(policy, target, c.Candidates[0].Basis...)
+	first := c.Candidates[0]
+	if c.CandidateCount == 1 || first.Confidence == ConfidenceMedium {
+		return &first
+	}
+
+	if len(c.Candidates) == c.CandidateCount && distance(a.file, first.File) == 0 {
+		for _, other := range c.Candidates[1:] {
+			if distance(a.file, other.File) == 0 {
+				return nil
+			}
+		}
+
+		first.Basis = append([]string{"Only candidate beside the caller"}, first.Basis...)
+
+		return &first
+	}
+
+	return nil
+}
+
+func (a *annotator) bareInference(c *Call, site *parser.CallSite, fsys vfs.FS) *Inference {
+	if openWorldPolicy(c) != "runtime-function-mixin" || len(site.Chain) > 0 {
+		return nil
+	}
+
+	candidate := a.preferredSource(c)
+	if candidate == nil || !a.visibleMethods(fsys, candidate.File, []string{c.Function}) {
+		return nil
+	}
+
+	return inferred(ConfidenceLow, "bare-source", candidate.File, append([]string{"No verified import, mixin or inheritance link"}, candidate.Basis...)...)
 }
 
 // A declaration in the workspace may be private or package-local.
@@ -177,7 +250,7 @@ func (a *annotator) dbInfoFallback(c *Call, site *parser.CallSite) *Inference {
 	for i := range spans {
 		s := &spans[i]
 		if s.Name == site.Caller && s.Body <= int(site.StartByte) && int(site.StartByte) < s.BodyEnd && evidenceTokens(s.BodyText(a.pr.Content)) == evidenceTokens(body) {
-			return inferred("engine-fallback", "Adobe ColdFusion DBInfo."+method, "Lucee and Railo branches return before the engine call", "A sibling DBInfo.cfc may shadow the runtime component")
+			return inferred(ConfidenceMedium, "engine-fallback", "Adobe ColdFusion DBInfo."+method, "Lucee and Railo branches return before the engine call", "A sibling DBInfo.cfc may shadow the runtime component")
 		}
 	}
 
@@ -219,7 +292,7 @@ func (a *annotator) javaPath(site *parser.CallSite) *Inference {
 		return nil
 	}
 
-	return inferred("java-return", "java.nio.file.Path", "java.io.File.toPath() passed to "+site.Caller, "Path.register() and Path.toFile()")
+	return inferred(ConfidenceHigh, "java-return", "java.nio.file.Path", "java.io.File.toPath() passed to "+site.Caller, "Path.register() and Path.toFile()")
 }
 
 // Do not pool evidence across replacements of a receiver or its owner.

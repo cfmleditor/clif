@@ -19,6 +19,7 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 		Calls          []unresolved.Call `json:"calls"`
 		InferredCalls  []unresolved.Call `json:"inferredCalls"`
 		Resolved       int               `json:"resolved"`
+		ByLevel        map[string]int    `json:"inferredByLevel"`
 		Inferred       int               `json:"inferred"`
 		Unresolved     int               `json:"unresolved"`
 		StrictFindings int               `json:"strictFindings"`
@@ -26,12 +27,13 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 		Scanned        int               `json:"scanned"`
 		Suppressed     int               `json:"suppressed"`
 		Rules          map[string]int    `json:"rules,omitempty"`
-	}{Calls: []unresolved.Call{}, InferredCalls: []unresolved.Call{}, Resolved: rep.Resolved, StrictFindings: len(rep.Calls), Indexed: rep.Indexed, Scanned: rep.Scanned, Suppressed: rep.Suppressed, Rules: rep.Rules}
+	}{ByLevel: map[string]int{}, Calls: []unresolved.Call{}, InferredCalls: []unresolved.Call{}, Resolved: rep.Resolved, StrictFindings: len(rep.Calls), Indexed: rep.Indexed, Scanned: rep.Scanned, Suppressed: rep.Suppressed, Rules: rep.Rules}
 	for i := range rep.Calls {
 		c := &rep.Calls[i]
 		if c.Inference == nil {
 			audit.Calls = append(audit.Calls, *c)
 		} else {
+			audit.ByLevel[c.Inference.Level]++
 			audit.InferredCalls = append(audit.InferredCalls, *c)
 		}
 	}
@@ -39,7 +41,7 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 	audit.Inferred = len(audit.InferredCalls)
 
 	audit.Unresolved = len(audit.Calls)
-	if _, err := fmt.Fprintf(summary, "%d resolved, %d inferred, %d unresolved (%d strict findings)\n", rep.Resolved, audit.Inferred, audit.Unresolved, audit.StrictFindings); err != nil {
+	if _, err := fmt.Fprintf(summary, "%d resolved, %d inferred (%d high, %d medium, %d low), %d unresolved (%d strict findings)\n", rep.Resolved, audit.Inferred, audit.ByLevel[unresolved.ConfidenceHigh], audit.ByLevel[unresolved.ConfidenceMedium], audit.ByLevel[unresolved.ConfidenceLow], audit.Unresolved, audit.StrictFindings); err != nil {
 		return err
 	}
 
@@ -56,7 +58,7 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 
 	for i := range audit.InferredCalls {
 		c := &audit.InferredCalls[i]
-		if _, err := fmt.Fprintf(out, "[inferred] %s:%d: %s -> %s (%s, ownership unproven) %s [%s]\n", c.File, c.Line+1, c.CallText(), c.Inference.Target, c.Inference.Policy, strings.Join(c.Inference.Evidence, ", "), c.Reason); err != nil {
+		if _, err := fmt.Fprintf(out, "[inferred] %s:%d: %s -> %s (%s, %s confidence, ownership unproven) %s [%s]\n", c.File, c.Line+1, c.CallText(), c.Inference.Target, c.Inference.Policy, c.Inference.Level, strings.Join(c.Inference.Evidence, ", "), c.Reason); err != nil {
 			return err
 		}
 	}
