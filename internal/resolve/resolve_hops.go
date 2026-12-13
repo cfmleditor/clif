@@ -114,6 +114,10 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 		comp = r.fw1ViewRc(variable, funcName, pr, tr)
 	}
 
+	if comp == "" && strings.HasPrefix(strings.ToLower(variable), "arguments.") {
+		comp = r.boundSpecData(pr, call, baseDir)
+	}
+
 	// An element stored under a key, read under the same key.
 	if comp == "" {
 		comp = r.elementAssigned(variable, call.Line, call.Caller, call, pr, baseDir, tr, lookupCtx{call: call})
