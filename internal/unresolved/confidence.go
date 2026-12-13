@@ -51,7 +51,7 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 
 	// Only the getter return is independent of which leaf call was recorded.
 	if repeatedGetter {
-		if a.receiverRebound(site) {
+		if rebound, separate := a.receiverWrites(site); rebound || separate {
 			return nil
 		}
 
@@ -104,7 +104,18 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 		return guess
 	}
 
-	if a.receiverRebound(site) {
+	rebound, separate := a.receiverWrites(site)
+	if rebound {
+		return nil
+	}
+
+	if separate {
+		// A chained runtime signature depends only on this call. The
+		// candidate list can pool methods of unrelated callback locals.
+		if len(site.Chain) > 0 {
+			return a.runtimeReceiver(site)
+		}
+
 		return nil
 	}
 
@@ -381,8 +392,9 @@ func (a *annotator) javaPath(site *parser.CallSite) *Inference {
 	return inferred(ConfidenceHigh, "java-return", "java.nio.file.Path", "java.io.File.toPath() passed to "+site.Caller, "Path.register() and Path.toFile()")
 }
 
-// Do not pool evidence across replacements of a receiver or its owner.
-func (a *annotator) receiverRebound(site *parser.CallSite) bool {
+// Distinguish replacement of the same receiver from a local declared
+// in a separate callback. Unscoped writes can mutate captured variables.
+func (a *annotator) receiverWrites(site *parser.CallSite) (rebound, separate bool) {
 	scope := a.pr.FuncScopeAt(int(site.Line))
 	receiver := strings.TrimPrefix(strings.ToLower(site.Variable), "local.")
 	writes := a.pr.Assignments()
@@ -396,14 +408,20 @@ func (a *annotator) receiverRebound(site *parser.CallSite) bool {
 
 		target := strings.TrimPrefix(strings.ToLower(w.Target), "local.")
 		if target == receiver || strings.HasPrefix(receiver, target+".") {
+			if w.Local && site.HasSpan && a.pr.OutsideDeclaringClosure(w.At, int(site.StartByte)) {
+				separate = true
+
+				continue
+			}
+
 			count++
 			if count > 1 || strings.HasPrefix(receiver, "arguments.") {
-				return true
+				return true, separate
 			}
 		}
 	}
 
-	return false
+	return false, separate
 }
 
 // Require a Java File constructor and a direct first argument in the same

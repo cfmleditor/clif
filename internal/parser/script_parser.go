@@ -194,6 +194,7 @@ func (p *scriptParser) reset(src, fileURI string, baseLine int, resolvers []Reso
 	if extras != nil {
 		extras.instantiations = extras.instantiations[:0]
 		extras.callNames = nil
+		extras.closureBodies = extras.closureBodies[:0]
 		extras.cols = columnCursor{}
 	}
 

@@ -139,11 +139,7 @@ func (pr *ParseResult) mergeScriptRegion(r *Region, tagScopes []FuncScope, open 
 	pr.Funcs = appendSlice(pr.Funcs, sp.funcs)
 	pr.ComponentRefs = appendSlice(pr.ComponentRefs, sp.componentRefs)
 
-	for i := range sp.scopes {
-		pr.keepSpan(&sp.scopes[i])
-	}
-
-	pr.Scopes = appendSlice(pr.Scopes, sp.scopes)
+	pr.mergeScriptScopes(sp)
 	pr.Properties = appendSlice(pr.Properties, sp.properties)
 
 	if len(sp.imports) > 0 {
@@ -436,5 +432,16 @@ func (pr *ParseResult) mergeTagCalls(tp *tagParser, startLine int) {
 
 			pr.funcCallsMap = appendKeyed(pr.funcCallsMap, k, calls)
 		}
+	}
+}
+
+func (pr *ParseResult) mergeScriptScopes(sp *scriptParser) {
+	for i := range sp.scopes {
+		pr.keepSpan(&sp.scopes[i])
+	}
+
+	pr.Scopes = appendSlice(pr.Scopes, sp.scopes)
+	if sp.extras != nil {
+		pr.closureBodies = appendSlice(pr.closureBodies, sp.extras.closureBodies)
 	}
 }
