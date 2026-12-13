@@ -119,6 +119,8 @@ var Sources = []Source{
 	// cbsecurity 3.9.0 depends on cbcsrf ^3.0.0. Its application
 	// helper exports the functions used in ContentBox handlers and views.
 	{"cbcsrf", "https://github.com/coldbox-modules/cbcsrf", "a59b647e5763879d9b94315b76dbb41ae7fdf4d4", "cbcsrf", "", nil},
+	// Native MXUnit runner evidence only. Keep the TestBox compatibility namespace.
+	{"mxunit", "https://github.com/mxunit/mxunit", "5abb373366d80c5d250683a4bcc3686a1d0b0704", "mxunit", "", []string{"mxunit.framework.TestSuiteRunner", "mxunit.framework.TestCase"}},
 	{"fw1", "https://github.com/framework-one/fw1", "d7fb9add9b82be4d7c884ebb2d0f88ffb59ed8c9", "framework", "framework", nil},
 	{"mura", "https://github.com/MasaCMS/MasaCMS", "696383140578f8dea3ece26f80cd7bfb370ddf0f", "mura", "core/mura", nil},
 }

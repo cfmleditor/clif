@@ -134,6 +134,10 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 		return guess
 	}
 
+	if guess := a.mxunitCase(site); guess != nil {
+		return guess
+	}
+
 	if guess := a.controllerService(site); guess != nil {
 		return guess
 	}
