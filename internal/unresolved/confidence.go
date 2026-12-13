@@ -63,6 +63,10 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 	}
 
 	if c.Category == CategoryMethod {
+		if guess := a.factoryBean(c, site, fsys); guess != nil {
+			return guess
+		}
+
 		if guess := a.hibernateDialect(c, site); guess != nil {
 			return guess
 		}

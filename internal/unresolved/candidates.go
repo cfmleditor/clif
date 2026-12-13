@@ -151,12 +151,18 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 	}
 
 	parallel(order, func(file string) {
-		data, err := fsys.ReadFile(file)
+		data, err := vfs.ReadString(fsys, file)
 		if err != nil {
 			return
 		}
 
-		pr := Parse(resolver, file, string(data))
+		// Match scanFile's decoding so line numbers identify the same call.
+		content, isText := cfpath.AsTextString(data)
+		if !isText {
+			return
+		}
+
+		pr := Parse(resolver, file, content)
 		sites := pr.AllCalls()
 		a := &annotator{resolver: resolver, pr: pr, calls: sites, file: file, receiverRoles: opt.receiverRoles, unlimitedCandidates: opt.unlimitedCandidates}
 
