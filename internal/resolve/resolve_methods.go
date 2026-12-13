@@ -34,6 +34,12 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 			return ""
 		}
 
+		if def := r.aopBinding(pr, call, tr); def != nil {
+			tr.hit(TargetSameFile, "", def)
+
+			return ""
+		}
+
 		return r.receiverlessReason(variable, call.Line, pr, baseDir, tr)
 	}
 

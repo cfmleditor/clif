@@ -21,6 +21,12 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 		return ""
 	}
 
+	if def := r.aopBinding(pr, call, tr); def != nil {
+		tr.hit(TargetSameFile, "", def)
+
+		return ""
+	}
+
 	if r.fileExtends(pr) != "" {
 		if base, implied := r.fileMissingBase(pr, baseDir); base != "" {
 			if implied {
