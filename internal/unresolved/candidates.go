@@ -194,6 +194,10 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 		for _, i := range byFile[file] {
 			c := &calls[i]
 			if c.Unchecked > 0 || c.Category != "" {
+				if c.Unchecked > 0 {
+					a.baseEvidence(c, fsys, opt.Confidence)
+				}
+
 				c.Category = CategoryObject
 
 				continue

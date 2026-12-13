@@ -56,6 +56,7 @@ type Call struct {
 	MethodEvidence *MethodEvidence `json:"methodEvidence,omitempty"`
 	Inference      *Inference      `json:"inference,omitempty"`
 	methodTargets  []Candidate
+	baseMethods    []baseMethod // direct calls in the original missing-base group
 }
 
 // Options is what a scan resolves with: the .clif.json settings that
@@ -448,7 +449,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 
 			continue
 		case resolve.MissingBase:
-			bases.add(c.Base, call)
+			bases.add(c.Base, call, opt.Candidates || opt.Confidence)
 
 			continue
 		case resolve.Unresolved:
@@ -480,6 +481,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 			entry := receiverBaseCall(file, g)
 			if strings.EqualFold(g.base, own) {
 				entry = missingBaseCall(file, content, pr.Extends, g.base, g.calls)
+				entry.baseMethods = g.methods
 			}
 
 			if opt.Candidates || opt.Confidence {
@@ -496,9 +498,10 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 // baseGroup is the calls in one file left unchecked by one missing base, and
 // the first of them.
 type baseGroup struct {
-	first *parser.CallSite
-	base  string
-	calls int
+	methods []baseMethod
+	first   *parser.CallSite
+	base    string
+	calls   int
 }
 
 // baseGroups collects baseGroup by base, in the order each base is first met.
@@ -507,21 +510,26 @@ type baseGroups struct {
 	order []*baseGroup
 }
 
-func (b *baseGroups) add(base string, call *parser.CallSite) {
+func (b *baseGroups) add(base string, call *parser.CallSite, evidence bool) {
 	key := strings.ToLower(base)
-	if g, ok := b.by[key]; ok {
-		g.calls++
 
-		return
+	g := b.by[key]
+	if g == nil {
+		if b.by == nil {
+			b.by = map[string]*baseGroup{}
+		}
+
+		g = &baseGroup{base: base, first: call}
+		b.by[key] = g
+		b.order = append(b.order, g)
 	}
 
-	if b.by == nil {
-		b.by = map[string]*baseGroup{}
+	g.calls++
+	// A method on another receiver or at the end of a chain is not
+	// evidence for a method on the proposed parent.
+	if evidence && len(call.Chain) == 0 && (call.Variable == "" || strings.EqualFold(call.Variable, "super")) {
+		g.methods = append(g.methods, baseMethod{name: strings.ToLower(strings.Clone(call.FuncName)), qualified: call.Variable != "" || call.This})
 	}
-
-	g := &baseGroup{base: base, calls: 1, first: call}
-	b.by[key] = g
-	b.order = append(b.order, g)
 }
 
 // receiverBaseCall is the one entry for the calls in a file made on

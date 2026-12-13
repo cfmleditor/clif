@@ -55,7 +55,7 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 			return err
 		}
 
-		if err := writePossibleTargets(out, c.MethodEvidence); err != nil {
+		if err := writePossibleTargets(out, c); err != nil {
 			return err
 		}
 	}
@@ -66,7 +66,7 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 			return err
 		}
 
-		if err := writePossibleTargets(out, c.MethodEvidence); err != nil {
+		if err := writePossibleTargets(out, c); err != nil {
 			return err
 		}
 	}
@@ -74,7 +74,16 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 	return nil
 }
 
-func writePossibleTargets(out io.Writer, e *unresolved.MethodEvidence) error {
+func writePossibleTargets(out io.Writer, c *unresolved.Call) error {
+	if c.Unchecked > 0 && c.Inference == nil {
+		for _, candidate := range c.Candidates {
+			if _, err := fmt.Fprintf(out, "  Possible parent %s (%s)\n", candidate.File, strings.Join(candidate.Basis, ", ")); err != nil {
+				return err
+			}
+		}
+	}
+
+	e := c.MethodEvidence
 	if e == nil || len(e.PossibleTargets) == 0 {
 		return nil
 	}

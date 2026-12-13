@@ -402,3 +402,39 @@ func (r *Resolver) existing(p string) string {
 
 	return ""
 }
+
+// WheelsTestHelpers returns possible global templates for a test suite
+// inside an embedded Wheels application. The framework may be installed
+// outside that application, so its own directory cannot select the app.
+func (r *Resolver) WheelsTestHelpers(file, global string) []string {
+	if !strings.EqualFold(filepath.Base(global), "Global.cfc") || !strings.EqualFold(filepath.Base(filepath.Dir(global)), "wheels") {
+		return nil
+	}
+
+	src, err := r.readText(global)
+	if err != nil || !slices.ContainsFunc(includePathsOf(src), func(s string) bool { return strings.EqualFold(s, "/app/global/functions.cfm") }) {
+		return nil
+	}
+
+	for dir := filepath.Dir(file); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if !strings.EqualFold(filepath.Base(dir), "tests") {
+			continue
+		}
+
+		root := filepath.Dir(dir)
+
+		app := r.existing(filepath.Join(root, "public", "Application.cfc"))
+		if app == "" {
+			return nil
+		}
+
+		entry := r.existing(filepath.Join(root, "app", "global", "functions.cfm"))
+		if entry == "" {
+			return nil
+		}
+
+		return r.withIncludes(entry, 3)
+	}
+
+	return nil
+}

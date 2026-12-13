@@ -92,3 +92,21 @@ func TestConfidenceShowsEveryAmbiguousLocation(t *testing.T) {
 		}
 	}
 }
+
+func TestConfidenceShowsUncertainParents(t *testing.T) {
+	rep := &unresolved.Report{Calls: []unresolved.Call{{Function: "tests.Base", Unchecked: 2, Candidates: []unresolved.Candidate{
+		{File: "suite/Base.cfc", Basis: []string{"1 of 2 unchecked calls match visible methods", "Unmatched methods: typo"}},
+		{File: "other/Base.cfc", Basis: []string{"Runtime mapping unverified"}},
+	}}}}
+
+	var out, summary bytes.Buffer
+	if err := writeConfidence(&out, &summary, rep, false); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"[unresolved]", "suite/Base.cfc", "Unmatched methods: typo", "other/Base.cfc", "Runtime mapping unverified"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatal(out.String())
+		}
+	}
+}
