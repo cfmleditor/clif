@@ -150,6 +150,10 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 		return guess
 	}
 
+	if guess := a.indexedLocal(site, fsys); guess != nil {
+		return guess
+	}
+
 	if guess := a.collectionChoice(site, fsys); guess != nil {
 		return guess
 	}
