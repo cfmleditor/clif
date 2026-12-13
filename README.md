@@ -249,7 +249,14 @@ connections with their source and chosen component. It runs a strict candidate
 scan followed by a guessed scan, adding indexing and scan cost. Speculation is
 off by default; `--no-speculative` explicitly switches it off (the last flag wins).
 
-With `--json --candidates`, `methodEvidence` separates indexed name availability
+With `--candidates` or `--confidence`, ambiguous names list every indexed
+source match in file and position order. Text locations are one-based.
+With `--json`, `methodEvidence.possibleTargets` contains the complete list
+with zero-based lines and UTF-16 columns. Generated accessors are marked.
+The ranked candidate sample remains separate. A name match alone does
+not change a finding's classification.
+
+In JSON, `methodEvidence` separates indexed name availability
 from receiver ownership. `nameStatus` is `no-source-declaration`,
 `unique-source-declaration` or `ambiguous-source-declarations`; generated source
 accessors count, while framework stubs are counted only in `indexedDeclarations`.

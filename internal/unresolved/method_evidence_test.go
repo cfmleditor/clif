@@ -1,6 +1,8 @@
 package unresolved
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -106,5 +108,49 @@ func TestSpeculativeConnectionExposesUnprovenMethods(t *testing.T) {
 	c := rep.SpeculativeConnections[0]
 	if c.Ownership != "unproven" || len(c.Methods) != 1 || c.Methods[0] != "ready" || c.Policy != "sole-cfc-candidate" {
 		t.Fatalf("missing fallback evidence: %+v", c)
+	}
+}
+
+func TestAllAmbiguousSourceTargets(t *testing.T) {
+	dir := t.TempDir()
+
+	page := filepath.Join(dir, "Use.cfc")
+	if err := os.WriteFile(page, []byte("component {function run(){var obj=new Use();obj.shared();}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	files := []string{page}
+
+	for i := 10; i > 0; i-- {
+		p := filepath.Join(dir, fmt.Sprintf("Owner%02d.cfc", i))
+		if err := os.WriteFile(p, []byte("component {\n function shared(){}\n}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		files = append(files, p)
+	}
+
+	for _, confidence := range []bool{false, true} {
+		rep := Scan(vfs.OS{}, files, []string{page}, &Options{Candidates: true, Confidence: confidence, WorkspaceFolders: []string{dir}})
+		if rep.Err != nil || len(rep.Calls) != 1 || rep.Calls[0].Inference != nil {
+			t.Fatalf("%+v", rep)
+		}
+
+		data, err := json.Marshal(rep.Calls[0].MethodEvidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got MethodEvidence
+
+		if err := json.Unmarshal(data, &got); err != nil || got.Ownership != "unproven" || len(got.PossibleTargets) != 10 {
+			t.Fatalf("%s: %v", data, err)
+		}
+
+		for i, target := range got.PossibleTargets {
+			if target.File != files[10-i] || target.Line != 1 {
+				t.Fatalf("target %d: %+v", i, target)
+			}
+		}
 	}
 }
