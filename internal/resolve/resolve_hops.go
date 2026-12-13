@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -159,6 +160,13 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 		tr.addf("Wheels passes the model instance to %q through init", variable)
 
 		comp = "wheels.Model"
+	}
+
+	if comp == "" && strings.EqualFold(variable, "static") && len(call.Chain) == 0 {
+		if def := r.staticScopeMethod(pr, call); def != nil {
+			comp = fileuri.Path(def.URI)
+			tr.addf("resolved static.%s to the static declaration in %q", funcName, comp)
+		}
 	}
 
 	return comp
