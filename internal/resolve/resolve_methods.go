@@ -20,7 +20,7 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 	funcName, variable := call.FuncName, call.Variable
 
 	if comp == "" {
-		if r.specBodyCallback(pr, call) {
+		if r.specBodyCallback(pr, call) || r.suiteLifecycleCallback(pr, call) {
 			tr.hit(TargetDynamic, "", nil)
 
 			return ""

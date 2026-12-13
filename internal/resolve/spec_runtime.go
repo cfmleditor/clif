@@ -33,12 +33,10 @@ func (r *Resolver) specBodyCallback(pr *parser.ParseResult, c *parser.CallSite) 
 		}
 	}
 
-	variable := strings.ToLower(c.Variable)
-	if !strings.HasPrefix(variable, "arguments.") {
+	name := strings.TrimPrefix(strings.ToLower(c.Variable), "arguments.")
+	if name == "" || strings.Contains(name, ".") {
 		return false
 	}
-
-	name := strings.TrimPrefix(variable, "arguments.")
 
 	closure, parameter := r.closureParameter(pr, int(c.StartByte), name)
 	if closure == nil || parameter != 0 || !callbackParameterStable(pr.Content, closure.from, int(c.StartByte), name) {
@@ -54,9 +52,90 @@ func (r *Resolver) specBodyCallback(pr *parser.ParseResult, c *parser.CallSite) 
 		return false
 	}
 
-	tokens := allTokens(pr.Content[provider.StartByte:closure.functionFrom])
+	// A reassignment of the callback member also invalidates the contract.
+	if strings.Contains(wheelsTokens(pr.Content[closure.from:c.StartByte]), wheelsTokens(name+".body=")) {
+		return false
+	}
 
-	return len(tokens) == 2 && tokens[1].Kind == parser.TokLParen || len(tokens) == 4 && tokens[1].Kind == parser.TokLParen && strings.EqualFold(tokens[2].Value, "body") && (tokens[3].Value == "=" || tokens[3].Value == ":")
+	if !provider.HasSpan || int(provider.EndByte) > len(pr.Content) || provider.StartByte >= provider.EndByte {
+		return false
+	}
+
+	tokens := allTokens(pr.Content[provider.StartByte:provider.EndByte])
+	if len(tokens) < 3 || tokens[1].Kind != parser.TokLParen || tokens[len(tokens)-1].Kind != parser.TokRParen {
+		return false
+	}
+
+	pieces := producerSplit(tokens[2 : len(tokens)-1])
+
+	return callbackParameterName(pieces, int(provider.StartByte), closure.functionFrom, []string{"body", "data"}) == "body"
+}
+
+// TestBox registers beforeEach and afterEach functions on suite records.
+// Check the registration and the corresponding runner in the same distribution.
+func (r *Resolver) suiteLifecycleCallback(pr *parser.ParseResult, c *parser.CallSite) bool {
+	if (!strings.EqualFold(c.FuncName, "beforeEach") && !strings.EqualFold(c.FuncName, "afterEach")) || len(c.Chain) != 0 || pr == nil || !c.HasSpan || !pr.URI.IsFile() {
+		return false
+	}
+
+	file := fileuri.Path(pr.URI)
+
+	hook := strings.ToLower(c.FuncName)
+	if !strings.EqualFold(filepath.Base(file), "BaseSpec.cfc") || !testBoxSystem(filepath.Dir(file)) || !strings.EqualFold(c.Caller, "run"+hook+"Closures") || argumentOf(pr, c.Caller, "suite") == nil || argumentOf(pr, hook, "body") == nil {
+		return false
+	}
+
+	methods := r.sourceMethods(file)
+	setter := methods[hook].body
+
+	field := "this.$suitesReverseLookup[this.$suiteContext]." + hook + "="
+	if strings.Count(setter, wheelsTokens(field)) != 1 || !strings.Contains(setter, wheelsTokens(field+"arguments.body;")) {
+		return false
+	}
+
+	body := methods[strings.ToLower(c.Caller)].body
+	if strings.Contains("\t"+body, "\t"+wheelsTokens("suite=")) || strings.Contains(body, wheelsTokens("."+hook+"=")) {
+		return false
+	}
+
+	switch strings.ToLower(c.Variable) {
+	case "arguments.suite":
+		return strings.Count(body, wheelsTokens("arguments.suite."+hook+"(")) == 1
+	case "item":
+		return hook == "beforeeach" && suiteCallbackTree(body)
+	case "parentsuite":
+		return hook == "aftereach" && strings.Count(body, wheelsTokens("parentSuite=")) == 2 &&
+			strings.Contains(body, wheelsTokens("var parentSuite=arguments.suite.parentRef;while(!isSimpleValue(parentSuite)){parentSuite.afterEach(")) &&
+			strings.Contains(body, wheelsTokens("parentSuite=parentSuite.parentRef;")) && strings.Count(body, wheelsTokens("parentSuite.afterEach(")) == 1
+	}
+
+	return false
+}
+
+// The reverse execution list contains parent hooks and annotated methods.
+// Account for all five uses (creation, two appends, sort and dispatch).
+// An extra write or an escape to another function invalidates that proof.
+func suiteCallbackTree(body string) bool {
+	if strings.Count(body, wheelsTokens("reverseTree")) != 5 || strings.Count(body, wheelsTokens("item.beforeEach(")) != 1 {
+		return false
+	}
+
+	for _, part := range []string{
+		"var reverseTree=[];",
+		"var parentSuite=arguments.suite.parentRef;while(!isSimpleValue(parentSuite)){arrayAppend(reverseTree,{beforeEach:parentSuite.beforeEach,beforeEachData:parentSuite.beforeEachData});parentSuite=parentSuite.parentRef;}",
+		`arrayEach(getUtility().getAnnotatedMethods(annotation="beforeEach",metadata=getMetadata(this)),function(item){arrayAppend(reverseTree,{beforeEach:this[arguments.item.name],beforeEachData:{}});});`,
+		"arraySort(reverseTree,function(a,b){return -1;});",
+		"arrayEach(reverseTree,function(item){item.beforeEach(",
+	} {
+		_, tail, ok := strings.Cut(body, wheelsTokens(part))
+		if !ok {
+			return false
+		}
+
+		body = tail
+	}
+
+	return true
 }
 
 func testBoxSystem(dir string) bool {
