@@ -46,6 +46,10 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 	}
 
 	if c.Category == CategoryMethod {
+		if guess := a.hibernateDialect(c, site); guess != nil {
+			return guess
+		}
+
 		if engine != "lucee" {
 			if guess := a.dbInfoFallback(c, site); guess != nil {
 				return guess
@@ -57,6 +61,12 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 
 	if c.Category != CategoryVariable || c.Variable == "" {
 		return nil
+	}
+
+	if engine != "lucee" {
+		if guess := a.queryLabels(site); guess != nil {
+			return guess
+		}
 	}
 
 	return a.inferReceiver(c, site, fsys)
