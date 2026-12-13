@@ -29,6 +29,13 @@ func firstStreamCallback(provider *parser.CallSite, closure *closureSpan, pr *pa
 }
 
 func (r *Resolver) externalReceiver(call *parser.CallSite, pr *parser.ParseResult) string {
+	switch strings.ToLower(call.Variable) {
+	case "variables.$playwright", "variables.$browser", "variables.$context", "arguments.dialog":
+		if kind := r.wheelsPlaywright(call, pr); kind != "" {
+			return kind
+		}
+	}
+
 	switch strings.ToLower(call.FuncName) {
 	case "html", "attr", "select":
 		if jsoupElement(call, pr) {
