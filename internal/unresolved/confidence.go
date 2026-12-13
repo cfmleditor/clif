@@ -59,12 +59,20 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		return nil
 	}
 
+	return a.inferReceiver(c, site, fsys)
+}
+
+func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *Inference {
 	if guess := a.nestedCallback(site, fsys); guess != nil {
 		return guess
 	}
 
 	if a.receiverRebound(site) {
 		return nil
+	}
+
+	if guess := a.commandHelper(site); guess != nil {
+		return guess
 	}
 
 	if guess := a.controllerService(site); guess != nil {
@@ -173,6 +181,14 @@ func (a *annotator) preferredSource(c *Call) *Candidate {
 func (a *annotator) bareInference(c *Call, site *parser.CallSite, fsys vfs.FS) *Inference {
 	if openWorldPolicy(c) != "runtime-function-mixin" || len(site.Chain) > 0 {
 		return nil
+	}
+
+	if guess := a.interceptorHelper(site, fsys); guess != nil {
+		return guess
+	}
+
+	if guess := a.commandHelper(site); guess != nil {
+		return guess
 	}
 
 	candidate := a.preferredSource(c)

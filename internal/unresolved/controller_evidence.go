@@ -61,25 +61,33 @@ func (a *annotator) controllerService(site *parser.CallSite) *Inference {
 		}
 	}
 
-	path := a.resolver.ComponentPath(target, filepath.Dir(a.file))
-	if path != "" && !frameworkapi.IsStub(path) {
+	if !a.stubMethod("coldbox", target, site.FuncName) {
 		return nil
 	}
 
-	stub := frameworkapi.For([]string{"coldbox"}).Path(target)
+	return inferred(ConfidenceMedium, "coldbox-service", target, "FrameworkSupertype delegates through "+site.Variable+"."+expr, "Bundled ColdBox service declares "+site.FuncName+"()")
+}
+
+func (a *annotator) stubMethod(framework, target, method string) bool {
+	path := a.resolver.ComponentPath(target, filepath.Dir(a.file))
+	if path != "" && !frameworkapi.IsStub(path) {
+		return false
+	}
+
+	stub := frameworkapi.For([]string{framework}).Path(target)
 
 	src, ok := frameworkapi.StubText(stub)
 	if !ok {
-		return nil
+		return false
 	}
 
 	methods := parser.FunctionSpansOf(stub, src)
 	for i := range methods {
 		m := &methods[i]
-		if strings.EqualFold(m.Name, site.FuncName) && (m.Access == "" || strings.EqualFold(m.Access, "public")) {
-			return inferred(ConfidenceMedium, "coldbox-service", target, "FrameworkSupertype delegates through "+site.Variable+"."+expr, "Bundled ColdBox service declares "+site.FuncName+"()")
+		if strings.EqualFold(m.Name, method) && (m.Access == "" || strings.EqualFold(m.Access, "public")) {
+			return true
 		}
 	}
 
-	return nil
+	return false
 }

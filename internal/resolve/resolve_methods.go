@@ -163,7 +163,7 @@ func (r *Resolver) methodAccepted(comp string, call *parser.CallSite, pr *parser
 	}
 
 	if def := r.registeredAssertion(comp, call, pr, baseDir); def != nil {
-		tr.addf("%q is a literal assertion installed by the selected beforeTests setup", funcName)
+		tr.addf("%q is an assertion installed by the selected TestBox setup", funcName)
 		tr.hit(TargetComponent, comp, def)
 
 		return true

@@ -21,6 +21,24 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 		return ""
 	}
 
+	// A cf_name(...) script invocation is also recorded as a bare call.
+	// Prefer normal function bindings, then use the same source and
+	// mapping lookup as navigation. A missing template stays a finding.
+	if call.HasSpan && pr.URI.IsFile() && len(funcName) > 3 && strings.EqualFold(funcName[:3], "cf_") {
+		tags := pr.CustomTagCalls(nil)
+		for i := range tags {
+			tag := &tags[i]
+			if tag.Script && tag.Kind == parser.CustomTagUnderscore && tag.Start == int(call.StartByte)+3 && strings.EqualFold(tag.Name, funcName[3:]) {
+				if path := r.CustomTagTemplate(tag, fileuri.Path(pr.URI)); path != "" {
+					tr.addf("%q invokes custom tag %s", funcName, path)
+					tr.hit(TargetDynamic, path, nil)
+
+					return ""
+				}
+			}
+		}
+	}
+
 	if r.boxLangBranch(pr, call) {
 		tr.hit(TargetBuiltin, "", nil)
 
