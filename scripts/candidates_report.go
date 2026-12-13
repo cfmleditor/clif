@@ -34,17 +34,18 @@ type candidate struct {
 }
 
 type finding struct {
-	File           string      `json:"file"`
-	Line           uint32      `json:"line"`
-	Caller         string      `json:"caller"`
-	Variable       string      `json:"variable"`
-	Function       string      `json:"function"`
-	Reason         string      `json:"reason"`
-	Category       string      `json:"category"`
-	Candidates     []candidate `json:"candidates"`
-	CandidateCount int         `json:"candidateCount"`
-	Definitions    *int        `json:"definitions"`
-	Unchecked      int         `json:"unchecked"`
+	MethodEvidence *unresolved.MethodEvidence `json:"methodEvidence"`
+	File           string                     `json:"file"`
+	Line           uint32                     `json:"line"`
+	Caller         string                     `json:"caller"`
+	Variable       string                     `json:"variable"`
+	Function       string                     `json:"function"`
+	Reason         string                     `json:"reason"`
+	Category       string                     `json:"category"`
+	Candidates     []candidate                `json:"candidates"`
+	CandidateCount int                        `json:"candidateCount"`
+	Definitions    *int                       `json:"definitions"`
+	Unchecked      int                        `json:"unchecked"`
 }
 
 type group struct {
@@ -65,13 +66,16 @@ func main() {
 	out := flag.String("out", ".ai/docs/resolution-candidates", "directory to write the reports to")
 	baseline := flag.String("baseline", "", "directory of earlier <name>.json reports to compare with")
 	show := flag.Int("show", 0, "with -baseline, list the removed and added findings grouped by reason, up to this many examples a group")
+
 	flag.Parse()
 
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fail(err)
 	}
 
-	var index []string
+	index := make([]string, 0, len(flag.Args()))
+
+	patterns := make(batches)
 
 	for _, arg := range flag.Args() {
 		name, path, ok := strings.Cut(arg, "=")
@@ -92,6 +96,8 @@ func main() {
 			fail(fmt.Errorf("%s: %w", path, err))
 		}
 
+		patterns.add(name, findings)
+
 		md := report(name, findings) + negativeTestSection(root, findings)
 		if err := os.WriteFile(filepath.Join(*out, name+".md"), []byte(md), 0o644); err != nil {
 			fail(err)
@@ -104,6 +110,7 @@ func main() {
 		}
 	}
 
+	index = append(index, patterns.markdown())
 	head := "| Scan | Findings | Object | Variable | Return type | Method | Method defined nowhere | With a high-confidence candidate |\n|---|---:|---:|---:|---:|---:|---:|---:|\n"
 	if err := os.WriteFile(filepath.Join(*out, "summary.md"), []byte(head+strings.Join(index, "")), 0o644); err != nil {
 		fail(err)
@@ -456,4 +463,103 @@ func expectedMissingCall(lines []string, n int, name string) bool {
 		return false
 	}
 	return strings.Contains(next, "missingmethod") || strings.Contains(next, "missingfunction") || strings.Contains(next, "nonexistentmethod")
+}
+
+// Summarize across scans without treating a name match as proof of ownership.
+// Capture paths while relRoot still belongs to the current scan.
+type batchSite struct {
+	scan, file, symbol string
+}
+
+type batches map[string]map[batchSite]int
+
+func (b batches) add(scan string, findings []finding) {
+	for i := range findings {
+		f := &findings[i]
+
+		e := f.MethodEvidence
+		if e == nil {
+			continue
+		}
+
+		key := e.Relationship + " / " + e.NameStatus
+		if b[key] == nil {
+			b[key] = make(map[batchSite]int)
+		}
+
+		symbol := e.Function + "()"
+		if f.Category == "variable" && f.Variable != "" {
+			symbol = f.Variable
+		}
+
+		b[key][batchSite{scan, rel(f.File), strings.ToLower(symbol)}]++
+	}
+}
+
+func (b batches) markdown() string {
+	if len(b) == 0 {
+		return ""
+	}
+
+	type row struct {
+		key      string
+		total    int
+		examples []string
+	}
+
+	rows := make([]row, 0, len(b))
+
+	for key, sites := range b {
+		r := row{key: key}
+
+		ranked := make([]batchSite, 0, len(sites))
+
+		for site, count := range sites {
+			r.total += count
+
+			ranked = append(ranked, site)
+		}
+
+		sort.Slice(ranked, func(i, j int) bool {
+			a, z := ranked[i], ranked[j]
+			if sites[a] != sites[z] {
+				return sites[a] > sites[z]
+			}
+
+			if a.scan != z.scan {
+				return a.scan < z.scan
+			}
+
+			if a.file != z.file {
+				return a.file < z.file
+			}
+
+			return a.symbol < z.symbol
+		})
+
+		for _, site := range ranked[:min(3, len(ranked))] {
+			r.examples = append(r.examples, fmt.Sprintf("%d × %s/%s · %s", sites[site], cell(site.scan), cell(site.file), cell(site.symbol)))
+		}
+
+		rows = append(rows, r)
+	}
+
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].total != rows[j].total {
+			return rows[i].total > rows[j].total
+		}
+
+		return rows[i].key < rows[j].key
+	})
+
+	var out strings.Builder
+	out.WriteString("\n## Patterns across scans\n\n")
+	out.WriteString("Only findings with method evidence are counted. Each scan counts independently. Examples group calls within a file by receiver for unknown variables and by method otherwise. A shared name alone cannot prove a binding.\n\n")
+	out.WriteString("| Missing relationship / declaration status | Calls | Largest groups |\n|---|---:|---|\n")
+
+	for _, r := range rows {
+		fmt.Fprintf(&out, "| %s | %d | %s |\n", cell(r.key), r.total, strings.Join(r.examples, "<br>"))
+	}
+
+	return out.String()
 }
