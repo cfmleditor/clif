@@ -64,6 +64,7 @@ func (r *Resolver) wheelsFactoryReturnFor(def *parser.FunctionDef, expression, b
 		if kind == "$getchannelengine" {
 			return r.wheelsChannelReturn(def, source.body, args, baseDir)
 		}
+
 		if kind == "model" {
 			return r.wheelsModelReturn(global, def, args, baseDir, component)
 		}
