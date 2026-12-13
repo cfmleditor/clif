@@ -30,6 +30,10 @@ var idPackages = map[string][]string{
 // Sources lists the frameworks generated from CFML. Moving a commit means
 // running `make framework-stubs` and reviewing the diff under stubs/.
 var Sources = []Source{
+	{"bxai", "https://github.com/ortus-boxlang/bx-ai", "e22823da90d18ebb4b7ad73ee65f33341e6fac71", "bxModules.bxai", "src/main/bx", []string{
+		"bxModules.bxai.models.gateway.http.GatewayRequestProcessor",
+		"bxModules.bxai.models.mcp.MCPRequestProcessor",
+	}},
 	{"docbox", "https://github.com/Ortus-Solutions/DocBox", "20133b8d0bb13f433a4946c94ad82d8ad440695d", "docbox", "", []string{"docbox.DocBox"}},
 	{"javaloader", "https://github.com/markmandel/JavaLoader", "8c27e326d1b6b8bde807811e9f48c69c039ad151", "javaloader", "javaloader", []string{"javaloader.JavaLoader"}},
 	{"coldbox", "https://github.com/ColdBox/coldbox-platform", "c318d8d9a48a3ab48241d031d6d8b643e6e88393", "coldbox", "", []string{

@@ -201,6 +201,7 @@ func (s *Set) IDPackages() []string {
 // with the framework whose stubs hold them. framework.* (FW/1) and wheels.*
 // are left to their presets: a project may well have a folder of that name.
 var namespaces = []struct{ prefix, framework string }{
+	{"bxmodules.bxai.models.", "bxai"},
 	{"coldbox.system.", "coldbox"},
 	{"docbox.", "docbox"},
 	{"javaloader.", "javaloader"},
