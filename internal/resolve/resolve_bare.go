@@ -154,6 +154,12 @@ func (r *Resolver) bareCallThroughContext(call *parser.CallSite, pr *parser.Pars
 		return true
 	}
 
+	if def := r.aopBinding(pr, call, tr); def != nil {
+		tr.hit(TargetSameFile, "", def)
+
+		return true
+	}
+
 	if def := r.wheelsMixinHostFunc(pr, funcName, call.Caller); def != nil {
 		tr.hit(TargetExtends, "", def)
 		tr.addf("found %q on the Wheels host that integrates this component's public methods", funcName)
