@@ -30,6 +30,7 @@ var idPackages = map[string][]string{
 // Sources lists the frameworks generated from CFML. Moving a commit means
 // running `make framework-stubs` and reviewing the diff under stubs/.
 var Sources = []Source{
+	{"lucli", "https://github.com/cybersonic/LuCLI", "8c352078a54a7b67c4662e7f7376caa8268001b2", "modules", "src/main/resources/modules", []string{"modules.BaseModule"}},
 	{"bxai", "https://github.com/ortus-boxlang/bx-ai", "e22823da90d18ebb4b7ad73ee65f33341e6fac71", "bxModules.bxai", "src/main/bx", []string{
 		"bxModules.bxai.models.gateway.http.GatewayRequestProcessor",
 		"bxModules.bxai.models.mcp.MCPRequestProcessor",
@@ -112,6 +113,7 @@ var Sources = []Source{
 	// cbsecurity: jwtAuth() and cbSecure() reach every ContentBox handler.
 	{"cbsecurity", "https://github.com/coldbox-modules/cbsecurity", "a890b0cb52b48880bd1eb6afecc183a820e8c75e", "cbsecurity", "", []string{
 		"cbsecurity.models.CBSecurity",
+		"cbsecurity.models.validators.AuthValidator",
 		"cbsecurity.models.jwt.JwtService",
 	}},
 	{"fw1", "https://github.com/framework-one/fw1", "d7fb9add9b82be4d7c884ebb2d0f88ffb59ed8c9", "framework", "framework", nil},
