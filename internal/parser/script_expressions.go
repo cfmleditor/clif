@@ -170,6 +170,7 @@ func (p *scriptParser) parseImport() {
 
 		return
 	}
+
 	if path == "" {
 		return
 	}
@@ -221,6 +222,7 @@ func (p *scriptParser) applyImport(comp string) string {
 	if p.extras != nil && p.extras.importPath != nil {
 		return p.wildcardComponent(comp)
 	}
+
 	return comp
 }
 
@@ -283,6 +285,7 @@ func (p *scriptParser) readPath(tok Token, allowWildcard bool) string {
 			if allowWildcard && next.Kind == TokStar {
 				return comp.String() + ".*"
 			}
+
 			if next.Kind == TokIdent {
 				comp.writeDot()
 				comp.writeString(next.Value)
