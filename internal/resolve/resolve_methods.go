@@ -283,6 +283,17 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 		return MissingBaseReason(base)
 	}
 
+	// A template can install a local function on an existing CFC instance.
+	// Only consider this after verifying the component and its base.
+	if pr != nil && variable != "" && pr.URI.IsFile() && strings.EqualFold(filepath.Ext(fileuri.Path(pr.URI)), ".cfm") && isIdent(variable) && call.Caller == "" {
+		if name := templateCallback(pr, call); name != "" {
+			tr.addf("%q was assigned template function %q", funcName, name)
+			tr.hit(TargetDynamic, comp, nil)
+
+			return ""
+		}
+	}
+
 	// Nor one a type check before the call says the object has. The check is
 	// of the receiver as written, the hops of a chained call included.
 	guarded := guardReceiver(pr, call)
@@ -464,12 +475,26 @@ func namedRefs(refs []parser.ComponentRef, name string) func() []*parser.Compone
 }
 
 // installedCallback recognises bean.$inject = _inject followed by a call
-// on an untyped bean. A member write alone doesn't make the value callable.
+// on the same bean. A member write alone doesn't make the value callable.
 func installedCallback(pr *parser.ParseResult, call *parser.CallSite) string {
 	if pr == nil || !call.HasSpan || call.Variable == "" || len(call.Chain) != 0 || int(call.StartByte) > len(pr.Content) || !pr.AssignsMember(call.Variable, call.FuncName, call.Line) {
 		return ""
 	}
 
+	return assignedCallback(pr, call, false)
+}
+
+// Template-level assignments are absent from the parser's function member
+// index. Inspect the parsed writes only after a typed method lookup misses.
+func templateCallback(pr *parser.ParseResult, call *parser.CallSite) string {
+	if !call.HasSpan || len(call.Chain) != 0 || int(call.StartByte) > len(pr.Content) || !topLevelLine(pr, call.Line) {
+		return ""
+	}
+
+	return assignedCallback(pr, call, true)
+}
+
+func assignedCallback(pr *parser.ParseResult, call *parser.CallSite, template bool) string {
 	line := int(call.Line)
 	scope := pr.FuncScopeAt(line)
 	target := call.Variable + "." + call.FuncName
@@ -479,6 +504,15 @@ func installedCallback(pr *parser.ParseResult, call *parser.CallSite) string {
 		w := &writes[i]
 		if w.At >= int(call.StartByte) {
 			continue
+		}
+
+		if template {
+			lhs := strings.TrimPrefix(strings.ToLower(w.Target), "variables.")
+
+			receiver := strings.ToLower(call.Variable)
+			if lhs == receiver || strings.HasPrefix(lhs, receiver+"[") || (strings.EqualFold(lhs, target) && !strings.EqualFold(w.Target, target)) {
+				return ""
+			}
 		}
 
 		if !strings.EqualFold(w.Target, target) {
@@ -494,7 +528,11 @@ func installedCallback(pr *parser.ParseResult, call *parser.CallSite) string {
 			return ""
 		}
 
-		start, ok := lineOffset(pr.Content, scope.Start)
+		if scope.Start < 0 && (!template || pr.FuncScopeAt(w.Line).Start >= 0) {
+			return ""
+		}
+
+		start, ok := lineOffset(pr.Content, max(scope.Start, 0))
 		if !ok || start > w.Statement || !callbackStatement(pr.Content[start:w.Statement]) {
 			return ""
 		}
@@ -507,7 +545,10 @@ func installedCallback(pr *parser.ParseResult, call *parser.CallSite) string {
 		name := w.ValueText(pr.Content)
 		if lex.HasPrefixFold(name, "variables.") {
 			name = name[len("variables."):]
-		} else if pr.FuncDeclares(scope.Start, scope.End, name) {
+			if template && (!isIdent(name) || len(writesTo(writes[:i], name, writeRule{scopes: []string{"variables"}, compound: true})) > 0) {
+				return ""
+			}
+		} else if template || pr.FuncDeclares(scope.Start, scope.End, name) {
 			return ""
 		}
 

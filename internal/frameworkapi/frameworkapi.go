@@ -221,6 +221,11 @@ const mxunitPrefix = "mxunit."
 // configuration names, or "". The resolver asks it after the preset's own
 // set, and after everything on disk.
 func Namespaced(dotted string) string {
+	// Standalone WireBox exposes the ColdBox injector under /wirebox.
+	if strings.EqualFold(dotted, "wirebox.system.ioc.Injector") {
+		dotted = "coldbox.system.ioc.Injector"
+	}
+
 	// MXUnit is TestBox's compatibility layer: TestBox documents mapping
 	// /mxunit to testbox/system/compat, so mxunit.framework.TestCase is
 	// testbox.system.compat.framework.TestCase.
