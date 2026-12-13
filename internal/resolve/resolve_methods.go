@@ -40,6 +40,12 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 			return ""
 		}
 
+		if native := r.externalReceiver(call, pr); native != "" {
+			tr.hit(TargetBuiltin, native, nil)
+
+			return ""
+		}
+
 		return r.receiverlessReason(variable, call.Line, pr, baseDir, tr)
 	}
 
