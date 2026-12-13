@@ -472,6 +472,18 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 		return ""
 	}
 
+	// Templates can retain the explicit variables qualifier on a declared
+	// function. Keep assigned callbacks above and chained receivers below.
+	if strings.EqualFold(variable, "variables") && call.Component == "" && len(call.Chain) == 0 &&
+		strings.EqualFold(filepath.Ext(string(pr.URI)), ".cfm") {
+		if def := sameFileFunction(pr, funcName); def != nil {
+			tr.hit(TargetSameFile, "", def)
+			tr.addf("found variables.%s defined in this template", funcName)
+
+			return ""
+		}
+	}
+
 	// Qualified call — find the component from refs
 	comp := call.Component
 
