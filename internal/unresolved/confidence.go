@@ -54,6 +54,7 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 	if c.Category != CategoryVariable || c.Variable == "" {
 		return nil
 	}
+
 	if a.receiverRebound(site) {
 		return nil
 	}
