@@ -19,6 +19,14 @@ import (
 func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) string {
 	funcName, variable := call.FuncName, call.Variable
 
+	if comp == "" && strings.Contains(variable, ".") {
+		if def := r.aopBinding(pr, call, tr); def != nil {
+			tr.hit(TargetSameFile, "", def)
+
+			return ""
+		}
+	}
+
 	if comp == "" {
 		if guard := r.directCallbackGuard(pr, call); guard != "" {
 			tr.addf("%q is called immediately after `%s` checks for it — accepted as dynamic", funcName, guard)
@@ -30,12 +38,6 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 		if name := installedCallback(pr, call); name != "" {
 			tr.addf("%q was assigned the function %q — accepted as dynamic", funcName, name)
 			tr.hit(TargetDynamic, "", nil)
-
-			return ""
-		}
-
-		if def := r.aopBinding(pr, call, tr); def != nil {
-			tr.hit(TargetSameFile, "", def)
 
 			return ""
 		}
