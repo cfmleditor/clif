@@ -244,6 +244,11 @@ func (p *scriptParser) scanClosureBody(line int, params []string, recordParams b
 
 	defer func() {
 		if statements {
+			if p.baseOffset >= 0 && closing > byteFrom {
+				extra := p.ensureExtras()
+				extra.closureBodies = append(extra.closureBodies, [2]int{p.baseOffset + byteFrom, p.baseOffset + closing})
+			}
+
 			p.scopeToClosure(refsBefore, pendingBefore, p.baseLine+line, p.baseLine+last, byteFrom, p.sc.pos)
 		}
 	}()
@@ -279,4 +284,17 @@ func (p *scriptParser) scanClosureBody(line int, params []string, recordParams b
 	}
 
 	return last, closing
+}
+
+// OutsideDeclaringClosure reports whether a complete closure in this
+// parse contains the declaration byte but excludes the use byte.
+// An enclosing callback's locals stay visible to its nested callbacks.
+func (pr *ParseResult) OutsideDeclaringClosure(decl, use int) bool {
+	for _, body := range pr.closureBodies {
+		if body[0] < decl && decl < body[1] && (use <= body[0] || use >= body[1]) {
+			return true
+		}
+	}
+
+	return false
 }
