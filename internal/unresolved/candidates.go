@@ -146,7 +146,7 @@ func Category(reason string) string {
 		return CategoryVariable
 	case strings.Contains(reason, "has no component return type"):
 		return CategoryReturnType
-	case strings.HasPrefix(reason, "component "), strings.HasPrefix(reason, "chained on "),
+	case strings.HasPrefix(reason, resolve.AmbiguousImportReason), strings.HasPrefix(reason, "component "), strings.HasPrefix(reason, "chained on "),
 		strings.Contains(reason, "does not resolve"), strings.Contains(reason, "chain breaks"):
 		return CategoryObject
 	default:
@@ -199,6 +199,23 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 				}
 
 				c.Category = CategoryObject
+
+				continue
+			}
+
+			// Keep all imported classes, including ones missing the method.
+			// Method name evidence cannot decide which class was constructed.
+			if names, ok := strings.CutPrefix(c.Reason, resolve.AmbiguousImportReason); ok {
+				c.Category = CategoryObject
+
+				for name := range strings.SplitSeq(names, ", ") {
+					path := resolver.ComponentPath(name, filepath.Dir(file))
+					if path != "" {
+						c.Candidates = append(c.Candidates, Candidate{File: path, Confidence: ConfidenceLow, Basis: []string{"Wildcard import matches " + name}})
+					}
+				}
+
+				c.CandidateCount = len(c.Candidates)
 
 				continue
 			}

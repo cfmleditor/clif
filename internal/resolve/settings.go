@@ -11,6 +11,9 @@ import (
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
+// AmbiguousImportReason introduces the qualified names of competing imports.
+const AmbiguousImportReason = "ambiguous wildcard imports: "
+
 // Settings is everything a batch tool decides a resolver with: the .clif.json
 // (or the framework a project is assumed to be) reduced to plain fields.
 //
@@ -268,6 +271,7 @@ func (r *Resolver) ParseFile(file, content string, spec ParseSpec) *parser.Parse
 	}
 
 	if !spec.ByResolversOnly {
+		po.ImportPath = func(name string) string { return r.ComponentPath(name, filepath.Dir(file)) }
 		po.FuncLookup = r.FuncLookup(filepath.Dir(file))
 		po.BuiltinReturnLookup = r.BuiltinReturnLookupFor(file)
 	}

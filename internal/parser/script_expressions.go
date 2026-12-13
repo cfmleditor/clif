@@ -148,10 +148,8 @@ func (p *scriptParser) skipInlineComponentAttrs() bool {
 // parseImport records `import models.User;`, so a later `new User()` resolves
 // to models.User rather than to a component literally called User.
 //
-// Only the explicit form is recorded. `import models.*;` names a directory, and
-// which component a bare name then refers to is a question about what is on
-// disk — the parser has no filesystem and guessing would produce a confident
-// wrong path, so a wildcard import is left to resolve as it did.
+// Keep wildcard packages separate from explicit names. A bare constructor
+// can use one only when the workspace confirms the qualified component.
 func (p *scriptParser) parseImport() {
 	tok := p.sc.NextSkipComments()
 	if tok.Kind == TokString {
@@ -160,7 +158,19 @@ func (p *scriptParser) parseImport() {
 		return
 	}
 
-	path := p.readDottedPath(tok)
+	path := p.readPath(tok, true)
+	if pkg, ok := strings.CutSuffix(path, ".*"); ok {
+		if p.extras != nil && p.extras.importPath != nil && pkg != "" {
+			if p.imports == nil {
+				p.imports = make(map[string]string)
+			}
+
+			p.imports[path] = pkg
+		}
+
+		return
+	}
+
 	if path == "" {
 		return
 	}
@@ -209,12 +219,56 @@ func (p *scriptParser) applyImport(comp string) string {
 		return full
 	}
 
+	if p.extras != nil && p.extras.importPath != nil {
+		return p.wildcardComponent(comp)
+	}
+
 	return comp
+}
+
+// AmbiguousImport marks competing files. An ordinary component union
+// would let a method on just one alternative hide the ambiguity.
+const AmbiguousImport = "$ambiguousImport:"
+
+func (p *scriptParser) wildcardComponent(name string) string {
+	var matches []string
+
+	for key, pkg := range p.imports {
+		if strings.HasSuffix(key, ".*") {
+			matches = append(matches, pkg+"."+name)
+		}
+	}
+
+	slices.Sort(matches)
+
+	seen := map[string]bool{}
+
+	found := matches[:0]
+	for _, candidate := range matches {
+		if file := p.extras.importPath(candidate); file != "" && !seen[file] {
+			seen[file] = true
+
+			found = append(found, candidate)
+		}
+	}
+
+	switch len(found) {
+	case 0:
+		return name
+	case 1:
+		return found[0]
+	default:
+		return AmbiguousImport + strings.Join(found, ", ")
+	}
 }
 
 // readDottedPath continues a dotted path from an identifier already read,
 // returning "" if that token was not an identifier.
 func (p *scriptParser) readDottedPath(tok Token) string {
+	return p.readPath(tok, false)
+}
+
+func (p *scriptParser) readPath(tok Token, allowWildcard bool) string {
 	if tok.Kind != TokIdent {
 		return ""
 	}
@@ -228,6 +282,10 @@ func (p *scriptParser) readDottedPath(tok Token) string {
 			p.sc.NextSkipComments()
 
 			next := p.sc.NextSkipComments()
+			if allowWildcard && next.Kind == TokStar {
+				return comp.String() + ".*"
+			}
+
 			if next.Kind == TokIdent {
 				comp.writeDot()
 				comp.writeString(next.Value)

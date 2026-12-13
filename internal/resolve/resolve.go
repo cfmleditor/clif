@@ -550,6 +550,10 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 			comp = guarded
 		}
 	}
+
+	if names, ambiguous := strings.CutPrefix(comp, parser.AmbiguousImport); ambiguous {
+		return AmbiguousImportReason + names
+	}
 	// Walk any intermediate .method() hops between the resolved base and this
 	// call (e.g. "kpg.generateKeyPair().getPublic().getParams()" — comp here is
 	// kpg's own component; call.Chain lists "generateKeyPair", "getPublic", each

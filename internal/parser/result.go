@@ -41,6 +41,7 @@ type ParseResult struct {
 	SetterLookup        func(string) string                     // managed bean setter dependency → component
 	BeanLookup          func(string) string                     // optional bean name → dot-path lookup
 	PropertyBeanLookup  func(string, map[string]string) string  // optional factory property eligibility and identity
+	ImportPath          func(string) string                     // optional: qualified wildcard candidate to file
 	BuiltinReturnLookup func(string) string                     // optional: builtin function → return component
 	FuncLookup          func(component, funcName string) string // optional: resolve method return type from external components
 	expressionMappings  map[string]string                       // runtime expression → static value substitutions
@@ -206,6 +207,7 @@ type ParseOptions struct {
 	SetterLookup             func(name string) string // optional, only for factory-managed components
 	BeanLookup               func(name string) string // optional: resolve bean name → dot-path
 	PropertyBeanLookup       func(name string, attrs map[string]string) string
+	ImportPath               func(string) string                     // optional: qualified wildcard candidate to file
 	BuiltinReturnLookup      func(name string) string                // optional: resolve builtin function → return component
 	FuncLookup               func(component, funcName string) string // optional: resolve method return type from external components
 	ExpressionMappings       map[string]string                       // runtime expression → static value substitutions
@@ -373,6 +375,7 @@ func ParseWithOptions(fileURI uri.URI, content string, opts *ParseOptions) *Pars
 		PropertyBeanLookup:       opts.PropertyBeanLookup,
 		SetterLookup:             opts.SetterLookup,
 		ConstructorLookup:        opts.ConstructorLookup,
+		ImportPath:               opts.ImportPath,
 		BuiltinReturnLookup:      opts.BuiltinReturnLookup,
 		FuncLookup:               opts.FuncLookup,
 		expressionMappings:       opts.ExpressionMappings,
