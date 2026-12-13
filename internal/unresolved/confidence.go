@@ -27,6 +27,8 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		return nil
 	}
 
+	repeatedGetter := false
+
 	// A diagnostic has no byte offset. A chained call on the same line
 	// must not borrow evidence belonging to a direct call.
 	for i := range a.calls {
@@ -37,8 +39,23 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 				continue
 			}
 
+			if c.Category == CategoryVariable && s.HasSpan && !s.This && len(s.Chain) == 1 && len(site.Chain) == 1 && s.Chain[0] == site.Chain[0] {
+				repeatedGetter = true
+
+				continue
+			}
+
 			return nil
 		}
+	}
+
+	// Only the getter return is independent of which leaf call was recorded.
+	if repeatedGetter {
+		if a.receiverRebound(site) {
+			return nil
+		}
+
+		return a.getterReturn(site, fsys)
 	}
 
 	if c.Category == CategoryObject && engine != "adobe" {
@@ -102,7 +119,11 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 	}
 
 	if len(site.Chain) != 0 {
-		return a.javaChain(site)
+		if guess := a.javaChain(site); guess != nil {
+			return guess
+		}
+
+		return a.getterReturn(site, fsys)
 	}
 
 	methods := a.receiverMethods(site)
