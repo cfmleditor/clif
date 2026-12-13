@@ -588,3 +588,39 @@ func TestOptionsIsSourceFollowsAlsoSources(t *testing.T) {
 		t.Fatal("isSource does not follow SourceFile and AlsoSources")
 	}
 }
+
+func TestRepeatedComponentCallsKeepTheirSourceAndLocation(t *testing.T) {
+	dir := t.TempDir()
+	for file, src := range map[string]string{
+		"A.cfc": "component {function foo(){} function bar(){}}",
+		"B.cfc": "component {function foo(){} function bar(){}}",
+		"page.cfm": `<cfscript>
+ a=new A(); b=new B();
+ a.foo(); a.foo();
+ b.foo(); b.foo();
+ b.bar(); b.bar();
+ a.foo();
+ </cfscript>`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a, b := filepath.Join(dir, "A.cfc"), filepath.Join(dir, "B.cfc")
+	for _, tc := range []struct {
+		source string
+		count  int
+	}{{a, 3}, {b, 2}} {
+		got := findManyInFile(vfs.OS{}, filepath.Join(dir, "page.cfm"), []string{"foo", "bar"}, tc.source, map[string][]string{"bar": {b}}, testResolver(dir))
+		if len(got["foo"]) != tc.count || len(got["bar"]) != 2 {
+			t.Fatalf("%s: %+v", tc.source, got)
+		}
+
+		for key, entries := range got {
+			if entries[0].Start == entries[1].Start || entries[0].Line != entries[1].Line {
+				t.Errorf("%s: %+v", key, entries)
+			}
+		}
+	}
+}
