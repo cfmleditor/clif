@@ -64,6 +64,12 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 	}
 
 	if c.Category == CategoryMethod {
+		if declared, ok := methodMissingFrom(c.Reason); ok && len(site.Chain) == 0 && c.Variable != "" {
+			if path := a.resolver.ConstructorFieldTarget(a.pr, c.Variable, declared); path != "" && a.visibleMethods(fsys, path, []string{c.Function}) {
+				return inferred(ConfidenceLow, "constructor-argument", path, c.Variable+" declares "+declared+" but stores a required init argument", "Observed constructors pass a different component exposing "+c.Function+"()")
+			}
+		}
+
 		if guess := a.factoryBean(c, site, fsys); guess != nil {
 			return guess
 		}
