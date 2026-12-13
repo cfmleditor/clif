@@ -143,6 +143,10 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 		}
 	}
 
+	if comp == "" && r.wheelsRuntimeModel(pr, call, baseDir) {
+		comp = "wheels.Model"
+	}
+
 	if comp == "" && r.wheelsQueryOwner(pr, call, baseDir) {
 		tr.addf("Wheels passes the model instance to %q through init", variable)
 
