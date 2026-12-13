@@ -92,3 +92,32 @@ func TestCBSecurityHelpersComeFromTheirStubs(t *testing.T) {
 		t.Errorf("a method JwtService lacks was accepted: %q", got["jwtAuth.nope"])
 	}
 }
+
+func TestContentBoxCSRFHelpers(t *testing.T) {
+	dir := t.TempDir()
+
+	const handler = `component { function run(){ csrfToken(); csrfVerify("x"); csrfField(); csrf(); csrfRotate(); csrfTypo(); } }`
+	writeFiles(t, dir, map[string]string{
+		"handlers/Main.cfc": handler,
+		"views/form.cfm":    `<cfoutput>#csrfToken()#</cfoutput>`,
+		"models/User.cfc":   handler,
+	})
+
+	scope := func(path string) bool {
+		path = filepath.ToSlash(path)
+
+		return strings.Contains(path, "/handlers/") || strings.Contains(path, "/views/")
+	}
+	scan := func(preset, page string) map[string]string {
+		return reasonsWith(t, &Resolver{HelperScope: scope, Stubs: frameworkapi.For([]string{preset})}, dir, page)
+	}
+	expectReasons(t, scan("contentbox", "handlers/Main.cfc"), map[string]string{
+		"csrfToken": "", "csrfVerify": "", "csrfField": "", "csrf": "", "csrfRotate": "",
+		"csrfTypo": "no qualifier, not in file",
+	})
+	expectReasons(t, scan("contentbox", "views/form.cfm"), map[string]string{"csrfToken": ""})
+
+	if scan("coldbox", "handlers/Main.cfc")["csrfVerify"] == "" || scan("contentbox", "models/User.cfc")["csrfToken"] == "" {
+		t.Error("module helpers escaped their preset or helper scope")
+	}
+}
