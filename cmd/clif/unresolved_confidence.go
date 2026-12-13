@@ -54,11 +54,42 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 		if _, err := fmt.Fprintf(out, "[unresolved] %s:%d: %s (%s)\n", c.File, c.Line+1, c.CallText(), c.Reason); err != nil {
 			return err
 		}
+
+		if err := writePossibleTargets(out, c.MethodEvidence); err != nil {
+			return err
+		}
 	}
 
 	for i := range audit.InferredCalls {
 		c := &audit.InferredCalls[i]
 		if _, err := fmt.Fprintf(out, "[inferred] %s:%d: %s -> %s (%s, %s confidence, ownership unproven) %s [%s]\n", c.File, c.Line+1, c.CallText(), c.Inference.Target, c.Inference.Policy, c.Inference.Level, strings.Join(c.Inference.Evidence, ", "), c.Reason); err != nil {
+			return err
+		}
+
+		if err := writePossibleTargets(out, c.MethodEvidence); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func writePossibleTargets(out io.Writer, e *unresolved.MethodEvidence) error {
+	if e == nil || len(e.PossibleTargets) == 0 {
+		return nil
+	}
+
+	if _, err := fmt.Fprintf(out, "  %d possible targets for %s (ownership unproven)\n", len(e.PossibleTargets), e.Function); err != nil {
+		return err
+	}
+
+	for _, t := range e.PossibleTargets {
+		suffix := ""
+		if t.Generated {
+			suffix = " (generated accessor)"
+		}
+
+		if _, err := fmt.Fprintf(out, "    %s:%d:%d%s\n", t.File, t.Line+1, t.Column+1, suffix); err != nil {
 			return err
 		}
 	}

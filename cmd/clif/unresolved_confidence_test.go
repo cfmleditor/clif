@@ -76,3 +76,19 @@ func TestConfidenceOutput(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestConfidenceShowsEveryAmbiguousLocation(t *testing.T) {
+	e := &unresolved.MethodEvidence{Function: "shared", PossibleTargets: []unresolved.SourceTarget{{File: "A.cfc"}, {File: "B.cfc", Line: 8, Column: 3, Generated: true}}}
+	rep := &unresolved.Report{Calls: []unresolved.Call{{Function: "shared", MethodEvidence: e}}}
+
+	var out, summary bytes.Buffer
+	if err := writeConfidence(&out, &summary, rep, false); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"[unresolved]", "2 possible targets for shared (ownership unproven)", "A.cfc:1:1", "B.cfc:9:4 (generated accessor)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatal(out.String())
+		}
+	}
+}

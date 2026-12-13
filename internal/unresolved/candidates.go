@@ -1,6 +1,7 @@
 package unresolved
 
 import (
+	"cmp"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -50,16 +51,26 @@ type Candidate struct {
 	Basis      []string `json:"basis"`
 }
 
+// SourceTarget is an indexed name match. Positions are zero-based, with
+// columns in UTF-16 code units when the identifier range is available.
+type SourceTarget struct {
+	File      string `json:"file"`
+	Line      uint32 `json:"line"`
+	Column    uint32 `json:"column"`
+	Generated bool   `json:"generated,omitempty"`
+}
+
 // MethodEvidence describes declarations in the scan's index, not runtime
 // existence or a proven call-to-definition relationship. Generated source
 // accessors count as source declarations; framework stubs do not.
 type MethodEvidence struct {
-	Function            string `json:"function"`
-	IndexedDeclarations int    `json:"indexedDeclarations"`
-	SourceDeclarations  int    `json:"sourceDeclarations"`
-	NameStatus          string `json:"nameStatus"`
-	Relationship        string `json:"relationship"`
-	Ownership           string `json:"ownership"`
+	PossibleTargets     []SourceTarget `json:"possibleTargets,omitempty"`
+	Function            string         `json:"function"`
+	IndexedDeclarations int            `json:"indexedDeclarations"`
+	SourceDeclarations  int            `json:"sourceDeclarations"`
+	NameStatus          string         `json:"nameStatus"`
+	Relationship        string         `json:"relationship"`
+	Ownership           string         `json:"ownership"`
 }
 
 func missingMethodName(c *Call) string {
@@ -72,19 +83,33 @@ func missingMethodName(c *Call) string {
 
 func (a *annotator) methodEvidence(c *Call) *MethodEvidence {
 	name := missingMethodName(c)
-	source := 0
+
+	var targets []SourceTarget
 
 	for _, def := range a.resolver.Index.Lookup(name) {
 		if def.URI.IsFile() && !frameworkapi.IsStub(fileuri.Path(def.URI)) {
-			source++
+			target := SourceTarget{File: fileuri.Path(def.URI), Line: def.Line, Generated: def.Generated}
+			if def.NameEndCol != 0 {
+				target.Line = def.NameLine
+				target.Column = def.NameCol
+			}
+
+			targets = append(targets, target)
 		}
 	}
+
+	source := len(targets)
 
 	status := "no-source-declaration"
 	if source == 1 {
 		status = "unique-source-declaration"
+		targets = nil
 	} else if source > 1 {
 		status = "ambiguous-source-declarations"
+		// List all declarations independently of the ranked receiver sample.
+		slices.SortFunc(targets, func(a, b SourceTarget) int {
+			return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
+		})
 	}
 
 	relationship := "binding-unproven"
@@ -109,7 +134,7 @@ func (a *annotator) methodEvidence(c *Call) *MethodEvidence {
 
 	return &MethodEvidence{
 		Function: name, IndexedDeclarations: a.resolver.Index.CountFunctions(name),
-		SourceDeclarations: source, NameStatus: status,
+		PossibleTargets: targets, SourceDeclarations: source, NameStatus: status,
 		Relationship: relationship, Ownership: "unproven",
 	}
 }
