@@ -1198,6 +1198,8 @@ func docBlock(doc, indent string) string {
 	b.WriteString(indent + "/**\n")
 
 	for l := range strings.SplitSeq(doc, "\n") {
+		l = strings.TrimRight(l, " \t\r")
+
 		l = strings.ReplaceAll(l, "*/", "* /")
 		if l == "" {
 			b.WriteString(indent + " *\n")
