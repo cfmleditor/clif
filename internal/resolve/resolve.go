@@ -108,14 +108,16 @@ type Resolver struct {
 // the index: InvalidatePaths starts them all again at once by resetting this
 // struct, so a cache added here cannot be left out of the reset.
 type pathCaches struct {
-	appRootCache        map[string]string                     // dir → Application.cfc root
-	appNameCache        map[string]bool                       // dir → an Application file there names an application
-	slugCache           map[string]string                     // dir → its box.json slug, "" for none
-	resolveCache        sync.Map                              // component+"\t"+baseDir → file path; read on every call, so lock-free
-	includeCache        map[string]string                     // include path+"\t"+including directory → template
-	interfaceCache      map[string]bool                       // component file → whether it declares an interface
-	dirCache            *cfpath.DirCache                      // directory listings behind those resolutions
-	incGraph            *includeGraph                         // the index's cfincludes, rebuilt when they change
+	appRootCache   map[string]string // dir → Application.cfc root
+	appNameCache   map[string]bool   // dir → an Application file there names an application
+	slugCache      map[string]string // dir → its box.json slug, "" for none
+	resolveCache   sync.Map          // component+"\t"+baseDir → file path; read on every call, so lock-free
+	includeCache   map[string]string // include path+"\t"+including directory → template
+	interfaceCache map[string]bool   // component file → whether it declares an interface
+	dirCache       *cfpath.DirCache  // directory listings behind those resolutions
+	incGraph       *includeGraph     // the index's cfincludes, rebuilt when they change
+	// Tasks are read once per workspace configuration.
+	commandTasks        map[string]bool
 	implicitCache       map[string]string                     // path → ImplicitExtends(path)
 	helpers             *helperSet                            // application helper templates, per set of config files
 	wb                  *wireboxWorkspace                     // what ModuleConfig.cfc and config/WireBox.cfc say about ids, per set of files
@@ -504,6 +506,16 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 
 	if comp == "" {
 		comp = r.lateReceiverComponent(call, pr, baseDir, tr)
+	}
+
+	if comp == "" && strings.EqualFold(call.Variable, "application[]") {
+		comp = r.bootstrapController(pr, call)
+	}
+
+	// A Java object class lookup provides a concrete Class even when the
+	// indexed value itself is unknown. Leave user-defined getClass alone.
+	if comp == "" && len(call.Chain) > 0 && strings.HasSuffix(call.Variable, "[]") && strings.EqualFold(parser.CallHopName(call.Chain[0]), "getClass") && queryCellClass(pr, call) {
+		comp = nativetype.Type("object")
 	}
 
 	if comp == "" && r.requestListConversion(call) {

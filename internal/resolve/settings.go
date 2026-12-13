@@ -121,6 +121,8 @@ func NewResolver(fsys vfs.FS, idx *index.Index, s *Settings) *Resolver {
 		InterpolateAllText:       s.InterpolateAllText,
 	}
 
+	r.commandTasks = commandBoxTasks(r)
+
 	if r.NativeEngine == "" && detectsLucee(fsys, s.WorkspaceFolders) {
 		r.NativeEngine = "lucee"
 	}

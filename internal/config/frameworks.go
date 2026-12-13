@@ -626,6 +626,10 @@ func ImplicitExtends(frameworks []string) func(path string) string {
 		name := filepath.Base(path)
 		dirPath := filepath.ToSlash(filepath.Dir(path))
 
+		if wheels && strings.HasSuffix("/"+strings.ToLower(filepath.ToSlash(path)), "/tools/vscode-ext/assets/templates/controller.cfc") {
+			return "wheels.Controller"
+		}
+
 		// Global.$lockedLoadRoutes includes the internal GUI and browser
 		// fixtures. The test runner includes its routes through application.wo.
 		// Other applications' public and tests directories are unrelated.
