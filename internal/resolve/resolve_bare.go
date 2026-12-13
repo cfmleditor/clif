@@ -63,6 +63,16 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 	return "no qualifier, not in file"
 }
 
+func sameFileFunction(pr *parser.ParseResult, funcName string) *parser.FunctionDef {
+	for i := range pr.Funcs {
+		if strings.EqualFold(pr.Funcs[i].Name, funcName) {
+			return &pr.Funcs[i]
+		}
+	}
+
+	return nil
+}
+
 // bareCallInComponent reports whether an unqualified call is to a function the
 // component has of its own or by inheritance, recording where it landed: this
 // file, a function-reference local, the extends chain, the framework's virtual
@@ -70,13 +80,11 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) bool {
 	funcName := call.FuncName
 
-	for i := range pr.Funcs {
-		if strings.EqualFold(pr.Funcs[i].Name, funcName) {
-			tr.hit(TargetSameFile, "", &pr.Funcs[i])
-			tr.addf("found %q defined in this file", funcName)
+	if def := sameFileFunction(pr, funcName); def != nil {
+		tr.hit(TargetSameFile, "", def)
+		tr.addf("found %q defined in this file", funcName)
 
-			return true
-		}
+		return true
 	}
 
 	// A bare call whose name matches a declared local variable or argument in
