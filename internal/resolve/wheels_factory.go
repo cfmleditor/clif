@@ -61,6 +61,10 @@ func (r *Resolver) wheelsFactoryReturnFor(def *parser.FunctionDef, expression, b
 	original := r.wheelsPlanFunc(global, def.Name)
 	if original != nil && original.URI == def.URI {
 		kind := strings.ToLower(def.Name)
+		if kind == "$getchannelengine" {
+			return r.wheelsChannelReturn(def, source.body, args, baseDir)
+		}
+
 		if kind == "model" {
 			return r.wheelsModelReturn(global, def, args, baseDir, component)
 		}
