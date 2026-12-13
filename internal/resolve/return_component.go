@@ -181,6 +181,10 @@ func (r *Resolver) returnComponentOfWithVisiting(fd *parser.FunctionDef, depth i
 	}
 
 	if fd.ReturnComponent == "" || fd.ReturnComponent == "$any" {
+		if ret := r.wireBoxRegistrationReturn(fd); ret != "" {
+			return ret
+		}
+
 		if ret := r.wheelsFixedMapperReturn(fd); ret != "" {
 			return ret
 		}
