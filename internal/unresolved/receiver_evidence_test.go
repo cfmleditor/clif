@@ -18,6 +18,7 @@ func TestReceiverEvidence(t *testing.T) {
 
 	for _, tc := range []struct{ name, body, extra, policy string }{
 		{"reflection", "item.getClass().getName();", "", "java-reflection"},
+		{"carriage returns", "\ritem.getClass().getName();\r", "", "java-reflection"},
 		{"not reflection", "item.getClass(1).getName();", "", ""},
 		{"bcrypt", `variables.opts.bCrypt=createObject("java","BCrypt").init();var settings=variables.opts;settings.bCrypt.checkpw(y,z);`, "", "bcrypt-api"},
 		{"isolated", "settings.bCrypt.checkpw(y,z);", "", ""},

@@ -67,6 +67,12 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 			return ""
 		}
 
+		if def := r.returnedMethod(call, pr, baseDir); def != nil {
+			tr.hit(TargetComponent, fileuri.Path(def.URI), def)
+
+			return ""
+		}
+
 		return r.receiverlessReason(variable, call.Line, pr, baseDir, tr)
 	}
 
@@ -162,6 +168,12 @@ func (r *Resolver) methodAccepted(comp string, call *parser.CallSite, pr *parser
 		return true
 	}
 
+	if def := r.returnedMethod(call, pr, baseDir); def != nil {
+		tr.hit(TargetComponent, fileuri.Path(def.URI), def)
+
+		return true
+	}
+
 	if def := r.registeredAssertion(comp, call, pr, baseDir); def != nil {
 		tr.addf("%q is an assertion installed by the selected TestBox setup", funcName)
 		tr.hit(TargetComponent, comp, def)
@@ -237,6 +249,13 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 	// catch-all turning getInjectorController() into acme.injectorcontroller —
 	// so saying so points at the config rather than at the code.
 	if !r.componentExists(comp, baseDir) {
+		if def := r.subcomponentMethod(comp, funcName, baseDir); def != nil {
+			tr.hit(TargetComponent, comp, def)
+			tr.addf("found %q in named subcomponent %q", funcName, comp)
+
+			return ""
+		}
+
 		if r.NativeEngine != "adobe" && luceeRuntimeStatic(comp, call, pr) {
 			tr.hit(TargetBuiltin, comp, nil)
 

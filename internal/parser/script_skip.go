@@ -357,7 +357,23 @@ func (p *scriptParser) skipLiteralGroup() bool {
 		return false
 	}
 
-	p.sc.NextSkipComments() // consume { or [
+	open := p.sc.NextSkipComments() // consume { or [
+	// An empty [] cannot be an ordered struct. Preserve the receiver and
+	// each return hop instead of reading the first member as a bare call.
+	if open.Kind == TokLBracket && p.sc.PeekSkipComments().Kind == TokRBracket {
+		p.sc.NextSkipComments()
+
+		if p.sc.PeekSkipComments().Kind == TokDot {
+			caller := ""
+			if p.inFunc.in && len(p.funcs) > 0 {
+				caller = p.currentFunc().Name
+			}
+
+			p.walkBareCallHops(caller, NativeTypePrefix+"array", "")
+		}
+
+		return true
+	}
 
 	depth := 1
 
