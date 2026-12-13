@@ -230,6 +230,12 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 	// catch-all turning getInjectorController() into acme.injectorcontroller —
 	// so saying so points at the config rather than at the code.
 	if !r.componentExists(comp, baseDir) {
+		if r.NativeEngine != "adobe" && luceeRuntimeStatic(comp, call, pr) {
+			tr.hit(TargetBuiltin, comp, nil)
+
+			return ""
+		}
+
 		// Unless a resolver marked dynamicIfMissing produced it: that is a
 		// broad pattern's guess, and a guess that names nothing says the value
 		// is not one of the components it was written for — not that one is

@@ -631,6 +631,10 @@ func (r *Resolver) directCallbackGuard(pr *parser.ParseResult, call *parser.Call
 		return ""
 	}
 
+	if guard := callableGuard(pr, call, at); guard != "" {
+		return guard
+	}
+
 	const space = " \t\r\n"
 
 	before, ok := strings.CutSuffix(strings.TrimRight(pr.Content[:at], space), "{")

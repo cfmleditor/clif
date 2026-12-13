@@ -29,6 +29,7 @@ func TestInferenceKeepsStrictFindings(t *testing.T) {
 		{"named", "articleService.getTitle();", "", 1},
 		{"one name wins", "articleService.getTitle();", "component {function getTitle(){}}", 1},
 		{"bare tie", "getBody();", "component {function getBody(){}}", 0},
+		{"interface and implementation", "getBody();", "interface {public function getBody();}", 1},
 		{"wrong owner", "var item=new Other();item.getBody();", "component {}", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -71,7 +72,7 @@ func TestInferenceKeepsStrictFindings(t *testing.T) {
 					wantLevel := "high"
 
 					switch tc.name {
-					case "one method", "bare", "repeated bare":
+					case "one method", "bare", "repeated bare", "interface and implementation":
 						wantLevel = "low"
 					case "named", "one name wins":
 						wantLevel = "medium"
@@ -122,6 +123,9 @@ func TestConfidenceRuntimeEvidence(t *testing.T) {
 		{"guard", db, "", "engine-fallback", 1},
 		{"lucee", db, "lucee", "", 0},
 		{"inverted", strings.Replace(db, "if (", "if (!", 1), "", "", 0},
+		{"mail", "component {function run(item){item.getCount();item.getBodyPart(0).getContent();}}", "", "java-chain", 1},
+		{"isolated chain", "component {function run(item){item.getBodyPart(0).getContent();}}", "", "", 0},
+		{"different receiver", "component {function run(item,other){other.getCount();item.getBodyPart(0).getContent();}}", "", "", 0},
 		{"path", watch, "", "java-return", 3},
 		{"different name", strings.ReplaceAll(watch, "file", "folder"), "", "java-return", 3},
 		{"other caller", strings.Replace(watch, "listen(file", "relisten(file", 1), "", "", 0},

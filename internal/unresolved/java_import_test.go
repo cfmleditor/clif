@@ -1,0 +1,75 @@
+package unresolved
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/vfs"
+)
+
+func TestJavaImportEvidence(t *testing.T) {
+	for _, tc := range []struct{ src, target string }{
+		{"import org.apache.poi.Version; var x=Version::getVersion();", "org.apache.poi.Version"},
+		{"import 'org.apache.poi.Version'; var x=Version::getVersion();", "org.apache.poi.Version"},
+		{"import java.util.*; var map=new HashMap(); map.size();", "java.util.HashMap"},
+		{"var x=System::setProperty('a','b');", "java.lang.System"},
+		{"import other.System; var x=System::setProperty('a','b');", ""},
+		{"import other.Version; import org.apache.poi.Version; var x=Version::getVersion();", ""},
+		{"/* import org.apache.poi.Version; */var x=Version::getVersion();", ""},
+		{"if(true){import org.apache.poi.Version;} var x=Version::getVersion();", ""},
+		{"import org.apache.poi.Version; var x=Version::getVersions();", ""},
+		{"import org.apache.poi.Version; var v=new Version(); v.getVersion();", ""},
+		{"import java.util.*; var x=HashMap::size();", ""},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			dir := t.TempDir()
+
+			p := filepath.Join(dir, "Demo.cfc")
+			if err := os.WriteFile(p, []byte("component { function run(){"+tc.src+"} }"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			files := []string{p}
+
+			r := Scan(vfs.OS{}, files, files, &Options{Confidence: true, WorkspaceFolders: []string{dir}})
+			if len(r.Calls) != 1 {
+				t.Fatalf("calls: %+v", r.Calls)
+			}
+
+			i := r.Calls[0].Inference
+			if tc.target == "" && i != nil || tc.target != "" && (i == nil || i.Target != tc.target) {
+				t.Fatalf("got %+v, want %q", i, tc.target)
+			}
+		})
+	}
+}
+
+func TestReflectionChainEvidence(t *testing.T) {
+	const src = `component {function run(item){item.getName();var obj=item.getConstructor([1]).newInstance([2]);}}`
+
+	pr := parser.ParseWithOptions("file:///demo.cfc", src, &parser.ParseOptions{ExtractCalls: true})
+
+	a := annotator{calls: pr.AllCalls()}
+	for i := range a.calls {
+		site := &a.calls[i]
+		if site.FuncName != "newInstance" {
+			continue
+		}
+
+		got := a.javaChain(site)
+		if got == nil || got.Target != "java.lang.reflect.Constructor" {
+			t.Fatal(got)
+		}
+
+		site.Variable = "other"
+		if a.javaChain(site) != nil {
+			t.Fatal("different receiver")
+		}
+
+		return
+	}
+
+	t.Fatal("missing constructor chain")
+}
