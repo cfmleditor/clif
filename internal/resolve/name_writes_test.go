@@ -195,7 +195,7 @@ func readInstanceGuard(t *testing.T, text string) string {
 }
 
 func readQuotedNameLines(_ *testing.T, text string) string {
-	return fmt.Sprint(quotedNameLines(parser.Parse("file:///t/C.cfc", text), "Templates"))
+	return fmt.Sprint(quotedNameLines(parser.Parse("file:///t/C.cfc", text), "Templates", ""))
 }
 
 func readFieldWrites(t *testing.T, text string) string {
