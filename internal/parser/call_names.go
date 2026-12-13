@@ -95,6 +95,7 @@ func (l *localNames) clone() *localNames {
 // one pointer: a slice here moved the struct up a size class
 // (TestParserStructsKeepTheirSize).
 type scriptExtras struct {
+	importPath    func(string) string
 	closureBodies [][2]int
 	// cols turns the offsets of declarations into columns in order, so many
 	// on one line do not each measure it (columnCursor).

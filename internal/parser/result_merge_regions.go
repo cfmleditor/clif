@@ -3,6 +3,7 @@ package parser
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
 )
@@ -75,6 +76,12 @@ func (pr *ParseResult) mergeScriptRegion(r *Region, tagScopes []FuncScope, open 
 	// A body's walk starts where the whole walk had read the file's imports.
 	if ctx := pr.bodies.context; ctx != nil && len(ctx.imports) > 0 {
 		sp.imports = maps.Clone(ctx.imports)
+	}
+
+	// Only regions containing a possible wildcard or inheriting imports
+	// from the outer walk need the workspace lookup.
+	if pr.ImportPath != nil && (len(sp.imports) > 0 || strings.Contains(r.Text, "*")) {
+		sp.ensureExtras().importPath = pr.ImportPath
 	}
 
 	refsFrom := pr.refsMark()

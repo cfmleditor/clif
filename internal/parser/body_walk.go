@@ -702,6 +702,7 @@ func (pr *ParseResult) walkBody(body FuncScope, shallow, calls bool) *ParseResul
 		SetterLookup:             pr.SetterLookup,
 		BeanLookup:               pr.BeanLookup,
 		PropertyBeanLookup:       pr.PropertyBeanLookup,
+		ImportPath:               pr.ImportPath,
 		BuiltinReturnLookup:      pr.BuiltinReturnLookup,
 		FuncLookup:               pr.FuncLookup,
 		ExpressionMappings:       pr.expressionMappings,
@@ -804,8 +805,9 @@ func (pr *ParseResult) memberRefs() map[fnKey][]ComponentRef {
 			Resolvers: pr.Resolvers, PropertyResolvers: pr.PropertyResolvers,
 			FuncLookup: pr.FuncLookup, BeanLookup: pr.BeanLookup,
 			SetterLookup: pr.SetterLookup, ConstructorLookup: pr.ConstructorLookup,
-			PropertyBeanLookup: pr.PropertyBeanLookup, BuiltinReturnLookup: pr.BuiltinReturnLookup,
-			ExpressionMappings: pr.expressionMappings, ServicePropertyResolvers: pr.ServicePropertyResolvers,
+			PropertyBeanLookup: pr.PropertyBeanLookup, ImportPath: pr.ImportPath,
+			BuiltinReturnLookup: pr.BuiltinReturnLookup,
+			ExpressionMappings:  pr.expressionMappings, ServicePropertyResolvers: pr.ServicePropertyResolvers,
 		})
 		pr.memberSnapshotContent = pr.Content
 	}
