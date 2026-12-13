@@ -59,8 +59,24 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		return nil
 	}
 
+	if guess := a.nestedCallback(site, fsys); guess != nil {
+		return guess
+	}
+
 	if a.receiverRebound(site) {
 		return nil
+	}
+
+	if guess := a.controllerService(site); guess != nil {
+		return guess
+	}
+
+	if guess := a.getterSource(c, site, fsys); guess != nil {
+		return guess
+	}
+
+	if guess := a.runtimeReceiver(site); guess != nil {
+		return guess
 	}
 
 	if guess := a.javaPath(site); guess != nil {
