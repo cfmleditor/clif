@@ -41,6 +41,10 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		}
 	}
 
+	if c.Category == CategoryObject && engine != "adobe" {
+		return a.javaImport(c, site)
+	}
+
 	if c.Category == CategoryMethod {
 		if engine != "lucee" {
 			if guess := a.dbInfoFallback(c, site); guess != nil {
@@ -64,7 +68,7 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 	}
 
 	if len(site.Chain) != 0 {
-		return nil
+		return a.javaChain(site)
 	}
 
 	methods := a.receiverMethods(site)
@@ -156,6 +160,10 @@ func (a *annotator) bareInference(c *Call, site *parser.CallSite, fsys vfs.FS) *
 	}
 
 	candidate := a.preferredSource(c)
+	if candidate == nil {
+		candidate = soleImplementation(fsys, c)
+	}
+
 	if candidate == nil || !a.visibleMethods(fsys, candidate.File, []string{c.Function}) {
 		return nil
 	}
@@ -369,4 +377,42 @@ func (a *annotator) pathArgument(site *parser.CallSite) bool {
 	}
 
 	return false
+}
+
+// Interface declarations describe the API but supply no bare function body.
+// Never break a tie when the list was truncated or an owner is unknown.
+func soleImplementation(fsys vfs.FS, c *Call) *Candidate {
+	if len(c.Candidates) < 2 || len(c.Candidates) != c.CandidateCount {
+		return nil
+	}
+
+	var impl *Candidate
+
+	for _, candidate := range c.Candidates {
+		data, err := fsys.ReadFile(candidate.File)
+		if err != nil {
+			return nil
+		}
+
+		header, ok := parser.ComponentOutline(string(data))
+		if !ok {
+			return nil
+		}
+
+		if header.IsInterface {
+			continue
+		}
+
+		if impl != nil {
+			return nil
+		}
+
+		impl = &candidate
+	}
+
+	if impl != nil {
+		impl.Basis = append([]string{"All other candidates are interfaces"}, impl.Basis...)
+	}
+
+	return impl
 }
