@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,5 +32,41 @@ func TestNegativeTestSection(t *testing.T) {
 	}
 	if negativeTestSection("", fs) != "" || negativeTestSection(t.TempDir(), fs) != "" {
 		t.Fatal("unrelated root")
+	}
+}
+
+func TestPatternsAcrossScans(t *testing.T) {
+	old := relRoot
+	defer func() { relRoot = old }()
+
+	b := make(batches)
+	b.add("old", []finding{{Function: "unknown"}})
+
+	if b.markdown() != "" {
+		t.Fatal("legacy reports have no method evidence")
+	}
+
+	var fs []finding
+
+	data := []byte(`[
+	{"file":"/one/a.cfc","category":"variable","variable":"Svc","methodEvidence":{"function":"first","relationship":"receiver","nameStatus":"unique"}},
+	{"file":"/one/a.cfc","category":"variable","variable":"svc","methodEvidence":{"function":"second","relationship":"receiver","nameStatus":"unique"}},
+	{"file":"/one/a.cfc","category":"method","methodEvidence":{"function":"missing","relationship":"binding","nameStatus":"none"}}
+	]`)
+	if err := json.Unmarshal(data, &fs); err != nil {
+		t.Fatal(err)
+	}
+
+	relRoot = "/one"
+
+	b.add("one", fs)
+
+	relRoot = "/two"
+	fs[0].File = "/two/a.cfc"
+	b.add("two", fs[:1])
+
+	want := "| receiver / unique | 3 | 2 × one/a.cfc · svc<br>1 × two/a.cfc · svc |\n| binding / none | 1 | 1 × one/a.cfc · missing() |"
+	if got := b.markdown(); !strings.Contains(got, want) {
+		t.Fatal(got)
 	}
 }
