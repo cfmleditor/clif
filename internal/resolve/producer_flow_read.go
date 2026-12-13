@@ -75,6 +75,14 @@ func (e *producerEvaluation) read(path string, env producerEnvironment) producer
 		return producerUnknown()
 	}
 
+	if scope, _, ok := strings.Cut(path, "."); ok && slices.Contains(sharedScopes, scope) {
+		if _, escaped := env["@"+scope]; escaped {
+			return producerUnknown()
+		}
+
+		return e.sharedPath(path)
+	}
+
 	name := strings.TrimPrefix(strings.TrimPrefix(path, "variables."), "this.")
 	if name == path {
 		return producerUnknown()
@@ -420,4 +428,39 @@ func (e *producerEvaluation) methodOwner() string {
 	}
 
 	return fileuri.Path(e.fd.URI)
+}
+
+// A configured shared variable is also a typed value when a method
+// returns it. Require every matching name rule to identify the same file.
+func (e *producerEvaluation) sharedPath(path string) producerValue {
+	target := ""
+
+	for i := range e.resolver.Resolvers {
+		rule := &e.resolver.Resolvers[i]
+		if !rule.NameOnly || !rule.Anchored || rule.Matcher == nil {
+			continue
+		}
+
+		captures, matched := rule.Matcher.Match(path)
+		if !matched {
+			continue
+		}
+
+		if rule.NoFollow || len(captures) != 0 || rule.Resolve == "" || strings.Contains(rule.Resolve, "|") {
+			return producerUnknown()
+		}
+
+		file := e.resolver.ComponentPath(rule.Resolve, e.baseDir)
+		if file == "" || target != "" && target != file {
+			return producerUnknown()
+		}
+
+		target = file
+	}
+
+	if target == "" {
+		return producerUnknown()
+	}
+
+	return producerValue{components: []string{target}}
 }
