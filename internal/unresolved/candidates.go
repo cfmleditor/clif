@@ -176,6 +176,10 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 
 			if site := matchingSite(sites, c); site != nil {
 				a.annotate(c, site)
+
+				if opt.Confidence {
+					c.Inference = a.infer(c, site, fsys, resolver.NativeEngine)
+				}
 			} else {
 				c.Category = Category(c.Reason)
 				c.MethodEvidence = a.methodEvidence(c)
@@ -219,6 +223,7 @@ func parallel(items []string, fn func(string)) {
 
 // annotator holds what one file's findings are annotated from.
 type annotator struct {
+	access              map[string]map[string]bool
 	receiverRoles       bool
 	unlimitedCandidates bool
 	resolver            *resolve.Resolver

@@ -268,6 +268,21 @@ Global name uniqueness and a sole compatible receiver candidate are different:
 several components may declare one name, while only one answers all the
 receiver's observed methods. Neither establishes the receiver's origin.
 
+Run `clif unresolved --confidence --json ./src` to review three groups.
+`resolved` keeps the ordinary scan's count, including its existing dynamic
+and heuristic rules. `inferredCalls` contains provisional matches with the
+original diagnostic, proposed target, policy, evidence and unproven ownership.
+`calls` contains the remaining unresolved findings. The counts satisfy
+`strictFindings = inferred + unresolved`. Omit `--json` for labelled text.
+
+Inference looks for a sole high-confidence component matching multiple
+methods or a matching scoped name, a distinctive native method group,
+a Java File-to-Path handoff, or a guarded DBInfo engine fallback.
+A local DBInfo component can still shadow the runtime implementation.
+These assumptions affect only this report. They leave editor diagnostics
+and default scans unchanged. Use this mode separately from `--global-defs`,
+`--write`, `--known-issues`, speculative modes and `--assume-open-world`.
+
 `--speculative-methods` adds more liberal per-call shortcuts to workspace source
 declarations, including calls whose selected receiver lacks the method and final
 methods behind broken upstream chains. It chooses the nearest declaration,
