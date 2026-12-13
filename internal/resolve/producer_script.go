@@ -289,13 +289,58 @@ func (p *producerScript) loopStatement() producerNode {
 		return producerNode{}
 	}
 
-	body := []producerNode{p.statement()}
+	body := []producerNode{p.loopBody()}
 
 	if producerConditionMutation(header) {
 		return producerNode{kind: "unsafe"}
 	}
 
 	return producerNode{kind: "loop", target: target, body: body, header: producerText(header)}
+}
+
+// A leading "if (skip) continue;" in a braced loop is equivalent to
+// "if (skip) {} else { rest }". Keep the skipped path for the next
+// iteration. Other jumps still invalidate the plan.
+func (p *producerScript) loopBody() producerNode {
+	t := p.tokens[p.position:]
+	if len(t) < 3 || t[0].Kind != parser.TokLBrace || !strings.EqualFold(t[1].Value, "if") {
+		return p.statement()
+	}
+	// Probe on a copy so unmatched forms use the ordinary statement parser.
+	probe := *p
+	probe.position += 2
+
+	condition := probe.takeParens()
+	if len(condition) == 0 {
+		return p.statement()
+	}
+
+	tail := probe.tokens[probe.position:]
+	switch {
+	case len(tail) >= 2 && strings.EqualFold(tail[0].Value, "continue") && tail[1].Kind == parser.TokSemicolon:
+		probe.position += 2
+	case len(tail) >= 4 && tail[0].Kind == parser.TokLBrace && strings.EqualFold(tail[1].Value, "continue") && tail[2].Kind == parser.TokSemicolon && tail[3].Kind == parser.TokRBrace:
+		probe.position += 4
+	default:
+		return p.statement()
+	}
+
+	if probe.position >= len(p.tokens) || strings.EqualFold(p.tokens[probe.position].Value, "else") {
+		return p.statement()
+	}
+
+	p.position = probe.position
+
+	rest := p.block()
+	if p.position >= len(p.tokens) || p.tokens[p.position].Kind != parser.TokRBrace {
+		p.failed = true
+
+		return producerNode{}
+	}
+
+	p.position++
+
+	return producerNode{kind: "if", expression: producerText(condition), alternative: rest}
 }
 
 // tryStatement reads what follows a `try`: the body and every catch clause.
