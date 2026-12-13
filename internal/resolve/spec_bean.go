@@ -9,49 +9,34 @@ import (
 
 // TestBox discovers the suite before beforeAll runs. A bean ID initialized
 // by that hook can reach the deferred spec, never the discovery code.
-func (r *Resolver) specBeanReturn(pr *parser.ParseResult, c *parser.CallSite, expression, dir string) string {
-	if pr == nil || !c.HasSpan || !strings.EqualFold(pr.Extends, "testbox.system.BaseSpec") || !strings.EqualFold(c.Caller, "run") {
-		return ""
-	}
-
-	tokens := allTokens(expression)
-	if len(tokens) != 4 || tokens[1].Kind != parser.TokLParen || tokens[2].Kind != parser.TokIdent || tokens[3].Kind != parser.TokRParen {
-		return ""
-	}
-
-	name := strings.ToLower(tokens[2].Value)
-	if argumentOf(pr, c.Caller, name) != nil || !r.deferredBeanRead(pr, int(c.StartByte), name) {
-		return ""
-	}
-
-	writes := writesTo(pr.Assignments(), name, writeRule{compound: true, scopes: []string{"variables", "local", "arguments"}})
-	if len(writes) != 1 || writes[0].Local || !writes[0].HasLiteral || !isIdent(writes[0].Literal) {
-		return ""
+func (r *Resolver) specBeanSetup(pr *parser.ParseResult, c *parser.CallSite, name string) bool {
+	if !strings.EqualFold(pr.Extends, "testbox.system.BaseSpec") || !strings.EqualFold(c.Caller, "run") || !r.deferredBeanRead(pr, int(c.StartByte), name) {
+		return false
 	}
 
 	hook := sameFileFunction(pr, "beforeAll")
 	if hook == nil || len(hook.Arguments) != 0 {
-		return ""
+		return false
 	}
 
 	plan := r.producerFor(hook)
 	if plan == nil {
-		return ""
+		return false
 	}
 
 	for i := range plan.body {
 		node := &plan.body[i]
 
 		if node.kind != "set" {
-			return ""
+			return false
 		}
 
 		if node.target == name || node.target == "variables."+name {
-			return r.registeredSpecBean(writes[0].Literal, dir)
+			return true
 		}
 	}
 
-	return ""
+	return false
 }
 
 func (r *Resolver) deferredBeanRead(pr *parser.ParseResult, at int, name string) bool {
@@ -100,37 +85,4 @@ func (r *Resolver) deferredBeanRead(pr *parser.ParseResult, at int, name string)
 	}
 
 	return found
-}
-
-// A literal registration must identify one available component. The
-// generic getBean("$1") fallback alone does not establish an ID.
-func (r *Resolver) registeredSpecBean(id, dir string) string {
-	expr := `getBean("` + id + `")`
-	target := ""
-
-	for i := range r.Resolvers {
-		rule := &r.Resolvers[i]
-
-		m, ok := rule.Matcher.(*parser.LiteralCall)
-		if !ok || m.Form != parser.IDLiteral || !strings.EqualFold(m.Func, "getBean") || !strings.EqualFold(m.Literal, id) {
-			continue
-		}
-
-		if _, matched := m.Match(expr); !matched || rule.NoFollow || strings.Contains(rule.Resolve, "|") {
-			return ""
-		}
-
-		path := r.ComponentPath(rule.Resolve, dir)
-		if path == "" || target != "" && target != path {
-			return ""
-		}
-
-		target = path
-	}
-
-	if target == "" || !samePath(target, r.ComponentPath(parser.ResolveCallHop(expr, r.Resolvers), dir)) {
-		return ""
-	}
-
-	return target
 }

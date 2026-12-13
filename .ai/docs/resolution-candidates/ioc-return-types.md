@@ -28,3 +28,23 @@ The three factory methods accounted for 89 untyped chains before and
 runtime values, arguments or lookup forms outside these checks.
 The change affects target coverage. All 486 unresolved and 339
 inferred entries stay unchanged, with 825 strict findings.
+
+## Following a literal ID within a function
+
+Compared with `06a44c5` on the same eight checkouts, 12 more Masa
+calls now reach declarations. Seven land in userBean.cfc, three in
+contentBean.cfc and two in categoryBean.cfc. The untypedHop count
+falls from 953 to 941, including 35 remaining getBean calls and three
+getInstance calls. All 486 unresolved and 339 inferred entries stay
+unchanged.
+
+For example, a callback in core/tests/specs/mura/core/group.cfc sets
+`entityName='user'` before calling `$.getBean(entityName).loadBy(...)`.
+The caller's filename would suggest the wrong bean. The literal value
+and startup registration identify userBean.cfc.
+
+The check requires one write in the file and a straight-line initializer
+in the function or callback containing the call. It declines ambiguous
+registrations, calculated IDs, loop bindings and writes in a different
+callback. Deferred TestBox setup remains a separate path. A method that
+receives the ID from its callers still needs evidence at each call site.

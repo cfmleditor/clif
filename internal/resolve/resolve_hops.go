@@ -317,7 +317,7 @@ func (r *Resolver) walkHops(comp, softComp string, call *parser.CallSite, pr *pa
 		if ret == "" && callHop {
 			ret = r.hopCallReturn(fd, expression, baseDir, comp)
 			if ret == "" && strings.EqualFold(hop, "getBean") {
-				ret = r.specBeanReturn(pr, call, expression, baseDir)
+				ret = r.literalBeanReturn(pr, call, expression, baseDir)
 			}
 		}
 
