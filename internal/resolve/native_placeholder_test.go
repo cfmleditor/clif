@@ -109,3 +109,22 @@ func TestThisStructMemberChainResolvesAgainstStruct(t *testing.T) {
 		"filter.notAStructMethod": "method 'notAStructMethod' not found on builtin native.struct",
 	})
 }
+
+func TestNativeTypedArgumentChainChecksFirstHop(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"DateCheck.cfc": `component {
+	boolean function isAfter(required date value) {
+		var ok = arguments.value.toInstant().getEpochSecond();
+		var bad = arguments.value.toInstant().notAnInstantMethod();
+		return ok > 0;
+	}
+}`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "DateCheck.cfc"), map[string]string{
+		"arguments.value.toInstant":                    "",
+		"arguments.value.toInstant.getEpochSecond":     "",
+		"arguments.value.toInstant.notAnInstantMethod": "method 'notAnInstantMethod' not found on builtin native.instant",
+	})
+}

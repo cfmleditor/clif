@@ -252,7 +252,8 @@ func (r *Resolver) argumentHolderType(variable, name string, arg *parser.Argumen
 	// one, which the engine enforces: a method that type's contract has is
 	// accepted, as it is on a local of the type.
 	if native := nativeArgumentFamily(arg.Type); native != "" {
-		if _, ok := nativetype.Method(nativetype.Type(native), funcName); ok {
+		method := receiverMethod(funcName, ctx.call)
+		if ret, ok := nativetype.Method(nativetype.Type(native), method); ok && (ctx.call == nil || len(ctx.call.Chain) == 0 || ret != "" && ret != "$any") {
 			tr.addf("resolved %q to %q via its declared type %q", variable, nativetype.Type(native), arg.Type)
 
 			return nativetype.Type(native), false
