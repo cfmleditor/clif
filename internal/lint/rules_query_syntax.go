@@ -31,8 +31,11 @@ func registerQuerySyntaxRules(reg *Registry) {
 }
 
 type querySyntaxAnalysis struct {
-	semicolons []int
-	comments   []sqlCommentMatch
+	semicolons         []int
+	comments           []sqlCommentMatch
+	disallowedKeywords []sqlKeywordMatch
+	mutationsNoWhere   []sqlKeywordMatch
+	nolockHints        []int
 }
 
 type sqlCommentMatch struct {
@@ -96,20 +99,24 @@ func analyzeQuerySyntax(fc *FileContext) *querySyntaxAnalysis {
 
 func scanCFQueryTagBodies(fc *FileContext, src string, out *querySyntaxAnalysis) {
 	openEnd := -1
+	isQoQ := false
 
 	for _, tag := range fc.Tags("cfquery") {
 		if !tag.Close {
 			openEnd = tag.End
+			dbtype, ok := tag.Attr("dbtype")
+			isQoQ = ok && strings.EqualFold(strings.TrimSpace(dbtype), "query")
 
 			continue
 		}
 
 		if openEnd >= 0 && tag.Start > openEnd {
 			body := src[openEnd:tag.Start]
-			scanSQLBody(body, openEnd, nil, true, out)
+			scanSQLBody(body, openEnd, nil, true, isQoQ, out)
 		}
 
 		openEnd = -1
+		isQoQ = false
 	}
 }
 
@@ -174,7 +181,7 @@ func scanSQLArgument(sc *parser.Scanner, base int, out *querySyntaxAnalysis) {
 		if lit[0] == lit[len(lit)-1] && strings.IndexByte(body, lit[0]) < 0 {
 			switch nextCode(sc).Kind {
 			case parser.TokRParen, parser.TokComma:
-				scanSQLBody(body, base+tok.Offset+1, nil, false, out)
+				scanSQLBody(body, base+tok.Offset+1, nil, false, false, out)
 
 				return
 			default:
@@ -186,7 +193,7 @@ func scanSQLArgument(sc *parser.Scanner, base int, out *querySyntaxAnalysis) {
 
 	buf, offsets := readScriptSQLArg(sc, base)
 	if len(buf) > 0 {
-		scanSQLBody(string(buf), 0, offsets, false, out)
+		scanSQLBody(string(buf), 0, offsets, false, false, out)
 	}
 }
 
@@ -385,7 +392,7 @@ func appendCFStringSQL(buf []byte, offsets []int, lit string, litOffset int) ([]
 // `/* ... */`), skipping SQL quoted strings/identifiers, `#expr#`
 // interpolations, and (when inTag is true) CFML comments and embedded `<cf...>`
 // tags.
-func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *querySyntaxAnalysis) {
+func scanSQLBody(body string, baseOffset int, offsets []int, inTag, isQoQ bool, out *querySyntaxAnalysis) {
 	fileOff := func(i int) int {
 		if offsets != nil {
 			return offsets[i]
@@ -394,6 +401,7 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 		return baseOffset + i
 	}
 
+	tracker := newSQLStmtTracker(out, isQoQ)
 	arrayDepth := 0
 
 	for i := 0; i < len(body); {
@@ -408,6 +416,8 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 			}
 
 			if end := hashExprEnd(body, i+1); end >= 0 {
+				tracker.onDynamic()
+
 				i = end + 1
 
 				continue
@@ -432,6 +442,18 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 			if arrayDepth > 0 {
 				arrayDepth--
 			}
+
+			i++
+		case '(':
+			tracker.onLParen()
+
+			i++
+		case ')':
+			tracker.onRParen()
+
+			i++
+		case '{':
+			tracker.onLBrace(body, i)
 
 			i++
 		case '-':
@@ -463,11 +485,28 @@ func scanSQLBody(body string, baseOffset int, offsets []int, inTag bool, out *qu
 				out.semicolons = append(out.semicolons, off)
 			}
 
+			tracker.onSemicolon()
+
 			i++
 		default:
+			if isSQLWordStart(body[i]) {
+				end := i + 1
+				for end < len(body) && isSQLWordPart(body[end]) {
+					end++
+				}
+
+				tracker.onWord(body, i, end, fileOff(i))
+
+				i = end
+
+				continue
+			}
+
 			i++
 		}
 	}
+
+	tracker.finishStatement()
 }
 
 // In a query tag, skip embedded CFML without scanning its attributes as SQL.

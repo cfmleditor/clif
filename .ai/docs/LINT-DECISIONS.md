@@ -584,6 +584,17 @@ literals). Both report at `WARNING` severity.
 - **`SQL_COMMENT`**: reports each `--` line comment and `/* ... */` block
   comment in SQL outside those same safe contexts, recommending CFML comments
   (`<!--- --->`) instead.
+- **`SQL_ALLOWED_KEYWORD`**: reports each SQL statement (excluding
+  `dbtype="query"`) whose leading keyword is rejected by Adobe ColdFusion's
+  Allowed SQL validation (CF 2025 U15 / CF 2023 U27, APSB26-192) when any
+  option is unticked (anything outside `SELECT`, `INSERT`, `UPDATE`, `DELETE`,
+  `CREATE`, `DROP`, `ALTER`, `GRANT`, `REVOKE`, `EXEC`/`EXECUTE`, `WITH`, `(`,
+  `{call`, leading `#...#`, and first-statement `<cfif>` branch artefacts).
+- **`SQL_MUTATION_WITHOUT_WHERE`**: reports `UPDATE` and `DELETE` statements
+  that have no top-level (`parenDepth == 0`) `WHERE` clause.
+- **`SQL_NOLOCK_HINT`**: reports `NOLOCK` table hints inside parentheses
+  (`WITH (NOLOCK)`, `(NOLOCK)`, `WITH (..., NOLOCK)`) in SQL queries
+  (excluding `dbtype="query"`).
 
 **CFLint:** has no such rules. Like `IF_WITHOUT_BRACES`,
 `INVALID_SOURCE_CHARACTER`, and `CLOSURE_IN_TAG_CODE`, they run where no

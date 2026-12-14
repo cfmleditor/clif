@@ -1,11 +1,11 @@
 package resolve
 
 import (
-	"math"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -304,11 +304,7 @@ func beanCalls(content string) []beanCall {
 
 		if method == "new" && len(a.Previous) > 0 && a.Previous[len(a.Previous)-1].Kind == parser.TokEquals {
 			if call, ok := beanConstruction(a.Scanner, a.Previous); ok {
-				line := a.Region.StartLine + int(tok.Line)
-				if line >= 0 && line <= math.MaxUint32 {
-					call.line = uint32(line)
-				}
-
+				call.line = conv.Uint32(a.Region.StartLine + int(tok.Line))
 				calls = append(calls, call)
 			}
 
@@ -322,9 +318,8 @@ func beanCalls(content string) []beanCall {
 
 			args := beanArguments(a.Scanner)
 
-			line := a.Region.StartLine + int(tok.Line)
-			if receiver != "" && line >= 0 && line <= math.MaxUint32 {
-				calls = append(calls, beanCall{receiver: receiver, method: method, line: uint32(line), args: args})
+			if receiver != "" {
+				calls = append(calls, beanCall{receiver: receiver, method: method, line: conv.Uint32(a.Region.StartLine + int(tok.Line)), args: args})
 			}
 
 			return true

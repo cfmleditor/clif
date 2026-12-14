@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Query-syntax lint rules (`SQL_ALLOWED_KEYWORD`, `SQL_MUTATION_WITHOUT_WHERE`, `SQL_NOLOCK_HINT`).** Report SQL statements starting with keywords rejected by Adobe ColdFusion's Allowed SQL validation (APSB26-192), `UPDATE`/`DELETE` statements lacking a top-level `WHERE` clause, and `NOLOCK` table hints, sharing the single-pass `FileContext` query scan with `SQL_SEMICOLON` and `SQL_COMMENT`.
+- **Opt-in confidence/inference report for `clif unresolved`** (`#597`, `#601`, `#606`–`#623`). Separates provisional/inferred calls from strict unresolved findings while listing all candidate targets for ambiguous calls (`#610`, `#613`, `#614`, `#618`, `#622`) and tracing DI/1 local factories (`#623`), WireBox models/registrations (`#616`, `#622`), MXUnit runner factories (`#620`), Hibernate/query metadata (`#606`), and source-backed getter/factory returns (`#607`, `#612`, `#621`).
+- **Generated framework stubs** for `cbfs` (`#568`), `cbcsrf` (`#619`), and BoxLang AI request processors (`#585`).
+
+### Fixed
+
+- **Wheels, ColdBox/TestBox, FW/1/DI/1, and CFML/Java resolution** (`#562`–`#619`): resolved guarded/assigned/early-return/loop-`continue` callbacks, captured local factory closures, direct static scope calls, CFScript wildcard imports before basename fallback, `variables.`-qualified template calls, Wheels QueryBuilder/ScopeChain/Bindings/channel adapters/Playwright/plugin overrides/finder fields/migrations, TestBox spec data & BDD assertions, FW/1 AOP bean proxies, DI/1 parents & bean ID flow, BoxLang built-ins, and Java time/watch/JSoup/Lucee APIs.
+- Use `conv.Uint32` for line conversions in `internal/resolve/beans.go`.
+
+### Performance
+
+- Allocate CFC basename sets only for duplicate filenames (`#561`), reuse consecutive typed method matches in incoming call searches (`#576`), and bound scanner error snippet copies while allocating the line index once (`#603`).
+
 ## [0.9.3]
 
 ### Added
