@@ -189,3 +189,104 @@ func TestStubsAreDocumentedButNeverJumpedTo(t *testing.T) {
 		}
 	}
 }
+
+// TestAClientThatFetchesContentIsSentToTheStub: a client that declares
+// workspace/textDocumentContent is offered the clif-stub scheme, and
+// go-to-definition on a stubbed method answers a clif-stub URI whose text the
+// server serves, rather than nothing. A clif-stub document the editor opens is
+// not indexed as workspace code.
+func TestAClientThatFetchesContentIsSentToTheStub(t *testing.T) {
+	s, docURI := stubServer(t)
+	ctx := context.Background()
+
+	advertised := func() string {
+		b, err := json.Marshal(s.capabilities())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return string(b)
+	}
+
+	const want = `"textDocumentContent":{"schemes":["` + frameworkapi.ContentScheme + `"]}`
+
+	if c := advertised(); strings.Contains(c, "textDocumentContent") {
+		t.Errorf("content scheme advertised to a client that does not fetch it: %s", c)
+	}
+
+	s.stubContent = true
+
+	if c := advertised(); !strings.Contains(c, want) {
+		t.Fatalf("content scheme not advertised: %s", c)
+	}
+
+	def, err := s.handleDefinition(ctx, stubParams(t, docURI, stubPos(t, 2, "getValue", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loc, _ := def.(protocol.Location)
+	if !frameworkapi.IsContentURI(string(loc.URI)) {
+		t.Fatalf("definition answered %#v; want a %s URI", def, frameworkapi.ContentScheme)
+	}
+
+	req, err := json.Marshal(protocol.TextDocumentContentParams{URI: loc.URI})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The editor sends the URI back as the protocol reads it: the same one.
+	var back protocol.TextDocumentContentParams
+	if err := json.Unmarshal(req, &back); err != nil || back.URI != loc.URI {
+		t.Errorf("%s reads back as %s (%v)", loc.URI, back.URI, err)
+	}
+
+	res, err := s.handleTextDocumentContent(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	content, _ := res.(*protocol.TextDocumentContentResult)
+	if content == nil {
+		t.Fatalf("content is %T", res)
+	}
+
+	lines := strings.Split(content.Text, "\n")
+	if int(loc.Range.Start.Line) >= len(lines) || !strings.Contains(strings.ToLower(lines[loc.Range.Start.Line]), "getvalue") {
+		t.Errorf("the definition's line in the served text does not declare getValue: %q", lines[min(int(loc.Range.Start.Line), len(lines)-1)])
+	}
+
+	for _, bad := range []string{
+		"clif-stub:///coldbox/../../../etc/passwd",
+		"clif-stub:///coldbox/nothing/Here.cfc",
+		"file:///coldbox/system/web/context/RequestContext.cfc",
+	} {
+		req, err := json.Marshal(protocol.TextDocumentContentParams{URI: uri.URI(bad)})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if res, err := s.handleTextDocumentContent(ctx, req); err == nil {
+			t.Errorf("%s served %#v", bad, res)
+		}
+	}
+
+	open, err := json.Marshal(protocol.DidOpenTextDocumentParams{
+		TextDocument: protocol.TextDocumentItem{URI: loc.URI, LanguageID: "cfml", Version: 1, Text: content.Text},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.handleDidOpen(ctx, open); err != nil {
+		t.Fatal(err)
+	}
+
+	s.mu.RLock()
+	_, parsed := s.parseResults[loc.URI]
+	s.mu.RUnlock()
+
+	if parsed || s.index.HasFile(loc.URI) {
+		t.Errorf("opening %s took it for workspace code", loc.URI)
+	}
+}

@@ -16,19 +16,19 @@ type missingIfaceMethod struct {
 	ifaceName string
 }
 
-// implementsActions offers refactor code actions that insert stub
+// implementsPlan offers refactor code actions that insert stub
 // implementations for interface methods declared in a CFC's `implements`
 // attribute (including transitive parent interfaces) that are not yet declared
 // on the component or inherited from its `extends` chain.
-func (s *Server) implementsActions(docURI uri.URI, content string, at protocol.Range) []protocol.CodeAction {
+func (s *Server) implementsPlan(docURI uri.URI, content string, at protocol.Range) stubPlan {
 	file := cfpath.FromURI(string(docURI))
 	if !strings.EqualFold(filepath.Ext(file), ".cfc") {
-		return nil
+		return stubPlan{}
 	}
 
 	ifaces := s.implementsForOpenDoc(docURI, content)
 	if len(ifaces) == 0 {
-		return nil
+		return stubPlan{}
 	}
 
 	// Asked on every cursor move. The declaration test is bounded; finding the
@@ -37,12 +37,12 @@ func (s *Server) implementsActions(docURI uri.URI, content string, at protocol.R
 	// token at all.
 	onHeader := cursorInDeclaration(content, int(at.Start.Line))
 	if !onHeader && !rangeMayHoldComponentClose(content, int(at.Start.Line), int(at.End.Line)) {
-		return nil
+		return stubPlan{}
 	}
 
 	end, tags, ok := parser.ComponentBodyEnd(content)
 	if !ok {
-		return nil
+		return stubPlan{}
 	}
 
 	lines := parser.NewLineTable(content)
@@ -51,44 +51,30 @@ func (s *Server) implementsActions(docURI uri.URI, content string, at protocol.R
 	onCloser := int(at.Start.Line) <= endLine && endLine <= int(at.End.Line)
 
 	if !onHeader && !onCloser {
-		return nil
+		return stubPlan{}
 	}
 
 	missing := s.missingInterfaceMethods(docURI, file, content, ifaces)
 	if len(missing) == 0 {
-		return nil
+		return stubPlan{}
 	}
 
-	var (
-		actions  []protocol.CodeAction
-		allStubs = make([]lifecycleStub, 0, len(missing))
-	)
+	plan := stubPlan{end: end, tags: tags}
+	allStubs := make([]lifecycleStub, 0, len(missing))
 
 	for _, m := range missing {
 		allStubs = append(allStubs, interfaceMethodStub(m.fn))
 	}
 
-	add := func(title string, stubs []lifecycleStub) {
-		kind := protocol.CodeActionKindRefactor
-
-		actions = append(actions, protocol.CodeAction{
-			Title: title,
-			Kind:  &kind,
-			Edit: &protocol.WorkspaceEdit{Changes: map[uri.URI][]protocol.TextEdit{
-				docURI: {insertStubs(content, end, tags, stubs)},
-			}},
-		})
-	}
-
 	if len(missing) > 1 {
-		add("Implement all missing interface methods", allStubs)
+		plan.add("Implement all missing interface methods", allStubs)
 	}
 
 	for i, m := range missing {
-		add("Implement "+m.fn.Name+"() from "+m.ifaceName, []lifecycleStub{allStubs[i]})
+		plan.add("Implement "+m.fn.Name+"() from "+m.ifaceName, []lifecycleStub{allStubs[i]})
 	}
 
-	return s.withCRLineBreaks(docURI, actions)
+	return plan
 }
 
 // maxClosePrefilterLines bounds the lines rangeMayHoldComponentClose reads; a

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"encoding/json/v2"
 	"runtime"
 	"slices"
 	"sort"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 )
 
 // applyEdits applies LSP text edits the way a client does: all coordinates
@@ -255,5 +258,80 @@ func TestRangeFormattingCoalesceIsLinear(t *testing.T) {
 
 	if grew := after.TotalAlloc - before.TotalAlloc; grew > limit {
 		t.Errorf("coalescing %d edits allocated %d bytes, want under %d — the merge is quadratic", n, grew, limit)
+	}
+}
+
+// TestRangesFormattingIsEachRangeFormatted: formatting several ranges at once
+// gives what formatting each of them alone gives, for every pair of separate
+// spans of the document, and never touches a line outside them.
+func TestRangesFormattingIsEachRangeFormatted(t *testing.T) {
+	formatted := formatWhole(t, rangeSrc)
+	src := strings.Split(rangeSrc, "\n")
+	n := len(src)
+
+	for a1 := range n {
+		for a2 := a1; a2 < n; a2++ {
+			for b1 := a2 + 1; b1 < n; b1++ {
+				for b2 := b1; b2 < n; b2++ {
+					both := rangesEdits(rangeSrc, formatted, []lineRange{{a1, a2}, {b1, b2}})
+					assertNoOverlap(t, both)
+
+					separate := slices.Concat(rangeEdits(rangeSrc, formatted, a1, a2), rangeEdits(rangeSrc, formatted, b1, b2))
+
+					if got, want := applyEdits(t, rangeSrc, both), applyEdits(t, rangeSrc, separate); got != want {
+						t.Fatalf("ranges %d-%d and %d-%d gave:\n%s\nwant:\n%s", a1, a2, b1, b2, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestRangesFormattingRequestLeavesTheGapAlone: through the handler, the
+// alpha and gamma functions are formatted and the misindented beta between
+// them is not.
+func TestRangesFormattingRequestLeavesTheGapAlone(t *testing.T) {
+	s := newTestServer()
+	s.Formatting = resolvedFormatting()
+	s.Formatting.Enabled = true
+
+	docURI := uri.File("/ws/Ranges.cfc")
+	s.setDocument(docURI, rangeSrc)
+
+	raw, err := json.Marshal(protocol.DocumentRangesFormattingParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
+		Ranges: []protocol.Range{
+			{Start: protocol.Position{Line: 1}, End: protocol.Position{Line: 4}},
+			{Start: protocol.Position{Line: 7}, End: protocol.Position{Line: 10}},
+		},
+		Options: protocol.FormattingOptions{TabSize: 4},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := s.handleRangesFormatting(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	edits, _ := res.([]protocol.TextEdit)
+	if len(edits) == 0 {
+		t.Fatalf("no edits: %#v", res)
+	}
+
+	got := applyEdits(t, rangeSrc, edits)
+	src := strings.Split(rangeSrc, "\n")
+
+	// beta, outside both ranges, keeps its lines as they were, one after
+	// the other.
+	if !strings.Contains(got, strings.Join(src[4:7], "\n")) {
+		t.Errorf("beta changed:\n%s", got)
+	}
+
+	for _, line := range []int{2, 8} {
+		if containsLine(strings.Split(got, "\n"), src[line]) {
+			t.Errorf("line %d, %q, inside a range, was not formatted:\n%s", line, src[line], got)
+		}
 	}
 }

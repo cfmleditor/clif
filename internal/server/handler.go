@@ -12,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -81,11 +82,15 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			// logged about logging.
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
+			s.stopRefresh()
+			s.stopDiagnosticRefresh()
 
 			return nil, nil
 		case protocol.MethodExit:
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
+			s.stopRefresh()
+			s.stopDiagnosticRefresh()
 
 			return nil, nil
 		case protocol.MethodTextDocumentDidOpen:
@@ -104,10 +109,18 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleDefinition(ctx, req.Params())
 		case protocol.MethodTextDocumentImplementation:
 			return s.handleImplementation(ctx, req.Params())
+		case protocol.MethodTextDocumentDiagnostic:
+			return s.handleDocumentDiagnostic(ctx, req.Params())
+		case protocol.MethodWorkspaceDiagnostic:
+			return s.handleWorkspaceDiagnostic(ctx, req.Params())
+		case protocol.MethodTextDocumentDeclaration:
+			return s.handleDeclaration(ctx, req.Params())
 		case protocol.MethodTextDocumentTypeDefinition:
 			return s.handleTypeDefinition(ctx, req.Params())
 		case protocol.MethodTextDocumentInlayHint:
 			return s.handleInlayHint(ctx, req.Params())
+		case protocol.MethodInlayHintResolve:
+			return s.handleInlayHintResolve(ctx, req.Params())
 		case protocol.MethodTextDocumentInlineValue:
 			return s.handleInlineValue(ctx, req.Params())
 		case protocol.MethodTextDocumentPrepareRename:
@@ -120,6 +133,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleFormatting(ctx, req.Params())
 		case protocol.MethodTextDocumentRangeFormatting:
 			return s.handleRangeFormatting(ctx, req.Params())
+		case protocol.MethodTextDocumentRangesFormatting:
+			return s.handleRangesFormatting(ctx, req.Params())
 		case protocol.MethodTextDocumentOnTypeFormatting:
 			return s.handleOnTypeFormatting(ctx, req.Params())
 		case protocol.MethodTextDocumentDocumentHighlight:
@@ -132,6 +147,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleLinkedEditingRange(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensFull:
 			return s.handleSemanticTokensFull(ctx, req.Params())
+		case protocol.MethodTextDocumentSemanticTokensFullDelta:
+			return s.handleSemanticTokensFullDelta(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensRange:
 			return s.handleSemanticTokensRange(ctx, req.Params())
 		case protocol.MethodTextDocumentPrepareTypeHierarchy:
@@ -166,12 +183,18 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleColorPresentation(ctx, req.Params())
 		case protocol.MethodTextDocumentCodeAction:
 			return s.handleCodeAction(ctx, req.Params())
+		case protocol.MethodCodeActionResolve:
+			return s.handleCodeActionResolve(ctx, req.Params())
 		case protocol.MethodTextDocumentCodeLens:
 			return s.handleCodeLens(ctx, req.Params())
 		case protocol.MethodCodeLensResolve:
 			return s.handleCodeLensResolve(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWorkspaceFolders:
 			return s.handleDidChangeWorkspaceFolders(ctx, req.Params())
+		case protocol.MethodWorkspaceTextDocumentContent:
+			return s.handleTextDocumentContent(ctx, req.Params())
+		case protocol.MethodWorkspaceDidChangeConfiguration:
+			return s.handleDidChangeConfiguration(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWatchedFiles:
 			return s.handleDidChangeWatchedFiles(ctx, req.Params())
 		case protocol.MethodWorkspaceWillRenameFiles:
@@ -193,6 +216,13 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.initialized = true
 	s.watchedFilesDynamic = clientWatchesFiles(params.Capabilities)
 	s.completionDefer = clientDefers(params.Capabilities)
+	s.codeActionResolve = clientResolvesCodeActionEdits(params.Capabilities)
+	s.inlayHintResolve = clientResolvesInlayHintTooltips(params.Capabilities)
+	s.refreshes = clientRefreshes(params.Capabilities)
+	s.pullDiagnostics = clientPullsDiagnostics(&params.Capabilities)
+	s.workDoneProgress = clientShowsProgress(params.Capabilities)
+	s.stubContent = clientFetchesContent(params.Capabilities)
+	s.clientConfiguration = params.Capabilities.Workspace != nil && params.Capabilities.Workspace.Configuration != nil && *params.Capabilities.Workspace.Configuration
 	s.completionDefaultSnippet = clientSupportsSnippetDefault(params.Capabilities)
 	s.workspaceSymbolDefer = clientDefersWorkspaceSymbol(params.Capabilities)
 	s.clientDocChanges = clientTakesDocumentChanges(params.Capabilities)
@@ -241,7 +271,15 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	// diagnostics for the rest of the session. Spawning after the writes also
 	// gives the goroutines a happens-before edge to them, so no locking is
 	// needed for config that is only written here.
-	s.configureSession(s.editorConfig(params.InitializationOptions))
+	s.editorOptions = append([]byte(nil), params.InitializationOptions...)
+
+	// A server the supervisor restarted is given the settings the editor sent
+	// after its own initialize, which configure it from the start.
+	if settings, present := replayedSettings(rawParams); present {
+		s.setEditorSettings(settings)
+	}
+
+	s.configureSession(config.Merge(s.editorConfig(params.InitializationOptions), parseEditorConfig(s.editorSettings)))
 
 	// From here the client can receive window/logMessage, so the server's own
 	// logs stop being indistinguishable from failures in its Output panel.
@@ -307,6 +345,13 @@ func clientWatchesFiles(caps protocol.ClientCapabilities) bool {
 }
 
 func (s *Server) handleInitialized(_ context.Context) (any, error) {
+	s.clientReady.Store(true)
+
+	// The editor's settings, for one that gives them only when asked.
+	if s.clientConfiguration {
+		s.safeGo("pullSettings", func() { s.pullSettings(context.Background()) })
+	}
+
 	// Known issues are published whether or not files are watched: watching
 	// only decides whether an edit to the file is picked up without a restart.
 	if len(s.KnownIssues) > 0 {
@@ -344,7 +389,10 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 
 	docURI := params.TextDocument.URI
 
-	if !cfpath.IsCFMLFile(string(docURI)) {
+	// A framework stub the editor opened by its clif-stub URI is read-only
+	// text the server already holds: indexing it as a document would put a
+	// second copy of the framework in the index.
+	if !cfpath.IsCFMLFile(string(docURI)) || frameworkapi.IsContentURI(string(docURI)) {
 		return nil, nil
 	}
 
@@ -680,6 +728,7 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 
 	s.mu.Lock()
 	delete(s.parseResults, docURI)
+	delete(s.semTokenResults, docURI)
 	delete(s.funcRanges, docURI)
 	delete(s.changeCount, docURI)
 	delete(s.changeWindowStart, docURI)
@@ -746,6 +795,10 @@ func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error)
 		// panics ("cannot create context from nil parent").
 		s.safeGo("runDiagnostics", func() { s.runDiagnostics(context.Background(), docURI) })
 		s.safeGo("rebuildFileCompletionCache", func() { s.rebuildFileCompletionCache(docURI) })
+
+		// Other open documents' hints, tokens and lenses may read what the
+		// saved file declares.
+		s.scheduleRefresh()
 	}
 
 	return nil, nil
@@ -854,18 +907,14 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 	} else {
 		s.log.Info("lint scan starting", cflog.String("file", filePath))
 
-		// Show progress for external subprocess scans.
-		s.notify(scanCtx, protocol.MethodProgress, map[string]any{
-			"token": "lint",
-			"value": map[string]any{"kind": "begin", "title": "Lint", "message": filepath.Base(filePath)},
-		})
+		// Shown, for an external subprocess scan, on a token the client
+		// created: one it never asked for was a $/progress a strict client
+		// rejects.
+		p := s.startProgress(scanCtx, "Lint", filepath.Base(filePath), nil)
 
 		diags, err = linter.Scan(scanCtx, filePath)
 
-		s.notify(scanCtx, protocol.MethodProgress, map[string]any{
-			"token": "lint",
-			"value": map[string]any{"kind": "end"},
-		})
+		p.end(scanCtx, "")
 	}
 
 	if scanCtx.Err() != nil {

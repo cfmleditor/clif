@@ -23,11 +23,12 @@ import (
 // extension stands down while this server runs. What a variable holds comes
 // from resolve.ComponentOf, the lookup call resolution already makes, so
 // go-to-type-definition and `unresolved` cannot disagree about a receiver.
-// A framework's bundled API is never the answer (see stubs.go).
+// A framework's bundled API is answered as handleDefinition answers it
+// (see stubs.go).
 func (s *Server) handleTypeDefinition(ctx context.Context, rawParams []byte) (any, error) {
 	v, err := s.typeDefinitionAnswer(ctx, rawParams)
 
-	return withoutStubLocations(v), err
+	return s.stubLocations(v), err
 }
 
 func (s *Server) typeDefinitionAnswer(_ context.Context, rawParams []byte) (any, error) {

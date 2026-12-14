@@ -13,6 +13,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lint"
 	lintreport "github.com/cfmleditor/clif/internal/lint/report"
@@ -48,6 +49,14 @@ type Server struct {
 	// items leave those out, and completionItem/resolve fills them in. See
 	// completion_resolve.go.
 	completionDefer completionDefer
+	// codeActionResolve is true when the client said at initialize it
+	// resolves a code action's edit lazily: refactor actions are sent without
+	// theirs, and codeAction/resolve makes it. See codeaction_resolve.go.
+	codeActionResolve bool
+	// inlayHintResolve is true when the client said it resolves an inlay
+	// hint's tooltip lazily: parameter hints are sent without theirs, and
+	// inlayHint/resolve makes it. See inlay_hint_resolve.go.
+	inlayHintResolve bool
 	// completionDefaultSnippet is true when the client advertised
 	// completionList.itemDefaults containing "insertTextFormat" at initialize,
 	// so built-in snippet completions hoist insertTextFormat into itemDefaults.
@@ -58,13 +67,39 @@ type Server struct {
 	workspaceSymbolDefer bool
 	Version              string
 	FS                   vfs.FS // filesystem abstraction for portability
+	// RequestRestart asks the process to end this server so that a new one,
+	// started by the supervisor, reads the configuration afresh
+	// (config_reload.go). It reports false when that cannot be done (no
+	// supervisor, or a daemon other editors are connected to). Nil for none.
+	RequestRestart func() bool
 	// workspaceIndexed is set once indexWorkspace has indexed the workspace:
 	// the lint rule UNRESOLVED reports nothing before then, when every call
 	// into a component not yet indexed would read as unresolved.
 	workspaceIndexed atomic.Bool
+	// clientReady is set when the client says it is initialized: refreshes
+	// and progress, which are requests to it, wait for that.
+	clientReady atomic.Bool
+	// refreshes is which workspace refresh requests the client takes, and
+	// refresh the timer that sends them (refresh.go).
+	refreshes refreshSupport
+	refresh   refresher
+	// pullDiagnostics is set when the client pulls diagnostics and takes the
+	// refresh that asks it to pull again: the session then pushes none (see
+	// pull_diagnostics.go). diagRefresh debounces that refresh.
+	pullDiagnostics bool
+	diagRefresh     refresher
+	// workDoneProgress is true when the client takes progress the server
+	// starts, and progressSeq numbers its tokens (progress.go).
+	workDoneProgress bool
+	progressSeq      atomic.Uint64
 
 	mu        sync.RWMutex
 	documents map[uri.URI]string
+	// semTokenResults is the semantic tokens last sent in full for each open
+	// document, under the result id the editor sends back to ask for the
+	// difference (semantic_tokens_delta.go).
+	semTokenResults map[uri.URI]semTokenResult
+	semTokenSeq     uint64
 	// crOnlyDocs is the open documents that ended their lines with a bare
 	// carriage return alone (setCROnly).
 	crOnlyDocs map[uri.URI]bool
@@ -104,6 +139,25 @@ type Server struct {
 	// re-reads and re-merges when that file changes.
 	lintConfigPath string
 	editorLinting  *config.Linting
+	// editorOptions is the initializationOptions the editor sent, as sent,
+	// and configKey the session's configuration without its linting block,
+	// as applied: what reloadConfig compares a changed config file with.
+	editorOptions []byte
+	configKey     string
+	// editorSettings is the clif settings the editor last sent in
+	// workspace/didChangeConfiguration, compacted, nil for none; under mu.
+	// They go over editorOptions (editorConfigs).
+	editorSettings []byte
+	// clientConfiguration is true when the client answers
+	// workspace/configuration: the server asks it for its settings.
+	clientConfiguration bool
+	// stubContent is true when the client fetches a document's text from the
+	// server (workspace/textDocumentContent): a framework stub is then a
+	// location it can open, by its clif-stub URI (stubs.go).
+	stubContent bool
+	// reloadNotified is the configKey the user was last told needs a
+	// restart, so each change is reported once.
+	reloadNotified string
 	lintCancels    map[uri.URI]*lintScan
 	lintTimers     map[uri.URI]*time.Timer
 	// shadowChecked holds the directories whose .cflintrc was compared with
@@ -186,7 +240,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 	supported := true
 	fileScheme := "file"
 
-	return protocol.ServerCapabilities{
+	caps := protocol.ServerCapabilities{
 		TextDocumentSync: &protocol.TextDocumentSyncOptions{
 			OpenClose: &openClose,
 			Change:    &change,
@@ -206,14 +260,18 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		// Advertised only when enabled, so a client told the server has no
 		// provider offers no command at all and falls back to its own
 		// behaviour — the same reasoning as ReferencesProvider below.
-		DocumentRangeFormattingProvider: protocol.Boolean(s.Features.RangeFormatting),
+		DocumentRangeFormattingProvider: s.rangeFormattingProvider(),
 		DocumentOnTypeFormattingProvider: protocol.DocumentOnTypeFormattingOptions{
 			FirstTriggerCharacter: ">",
 		},
 		DefinitionProvider:     protocol.Boolean(true),
 		ImplementationProvider: protocol.Boolean(true),
+		// The supertype methods a method implements or overrides; see
+		// handleDeclaration.
+		DeclarationProvider:    protocol.Boolean(true),
+		DiagnosticProvider:     s.diagnosticProvider(),
 		TypeDefinitionProvider: protocol.Boolean(s.Features.TypeDefinition),
-		InlayHintProvider:      protocol.Boolean(s.Features.InlayHints),
+		InlayHintProvider:      s.inlayHintProvider(),
 		InlineValueProvider:    protocol.Boolean(true),
 		RenameProvider:         s.renameProvider(),
 		SemanticTokensProvider: s.semanticTokensProvider(),
@@ -240,7 +298,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		HoverProvider:              protocol.Boolean(true),
 		DocumentLinkProvider:       &protocol.DocumentLinkOptions{ResolveProvider: &resolveProvider},
 		ColorProvider:              protocol.Boolean(true),
-		CodeActionProvider:         protocol.Boolean(true),
+		CodeActionProvider:         s.codeActionProvider(),
 		CodeLensProvider:           s.codeLensProvider(),
 		ExecuteCommandProvider: protocol.ExecuteCommandOptions{
 			Commands: []string{"clif.reindex", "clif.format", "clif.showComponentPath", "clif.restartDaemon", "clif.showResolvers", "clif.showFileIndex", "clif.showConnections", "clif.openActiveApplicationFile", "clif.goToMatchingTag", "clif.copyPackage", "clif.findRefs", "clif.exportDeps", "clif.scanWorkspace", "clif.generateCodeMap", "clif.showCodeMapStats", "clif.resolveRoute", "clif.exportUnresolved", "clif.exportLint", "clif.explainCall", "clif.searchDocs", "clif.docEntry"},
@@ -265,6 +323,14 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 			},
 		},
 	}
+
+	// Framework stubs, for an editor that fetches a document's text by URI
+	// (stubs.go).
+	if s.stubContent {
+		caps.Workspace.TextDocumentContent = &protocol.TextDocumentContentOptions{Schemes: []string{frameworkapi.ContentScheme}}
+	}
+
+	return caps
 }
 
 func (s *Server) initLinter() {
@@ -614,7 +680,8 @@ func (s *Server) notify(ctx context.Context, method string, params any) {
 	}
 }
 
-// call makes a request to the client and waits for its reply.
+// call makes a request to the client and waits for its reply, which it
+// discards.
 //
 // jsonrpc2.Async is what makes that safe. Handlers run inline on the read
 // goroutine, so while one is running the connection reads nothing — and a
@@ -637,7 +704,7 @@ func (s *Server) notify(ctx context.Context, method string, params any) {
 // concurrently with the rest of the handler. Shared state is already guarded
 // (s.mu, resolverMu, and the per-document locks), which is what makes that
 // acceptable.
-func (s *Server) call(ctx context.Context, method string, params, result any) {
+func (s *Server) call(ctx context.Context, method string, params any) {
 	if s.conn == nil {
 		return
 	}
@@ -649,17 +716,14 @@ func (s *Server) call(ctx context.Context, method string, params, result any) {
 		// reply here so an action such as clif.format shows whether the
 		// editor actually applied the edits.
 		var raw jsonrpc2.RawMessage
-		if result == nil {
-			result = &raw
-		}
 
-		id, err := s.conn.Call(ctx, method, params, result)
-		traceLSPClientCall(debug, method, id, params, result, err)
+		id, err := s.conn.Call(ctx, method, params, &raw)
+		traceLSPClientCall(debug, method, id, params, &raw, err)
 
 		return
 	}
 
-	_, _ = s.conn.Call(ctx, method, params, result)
+	_, _ = s.conn.Call(ctx, method, params, nil)
 }
 
 // releaseReadLoop lets the rest of a slow request run alongside the messages

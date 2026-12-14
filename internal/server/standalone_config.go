@@ -54,9 +54,16 @@ func (s *Server) configureSession(editorCfg *config.JSON) {
 		s.lintConfigPath = filepath.Clean(path)
 	}
 
+	// Before the paths below are resolved in place: applyConfigChange keys a
+	// freshly read file and the editor's settings the same way.
+	s.configKey = s.sessionConfigKey(fileCfg)
+
 	if editorCfg != nil && editorCfg.Linting != nil {
 		l := *editorCfg.Linting
+
+		s.mu.Lock()
 		s.editorLinting = &l
+		s.mu.Unlock()
 	}
 
 	// Relative paths are meaningless once the two sides are merged, since they

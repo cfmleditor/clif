@@ -191,7 +191,7 @@ For a fatal Go error, such as a stack overflow, the one-line reason (`fatal erro
 
 ### Restart after a crash
 
-The `clif` an editor starts supervises the language server rather than being it: it runs the server as a child process and relays the session. If the server ever exits without being asked to, whatever the cause (a fatal error no recovery can catch included), the supervisor starts a new one and replays the session to it: the editor's `initialize`, its configuration and workspace folders, and every open document as it stands, unsaved edits included. A request the old server left unanswered is answered `ContentModified`, which editors retry or drop quietly, and the editor is told the server was restarted. A server that exits more than five times in three minutes is not restarted again. In daemon mode each editor's supervisor restarts its own session, so the daemon dying is recovered from by every editor connected to it.
+The `clif` an editor starts supervises the language server rather than being it: it runs the server as a child process and relays the session. If the server ever exits without being asked to, whatever the cause (a fatal error no recovery can catch included), the supervisor starts a new one and replays the session to it: the editor's `initialize`, its configuration and workspace folders, and every open document as it stands, unsaved edits included. A request the old server left unanswered is answered `ContentModified`, which editors retry or drop quietly, and the editor is told the server was restarted. A server that exits more than five times in three minutes is not restarted again; a restart to apply a `.clif.json` change is neither counted nor announced. In daemon mode each editor's supervisor restarts its own session, so the daemon dying is recovered from by every editor connected to it.
 
 Set `CLIF_NO_SUPERVISOR=1` in the environment the editor starts the server with to run the server directly. The wasm build always does.
 
@@ -1071,8 +1071,11 @@ Without it, the LSP uses the framework's API bundled into the binary: stubs
 generated from each framework's own source, with every method's signature and
 doc comment. So `event.` still completes, `event.getValue(` still shows its
 signature, hover shows ColdBox's documentation for it, and `event.getValu()` is
-reported as not found in `RequestContext` — but go-to-definition answers
-nothing, since there is no file to open. The bundled API is for one version of
+reported as not found in `RequestContext`. There is no file to open, so
+go-to-definition opens the stub as a read-only `clif-stub:` document in an
+editor that fetches virtual documents from the server
+(`workspace/textDocumentContent`, LSP 3.18), and answers nothing in one that
+does not. The bundled API is for one version of
 each framework (pinned in `internal/frameworkapi/sources.go`); a checkout of
 the framework, whatever its version, always wins. A chain that runs beyond what
 is bundled is accepted as dynamic, as is anything a preset implies when neither
@@ -1373,13 +1376,13 @@ misbehaves on a real workspace and the alternative is downgrading the binary.
 | `documentHighlight` | on | Shading the other occurrences of the identifier under the cursor. |
 | `folding` | on | Folding ranges for functions and comments; in CFScript every block, closure, literal, multi-line argument list and switch case; in markup every element, CF tag and `<cfelse>` branch. With it off the editor folds by indentation. |
 | `watchedFiles` | on | Re-indexing files changed outside the editor. With it off the index reflects startup plus whatever you have had open, and `clif.reindex` is the way to refresh it. |
-| `rangeFormatting` | on | "Format Selection". Switching it off leaves whole-document formatting and format-on-save working. |
+| `rangeFormatting` | on | "Format Selection", and several ranges at once (`textDocument/rangesFormatting`) for an editor that sends them. Switching it off leaves whole-document formatting and format-on-save working. |
 | `typeDefinition` | on | "Go to Type Definition": from a variable, argument or property to the component it holds, or from a call to the component the function returns. |
 | `structureDiagnostics` | on | Diagnostics for the structure of a document's CF tags (a missing attribute and a repeated argument are errors; a tag left open or closed with no opener, one outside its parent and a repeated attribute are warnings, since a template included into another page can be right to have them), published as it is opened and edited (300 ms after the last change): a tag left open (`<cfif>` with no `</cfif>`), a closing tag with no opener, a `<cfcatch>` outside a `<cftry>` (and `<cfelse>`, `<cfcase>`, `<cfargument>` outside theirs), a `<cffunction>`, `<cfargument>`, `<cfparam>` or `<cfproperty>` with no `name`, a `<cfinclude>` with no `template`, an attribute given twice (a warning), and an argument a function declares twice. Only tags that always take a body are checked for closing, and a tag that can stand alone (`<cfhttp>`, `<cftransaction action="commit">`) never is, so a page that runs reports nothing: over 10,400 pages of real code the only findings were broken test inputs and one malformed import script. An editor that draws its own tag errors would show each twice, so turn it off there. Source `clif`; the code is the kind (`unclosed-tag`, `unmatched-close`, `misplaced-tag`, `missing-attribute`, `duplicate-attribute`, `duplicate-argument`). |
-| `inlayHints` | on | Inlay hints: a component's own dot path beside its declaration, `Path: (models.User)`, the name `new` and `createObject` take. None in an `Application.cfc`. An editor that draws its own hints would show each twice, so turn it off there. |
+| `inlayHints` | on | Inlay hints: a component's own dot path beside its declaration, `Path: (models.User)`, the name `new` and `createObject` take. None in an `Application.cfc`. A parameter-name hint shows the parameter's declaration (type, default and hint) on hover. An editor that draws its own hints would show each twice, so turn it off there. |
 | `rename` | on | Rename a local variable of a script function: the variable under the cursor, every place the function writes it (`var x`, `local.x`, its uses, a use in a string's `#...#`), in that document. It does not rename an argument (callers pass it by name) or anything outside a function, and it refuses, saying why, where it cannot show it has every use: the name in a string (`structKeyExists( local, "x" )`), `evaluate()`, a closure or arrow function that declares or takes the same name, a `catch` that binds it, CF tags in the body. A new name is refused when CFML reserves it (`return`, `local`, `true`, a scope), when it is a statement word (`lock`, `param`, `thread`, `static`, …) and the variable is written at the start of a statement, where the engine would read it as that statement, and when the function already means something by it: an argument, a variable, a catch variable, a variable it reads from outside, a function it calls. The refusal says which. A struct key, a named argument's label, another object's member and a type are not names the function means anything by. A rename sent from a name that is spelled like the variable but is not it (a struct key, `o.x`, a label) is refused too. Switch it off to stop the editor offering a rename that edits code. |
 | `renameCrossFile` | on | Rename a component's method or property across the workspace (needs `rename`): a method together with every declaration of it in its `extends`/`implements` family, and every call that resolves to any of them. It refuses, saying why, where a call cannot be resolved safely, where a member already declares the new name, and where a member is bundled framework code or lies outside the workspace. |
-| `semanticTokens` | on | Semantic highlighting (`textDocument/semanticTokens/full` and `/range`). |
+| `semanticTokens` | on | Semantic highlighting (`textDocument/semanticTokens/full`, `/full/delta` and `/range`). |
 | `outputContextInterpolation` | on | Reading `#...#` in a tag file's text only where ColdFusion evaluates it: inside `<cfoutput>`, `<cfquery>`, `<cfmail>` and `output="true"` functions, and in the attributes of CF and custom tags. Also reads a `.cfm` template with no CF tags as HTML rather than CFScript. Off, every pair of hashes in text is scanned, which finds calls in JavaScript, CSS and prose between two stray hashes. Unlike the others this changes what the parser reads, not what the server advertises. |
 
 An editor that is given folding ranges uses them in place of its own indentation
@@ -1984,6 +1987,8 @@ In Zed, via `settings.json`:
 
 In VS Code and most other clients the equivalent key is `initializationOptions`.
 
+Settings can also come as `workspace/didChangeConfiguration`, which is where Neovim (`settings = { clif = { ... } }`) and Zed (`"settings"` beside `"initialization_options"`) send theirs. The server reads the `clif` object in them, or the whole settings object when it has no `clif` key, in the same shape as the file. They go over `initializationOptions` and under `.clif.json`, and are applied as a change to the file is (see below). A client that sends its settings this way right after startup costs one quiet restart while the server starts. Settings that change nothing cost nothing. An editor that answers `workspace/configuration` (VS Code does) is asked for the `clif` section once the session starts, and again each time it says its configuration changed without sending the settings; the answer is applied the same way.
+
 Precedence, when both are present:
 
 | | Result |
@@ -1998,7 +2003,7 @@ Relative paths resolve against the directory of whichever source declared them �
 
 Two caveats:
 
-- Settings are read once, at `initialize`. Changing them requires restarting the language server.
+- Saving `.clif.json` applies it without restarting the editor. A change to `linting` alone is applied in place. Any other change restarts the language server through its supervisor, which replays the session (open documents, unsaved edits included) to the new server, which reads the file afresh and reindexes. A daemon that more than one editor is connected to is not restarted, nor is a server run with `CLIF_NO_SUPERVISOR`; those tell the user to restart instead. Editor settings sent as `workspace/didChangeConfiguration` are applied the same way. `initializationOptions` are read once, at `initialize`.
 - Set `debug` in `.clif.json` to trace LSP traffic. The server reads this setting from disk.
 
 ### Daemon mode

@@ -80,7 +80,7 @@ func (s *Server) registerFileWatchers(ctx context.Context) {
 			Method:          protocol.MethodWorkspaceDidChangeWatchedFiles,
 			RegisterOptions: opts,
 		}},
-	}, nil)
+	})
 
 	s.log.Info("registered file watchers", cflog.Strings("globs", globs))
 }
@@ -188,7 +188,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 	}
 
 	if lintConfigChanged {
-		s.reloadLintConfig(context.Background())
+		s.reloadConfig(context.Background())
 	}
 
 	if indexed == 0 && removed == 0 && mappingChanged == 0 && openChanged == 0 && !discoveryChanged {
@@ -220,6 +220,9 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 		cflog.Int("openChanged", openChanged),
 		cflog.Int("skipped", skipped),
 		cflog.Int("applicationFiles", appChanged))
+
+	// Open documents' hints, tokens and lenses read what just changed.
+	s.scheduleRefresh()
 }
 
 // watchedOutcome is what applyWatchedFileChange did with one event.

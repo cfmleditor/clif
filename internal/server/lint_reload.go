@@ -37,29 +37,27 @@ func (s *Server) currentLintSettings() lintSettings {
 	}
 }
 
-// reloadLintConfig re-reads the session's config file after it changed and,
-// when its linting settings differ, rebuilds the linter from them and lints
-// every open document again (or clears their lint diagnostics, when linting
-// was switched off).
+// reloadLintConfig applies fileCfg, the session's config file as it now
+// reads, when its linting settings differ: it rebuilds the linter from them
+// and lints every open document again (or clears their lint diagnostics, when
+// linting was switched off).
 //
 // The linter used to be built once, at initialize, so an edit to linting.*
 // (an includes list, a rule's severity, a parameter) did nothing until the
 // editor restarted the server, and a daemon outlives any one editor window.
-// Only the linting block is re-read: the rest of the config (resolvers,
-// mappings, the index's scope) still needs a restart. A .cflintrc needs
-// nothing, being read afresh on every lint run.
-func (s *Server) reloadLintConfig(ctx context.Context) {
-	fileCfg := s.readConfigFile(s.lintConfigPath)
-	if fileCfg == nil {
-		s.log.Warn("config changed but could not be read; keeping the lint settings", cflog.String("path", s.lintConfigPath))
-
-		return
-	}
-
+// It is applied in place; the rest of the config is applied by a restart
+// (reloadConfig). A .cflintrc needs nothing, being read afresh on every lint
+// run.
+func (s *Server) reloadLintConfig(ctx context.Context, fileCfg *config.JSON) {
 	var editorCfg *config.JSON
+
+	s.mu.RLock()
+
 	if s.editorLinting != nil {
 		editorCfg = &config.JSON{Linting: s.editorLinting}
 	}
+
+	s.mu.RUnlock()
 
 	r := config.ResolveFile(config.Merge(editorCfg, fileCfg), s.lintConfigPath)
 	next := lintSettings{

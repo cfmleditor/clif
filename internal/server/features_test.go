@@ -31,6 +31,10 @@ func providerOn(t *testing.T, v any) bool {
 		return providerOn(t, rv.Elem().Interface())
 	}
 
+	if rv.Kind() == reflect.Struct { // options: advertised
+		return true
+	}
+
 	t.Fatalf("provider field of unexpected kind %s", rv.Kind())
 
 	return false

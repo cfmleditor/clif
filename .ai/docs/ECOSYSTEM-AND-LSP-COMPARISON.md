@@ -12,23 +12,17 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 ### Implemented in `clif v0.9.1`
 | Category | Methods |
 |---|---|
-| **Document & workspace sync** | `didOpen`, `didChange`, `didClose`, `didSave`, `workspace/didChangeWorkspaceFolders`, `workspace/didChangeWatchedFiles` |
-| **Navigation** | `definition`, `typeDefinition`, `implementation`, `references`, `documentSymbol`, `workspace/symbol` (+ `resolve`), `documentLink` (+ `resolve`) |
+| **Document & workspace sync** | `didOpen`, `didChange`, `didClose`, `didSave`, `workspace/didChangeConfiguration`, `workspace/configuration` (server → client), `workspace/didChangeWorkspaceFolders`, `workspace/didChangeWatchedFiles`, `workspace/willRenameFiles` |
+| **Navigation** | `declaration`, `definition`, `typeDefinition` (bundled framework stubs served as `workspace/textDocumentContent`, 3.18), `implementation`, `references`, `documentSymbol`, `workspace/symbol` (+ `resolve`), `documentLink` (+ `resolve`) |
 | **Hierarchies** | `prepareTypeHierarchy`, `typeHierarchy/supertypes`, `typeHierarchy/subtypes`, `prepareCallHierarchy`, `callHierarchy/incomingCalls`, `callHierarchy/outgoingCalls` |
-| **Editing & intelligence** | `completion` (+ `resolve`), `hover`, `signatureHelp`, `inlayHint`, `prepareRename`, `rename`, `codeAction`, `codeLens` (+ `resolve`), `workspace/executeCommand` |
-| **Formatting** | `formatting`, `rangeFormatting`, `onTypeFormatting` |
-| **Visual & structural UX** | `documentHighlight`, `foldingRange`, `selectionRange`, `linkedEditingRange`, `semanticTokens/full`, `semanticTokens/range`, `documentColor`, `colorPresentation` |
-| **Diagnostics** | Push diagnostics (`textDocument/publishDiagnostics`) for parse errors, structure diagnostics, native lint rules, CFLint, and opt-in `UNRESOLVED` |
+| **Editing & intelligence** | `completion` (+ `resolve`), `hover`, `signatureHelp`, `inlayHint` (+ `resolve`), `inlineValue`, `prepareRename`, `rename`, `codeAction` (+ `resolve`), `codeLens` (+ `resolve`), `workspace/executeCommand` |
+| **Formatting** | `formatting`, `rangeFormatting`, `rangesFormatting` (3.18), `onTypeFormatting` |
+| **Visual & structural UX** | `documentHighlight`, `foldingRange`, `selectionRange`, `linkedEditingRange`, `semanticTokens/full`, `semanticTokens/full/delta`, `semanticTokens/range`, `documentColor`, `colorPresentation` |
+| **Diagnostics** | Pull diagnostics (`textDocument/diagnostic`, `workspace/diagnostic`, with `workspace/diagnostic/refresh`) for clients that take them, push diagnostics (`textDocument/publishDiagnostics`) otherwise, for parse errors, structure diagnostics, native lint rules, CFLint, and opt-in `UNRESOLVED` |
 
 ### Not yet implemented from LSP 3.17 (comparison vs `gopls` / `rust-analyzer` / `tsserver`)
 | LSP 3.17 Capability | Value for CFML | Notes |
 |---|---|---|
-| **`textDocument/inlineValue`** | **High** (pairs with `clif debug --dap`) | Displays live variable values inline in the editor while stopped at a breakpoint (VS Code & Zed support it natively). |
-| **`workspace/willRenameFiles` / `didRenameFiles`** | **High** | Automatically updates `import`, `createObject()`, `new`, `extends`, and `<cfinclude>` paths when a `.cfc`/`.cfm` file is renamed or moved in the editor. |
-| **Pull diagnostics (`textDocument/diagnostic`, `workspace/diagnostic`)** | Medium | Lets editors populate workspace-wide Problems without opening files or maintaining push state. |
-| **`textDocument/semanticTokens/full/delta`** | Medium | Incremental semantic token edits instead of resending the full token array on large templates. |
-| **`codeAction/resolve` & `inlayHint/resolve`** | Low–Medium | Deferred computation for heavier quick-fixes and inlay hint tooltips. |
-| **`textDocument/declaration`** | Low | Distinguishing interface/abstract declarations from concrete implementations. |
 | **`textDocument/moniker` / `notebookDocument/*`** | N/A | Cross-repo LSIF/SCIP linking and Jupyter notebooks; not relevant to CFML today. |
 
 ---
@@ -71,8 +65,6 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 ## 4. Highest-Value Future Gaps to Consider
 
 Ranked by practical impact if we want to push `clif` + `cfmleditor` even further:
-1. **`textDocument/inlineValue` (LSP 3.17):** Low-effort, high-delight pairing with `clif debug --dap` to show live variable values inline during debugging.
-2. **Framework routing presets & declarative routers:** Auto-populate default `routes` for `coldbox`, `fw1`, and `wheels` presets, plus parse ColdBox `Router.cfc`, Taffy `@taffy_uri`, and native CFML `rest="true" restpath="..."` annotations.
-3. **`workspace/willRenameFiles`:** Safe file-move/rename refactoring updating `import`, `new`, `createObject`, `extends`, and `<cfinclude>` paths.
-4. **VS Code MCP auto-registration in `cfmleditor`:** Register `clif mcp` automatically via VS Code's MCP provider API (matching IntelliLucee's JetBrains Air integration).
-5. **Security-focused native lint rules:** Lightweight static checks (e.g., unparameterized `cfquery` / `queryExecute` interpolation, unsafe `evaluate()` / `cflocation` / XSS sinks) to narrow the gap with Adobe CF Builder's Security Code Analyzer.
+1. **Framework routing presets & declarative routers:** Auto-populate default `routes` for `coldbox`, `fw1`, and `wheels` presets, plus parse ColdBox `Router.cfc`, Taffy `@taffy_uri`, and native CFML `rest="true" restpath="..."` annotations.
+2. **VS Code MCP auto-registration in `cfmleditor`:** Register `clif mcp` automatically via VS Code's MCP provider API (matching IntelliLucee's JetBrains Air integration).
+3. **Security-focused native lint rules:** Lightweight static checks (e.g., unparameterized `cfquery` / `queryExecute` interpolation, unsafe `evaluate()` / `cflocation` / XSS sinks) to narrow the gap with Adobe CF Builder's Security Code Analyzer.

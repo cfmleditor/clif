@@ -10,6 +10,7 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/textdiff"
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 )
 
 // handleRangeFormatting answers textDocument/rangeFormatting — the editor's
@@ -42,15 +43,46 @@ func (s *Server) handleRangeFormatting(ctx context.Context, rawParams []byte) (a
 		return nil, err
 	}
 
-	docURI := params.TextDocument.URI
+	return s.formatRanges(ctx, params.TextDocument.URI, []protocol.Range{params.Range}, params.Options)
+}
 
+// handleRangesFormatting answers textDocument/rangesFormatting (LSP 3.18):
+// several ranges at once, as an editor sends for "Format Modified Lines". The
+// document is formatted once, and an edit is kept when it lies entirely within
+// one of the ranges, by the rule a single range follows.
+func (s *Server) handleRangesFormatting(ctx context.Context, rawParams []byte) (any, error) {
+	if !s.Formatting.Enabled || !s.Features.RangeFormatting {
+		return nil, nil
+	}
+
+	var params protocol.DocumentRangesFormattingParams
+	if err := json.Unmarshal(rawParams, &params); err != nil {
+		return nil, err
+	}
+
+	return s.formatRanges(ctx, params.TextDocument.URI, params.Ranges, params.Options)
+}
+
+// formatRanges formats the document once and answers the edits that fall
+// inside ranges.
+func (s *Server) formatRanges(ctx context.Context, docURI uri.URI, ranges []protocol.Range, options protocol.FormattingOptions) (any, error) {
 	content, ok := s.getDocument(docURI)
 	if !ok {
 		return nil, nil
 	}
 
-	first, last := lineSpan(params.Range)
-	s.log.Info("formatting range", cflog.String("uri", string(docURI)), cflog.Int("firstLine", first), cflog.Int("lastLine", last))
+	spans := make([]lineRange, 0, len(ranges))
+	for _, r := range ranges {
+		first, last := lineSpan(r)
+		spans = append(spans, lineRange{first, last})
+	}
+
+	if len(spans) == 0 {
+		return []protocol.TextEdit{}, nil
+	}
+
+	s.log.Info("formatting ranges", cflog.String("uri", string(docURI)), cflog.Int("ranges", len(spans)),
+		cflog.Int("firstLine", spans[0].first), cflog.Int("lastLine", spans[len(spans)-1].last))
 
 	// As handleFormatting: the text and settings are all it needs.
 	cfg := s.Formatting
@@ -58,7 +90,7 @@ func (s *Server) handleRangeFormatting(ctx context.Context, rawParams []byte) (a
 	releaseReadLoop(ctx)
 
 	start := time.Now()
-	formatted, err := formatDocument(content, params.Options, &cfg)
+	formatted, err := formatDocument(content, options, &cfg)
 	elapsed := time.Since(start)
 
 	if err != nil {
@@ -71,7 +103,7 @@ func (s *Server) handleRangeFormatting(ctx context.Context, rawParams []byte) (a
 		return []protocol.TextEdit{}, nil
 	}
 
-	edits := rangeEdits(content, formatted, first, last)
+	edits := rangesEdits(content, formatted, spans)
 	s.log.Debug("range formatting complete",
 		cflog.String("uri", string(docURI)),
 		cflog.Int("edits", len(edits)),
@@ -110,6 +142,15 @@ func lineSpan(r protocol.Range) (first, last int) {
 // formatter genuinely added or removed, and the indentation change is emitted
 // per line.
 func rangeEdits(content, formatted string, first, last int) []protocol.TextEdit {
+	return rangesEdits(content, formatted, []lineRange{{first, last}})
+}
+
+// lineRange is an inclusive span of lines a client asked to have formatted.
+type lineRange struct{ first, last int }
+
+// rangesEdits is rangeEdits for several spans: an edit is kept when it lies
+// within any one of them.
+func rangesEdits(content, formatted string, spans []lineRange) []protocol.TextEdit {
 	if formatted == content {
 		return []protocol.TextEdit{}
 	}
@@ -147,7 +188,7 @@ func rangeEdits(content, formatted string, first, last int) []protocol.TextEdit 
 
 	emitGap(len(src), len(dst))
 
-	return textEdits(coalesce(inRange(candidates, first, last, len(src))))
+	return textEdits(coalesce(inRanges(candidates, spans, len(src))))
 }
 
 // lineEdit replaces source lines [aStart,aEnd) with lines. An empty source
@@ -194,6 +235,29 @@ func inRange(candidates []lineEdit, first, last, nLines int) []lineEdit {
 
 		if keep {
 			kept = append(kept, c)
+		}
+	}
+
+	return kept
+}
+
+// inRanges keeps the edits inRange would keep for any one of spans, in source
+// order. An edit straddling two spans that do not meet is left alone, as one
+// straddling the edge of a single span is.
+func inRanges(candidates []lineEdit, spans []lineRange, nLines int) []lineEdit {
+	if len(spans) == 1 {
+		return inRange(candidates, spans[0].first, spans[0].last, nLines)
+	}
+
+	kept := make([]lineEdit, 0, len(candidates))
+
+	for _, c := range candidates {
+		for _, sp := range spans {
+			if len(inRange([]lineEdit{c}, sp.first, sp.last, nLines)) == 1 {
+				kept = append(kept, c)
+
+				break
+			}
 		}
 	}
 
@@ -266,4 +330,15 @@ func trimmedLines(lines []string) []string {
 	}
 
 	return out
+}
+
+// rangeFormattingProvider advertises range formatting, with several ranges at
+// once (rangesSupport), when features.rangeFormatting is on; a client that
+// predates rangesFormatting reads the options as plain range formatting.
+func (s *Server) rangeFormattingProvider() protocol.DocumentRangeFormattingProvider {
+	if !s.Features.RangeFormatting {
+		return protocol.Boolean(false)
+	}
+
+	return &protocol.DocumentRangeFormattingOptions{RangesSupport: new(true)}
 }

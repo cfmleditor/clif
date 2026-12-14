@@ -78,6 +78,21 @@ func (pr *ParseResult) contentRegions() []Region {
 	return regions
 }
 
+// RegionsOf is content split as the parse splits it, or nil when content is
+// not the parse's Content. Regions itself is not that after an edit inside a
+// function, which moves Content and leaves Regions split from the text before
+// it: a caller reading text through Regions reads the old text.
+func (pr *ParseResult) RegionsOf(content string) []Region {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+
+	if pr.Content != content {
+		return nil
+	}
+
+	return pr.contentRegions()
+}
+
 // IncludeSites is parser.IncludeSites of Content, from the includes the
 // parse's walk recorded.
 func (pr *ParseResult) IncludeSites() []IncludeSite {

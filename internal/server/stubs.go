@@ -1,35 +1,93 @@
 package server
 
 import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 )
 
 // A framework's bundled API stands in for its source when the source is not
 // in the workspace (internal/frameworkapi): calls on it resolve, completion
 // lists it and hover documents it. Its files exist nowhere an editor can
-// open, so no answer that sends the editor to a location may name one.
+// open, so no answer that sends the editor to a location may name one by its
+// path: an editor that asks the server for a document's text is given its
+// clif-stub URI instead, and any other is not sent there at all.
 
-// withoutStubLocations drops stub locations from a definition-style answer:
-// a Location, a *Location, or a list of either. Nothing left is no answer.
+// stubLocations is a definition-style answer (a Location, a *Location, or a
+// list of either) as the editor can follow it: a stub location named by its
+// clif-stub URI for an editor that asks the server for a document's text
+// (handleTextDocumentContent), and left out for any other. Nothing left is no
+// answer.
+func (s *Server) stubLocations(v any) any {
+	if s.stubContent {
+		return editStubLocations(v, stubContentURI)
+	}
+
+	return withoutStubLocations(v)
+}
+
+// withoutStubLocations drops stub locations from a definition-style answer.
 func withoutStubLocations(v any) any {
+	return editStubLocations(v, func(uri.URI) (uri.URI, bool) { return "", false })
+}
+
+// stubContentURI is the clif-stub URI of a stub's file URI.
+func stubContentURI(u uri.URI) (uri.URI, bool) {
+	c, ok := frameworkapi.ContentURI(cfpath.FromURI(string(u)))
+
+	return uri.URI(c), ok
+}
+
+// editStubLocations passes each stub location of a definition-style answer to
+// rewrite, keeping it under the URI rewrite gives and dropping it when rewrite
+// gives none; any other location stays as it is.
+func editStubLocations(v any, rewrite func(uri.URI) (uri.URI, bool)) any {
 	switch l := v.(type) {
 	case protocol.Location:
 		if frameworkapi.IsStubURI(string(l.URI)) {
-			return nil
+			u, ok := rewrite(l.URI)
+			if !ok {
+				return nil
+			}
+
+			l.URI = u
 		}
+
+		return l
 	case *protocol.Location:
 		if l != nil && frameworkapi.IsStubURI(string(l.URI)) {
-			return nil
+			u, ok := rewrite(l.URI)
+			if !ok {
+				return nil
+			}
+
+			out := *l
+			out.URI = u
+
+			return &out
 		}
 	case []protocol.Location:
 		kept := make([]protocol.Location, 0, len(l))
+
 		for i := range l {
-			if !frameworkapi.IsStubURI(string(l[i].URI)) {
-				kept = append(kept, l[i])
+			loc := l[i]
+
+			if frameworkapi.IsStubURI(string(loc.URI)) {
+				u, ok := rewrite(loc.URI)
+				if !ok {
+					continue
+				}
+
+				loc.URI = u
 			}
+
+			kept = append(kept, loc)
 		}
 
 		switch len(kept) {
@@ -42,10 +100,20 @@ func withoutStubLocations(v any) any {
 		}
 	case []protocol.LocationLink:
 		kept := make([]protocol.LocationLink, 0, len(l))
+
 		for i := range l {
-			if !frameworkapi.IsStubURI(string(l[i].TargetURI)) {
-				kept = append(kept, l[i])
+			link := l[i]
+
+			if frameworkapi.IsStubURI(string(link.TargetURI)) {
+				u, ok := rewrite(link.TargetURI)
+				if !ok {
+					continue
+				}
+
+				link.TargetURI = u
 			}
+
+			kept = append(kept, link)
 		}
 
 		if len(kept) == 0 {
@@ -56,6 +124,31 @@ func withoutStubLocations(v any) any {
 	}
 
 	return v
+}
+
+// handleTextDocumentContent answers workspace/textDocumentContent with the
+// text of the stub a clif-stub URI names: what go-to-definition into a
+// framework the workspace does not hold opens, read-only.
+func (s *Server) handleTextDocumentContent(_ context.Context, rawParams []byte) (any, error) {
+	var params protocol.TextDocumentContentParams
+	if err := json.Unmarshal(rawParams, &params); err != nil {
+		return nil, err
+	}
+
+	p, ok := frameworkapi.ContentPath(string(params.URI))
+	if !ok {
+		return nil, fmt.Errorf("no document %s", params.URI)
+	}
+
+	text, _ := frameworkapi.StubText(p)
+
+	return &protocol.TextDocumentContentResult{Text: text}, nil
+}
+
+// clientFetchesContent reports whether the client asks the server for a
+// document's text by URI (workspace/textDocumentContent).
+func clientFetchesContent(caps protocol.ClientCapabilities) bool {
+	return caps.Workspace != nil && caps.Workspace.TextDocumentContent != nil
 }
 
 // stubDoc is the documentation of a function the bundled API declares, or

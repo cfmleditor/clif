@@ -2,6 +2,7 @@ package supervise
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ type fakeServer struct {
 
 	mu          sync.Mutex
 	inits       int
+	settings    string // the SettingsField of the last initialize
 	initialized bool
 	folders     int
 	docs        map[string]string
@@ -115,8 +117,13 @@ func (f *fakeServer) call(ctx context.Context, s jsonrpc2.Stream, m *jsonrpc2.Ca
 			return 2, true
 		}
 
+		var p map[string]jsontext.Value
+
+		_ = json.Unmarshal(m.Params(), &p)
+
 		f.mu.Lock()
 		f.inits++
+		f.settings = string(p[SettingsField])
 		f.mu.Unlock()
 
 		if f.b.hangInit {
@@ -133,7 +140,7 @@ func (f *fakeServer) call(ctx context.Context, s jsonrpc2.Stream, m *jsonrpc2.Ca
 		f.reply(ctx, s, m.ID(), nil)
 	case "test/state":
 		f.mu.Lock()
-		st := map[string]any{"inits": f.inits, "initialized": f.initialized, "folders": f.folders, "docs": f.docs, "versions": f.versions}
+		st := map[string]any{"inits": f.inits, "settings": f.settings, "initialized": f.initialized, "folders": f.folders, "docs": f.docs, "versions": f.versions}
 		f.mu.Unlock()
 
 		f.reply(ctx, s, m.ID(), st)
@@ -145,8 +152,15 @@ func (f *fakeServer) call(ctx context.Context, s jsonrpc2.Stream, m *jsonrpc2.Ca
 		}
 
 		f.reply(ctx, s, m.ID(), "flooded")
+	case "test/askSettings":
+		// As the server asks for its settings: a request to the editor
+		// whose answer the supervisor keeps.
+		_, _ = s.Write(ctx, jsonrpc2.NewCall(jsonrpc2.NewStringID("settings"), protocol.MethodWorkspaceConfiguration, jsonrpc2.RawMessage(`{"items":[{"section":"clif"}]}`)))
+		f.reply(ctx, s, m.ID(), nil)
 	case "test/crash":
 		return 2, true
+	case "test/reload":
+		return ExitReload, true
 	}
 
 	return 0, false
@@ -196,13 +210,15 @@ type editor struct {
 	stream jsonrpc2.Stream
 	reject bool
 	delay  time.Duration // answers a registration this late
+	// settings is what it answers a workspace/configuration with.
+	settings string
 
 	mu        sync.Mutex
 	responses map[jsonrpc2.ID]*jsonrpc2.Response
 	order     []string // "response:<id>" and "notice", in arrival order
 	shown     []string
 	registers int
-	answered  int // registrations answered, the write done
+	answered  int // registrations and settings requests answered, the write done
 }
 
 func newEditor(t *testing.T, capacity int) (*editor, jsonrpc2.Stream) {
@@ -237,6 +253,16 @@ func (e *editor) read() {
 				e.order = append(e.order, "notice")
 			}
 		case *jsonrpc2.Call:
+			if m.Method() == protocol.MethodWorkspaceConfiguration {
+				go func(id jsonrpc2.ID, answer string) {
+					_, _ = e.stream.Write(ctx, jsonrpc2.NewResponse(id, jsonrpc2.RawMessage(answer), nil))
+
+					e.mu.Lock()
+					e.answered++
+					e.mu.Unlock()
+				}(m.ID(), e.settings)
+			}
+
 			if m.Method() == protocol.MethodClientRegisterCapability {
 				e.registers++
 
@@ -336,6 +362,7 @@ func (e *editor) start() {
 
 type serverState struct {
 	Inits       int               `json:"inits"`
+	Settings    string            `json:"settings"`
 	Initialized bool              `json:"initialized"`
 	Folders     int               `json:"folders"`
 	Docs        map[string]string `json:"docs"`
@@ -468,6 +495,133 @@ func TestACrashedServerIsRestartedWithTheSessionReplayed(t *testing.T) {
 	}
 
 	if code := endSession(t, e, done, 5); code != 0 {
+		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
+	}
+}
+
+// A server that exits to reload its configuration is restarted with the
+// session replayed, without telling the user it stopped and without the
+// restart counting against the limit: more reloads than MaxRestarts in a row
+// still leave a server running.
+func TestAReloadRestartsQuietlyAndIsNotCounted(t *testing.T) {
+	e, editorEnd := newEditor(t, 64)
+	sv := &servers{plan: []behaviour{{}}}
+	done := run(t, editorEnd, sv, Options{MaxRestarts: 2})
+
+	e.start()
+	e.notify(protocol.MethodTextDocumentDidOpen, `{"textDocument":{"uri":"file:///a.cfm","languageId":"cfml","version":1,"text":"a"}}`)
+	e.state(20)
+
+	id := int64(30)
+
+	for range 4 {
+		e.call(id, "test/reload", `{}`)
+
+		if r := e.await(id); !isContentModified(r) {
+			t.Fatalf("request %d: got %v, want ContentModified", id, r.Err())
+		}
+
+		id++
+	}
+
+	st := e.state(id)
+	if st.Inits != 1 || !st.Initialized || st.Docs["file:///a.cfm"] != "a" {
+		t.Fatalf("the reloaded server saw %d initialize, initialized=%v, docs %v; want the session replayed", st.Inits, st.Initialized, st.Docs)
+	}
+
+	e.mu.Lock()
+	shown := len(e.shown)
+	e.mu.Unlock()
+
+	if shown != 0 {
+		t.Fatalf("the editor was told %d times about a reload, want never", shown)
+	}
+
+	if n := sv.count(); n != 5 {
+		t.Fatalf("%d servers started, want 5 (the first and four reloads)", n)
+	}
+
+	if code := endSession(t, e, done, id+1); code != 0 {
+		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
+	}
+}
+
+// The editor's settings came after initialize, so the initialize it sent does
+// not hold them: the one replayed to a restarted server does, and a server
+// started before any were sent is given none.
+func TestAReplayedInitializeCarriesTheEditorsSettings(t *testing.T) {
+	e, editorEnd := newEditor(t, 64)
+	sv := &servers{plan: []behaviour{{}}}
+	done := run(t, editorEnd, sv, Options{MaxRestarts: 2})
+
+	e.start()
+
+	if st := e.state(10); st.Settings != "" {
+		t.Fatalf("the first server was given settings %s, want none", st.Settings)
+	}
+
+	settings := `{"settings":{"clif":{"formatting":{"indentWidth":2}}}}`
+	e.notify(protocol.MethodWorkspaceDidChangeConfiguration, settings)
+	e.call(11, "test/reload", `{}`)
+
+	if r := e.await(11); !isContentModified(r) {
+		t.Fatalf("got %v, want ContentModified", r.Err())
+	}
+
+	st := e.state(12)
+	if st.Inits != 1 || st.Settings != settings {
+		t.Fatalf("the restarted server saw %d initialize with settings %s, want 1 with %s", st.Inits, st.Settings, settings)
+	}
+
+	if code := endSession(t, e, done, 13); code != 0 {
+		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
+	}
+}
+
+// Settings the server asked the editor for are carried into the replayed
+// initialize as well, in the shape of a didChangeConfiguration, and are the
+// latest: they replace what an earlier notification gave.
+func TestAReplayedInitializeCarriesTheSettingsTheServerAskedFor(t *testing.T) {
+	e, editorEnd := newEditor(t, 64)
+	e.settings = `[{"formatting":{"indentWidth":3}}]`
+	sv := &servers{plan: []behaviour{{}}}
+	done := run(t, editorEnd, sv, Options{MaxRestarts: 2})
+
+	e.start()
+	e.notify(protocol.MethodWorkspaceDidChangeConfiguration, `{"settings":null}`)
+	e.call(10, "test/askSettings", `{}`)
+	e.await(10)
+
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		e.mu.Lock()
+		answered := e.answered
+		e.mu.Unlock()
+
+		if answered > 0 {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("the editor never answered the server's workspace/configuration")
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// The answer reaches the supervisor before anything sent after it.
+	e.state(11)
+	e.call(12, "test/reload", `{}`)
+
+	if r := e.await(12); !isContentModified(r) {
+		t.Fatalf("got %v, want ContentModified", r.Err())
+	}
+
+	want := `{"settings":{"clif":{"formatting":{"indentWidth":3}}}}`
+	if st := e.state(13); st.Settings != want {
+		t.Fatalf("the restarted server was given settings %s, want %s", st.Settings, want)
+	}
+
+	if code := endSession(t, e, done, 14); code != 0 {
 		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
 	}
 }

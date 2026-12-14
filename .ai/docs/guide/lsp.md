@@ -108,6 +108,23 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   synchronously. A run is numbered per opening of the document (`structureRun`), so one that
   finishes after a close, or after a reopen, publishes nothing and takes nothing back that is not
   its own.
+  **Pull diagnostics** (`pull_diagnostics.go`). Every publish goes through `publishDiagnostics`: a
+  push, or, in a session whose client pulls *and* takes `workspace/diagnostic/refresh`
+  (`clientPullsDiagnostics`), a debounced refresh (100 ms) and no push, since an editor keeps
+  pushed and pulled sets apart and would show both. Without the refresh a source that finishes
+  after the pull (CFLint, the structure timer, a known-issues reload) would not be seen, so a
+  client that pulls without it is pushed to. `textDocument/diagnostic` answers `diagnosticsFor`;
+  `workspace/diagnostic` answers the closed files the store holds diagnostics for, an empty
+  report for each previous id the store no longer has, and leaves open files to document pulls.
+  Result ids are a hash of the set (`diagnosticsResultID`), so nothing is versioned per file and an
+  unchanged set, an empty one included, answers `unchanged`.
+  `TestAPullingSessionIsAskedToPullAgain`, `TestTheWorkspacePullReportsClosedFiles`.
+- `textDocument/declaration` (`internal/server/declaration.go`) is the inverse of
+  implementation: on a method's name, the methods of that name its supertypes declare, breadth
+  first over `implements` and `extends` (`supertypeDeclarations`; open document, then index, then
+  the file); elsewhere, the definition answer with each method location it holds lifted the same
+  way. A method no supertype declares answers itself, so "Go to Declaration" is never emptier than
+  "Go to Definition". `TestDeclarationIsWhatTheSupertypesDeclare`.
 - `textDocument/documentHighlight` (`internal/server/documenthighlight.go`) shades the other
   occurrences of the identifier under the cursor. Deliberately a *textual* answer, reported as
   `DocumentHighlightKindText`: matching is whole-identifier and case-folded through the same
@@ -171,6 +188,9 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   alone is the obvious approach and wrong twice over: a selection rarely parses standalone, and
   its indentation depends on everything enclosing it. Going through the whole document makes the
   result identical line-for-line to format-on-save, so the two commands cannot disagree.
+  `textDocument/rangesFormatting` (3.18; `rangesSupport` in the provider options) formats once
+  and keeps an edit that lies within any one range by the single-range rule (`inRanges`), which
+  `TestRangesFormattingIsEachRangeFormatted` checks against each range alone for every pair.
 
   Lines are matched on their **trimmed** text (`internal/textdiff`, a Myers line diff). Matching
   raw lines collapses a reindented block into one hunk with nothing to anchor on; trimmed, a
@@ -215,6 +235,45 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   component entries whose line does not name the component are dropped rather than reported as a
   whole-line match, because the parser also records the variables a component ref flows into
   (`report = myCtrl.getReport()` is a ref to myCtrl's component on a line that never names it).
+- **A saved `.clif.json` is applied by restarting, not in place** (`config_reload.go`).
+  `applyConfig` writes settings that index scans, diagnostics timers and released handlers read
+  with no lock, on the promise that nothing writes them after `initialize`; rewriting them live
+  would race all of those. So `reloadConfig` applies the `linting` block in place
+  (`reloadLintConfig`, under `s.mu`) and, when anything else differs, calls `RequestRestart`:
+  `cmd/clif` then exits with `supervise.ExitReload`, and the supervisor restarts the server and
+  replays the session without counting or announcing it. The comparison is `sessionConfigKey`:
+  the editor's `initializationOptions` merged under the file as `configureSession` merges them,
+  linting removed, marshalled, so reordered keys or a file repeating an editor setting restart
+  nothing. `RequestRestart` is nil without a supervisor and declines in a daemon with more than
+  one editor (`ConnTracker.Count`); the user is then told once per change.
+  `TestAConfigChangeBeyondLintingAsksForARestart`, `TestAReloadRestartsQuietlyAndIsNotCounted`.
+- **Editor settings (`workspace/didChangeConfiguration`) are applied as the file is**
+  (`editor_settings.go`): the `clif` object of the settings, or the settings themselves, go over
+  `initializationOptions` (`editorConfigs`) and under the file, and `applyConfigChange` compares
+  and restarts as for a saved file. A restarted server must start with them, or the replayed
+  didChangeConfiguration would restart it again for ever: the supervisor adds the last one to
+  the initialize it replays (`supervise.SettingsField`), and `handleInitialize` reads it
+  (`replayedSettings`). With no config file, linting was resolved against the workspace root,
+  which `reloadLintConfig` cannot repeat, so there linting is in the key and restarts too.
+  `TestAReplayedInitializeIsConfiguredFromTheSettings`,
+  `TestAReplayedInitializeCarriesTheEditorsSettings`.
+  A client with `workspace.configuration` is asked for section `clif` (`supervise.SettingsSection`)
+  in `handleInitialized`, and again on a didChangeConfiguration whose params hold no `settings`
+  object (`editorSettingsOf` tells absent or null from `{}`, which clears them): `pullSettings`.
+  The supervisor watches the server's `workspace/configuration` calls that ask for that section
+  (`asksForSettings`) and keeps the editor's answer as the settings it replays, as it keeps a
+  pushed notification, so a pulled change also restarts once and not for ever.
+  `TestSettingsTheServerAsksForAreApplied`,
+  `TestAReplayedInitializeCarriesTheSettingsTheServerAskedFor`.
+- **Framework stubs open as `clif-stub:` documents** (`stubs.go`). A definition or type definition
+  that reaches a bundled stub (`frameworkapi.IsStubURI`, a path under the virtual `Root`) is dropped
+  for most clients, since the file does not exist; one that declares
+  `workspace.textDocumentContent` is advertised the scheme and sent `frameworkapi.ContentURI`
+  instead (`clif-stub:/<framework>/<path>`, no authority, which is how VS Code and `go.lsp.dev/uri`
+  both write it: a `clif-stub:///` URI comes back as `clif-stub:/`). `handleTextDocumentContent`
+  serves only what `ContentPath` maps back to an embedded stub. `handleDidOpen` ignores the scheme,
+  or the editor opening the stub would index a second copy of the framework.
+  `TestAClientThatFetchesContentIsSentToTheStub`, `TestAContentURINamesItsStub`.
 - **`features`** (`config.Features`/`ResolvedFeatures`) switches off individual capabilities.
   `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile` and `semanticTokens` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
   defaults-true flag as a plain bool cannot tell "turned off" from "not mentioned", so naming one
@@ -265,6 +324,37 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   mechanism. Code that reads `s.parseResults` must hold the lock from `lockDoc`, which the
   entry points already do; `TestDeferredReparseIsCaughtUpByTheNextHandler` and its
   neighbours pin it.
+- **`ParseResult.Regions` is not the current text's split after an edit inside a function.**
+  That edit is taken in place: it moves `Content` and leaves `Regions` (and their `Text`)
+  split from the text before it. Read the split through `pr.RegionsOf(content)`, which
+  answers nil when `content` is not the parse's; semantic tokens read `pr.Regions` and
+  coloured a typed line as the old text until `TestSemanticTokensFollowAnEditInsideAFunction`.
+- **Semantic tokens keep the last full answer per document for `/full/delta`**
+  (`semantic_tokens_delta.go`): one array and its result id in `s.semTokenResults`, dropped on
+  didClose. The delta is one edit, the common prefix and suffix cut down to whole tokens; a
+  previous id the server no longer holds gets the tokens in full, as the protocol allows.
+- **Refactor actions are a plan, and their edits are made on demand** (`codeaction_resolve.go`).
+  `lifecyclePlan` and `implementsPlan` answer titles and stubs (`stubPlan`); `stubEdit` makes
+  an edit, a scan of the file for its indentation and line table. A client that keeps an
+  action's `data` and resolves `edit` (`clientResolvesCodeActionEdits`) is sent titles with
+  `{uri, title}` as data, and `codeAction/resolve` finds the title again among what the text
+  offers now over the whole document, so an edit is always made for the current text; a
+  title the text no longer offers comes back with no edit. Quick fixes are not deferred:
+  their edits are a line's, and finding them again would need the diagnostics.
+- **A parameter hint's tooltip is the parameter's declaration** (`paramHintSpec.tooltip`). A
+  client that resolves `tooltip` gets the hints with `{uri}` as data instead, and
+  `inlayHint/resolve` makes the hints again for that one position and takes the tooltip of
+  the one with the same label there. That saves the payload, not the resolution, which the
+  label needs anyway.
+- **Refreshes and progress are requests to the client, sent only after `initialized`**
+  (`refresh.go`, `progress.go`; `s.clientReady`). `scheduleRefresh` debounces
+  (`refreshDelay`) the semantic-tokens, inlay-hint and code-lens refresh requests the client
+  takes (`clientRefreshes`) and the session serves; it is called when indexing ends, after
+  watched-file changes and on didSave, and `stopRefresh` ends it at shutdown. Inline values are
+  not refreshed: they come from the debugger, not the index. Progress goes only on a token the
+  client created (`startProgress` asks with `window/workDoneProgress/create` and reports nothing
+  if refused); `indexProgress` reads a counter on its own ticker, so indexing never waits on the
+  client. `TestARefreshIsSentOnceForABurst`, `TestProgressIsShownOnlyOnATokenTheClientCreated`.
 - **Formatting answers with the changed runs of lines, not the document.** `lineEdits`
   diffs the source against the formatted text (a patience diff on trimmed lines, so a
   reindented line still anchors, with adjacent changed lines merged into one edit) and

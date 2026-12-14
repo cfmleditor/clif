@@ -122,3 +122,30 @@ func (p childPipes) Write(b []byte) (int, error) { return p.w.Write(b) }
 func (p childPipes) Close() error {
 	return errors.Join(p.w.Close(), p.ReadCloser.Close())
 }
+
+// reloadRequests is the server's RequestRestart for this process, and the
+// channel it signals: a supervised server ends with supervise.ExitReload when
+// a config change asks for it and allowed says it may, and the supervisor
+// starts a new one that reads the config afresh. An unsupervised server
+// (CLIF_NO_SUPERVISOR) has no one to start it again, so it gets none, and its
+// user is told to restart it instead.
+func reloadRequests(allowed func() bool) (func() bool, <-chan struct{}) {
+	if os.Getenv(supervisedEnv) == "" {
+		return nil, nil
+	}
+
+	reload := make(chan struct{}, 1)
+
+	return func() bool {
+		if !allowed() {
+			return false
+		}
+
+		select {
+		case reload <- struct{}{}:
+		default:
+		}
+
+		return true
+	}, reload
+}
