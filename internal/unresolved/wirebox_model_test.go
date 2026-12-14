@@ -52,7 +52,7 @@ func TestUnregisteredWireBoxModel(t *testing.T) {
 				}
 			}
 
-			files := writeWireBoxFixture(t, dir, sources)
+			files := writeDIFixture(t, dir, sources)
 			opt := Options{WorkspaceFolders: []string{dir}}
 			strict := Scan(vfs.OS{}, files, []string{page}, &opt)
 			opt.Confidence = true
@@ -95,7 +95,7 @@ func TestUnregisteredWireBoxModel(t *testing.T) {
 	}
 }
 
-func writeWireBoxFixture(t *testing.T, dir string, sources map[string]string) []string {
+func writeDIFixture(t *testing.T, dir string, sources map[string]string) []string {
 	t.Helper()
 
 	var files []string

@@ -142,6 +142,10 @@ func (a *annotator) inferReceiver(c *Call, site *parser.CallSite, fsys vfs.FS) *
 		return guess
 	}
 
+	if guess := a.localDI(site, fsys); guess != nil {
+		return guess
+	}
+
 	if guess := a.mxunitCase(site); guess != nil {
 		return guess
 	}

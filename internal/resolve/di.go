@@ -162,16 +162,21 @@ func (p *diPolicy) beanIn(name string, singletonOnly bool) string {
 	return found
 }
 
+func (p *diPolicy) singular(dir string) string {
+	if custom, ok := p.singulars[dir]; ok {
+		return custom
+	}
+
+	return strings.TrimSuffix(dir, "s")
+}
+
 // transient reports whether DI/1 makes the component in file a transient:
 // a beans folder, one the config names transient, or a transient pattern.
 func (p *diPolicy) transient(file string) bool {
 	base := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
 	dir := strings.ToLower(filepath.Base(filepath.Dir(file)))
 
-	singular := strings.TrimSuffix(dir, "s")
-	if custom, ok := p.singulars[dir]; ok {
-		singular = custom
-	}
+	singular := p.singular(dir)
 
 	return singular == "bean" || p.transients[dir] || p.transientPattern != nil && p.transientPattern.MatchString(base) ||
 		p.singletonPattern != nil && !p.singletonPattern.MatchString(base)
@@ -210,10 +215,7 @@ func (p *diPolicy) indexBeans(r *Resolver) {
 
 			folder := strings.ToLower(filepath.Base(dir))
 
-			singular := strings.TrimSuffix(folder, "s")
-			if custom, ok := p.singulars[folder]; ok {
-				singular = custom
-			}
+			singular := p.singular(folder)
 
 			for _, key := range []string{base, base + singular} {
 				if !slices.Contains(p.beans[key], file) {
@@ -292,10 +294,7 @@ func (p *diPolicy) dependency(name, comp string, r *Resolver, seen map[string]bo
 
 	dir := strings.ToLower(filepath.Base(filepath.Dir(comp)))
 
-	singular := strings.TrimSuffix(dir, "s")
-	if custom, ok := p.singulars[dir]; ok {
-		singular = custom
-	}
+	singular := p.singular(dir)
 
 	if singletonOnly && (singular == "bean" || p.transients[dir] || p.transientPattern != nil && p.transientPattern.MatchString(base) || p.singletonPattern != nil && !p.singletonPattern.MatchString(base)) {
 		return ""
