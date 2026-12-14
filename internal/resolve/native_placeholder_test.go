@@ -128,3 +128,30 @@ func TestNativeTypedArgumentChainChecksFirstHop(t *testing.T) {
 		"arguments.value.toInstant.notAnInstantMethod": "method 'notAnInstantMethod' not found on builtin native.instant",
 	})
 }
+
+func TestCatchVariableResolvesThrowableAndStructMethods(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Catcher.cfc": `component {
+	function run() {
+		try {
+			throw(message="boom");
+		} catch ("Application" e) {
+			var cls = e.getPageException().getClass().getName();
+			var cause = e.getPageException().getCause();
+			var ok = e.keyExists("message");
+			e.notACatchMethod();
+		}
+	}
+}`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Catcher.cfc"), map[string]string{
+		"e.getPageException":                  "",
+		"e.getPageException.getClass":         "",
+		"e.getPageException.getClass.getName": "",
+		"e.getPageException.getCause":         "",
+		"e.keyExists":                         "",
+		"e.notACatchMethod":                   "method 'notACatchMethod' not found on builtin native.catchblock",
+	})
+}

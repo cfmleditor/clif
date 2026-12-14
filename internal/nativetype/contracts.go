@@ -173,6 +173,7 @@ var contracts = map[string]map[string]string{
 	"processbuilder":    contract(methods(Type("processbuilder"), "command directory inheritio redirecterror redirecterrorstream redirectinput redirectoutput"), methods(Type("map"), "environment"), methods(Type("process"), "start")),
 	"process":           contract(methods(Type("numeric"), "waitfor exitvalue pid"), methods(Type("boolean"), "isalive supportsnormaltermination"), methods(Type("process"), "destroyforcibly"), methods(Type("void"), "destroy"), methods(Type("inputstream"), "getinputstream geterrorstream"), methods("$any", "getoutputstream inputreader errorreader outputwriter tohandle info onexit children descendants")),
 	"inputstream":       contract(methods(Type("numeric"), "read available skip"), methods(Type("boolean"), "marksupported"), methods(Type("void"), "close mark reset skipnbytes"), methods("$any", "readallbytes readnbytes transferto")),
+	"throwable":         contract(methods(Type("throwable"), "getcause initcause getrootcause"), methods(Type("string"), "getmessage getlocalizedmessage getdetail gettype geterrorcode getextendedinfo tostring"), methods(Type("class"), "getclass"), methods(Type("void"), "printstacktrace fillinstacktrace addsuppressed"), methods("$any", "getstacktrace getsuppressed gettagcontext")),
 	"map":               contract(methods(Type("set.entry"), "entryset"), methods(Type("set"), "keyset"), methods(Type("collection"), "values"), methods(Type("numeric"), "size"), methods(Type("boolean"), "isempty containskey containsvalue"), methods(Type("void"), "clear putall"), methods("$any", "get put remove replace putifabsent getordefault compute computeifabsent computeifpresent merge")),
 	"list":              contract(methods(Type("iterator"), "iterator listiterator"), methods(Type("numeric"), "size length len indexof lastindexof"), methods(Type("boolean"), "isempty contains add addall removeall retainall"), methods("$any", "get set remove"), methods(Type("list"), "sublist"), methods("$any", "toarray"), methods(Type("void"), "clear sort")),
 	"collection":        contract(methods(Type("iterator"), "iterator"), methods(Type("numeric"), "size"), methods(Type("boolean"), "isempty contains add addall remove removeall retainall"), methods("$any", "toarray"), methods(Type("void"), "clear")),
@@ -382,6 +383,8 @@ func init() {
 	maps.Copy(contracts["string"], methods("$any", "reduce listreduce deserializejson"))
 	maps.Copy(contracts["struct"], methods(Type("struct"), "tosorted"))
 	maps.Copy(contracts["struct"], methods(Type("string"), "tojson"))
+	// A CFML catch variable is a struct backed by a Throwable/PageException.
+	contracts["catchblock"] = contract(contracts["struct"], contracts["throwable"], methods(Type("throwable"), "getpageexception"))
 	maps.Copy(contracts["query"], methods(Type("array"), "columndata"))
 	maps.Copy(contracts["query"], methods(Type("boolean"), "some every"))
 	maps.Copy(contracts["query"], methods("$any", "reduce"))

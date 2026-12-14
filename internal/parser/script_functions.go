@@ -417,7 +417,7 @@ func (p *scriptParser) parseCatchVar() {
 
 	// The **last** identifier before the closing paren is the variable, and
 	// whatever precedes it is the type — which is how one rule reads `catch (e)`,
-	// `catch (any e)` and a dotted `catch (org.Foo e)` alike.
+	// `catch (any e)`, `catch ("Custom" e)` and a dotted `catch (org.Foo e)` alike.
 	var last Token
 
 	for {
@@ -426,10 +426,16 @@ func (p *scriptParser) parseCatchVar() {
 		switch tok.Kind {
 		case TokIdent:
 			last = tok
-		case TokDot:
+		case TokDot, TokString:
 		case TokRParen, TokEOF:
 			if last.Kind == TokIdent {
 				p.declareVar(last, ScopeLocal)
+				p.addRef(&ComponentRef{
+					Variable:  last.Value,
+					Component: NativeTypePrefix + "catchblock",
+					URI:       uriFromString(p.fileURI),
+					Line:      conv.Uint32(p.baseLine + int(last.Line)),
+				})
 			}
 
 			return
