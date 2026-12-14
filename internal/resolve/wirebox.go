@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -227,6 +228,13 @@ func (r *Resolver) wireboxID(component, baseDir string) (string, bool) {
 		if _, installed := wb.namespaces[strings.ToLower(ns)]; installed {
 			return r.inModuleModels(name, wb.modelRoots[strings.ToLower(ns)], baseDir), true
 		}
+	}
+
+	// When the module is not installed in the workspace, fall back to bundled
+	// framework stubs for well-known module namespaces (e.g. QueryBuilder@qb,
+	// JWTService@cbsecurity, MessageBox@cbmessagebox).
+	if p := frameworkapi.ModuleModel(name, ns); p != "" {
+		return p, true
 	}
 
 	// A namespace is part of the registration identity. Stripping it can

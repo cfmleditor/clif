@@ -213,8 +213,73 @@ var namespaces = []struct{ prefix, framework string }{
 	{"contentbox.models.", "contentbox"},
 	{"cborm.models.", "cborm"},
 	{"cbmessagebox.models.", "cbmessagebox"},
+	{"cbfs.models.", "cbfs"},
 	{"cbvalidation.models.", "cbvalidation"},
 	{"cbsecurity.models.", "cbsecurity"},
+}
+
+// moduleStubs maps a WireBox module namespace (lowercased) to the bundled stub
+// framework and relative models/ prefix inside its stub tree.
+var moduleStubs = map[string]struct{ framework, prefix string }{
+	"qb":           {"cfmigrations", "qb/models/"},
+	"cborm":        {"cborm", "cborm/models/"},
+	"cbmessagebox": {"cbmessagebox", "cbmessagebox/models/"},
+	"cbfs":         {"cbfs", "cbfs/models/"},
+	"cbvalidation": {"cbvalidation", "cbvalidation/models/"},
+	"cbsecurity":   {"cbsecurity", "cbsecurity/models/"},
+	"contentbox":   {"contentbox", "contentbox/models/"},
+}
+
+// ModuleModel returns the bundled stub path for a WireBox `Name@module` id
+// when the module is not installed in the workspace, or "" if no unique stub
+// matches. Both dotted subpaths (`jwt.JwtService@cbsecurity`) and bare model
+// basenames (`QueryBuilder@qb`, `MessageBox@cbmessagebox`) are matched under
+// the module's models/ tree.
+func ModuleModel(name, module string) string {
+	if name == "" || module == "" || strings.ContainsAny(name, "/\\#$ ") {
+		return ""
+	}
+
+	spec, ok := moduleStubs[strings.ToLower(module)]
+	if !ok {
+		return ""
+	}
+
+	fwStubs := index()[spec.framework]
+	if len(fwStubs) == 0 {
+		return ""
+	}
+
+	exact := spec.prefix + strings.ToLower(strings.ReplaceAll(name, ".", "/")) + ".cfc"
+	if rel, ok := fwStubs[exact]; ok {
+		return filepath.Join(Root, spec.framework, filepath.FromSlash(rel))
+	}
+
+	if strings.Contains(name, ".") {
+		return ""
+	}
+
+	suffix := "/" + strings.ToLower(name) + ".cfc"
+
+	var match string
+
+	for key, rel := range fwStubs {
+		if !strings.HasPrefix(key, spec.prefix) || !strings.HasSuffix(key, suffix) {
+			continue
+		}
+
+		if match != "" {
+			return ""
+		}
+
+		match = rel
+	}
+
+	if match == "" {
+		return ""
+	}
+
+	return filepath.Join(Root, spec.framework, filepath.FromSlash(match))
 }
 
 const mxunitPrefix = "mxunit."

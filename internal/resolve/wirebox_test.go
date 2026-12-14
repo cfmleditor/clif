@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cfmleditor/clif/internal/frameworkapi"
@@ -201,5 +202,53 @@ func TestACommandBoxModuleConfigsBinderIsWireBoxs(t *testing.T) {
 		"binder.map":        "",
 		"binder.map.to":     "",
 		"binder.notAMethod": "method 'notAMethod' not found in commandbox.system.wirebox.system.ioc.config.Binder",
+	})
+}
+
+func TestWireBoxStubModuleFallback(t *testing.T) {
+	t.Run("resolves uninstalled module models from bundled stubs", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"models/ReportService.cfc": `component {
+	property name="qb" inject="provider:QueryBuilder@qb";
+	property name="mb" inject="MessageBox@cbmessagebox";
+	function run() {
+		qb.from( "users" );
+		qb.definitelyMissing();
+		mb.info( "done" );
+		mb.definitelyMissing();
+	}
+}`,
+		})
+
+		expectReasons(t, reasonsWith(t, &Resolver{}, dir, "models/ReportService.cfc"), map[string]string{
+			"qb.from":              "",
+			"mb.info":              "",
+			"mb.definitelyMissing": "method 'definitelyMissing' not found in MessageBox@cbmessagebox",
+		})
+
+		if got := frameworkapi.ModuleModel("QueryBuilder", "qb"); !strings.HasSuffix(filepath.ToSlash(got), "qb/models/Query/QueryBuilder.cfc") {
+			t.Fatalf("ModuleModel(QueryBuilder, qb) = %q, want QueryBuilder.cfc stub", got)
+		}
+	})
+
+	t.Run("installed workspace module overrides bundled stub", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"modules/qb/ModuleConfig.cfc":        `component {}`,
+			"modules/qb/models/QueryBuilder.cfc": `component { function customWorkspaceMethod() {} }`,
+			"models/ReportService.cfc": `component {
+	property name="qb" inject="provider:QueryBuilder@qb";
+	function run() {
+		qb.customWorkspaceMethod();
+		qb.from( "users" );
+	}
+}`,
+		})
+
+		expectReasons(t, reasonsWith(t, &Resolver{}, dir, "models/ReportService.cfc"), map[string]string{
+			"qb.customWorkspaceMethod": "",
+			"qb.from":                  "method 'from' not found in QueryBuilder@qb",
+		})
 	})
 }

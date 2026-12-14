@@ -398,6 +398,19 @@ func (r *Resolver) receiverComponentD(variable string, line uint32, caller, func
 			return t, false
 		}
 
+		if ctx.depth < maxAssignedDepth {
+			if aliased := lifecycleScopeAlias(variable, caller, pr); aliased != "" {
+				next := ctx
+				next.depth++
+
+				if comp, _ := r.receiverComponentD(aliased, line, "", funcName, pr, baseDir, tr, next); comp != "" {
+					tr.addf("resolved %q to %q via lifecycle scope alias %q", variable, comp, aliased)
+
+					return comp, false
+				}
+			}
+		}
+
 		return "", false
 	}
 
