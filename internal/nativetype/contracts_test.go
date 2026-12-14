@@ -274,3 +274,53 @@ func TestLuceeFactoryAndServletMembersAreAccepted(t *testing.T) {
 		}
 	}
 }
+
+func TestOffsetDateTimeMembersAreAccepted(t *testing.T) {
+	cases := []struct {
+		method string
+		want   string
+	}{
+		{"getYear", Type("numeric")},
+		{"getMonthValue", Type("numeric")},
+		{"getDayOfMonth", Type("numeric")},
+		{"getHour", Type("numeric")},
+		{"toEpochSecond", Type("numeric")},
+		{"getMonth", Type("enum")},
+		{"toLocalDate", Type("localdate")},
+		{"toLocalTime", Type("localtime")},
+		{"getOffset", Type("zoneid")},
+		{"atZoneSameInstant", Type("zoneddatetime")},
+		{"minusDays", Type("offsetdatetime")},
+		{"withOffsetSameLocal", Type("offsetdatetime")},
+		{"truncatedTo", Type("offsetdatetime")},
+	}
+
+	for _, tc := range cases {
+		got, ok := Method(Type("offsetdatetime"), tc.method)
+		if !ok || got != tc.want {
+			t.Errorf("offsetdatetime.%s = (%q, %v), want (%q, true)", tc.method, got, ok, tc.want)
+		}
+	}
+
+	temporalCases := []struct {
+		family string
+		method string
+		want   string
+	}{
+		{"localdate", "isLeapYear", Type("boolean")},
+		{"localdate", "lengthOfMonth", Type("numeric")},
+		{"localdate", "getMonth", Type("enum")},
+		{"localdatetime", "getMonth", Type("enum")},
+		{"localtime", "toSecondOfDay", Type("numeric")},
+		{"localtime", "truncatedTo", Type("localtime")},
+		{"zoneddatetime", "truncatedTo", Type("zoneddatetime")},
+		{"instant", "plusNanos", Type("instant")},
+	}
+
+	for _, tc := range temporalCases {
+		got, ok := Method(Type(tc.family), tc.method)
+		if !ok || got != tc.want {
+			t.Errorf("%s.%s = (%q, %v), want (%q, true)", tc.family, tc.method, got, ok, tc.want)
+		}
+	}
+}
