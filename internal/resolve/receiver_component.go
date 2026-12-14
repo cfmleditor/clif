@@ -388,7 +388,17 @@ func (r *Resolver) receiverComponentD(variable string, line uint32, caller, func
 			return elem, false
 		}
 
-		return r.memberReceiver(variable, name, scope, line, caller, funcName, pr, baseDir, tr, ctx), false
+		if comp := r.memberReceiver(variable, name, scope, line, caller, funcName, pr, baseDir, tr, ctx); comp != "" {
+			return comp, false
+		}
+
+		if t := r.threadAttributeComponent(pr, variable, ctx.call); t != "" {
+			tr.addf("resolved %q to %q via enclosing thread attribute", variable, t)
+
+			return t, false
+		}
+
+		return "", false
 	}
 
 	// Strip scope prefix for matching (VARIABLES.x -> x). Bracket-aware: a "."

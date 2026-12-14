@@ -191,3 +191,29 @@ func TestTagIslandCFQueryTypesLocalQueryVariable(t *testing.T) {
 		"testquery.notAQueryMethod": "method 'notAQueryMethod' not found on builtin native.query",
 	})
 }
+
+func TestThreadAttributesPropagateLocalComponentType(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Worker.cfc": `component { function work() {} }`,
+		"Runner.cfc": `component {
+	function run() {
+		var w = new Worker();
+		var latch = createObject("java", "java.util.concurrent.CountDownLatch").init(1);
+		thread name="t1" svc=w b=latch {
+			attributes.svc.work();
+			attributes.svc.missing();
+			attributes.b.await();
+		}
+		attributes.svc.outside();
+	}
+}`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Runner.cfc"), map[string]string{
+		"attributes.svc.work":    "",
+		"attributes.svc.missing": "method 'missing' not found in Worker",
+		"attributes.b.await":     "",
+		"attributes.svc.outside": "variable 'attributes.svc' has no component ref",
+	})
+}
