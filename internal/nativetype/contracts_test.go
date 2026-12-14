@@ -63,6 +63,14 @@ func TestNativeContractsPreserveDifferentResultTypes(t *testing.T) {
 		{"mongodbcollection", "getIndexInfo", Type("array")},
 		{"mongodbcollection", "rename", Type("void")},
 		{"mongodbcollection", "createSearchIndex", Type("string")},
+		{"processbuilder", "redirectErrorStream", Type("processbuilder")},
+		{"processbuilder", "environment", Type("map")},
+		{"processbuilder", "start", Type("process")},
+		{"process", "waitFor", Type("numeric")},
+		{"process", "isAlive", Type("boolean")},
+		{"process", "getInputStream", Type("inputstream")},
+		{"inputstream", "available", Type("numeric")},
+		{"inputstream", "readNBytes", "$any"},
 	} {
 		got, ok := Method(Type(tc.family), tc.method)
 		if !ok || got != tc.result {

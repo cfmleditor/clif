@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -264,7 +265,7 @@ func (r *Resolver) builderChainEndingAt(tokens []parser.Token, dot int, pr *pars
 	}
 
 	chain := tokens[start:end]
-	if isNewCriteriaChain(chain, r.isBuilderMethod) || r.resourceCriteria(pr, chain) || r.criteriaArgumentChain(pr, chain) {
+	if isNewCriteriaChain(chain, r.isBuilderMethod) || r.resourceCriteria(pr, chain) || r.criteriaArgumentChain(pr, chain) || r.serviceNewCriteriaChain(pr, chain, line) {
 		return true
 	}
 
@@ -284,6 +285,70 @@ func (r *Resolver) builderChainEndingAt(tokens []parser.Token, dot int, pr *pars
 	}
 
 	return false
+}
+
+// serviceNewCriteriaChain reports whether chain starts with a resolved service
+// receiver calling newCriteria() whose return type is a criteria builder,
+// followed only by builder methods (e.g. variables.statsService.newCriteria()).
+func (r *Resolver) serviceNewCriteriaChain(pr *parser.ParseResult, chain []parser.Token, line int) bool {
+	if pr == nil || !pr.URI.IsFile() {
+		return false
+	}
+
+	dotIdx := -1
+
+	for i := 1; i+2 < len(chain); i++ {
+		if chain[i].Kind == parser.TokDot && strings.EqualFold(chain[i+1].Value, "newCriteria") && chain[i+2].Kind == parser.TokLParen {
+			dotIdx = i
+
+			break
+		}
+	}
+
+	if dotIdx < 1 || !isNewCriteriaChain(chain[dotIdx+1:], r.isBuilderMethod) {
+		return false
+	}
+
+	recv := producerPath(chain[:dotIdx])
+	if recv == "" {
+		return false
+	}
+
+	baseDir := filepath.Dir(fileuri.Path(pr.URI))
+	lookupVar := parser.StripReceiverScope(recv)
+	scope := parser.ReceiverRefScope(recv)
+
+	comp := ""
+	if ref := funcScopedRef(pr, conv.Uint32(line), lookupVar, scope); ref != nil {
+		comp = ref.Component
+	} else if ref := fileRefAfterDefault(pr, conv.Uint32(line), recv, lookupVar, scope, "", nil); ref != nil {
+		comp = ref.Component
+	} else if pr.Extends != "" {
+		r.walkExtendsRefs(pr.Extends, baseDir, lookupVar, func(ref *parser.ComponentRef, _ string) bool {
+			if ref != nil && ref.Component != "" {
+				comp = ref.Component
+
+				return false
+			}
+
+			return true
+		})
+	}
+
+	if comp == "" {
+		comp, _, _ = r.matchResolver(recv, nil, nil)
+	}
+
+	if comp == "" {
+		return false
+	}
+
+	fd := r.ResolveFunc(comp, "newCriteria", baseDir)
+	if fd == nil {
+		return false
+	}
+
+	return isBuilderComponent(r.ReturnComponentOf(fd))
 }
 
 // builderMember types a closure's builder parameter (`c` in `when( test,

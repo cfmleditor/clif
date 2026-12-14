@@ -97,3 +97,47 @@ func TestSameLineCallbackContextsStaySeparate(t *testing.T) {
 		t.Fatalf("checked %d", count)
 	}
 }
+
+func TestServiceNewCriteriaWhenClosureAndKeywordEscapedRestriction(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"svc/StatsService.cfc": `component extends="cborm.models.VirtualEntityService" {}`,
+		"svc/ContentService.cfc": `component {
+	property name="statsService" type="svc.StatsService";
+	function top(string siteID = "") {
+		return variables.statsService
+			.newCriteria()
+			.when(len(arguments.siteID), (c) => {
+				c.joinTo("relatedContent", "relatedContent")
+					.isEq("relatedContent.site.siteID", arguments.siteID);
+			})
+			.list();
+	}
+}`,
+		"handlers/Templates.cfc": `component extends="cborm.models.resources.BaseHandler" {
+	function index(event, rc, prc) {
+		arguments.criteria = variables.ormService.newCriteria();
+		arguments.criteria.when(true, function(c) {
+			c.or(c.restrictions.like("name", "%a%"));
+			c.notARealMethod();
+		});
+	}
+}`,
+	})
+
+	gotSvc := reasonsWith(t, &Resolver{}, dir, "svc/ContentService.cfc")
+	for _, k := range []string{"c.joinTo", "c.isEq"} {
+		if gotSvc[k] != "" {
+			t.Errorf("ContentService %s: %q, want resolved", k, gotSvc[k])
+		}
+	}
+
+	gotHandler := reasonsWith(t, &Resolver{}, dir, "handlers/Templates.cfc")
+	if gotHandler["c.or"] != "" {
+		t.Errorf("Templates c.or: %q, want resolved", gotHandler["c.or"])
+	}
+
+	if gotHandler["c.notARealMethod"] == "" {
+		t.Error("Templates c.notARealMethod unexpectedly resolved")
+	}
+}

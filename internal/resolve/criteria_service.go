@@ -86,5 +86,11 @@ func (r *Resolver) localResourceCriteria(pr *parser.ParseResult, variable string
 // The builder forwards restriction calls dynamically. onMissingMethod alone
 // does not prove that an arbitrary call on an inferred receiver is valid.
 func (r *Resolver) knownCriteriaMember(method, dir string) bool {
-	return method == "" || r.ResolveFunc(builderComponent, method, dir) != nil || r.ResolveFunc(restrictionsComponent, method, dir) != nil
+	if method == "" || r.ResolveFunc(builderComponent, method, dir) != nil || r.ResolveFunc(restrictionsComponent, method, dir) != nil {
+		return true
+	}
+
+	// cborm defines $and/$or on Restrictions to avoid CFML keyword collisions
+	// and forwards bare and()/or() calls through onMissingMethod.
+	return r.ResolveFunc(restrictionsComponent, "$"+method, dir) != nil
 }

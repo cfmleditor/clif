@@ -6,7 +6,7 @@ const NativeTypePrefix = "$builtin.native."
 // nativeJavaNames is built once: NativeJavaComponent is asked for every @return doc.
 var nativeJavaNames = map[string]string{
 	"java.lang.Object": "object", "java.lang.String": "string", "java.lang.StringBuilder": "stringbuilder", "java.lang.StringBuffer": "stringbuilder",
-	"java.lang.Class": "class", "java.util.HashMap": "hashmap", "java.util.LinkedHashMap": "hashmap", "java.util.concurrent.ConcurrentHashMap": "concurrenthashmap", "java.util.Map": "map",
+	"java.lang.Class": "class", "java.lang.ProcessBuilder": "processbuilder", "java.lang.Process": "process", "java.util.HashMap": "hashmap", "java.util.LinkedHashMap": "hashmap", "java.util.concurrent.ConcurrentHashMap": "concurrenthashmap", "java.util.Map": "map",
 	"java.util.ArrayList": "list", "java.util.LinkedList": "list", "java.util.List": "list", "java.util.HashSet": "set", "java.util.Set": "set", "java.util.Iterator": "iterator",
 	"java.sql.Connection": "connection", "java.sql.Statement": "statement", "java.sql.PreparedStatement": "preparedstatement", "java.sql.ResultSet": "resultset", "java.sql.DriverManager": "drivermanager",
 	"java.util.Date": "date", "java.sql.Date": "date", "java.sql.Timestamp": "date", "oracle.sql.TIMESTAMP": "oracletimestamp",
