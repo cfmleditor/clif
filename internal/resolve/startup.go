@@ -146,6 +146,14 @@ func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSi
 		return r.canResolveCall(&rest, pr, baseDir, tr), true
 	}
 
+	if ret := r.boxLangReturn(pr, call, first); ret != "" {
+		rest := *call
+		rest.Chain = call.Chain[1:]
+		rest.Component = ret
+
+		return r.canResolveCall(&rest, pr, baseDir, tr), true
+	}
+
 	if unresolved, ok := r.resolveCreatedChain(first, expression, call, pr, baseDir, tr); ok {
 		return unresolved, true
 	}

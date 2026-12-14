@@ -349,6 +349,14 @@ func (r *Resolver) untypedReceiverComponent(variable, lookupVar string, line uin
 		comp = r.wheelsDeployConfig(pr)
 	}
 
+	if comp == "" {
+		if q := cfqueryNamedOutput(pr, variable, line, ctx.call); q != "" {
+			tr.addf("resolved %q to %q via preceding <cfquery name=...>", variable, q)
+
+			return q
+		}
+	}
+
 	return comp
 }
 

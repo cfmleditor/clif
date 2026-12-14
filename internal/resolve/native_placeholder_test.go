@@ -178,3 +178,16 @@ func TestDirectCallbackGuardAllowsAssignAndReturn(t *testing.T) {
 		"arguments.obj.unguarded":        "variable 'arguments.obj' has no component ref",
 	})
 }
+
+func TestTagIslandCFQueryTypesLocalQueryVariable(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"QuerySpec.cfc": "component {\n\tfunction run() {\n\t\t```\n\t\t<cfquery name=\"local.testquery\" dbtype=\"query\">\n\t\t\tselect 1 as a from qs\n\t\t</cfquery>\n\t\t```\n\t\tvar x = testquery.getColumn(\"a\").get(1);\n\t\tvar y = testquery.notAQueryMethod();\n\t}\n}",
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "QuerySpec.cfc"), map[string]string{
+		"testquery.getColumn":       "",
+		"testquery.getColumn.get":   "",
+		"testquery.notAQueryMethod": "method 'notAQueryMethod' not found on builtin native.query",
+	})
+}

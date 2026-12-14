@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -13,7 +14,7 @@ import (
 // these in an engine-specific branch. Do not add them to CFML globals.
 func (r *Resolver) boxLangBranch(pr *parser.ParseResult, c *parser.CallSite) bool {
 	switch strings.ToLower(c.FuncName) {
-	case "getclassmetadata", "objectserialize", "objectdeserialize", "isrange", "isboxset", "ormgethibernateversion":
+	case "getclassmetadata", "objectserialize", "objectdeserialize", "isrange", "isboxset", "ormgethibernateversion", "getmodulelist":
 	default:
 		return false
 	}
@@ -49,9 +50,40 @@ func (r *Resolver) boxLangBranch(pr *parser.ParseResult, c *parser.CallSite) boo
 		writes := writesTo(pr.Assignments(), "IS_BOXLANG", writeRule{compound: true, scopes: []string{"variables"}})
 
 		return len(writes) == 1 && writes[0].At < int(c.StartByte) && strings.EqualFold(writes[0].Target, "variables.IS_BOXLANG") && wheelsTokens(writes[0].ValueText(pr.Content)) == wheelsTokens(`server.keyExists("boxlang")`)
+	case "getmodulelist":
+		return boxLangExitGuard(pr, c)
 	}
 
 	return false
+}
+
+// boxLangReturn returns the native type of a BoxLang BIF chained on an
+// engine-guarded branch (e.g. getModuleList().keyArray().findNoCase("bxai")).
+func (r *Resolver) boxLangReturn(pr *parser.ParseResult, c *parser.CallSite, first string) string {
+	if strings.EqualFold(first, "getmodulelist") && boxLangExitGuard(pr, c) {
+		return nativetype.Type("struct")
+	}
+
+	return ""
+}
+
+// boxLangExitGuard reports whether the enclosing function guards the call
+// with an early `if ( !server.keyExists( "boxlang" ) ) { throw( ... ); }`.
+func boxLangExitGuard(pr *parser.ParseResult, c *parser.CallSite) bool {
+	if pr == nil || !c.HasSpan || int(c.StartByte) > len(pr.Content) {
+		return false
+	}
+
+	scope := pr.FuncScopeAt(int(c.Line))
+
+	start, ok := lineOffset(pr.Content, scope.Start)
+	if !ok || start >= int(c.StartByte) {
+		return false
+	}
+
+	body := wheelsTokens(pr.Content[start:c.StartByte])
+
+	return strings.Contains(body, wheelsTokens(`if(!server.keyExists("boxlang")){throw(`))
 }
 
 // The assertion helpers fail by throwing. Recognise only their Range and

@@ -35,6 +35,43 @@ func TestBoxLangBranch(t *testing.T) {
 	}
 }
 
+func TestBoxLangExitGuardGetModuleListChain(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Guarded.cfc": `component {
+	private function ensureBoxLang() {
+		if (!server.keyExists("boxlang")) {
+			throw(type="BoxLangRequiredException");
+		}
+		var ok = getModuleList().keyArray().findNoCase("bxai");
+		var bad = getModuleList().notAStructMethod();
+		return ok;
+	}
+}`,
+		"Unguarded.cfc": `component {
+	private function run() {
+		return getModuleList().keyArray();
+	}
+}`,
+	})
+
+	got := reasonsIn(t, dir, "Guarded.cfc")
+	for _, k := range []string{"getModuleList", "getModuleList.keyArray", "getModuleList.keyArray.findNoCase"} {
+		if got[k] != "" {
+			t.Errorf("%s: %q, want resolved", k, got[k])
+		}
+	}
+
+	if got["getModuleList.notAStructMethod"] == "" {
+		t.Error("getModuleList.notAStructMethod unexpectedly resolved")
+	}
+
+	unguarded := reasonsIn(t, dir, "Unguarded.cfc")
+	if unguarded["getModuleList"] == "" || unguarded["getModuleList.keyArray"] == "" {
+		t.Errorf("unguarded getModuleList unexpectedly resolved: %v", unguarded)
+	}
+}
+
 func TestBoxLangAssertion(t *testing.T) {
 	const src = `component {
  function fail(message){throw(type="TestBox.AssertionFailed",message=message)}
