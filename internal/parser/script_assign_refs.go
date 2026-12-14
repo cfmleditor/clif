@@ -478,6 +478,13 @@ func (p *scriptParser) assignFromChain(varName string, c *chainBuilder, prevIden
 	}
 
 	chainStr := c.String()
+	if strings.HasSuffix(chainStr, "[]") {
+		p.skipParens()
+		p.scanChainedCalls("$any")
+
+		return
+	}
+
 	p.recordCallFromChain(chainStr, callLine)
 
 	if comp := p.tryResolveCall(chainStr); comp != "" {

@@ -13,7 +13,7 @@ import (
 // these in an engine-specific branch. Do not add them to CFML globals.
 func (r *Resolver) boxLangBranch(pr *parser.ParseResult, c *parser.CallSite) bool {
 	switch strings.ToLower(c.FuncName) {
-	case "getclassmetadata", "objectserialize", "objectdeserialize", "isrange", "isboxset":
+	case "getclassmetadata", "objectserialize", "objectdeserialize", "isrange", "isboxset", "ormgethibernateversion":
 	default:
 		return false
 	}
@@ -39,7 +39,7 @@ func (r *Resolver) boxLangBranch(pr *parser.ParseResult, c *parser.CallSite) boo
 	switch strings.ToLower(c.FuncName) {
 	case "getclassmetadata":
 		return strings.HasSuffix(before, wheelsTokens(`=server.keyExists("boxlang")?`)) || strings.HasSuffix(before, wheelsTokens(`return server.keyExists("boxlang")?`))
-	case "objectserialize", "objectdeserialize":
+	case "objectserialize", "objectdeserialize", "ormgethibernateversion":
 		return strings.HasSuffix(before, wheelsTokens(`if(server.keyExists("boxlang")){return`)) || strings.HasSuffix(before, wheelsTokens(`if(server.keyExists("boxlang")){return toBase64(`))
 	case "isrange", "isboxset":
 		if !strings.HasSuffix(before, wheelsTokens("if(variables.IS_BOXLANG &&")) {

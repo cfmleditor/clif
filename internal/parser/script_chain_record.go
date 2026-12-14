@@ -292,6 +292,10 @@ func (c *CallSite) onScope(word string) {
 // recordCallFromChain records a call site when a dot chain ending in ( is detected.
 // fullChain is e.g. "VARIABLES.service.GetData" or just "GetData", line is the source line.
 func (p *scriptParser) recordCallFromChain(fullChain string, line int) {
+	if strings.HasSuffix(fullChain, "[]") {
+		return
+	}
+
 	caller := ""
 	if p.inFunc.in && len(p.funcs) > 0 {
 		caller = p.currentFunc().Name
@@ -511,6 +515,13 @@ func (p *scriptParser) recordChainContinuationFrom(baseVar string, prior []strin
 // call never takes. `continueChainCalls` exists to stop exactly this on the
 // unscoped path; this routes the scoped path through the same helper.
 func (p *scriptParser) recordChainFromScope(fullChain string, line int) {
+	if strings.HasSuffix(fullChain, "[]") {
+		p.skipParens()
+		p.scanChainedCalls("$any")
+
+		return
+	}
+
 	p.recordCallFromChain(fullChain, line)
 
 	comp, hop, ok := p.skipParensResolving(fullChain)

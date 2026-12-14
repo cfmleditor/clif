@@ -312,6 +312,10 @@ func (pr *ParseResult) applyExpressionMappings() {
 		pr.funcCallsMap[k] = calls
 	}
 
+	for i := range pr.Funcs {
+		pr.Funcs[i].ReturnComponent = pr.replaceExpressions(pr.Funcs[i].ReturnComponent)
+	}
+
 	// A path built at run time builds whatever the program picks; the map
 	// draws no edge to it.
 	kept := pr.Instantiations[:0]

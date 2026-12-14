@@ -519,8 +519,12 @@ func TestCallerInferenceDoesNotTreatRuntimeComponentNameAsLiteral(t *testing.T) 
 	})
 
 	got := reasonsWith(t, &Resolver{InferArgsFiles: cfmlFilesIn(t, dir)}, dir, "Service.cfc")["arguments.target.ready"]
-	if !strings.Contains(got, "no component ref") {
+	if strings.Contains(got, "#") || strings.Contains(got, "does not exist") {
 		t.Fatalf("runtime name was inferred as a literal component: %s", got)
+	}
+
+	if got != "" {
+		t.Fatalf("dynamic runtime component was not propagated as $any: %s", got)
 	}
 }
 

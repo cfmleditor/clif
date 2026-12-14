@@ -14,6 +14,8 @@ func TestBoxLangBranch(t *testing.T) {
 		{`var x=!server.keyExists("boxlang") ? getClassMetadata(value) : other();`, "getClassMetadata", false},
 		{`var x=server.keyExists("boxlang") ? other() : getClassMetadata(value);`, "getClassMetadata", false},
 		{`if(server.keyExists('boxlang')){return toBase64(objectSerialize(value));}`, "objectSerialize", true},
+		{`if(server.keyExists('boxlang')){return ORMGetHibernateVersion();}`, "ORMGetHibernateVersion", true},
+		{`if(server.keyExists('other')){return ORMGetHibernateVersion();}`, "ORMGetHibernateVersion", false},
 		{`if(server.keyExists('other')){return objectDeserialize(value);}`, "objectDeserialize", false},
 		{`if(variables.IS_BOXLANG && isRange(value)){return true;}`, "isRange", true},
 		{`variables.IS_BOXLANG=true; if(variables.IS_BOXLANG && isBoxSet(value)){return true;}`, "isBoxSet", false},
