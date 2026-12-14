@@ -2,7 +2,6 @@ package server
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
@@ -72,13 +71,13 @@ var changesRequests = map[string]bool{
 	"onerror": true, "oncfcrequest": true, "onrequest": true, "onmissingtemplate": true, "onabort": true,
 }
 
-// lifecycleActions are the code actions that add the application events an
+// lifecyclePlan is the code actions that add the application events an
 // Application.cfc does not yet declare: one for each, and one for all of
 // them. They are offered in an Application.cfc only, written as the component
 // is written, tags or script.
-func (s *Server) lifecycleActions(docURI uri.URI, content string, at protocol.Range) []protocol.CodeAction {
+func (s *Server) lifecyclePlan(docURI uri.URI, content string, at protocol.Range) stubPlan {
 	if !strings.EqualFold(filepath.Base(cfpath.FromURI(string(docURI))), "Application.cfc") {
-		return nil
+		return stubPlan{}
 	}
 
 	// Asked on every cursor move, and the answer is the text's: made once for
@@ -91,7 +90,7 @@ func (s *Server) lifecycleActions(docURI uri.URI, content string, at protocol.Ra
 		// Read from the text alone: nothing here waits on the parse an edit
 		// defers.
 		cached = lifecycleCached{content: content}
-		cached.actions, cached.lines = s.buildLifecycleActions(docURI, content)
+		cached.plan, cached.lines = buildLifecyclePlan(content)
 
 		// Kept while the document is open, decided under the lock a close takes
 		// the document away under, so one racing a close does not outlive it.
@@ -106,22 +105,22 @@ func (s *Server) lifecycleActions(docURI uri.URI, content string, at protocol.Ra
 	// Offered where the component is declared or closed, not on every line.
 	for _, line := range cached.lines {
 		if int(at.Start.Line) <= line && line <= int(at.End.Line) {
-			return s.withCRLineBreaks(docURI, cached.actions)
+			return cached.plan
 		}
 	}
 
-	return nil
+	return stubPlan{}
 }
 
 // lifecycleCached is the lifecycle actions of one version of a document.
 type lifecycleCached struct {
 	content string
-	actions []protocol.CodeAction
+	plan    stubPlan
 	lines   []int // the lines they are offered on: the component's declaration and its end
 }
 
-// buildLifecycleActions is lifecycleActions for an Application.cfc, uncached.
-func (s *Server) buildLifecycleActions(docURI uri.URI, content string) ([]protocol.CodeAction, []int) {
+// buildLifecyclePlan is lifecyclePlan for an Application.cfc, uncached.
+func buildLifecyclePlan(content string) (stubPlan, []int) {
 	declared := declaredFunctionNames(content)
 
 	var missing []lifecycleStub
@@ -133,14 +132,14 @@ func (s *Server) buildLifecycleActions(docURI uri.URI, content string) ([]protoc
 	}
 
 	if len(missing) == 0 {
-		return nil, nil
+		return stubPlan{}, nil
 	}
 
 	// The body's end is a scan of the file: only an application that lacks an
 	// event is worth it.
 	end, tags, ok := parser.ComponentBodyEnd(content)
 	if !ok {
-		return nil, nil
+		return stubPlan{}, nil
 	}
 
 	lines := parser.NewLineTable(content)
@@ -148,19 +147,7 @@ func (s *Server) buildLifecycleActions(docURI uri.URI, content string) ([]protoc
 	openAt, textEnd, _ := parser.ComponentDeclarationBounds(content)
 	where := []int{lines.LineOf(openAt), lines.LineOf(textEnd), lines.LineOf(end)}
 
-	var actions []protocol.CodeAction
-
-	add := func(title string, stubs []lifecycleStub) {
-		kind := protocol.CodeActionKindRefactor
-
-		actions = append(actions, protocol.CodeAction{
-			Title: title,
-			Kind:  &kind,
-			Edit: &protocol.WorkspaceEdit{Changes: map[uri.URI][]protocol.TextEdit{
-				docURI: {insertStubs(content, end, tags, stubs)},
-			}},
-		})
-	}
+	plan := stubPlan{end: end, tags: tags}
 
 	// The bulk action leaves out the events whose stub changes what a request
 	// does: one handler that swallows exceptions, runs no CFC method, serves a
@@ -175,14 +162,14 @@ func (s *Server) buildLifecycleActions(docURI uri.URI, content string) ([]protoc
 	}
 
 	if len(inert) > 1 {
-		add("Add all missing application events to Application.cfc", inert)
+		plan.add("Add all missing application events to Application.cfc", inert)
 	}
 
 	for _, st := range missing {
-		add("Add "+st.name+"() to Application.cfc", []lifecycleStub{st})
+		plan.add("Add "+st.name+"() to Application.cfc", []lifecycleStub{st})
 	}
 
-	return actions, where
+	return plan, where
 }
 
 // parseResultOf is docURI's parse, or nil.
@@ -364,40 +351,4 @@ func markDeclared(out map[string]bool, win *[6]parser.Token) {
 		win[4].Kind == parser.TokIdent && win[5].Kind == parser.TokLParen {
 		out[strings.ToLower(win[4].Value)] = true
 	}
-}
-
-// withCRLineBreaks is actions with the line feeds of their edits written as the
-// document writes them, when it ends its lines with a bare \r: an edit must not
-// write line feeds into it. The actions are the cache's, so the edits are copied.
-func (s *Server) withCRLineBreaks(docURI uri.URI, actions []protocol.CodeAction) []protocol.CodeAction {
-	s.mu.RLock()
-	crOnly := s.crOnlyDocs[docURI]
-	s.mu.RUnlock()
-
-	if !crOnly {
-		return actions
-	}
-
-	out := slices.Clone(actions)
-
-	for i := range out {
-		if out[i].Edit == nil {
-			continue
-		}
-
-		changes := make(map[uri.URI][]protocol.TextEdit, len(out[i].Edit.Changes))
-
-		for u, edits := range out[i].Edit.Changes {
-			edits = slices.Clone(edits)
-			for j := range edits {
-				edits[j].NewText = strings.ReplaceAll(edits[j].NewText, "\n", "\r")
-			}
-
-			changes[u] = edits
-		}
-
-		out[i].Edit = &protocol.WorkspaceEdit{Changes: changes}
-	}
-
-	return out
 }

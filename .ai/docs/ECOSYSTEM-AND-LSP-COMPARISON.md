@@ -15,7 +15,7 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 | **Document & workspace sync** | `didOpen`, `didChange`, `didClose`, `didSave`, `workspace/didChangeWorkspaceFolders`, `workspace/didChangeWatchedFiles` |
 | **Navigation** | `definition`, `typeDefinition`, `implementation`, `references`, `documentSymbol`, `workspace/symbol` (+ `resolve`), `documentLink` (+ `resolve`) |
 | **Hierarchies** | `prepareTypeHierarchy`, `typeHierarchy/supertypes`, `typeHierarchy/subtypes`, `prepareCallHierarchy`, `callHierarchy/incomingCalls`, `callHierarchy/outgoingCalls` |
-| **Editing & intelligence** | `completion` (+ `resolve`), `hover`, `signatureHelp`, `inlayHint`, `prepareRename`, `rename`, `codeAction`, `codeLens` (+ `resolve`), `workspace/executeCommand` |
+| **Editing & intelligence** | `completion` (+ `resolve`), `hover`, `signatureHelp`, `inlayHint` (+ `resolve`), `prepareRename`, `rename`, `codeAction` (+ `resolve`), `codeLens` (+ `resolve`), `workspace/executeCommand` |
 | **Formatting** | `formatting`, `rangeFormatting`, `onTypeFormatting` |
 | **Visual & structural UX** | `documentHighlight`, `foldingRange`, `selectionRange`, `linkedEditingRange`, `semanticTokens/full`, `semanticTokens/full/delta`, `semanticTokens/range`, `documentColor`, `colorPresentation` |
 | **Diagnostics** | Push diagnostics (`textDocument/publishDiagnostics`) for parse errors, structure diagnostics, native lint rules, CFLint, and opt-in `UNRESOLVED` |
@@ -26,7 +26,6 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 | **`textDocument/inlineValue`** | **High** (pairs with `clif debug --dap`) | Displays live variable values inline in the editor while stopped at a breakpoint (VS Code & Zed support it natively). |
 | **`workspace/willRenameFiles` / `didRenameFiles`** | **High** | Automatically updates `import`, `createObject()`, `new`, `extends`, and `<cfinclude>` paths when a `.cfc`/`.cfm` file is renamed or moved in the editor. |
 | **Pull diagnostics (`textDocument/diagnostic`, `workspace/diagnostic`)** | Medium | Lets editors populate workspace-wide Problems without opening files or maintaining push state. |
-| **`codeAction/resolve` & `inlayHint/resolve`** | Low–Medium | Deferred computation for heavier quick-fixes and inlay hint tooltips. |
 | **`textDocument/declaration`** | Low | Distinguishing interface/abstract declarations from concrete implementations. |
 | **`textDocument/moniker` / `notebookDocument/*`** | N/A | Cross-repo LSIF/SCIP linking and Jupyter notebooks; not relevant to CFML today. |
 

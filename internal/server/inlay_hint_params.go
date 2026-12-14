@@ -15,6 +15,9 @@ import (
 type paramHintSpec struct {
 	name     string
 	required bool
+	// typ, def and doc are what the hint's tooltip shows: the declared type,
+	// the default as a CFML expression, and the hint or description.
+	typ, def, doc string
 }
 
 type callArgSpan struct {
@@ -22,7 +25,10 @@ type callArgSpan struct {
 	named bool
 }
 
-func (s *Server) parameterInlayHints(docURI uri.URI, file, content string, want protocol.Range) []protocol.InlayHint {
+// parameterInlayHints is the parameter-name hints of content within want.
+// Each carries its parameter's tooltip; with lazy, the tooltip is left for
+// inlayHint/resolve and the hint carries the data that finds it again.
+func (s *Server) parameterInlayHints(docURI uri.URI, file, content string, want protocol.Range, lazy bool) []protocol.InlayHint {
 	if content == "" {
 		return nil
 	}
@@ -54,6 +60,14 @@ func (s *Server) parameterInlayHints(docURI uri.URI, file, content string, want 
 		case parser.RegionTag:
 			hints = s.appendTagExprHints(hints, docURI, baseDir, r.Text, r.Offset, wantEndOff, posOf, want)
 		default:
+		}
+	}
+
+	if lazy {
+		data := lspAnyArgs(inlayHintData{URI: docURI})[0]
+
+		for i := range hints {
+			hints[i].Tooltip, hints[i].Data = nil, data
 		}
 	}
 
@@ -241,6 +255,7 @@ func (s *Server) appendCallHints(hints []protocol.InlayHint, docURI uri.URI, bas
 				Label:        protocol.String(paramName + ":"),
 				Kind:         protocol.InlayHintKindParameter,
 				PaddingRight: &padRight,
+				Tooltip:      params[idx].tooltip(),
 			})
 		}
 	}
@@ -460,7 +475,7 @@ func userFuncParams(def *parser.FunctionDef) []paramHintSpec {
 	out := make([]paramHintSpec, len(def.Arguments))
 	for i := range def.Arguments {
 		a := &def.Arguments[i]
-		out[i] = paramHintSpec{name: a.Name, required: a.Required}
+		out[i] = paramHintSpec{name: a.Name, required: a.Required, typ: a.Type, def: a.DefaultExpr(), doc: a.Hint}
 	}
 
 	return out
@@ -474,7 +489,7 @@ func builtinFuncParams(e *docs.Entry) []paramHintSpec {
 	out := make([]paramHintSpec, len(e.Params))
 	for i := range e.Params {
 		p := &e.Params[i]
-		out[i] = paramHintSpec{name: p.Name, required: p.Required}
+		out[i] = paramHintSpec{name: p.Name, required: p.Required, typ: p.Type, doc: p.Description}
 	}
 
 	return out

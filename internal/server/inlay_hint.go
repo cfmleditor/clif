@@ -58,7 +58,7 @@ func (s *Server) handleInlayHint(_ context.Context, rawParams []byte) (any, erro
 	}
 
 	if s.Features.InlayHintsParameterNames {
-		hints = append(hints, s.parameterInlayHints(docURI, file, content, params.Range)...)
+		hints = append(hints, s.parameterInlayHints(docURI, file, content, params.Range, s.inlayHintResolve)...)
 	}
 
 	if hints == nil {

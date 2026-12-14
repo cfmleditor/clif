@@ -286,6 +286,19 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   (`semantic_tokens_delta.go`): one array and its result id in `s.semTokenResults`, dropped on
   didClose. The delta is one edit, the common prefix and suffix cut down to whole tokens; a
   previous id the server no longer holds gets the tokens in full, as the protocol allows.
+- **Refactor actions are a plan, and their edits are made on demand** (`codeaction_resolve.go`).
+  `lifecyclePlan` and `implementsPlan` answer titles and stubs (`stubPlan`); `stubEdit` makes
+  an edit, a scan of the file for its indentation and line table. A client that keeps an
+  action's `data` and resolves `edit` (`clientResolvesCodeActionEdits`) is sent titles with
+  `{uri, title}` as data, and `codeAction/resolve` finds the title again among what the text
+  offers now over the whole document, so an edit is always made for the current text; a
+  title the text no longer offers comes back with no edit. Quick fixes are not deferred:
+  their edits are a line's, and finding them again would need the diagnostics.
+- **A parameter hint's tooltip is the parameter's declaration** (`paramHintSpec.tooltip`). A
+  client that resolves `tooltip` gets the hints with `{uri}` as data instead, and
+  `inlayHint/resolve` makes the hints again for that one position and takes the tooltip of
+  the one with the same label there. That saves the payload, not the resolution, which the
+  label needs anyway.
 - **Formatting answers with the changed runs of lines, not the document.** `lineEdits`
   diffs the source against the formatted text (a patience diff on trimmed lines, so a
   reindented line still anchors, with adjacent changed lines merged into one edit) and

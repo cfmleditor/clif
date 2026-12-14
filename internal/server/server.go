@@ -48,6 +48,14 @@ type Server struct {
 	// items leave those out, and completionItem/resolve fills them in. See
 	// completion_resolve.go.
 	completionDefer completionDefer
+	// codeActionResolve is true when the client said at initialize it
+	// resolves a code action's edit lazily: refactor actions are sent without
+	// theirs, and codeAction/resolve makes it. See codeaction_resolve.go.
+	codeActionResolve bool
+	// inlayHintResolve is true when the client said it resolves an inlay
+	// hint's tooltip lazily: parameter hints are sent without theirs, and
+	// inlayHint/resolve makes it. See inlay_hint_resolve.go.
+	inlayHintResolve bool
 	// completionDefaultSnippet is true when the client advertised
 	// completionList.itemDefaults containing "insertTextFormat" at initialize,
 	// so built-in snippet completions hoist insertTextFormat into itemDefaults.
@@ -231,7 +239,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		DefinitionProvider:     protocol.Boolean(true),
 		ImplementationProvider: protocol.Boolean(true),
 		TypeDefinitionProvider: protocol.Boolean(s.Features.TypeDefinition),
-		InlayHintProvider:      protocol.Boolean(s.Features.InlayHints),
+		InlayHintProvider:      s.inlayHintProvider(),
 		InlineValueProvider:    protocol.Boolean(true),
 		RenameProvider:         s.renameProvider(),
 		SemanticTokensProvider: s.semanticTokensProvider(),
@@ -258,7 +266,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		HoverProvider:              protocol.Boolean(true),
 		DocumentLinkProvider:       &protocol.DocumentLinkOptions{ResolveProvider: &resolveProvider},
 		ColorProvider:              protocol.Boolean(true),
-		CodeActionProvider:         protocol.Boolean(true),
+		CodeActionProvider:         s.codeActionProvider(),
 		CodeLensProvider:           s.codeLensProvider(),
 		ExecuteCommandProvider: protocol.ExecuteCommandOptions{
 			Commands: []string{"clif.reindex", "clif.format", "clif.showComponentPath", "clif.restartDaemon", "clif.showResolvers", "clif.showFileIndex", "clif.showConnections", "clif.openActiveApplicationFile", "clif.goToMatchingTag", "clif.copyPackage", "clif.findRefs", "clif.exportDeps", "clif.scanWorkspace", "clif.generateCodeMap", "clif.showCodeMapStats", "clif.resolveRoute", "clif.exportUnresolved", "clif.exportLint", "clif.explainCall", "clif.searchDocs", "clif.docEntry"},

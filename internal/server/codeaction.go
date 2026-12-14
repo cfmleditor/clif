@@ -44,14 +44,7 @@ func (s *Server) handleCodeAction(_ context.Context, rawParams []byte) (any, err
 	// Both are refactorings: a client asking only for quick fixes has no use
 	// for the scan that finds them.
 	if wantsKind(params.Context.Only, protocol.CodeActionKindRefactor) {
-		u := params.TextDocument.URI
-		refactors := append(s.lifecycleActions(u, content, params.Range), s.implementsActions(u, content, params.Range)...)
-
-		for i := range refactors {
-			action := refactors[i]
-			action.Edit = s.documentEdit(u, action.Edit.Changes[u])
-			actions = append(actions, action)
-		}
+		actions = append(actions, s.refactorActions(params.TextDocument.URI, content, params.Range)...)
 	}
 
 	// The remaining commands do not declare a kind. Only return them when

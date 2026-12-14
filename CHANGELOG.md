@@ -5,8 +5,8 @@
 ### Added
 
 - **Saving `.clif.json` applies the whole config.** A change to `linting` alone is still applied in place; any other change (mappings, resolvers, formatting, features, the index's scope) now restarts the language server through its supervisor, which replays the session to a server that reads the file afresh. Supervised restarts for a config change are not counted against the crash limit and not announced. A daemon with other editors connected, or a server run with `CLIF_NO_SUPERVISOR`, tells the user to restart instead.
-
 - **Semantic tokens answer `textDocument/semanticTokens/full/delta`.** Each full answer carries a result id, and an editor asking for the difference from it gets only the tokens that changed, rather than the whole array again on every edit of a large template. An id the server no longer holds is answered with the tokens in full.
+- **`codeAction/resolve` and `inlayHint/resolve`.** A client that resolves a code action's edit lazily (VS Code does) is sent the refactor actions (an `Application.cfc`'s missing events, an interface's missing methods) by title alone, and the edit of the one it runs is made then: each edit was a scan of the file, made for a dozen actions on every cursor move. Parameter-name inlay hints now show the parameter's declaration (type, default and hint, or a built-in's description) on hover; a client that resolves tooltips gets them on hover rather than with every hint.
 
 ### Fixed
 

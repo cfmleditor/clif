@@ -108,6 +108,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleTypeDefinition(ctx, req.Params())
 		case protocol.MethodTextDocumentInlayHint:
 			return s.handleInlayHint(ctx, req.Params())
+		case protocol.MethodInlayHintResolve:
+			return s.handleInlayHintResolve(ctx, req.Params())
 		case protocol.MethodTextDocumentInlineValue:
 			return s.handleInlineValue(ctx, req.Params())
 		case protocol.MethodTextDocumentPrepareRename:
@@ -168,6 +170,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleColorPresentation(ctx, req.Params())
 		case protocol.MethodTextDocumentCodeAction:
 			return s.handleCodeAction(ctx, req.Params())
+		case protocol.MethodCodeActionResolve:
+			return s.handleCodeActionResolve(ctx, req.Params())
 		case protocol.MethodTextDocumentCodeLens:
 			return s.handleCodeLens(ctx, req.Params())
 		case protocol.MethodCodeLensResolve:
@@ -195,6 +199,8 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.initialized = true
 	s.watchedFilesDynamic = clientWatchesFiles(params.Capabilities)
 	s.completionDefer = clientDefers(params.Capabilities)
+	s.codeActionResolve = clientResolvesCodeActionEdits(params.Capabilities)
+	s.inlayHintResolve = clientResolvesInlayHintTooltips(params.Capabilities)
 	s.completionDefaultSnippet = clientSupportsSnippetDefault(params.Capabilities)
 	s.workspaceSymbolDefer = clientDefersWorkspaceSymbol(params.Capabilities)
 	s.clientDocChanges = clientTakesDocumentChanges(params.Capabilities)
