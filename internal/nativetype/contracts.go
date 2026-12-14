@@ -284,7 +284,7 @@ func init() {
 	contracts["list.extension"] = contract(methods(Type("iterator.extension"), "iterator"), methods(Type("numeric"), "size"))
 	contracts["iterator.extension"] = contract(methods(Type("boolean"), "hasnext"), methods(Type("lucee.extension"), "next"))
 	contracts["lucee.extension"] = contract(methods(Type("lucee.extensionmetadata"), "getmetadata"), methods(Type("string"), "getid getname getversion"))
-	contracts["lucee.extensionmetadata"] = methods(Type("list.map"), "getjdbcs")
+	contracts["lucee.extensionmetadata"] = contract(methods(Type("list.map"), "getjdbcs"), methods(Type("string"), "_getversion _getid getname getid getversion"), methods("$any", "getbundles"))
 	contracts["list.map"] = contract(methods(Type("iterator.map"), "iterator"), methods(Type("numeric"), "size"))
 	contracts["iterator.map"] = contract(methods(Type("boolean"), "hasnext"), methods(Type("map"), "next"))
 	contracts["lucee.jdbcdriver"] = methods(Type("lucee.classdefinition"), "getclassdefinition")

@@ -77,6 +77,8 @@ func TestNativeContractsPreserveDifferentResultTypes(t *testing.T) {
 		{"catchblock", "keyExists", Type("boolean")},
 		{"throwable", "getCause", Type("throwable")},
 		{"throwable", "getClass", Type("class")},
+		{"lucee.extensionmetadata", "_getVersion", Type("string")},
+		{"lucee.extensionmetadata", "getBundles", "$any"},
 	} {
 		got, ok := Method(Type(tc.family), tc.method)
 		if !ok || got != tc.result {
