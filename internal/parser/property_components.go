@@ -533,3 +533,25 @@ func dslComponent(id string) string {
 
 	return ""
 }
+
+// PropertyInjection returns the explicit inject attribute of a unique property.
+func (pr *ParseResult) PropertyInjection(name string) string {
+	id := ""
+	found := false
+
+	for i := range pr.Properties {
+		p := &pr.Properties[i]
+		if !strings.EqualFold(p.name, name) {
+			continue
+		}
+
+		if found {
+			return ""
+		}
+
+		found = true
+		id = strings.TrimSpace(p.attrs["inject"])
+	}
+
+	return id
+}

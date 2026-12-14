@@ -59,8 +59,16 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		return a.getterReturn(site, fsys)
 	}
 
-	if c.Category == CategoryObject && engine != "adobe" {
-		return a.javaImport(c, site)
+	if c.Category == CategoryObject {
+		if guess := a.wireboxModel(c, site, fsys); guess != nil {
+			return guess
+		}
+
+		if engine != "adobe" {
+			return a.javaImport(c, site)
+		}
+
+		return nil
 	}
 
 	if c.Category == CategoryMethod {
