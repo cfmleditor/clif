@@ -304,6 +304,11 @@ func beanCalls(content string) []beanCall {
 
 		if method == "new" && len(a.Previous) > 0 && a.Previous[len(a.Previous)-1].Kind == parser.TokEquals {
 			if call, ok := beanConstruction(a.Scanner, a.Previous); ok {
+				line := a.Region.StartLine + int(tok.Line)
+				if line >= 0 && line <= math.MaxUint32 {
+					call.line = uint32(line)
+				}
+
 				calls = append(calls, call)
 			}
 
