@@ -17,7 +17,7 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 | **Hierarchies** | `prepareTypeHierarchy`, `typeHierarchy/supertypes`, `typeHierarchy/subtypes`, `prepareCallHierarchy`, `callHierarchy/incomingCalls`, `callHierarchy/outgoingCalls` |
 | **Editing & intelligence** | `completion` (+ `resolve`), `hover`, `signatureHelp`, `inlayHint`, `prepareRename`, `rename`, `codeAction`, `codeLens` (+ `resolve`), `workspace/executeCommand` |
 | **Formatting** | `formatting`, `rangeFormatting`, `onTypeFormatting` |
-| **Visual & structural UX** | `documentHighlight`, `foldingRange`, `selectionRange`, `linkedEditingRange`, `semanticTokens/full`, `semanticTokens/range`, `documentColor`, `colorPresentation` |
+| **Visual & structural UX** | `documentHighlight`, `foldingRange`, `selectionRange`, `linkedEditingRange`, `semanticTokens/full`, `semanticTokens/full/delta`, `semanticTokens/range`, `documentColor`, `colorPresentation` |
 | **Diagnostics** | Push diagnostics (`textDocument/publishDiagnostics`) for parse errors, structure diagnostics, native lint rules, CFLint, and opt-in `UNRESOLVED` |
 
 ### Not yet implemented from LSP 3.17 (comparison vs `gopls` / `rust-analyzer` / `tsserver`)
@@ -26,7 +26,6 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 | **`textDocument/inlineValue`** | **High** (pairs with `clif debug --dap`) | Displays live variable values inline in the editor while stopped at a breakpoint (VS Code & Zed support it natively). |
 | **`workspace/willRenameFiles` / `didRenameFiles`** | **High** | Automatically updates `import`, `createObject()`, `new`, `extends`, and `<cfinclude>` paths when a `.cfc`/`.cfm` file is renamed or moved in the editor. |
 | **Pull diagnostics (`textDocument/diagnostic`, `workspace/diagnostic`)** | Medium | Lets editors populate workspace-wide Problems without opening files or maintaining push state. |
-| **`textDocument/semanticTokens/full/delta`** | Medium | Incremental semantic token edits instead of resending the full token array on large templates. |
 | **`codeAction/resolve` & `inlayHint/resolve`** | Low–Medium | Deferred computation for heavier quick-fixes and inlay hint tooltips. |
 | **`textDocument/declaration`** | Low | Distinguishing interface/abstract declarations from concrete implementations. |
 | **`textDocument/moniker` / `notebookDocument/*`** | N/A | Cross-repo LSIF/SCIP linking and Jupyter notebooks; not relevant to CFML today. |

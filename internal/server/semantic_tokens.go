@@ -51,9 +51,11 @@ func (s *Server) semanticTokensProvider() protocol.SemanticTokensProvider {
 		return nil
 	}
 
+	delta := true
+
 	return &protocol.SemanticTokensOptions{
 		Legend: semanticTokensLegend,
-		Full:   protocol.Boolean(true),
+		Full:   &protocol.SemanticTokensFullDelta{Delta: &delta},
 		Range:  protocol.Boolean(true),
 	}
 }
@@ -68,7 +70,14 @@ func (s *Server) handleSemanticTokensFull(_ context.Context, rawParams []byte) (
 		return nil, err
 	}
 
-	return s.semanticTokensForDocument(params.TextDocument.URI, nil)
+	tokens, err := s.semanticTokensForDocument(params.TextDocument.URI, nil)
+	if tokens == nil || err != nil {
+		return tokens, err
+	}
+
+	s.rememberSemanticTokens(params.TextDocument.URI, tokens)
+
+	return tokens, nil
 }
 
 func (s *Server) handleSemanticTokensRange(_ context.Context, rawParams []byte) (any, error) {
@@ -145,10 +154,14 @@ func computeSemanticTokens(content, file string, pr *parser.ParseResult, want *p
 
 	lines := parser.NewLineTable(content)
 
+	// Not pr.Regions: an edit inside a function leaves them split from the
+	// text before it, and the tokens would be the old text's.
 	var regions []parser.Region
-	if pr != nil && len(pr.Regions) > 0 {
-		regions = pr.Regions
-	} else {
+	if pr != nil {
+		regions = pr.RegionsOf(content)
+	}
+
+	if len(regions) == 0 {
 		regions = parser.ClassifyRegions(content)
 	}
 

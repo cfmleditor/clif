@@ -118,8 +118,9 @@ func TestSemanticTokensCapabilityWhenEnabled(t *testing.T) {
 		t.Fatalf("expected *protocol.SemanticTokensOptions when enabled, got %#v", caps.SemanticTokensProvider)
 	}
 
-	if opts.Full != protocol.Boolean(true) || opts.Range != protocol.Boolean(true) {
-		t.Fatalf("expected Full=true and Range=true, got Full=%#v Range=%#v", opts.Full, opts.Range)
+	full, isDelta := opts.Full.(*protocol.SemanticTokensFullDelta)
+	if !isDelta || full.Delta == nil || !*full.Delta || opts.Range != protocol.Boolean(true) {
+		t.Fatalf("expected Full={delta:true} and Range=true, got Full=%#v Range=%#v", opts.Full, opts.Range)
 	}
 
 	if len(opts.Legend.TokenTypes) == 0 || len(opts.Legend.TokenModifiers) == 0 {

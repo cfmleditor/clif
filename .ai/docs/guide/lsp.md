@@ -277,6 +277,15 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   mechanism. Code that reads `s.parseResults` must hold the lock from `lockDoc`, which the
   entry points already do; `TestDeferredReparseIsCaughtUpByTheNextHandler` and its
   neighbours pin it.
+- **`ParseResult.Regions` is not the current text's split after an edit inside a function.**
+  That edit is taken in place: it moves `Content` and leaves `Regions` (and their `Text`)
+  split from the text before it. Read the split through `pr.RegionsOf(content)`, which
+  answers nil when `content` is not the parse's; semantic tokens read `pr.Regions` and
+  coloured a typed line as the old text until `TestSemanticTokensFollowAnEditInsideAFunction`.
+- **Semantic tokens keep the last full answer per document for `/full/delta`**
+  (`semantic_tokens_delta.go`): one array and its result id in `s.semTokenResults`, dropped on
+  didClose. The delta is one edit, the common prefix and suffix cut down to whole tokens; a
+  previous id the server no longer holds gets the tokens in full, as the protocol allows.
 - **Formatting answers with the changed runs of lines, not the document.** `lineEdits`
   diffs the source against the formatted text (a patience diff on trimmed lines, so a
   reindented line still anchors, with adjacent changed lines merged into one edit) and

@@ -70,6 +70,11 @@ type Server struct {
 
 	mu        sync.RWMutex
 	documents map[uri.URI]string
+	// semTokenResults is the semantic tokens last sent in full for each open
+	// document, under the result id the editor sends back to ask for the
+	// difference (semantic_tokens_delta.go).
+	semTokenResults map[uri.URI]semTokenResult
+	semTokenSeq     uint64
 	// crOnlyDocs is the open documents that ended their lines with a bare
 	// carriage return alone (setCROnly).
 	crOnlyDocs map[uri.URI]bool

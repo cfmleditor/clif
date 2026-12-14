@@ -132,6 +132,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleLinkedEditingRange(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensFull:
 			return s.handleSemanticTokensFull(ctx, req.Params())
+		case protocol.MethodTextDocumentSemanticTokensFullDelta:
+			return s.handleSemanticTokensFullDelta(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensRange:
 			return s.handleSemanticTokensRange(ctx, req.Params())
 		case protocol.MethodTextDocumentPrepareTypeHierarchy:
@@ -681,6 +683,7 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 
 	s.mu.Lock()
 	delete(s.parseResults, docURI)
+	delete(s.semTokenResults, docURI)
 	delete(s.funcRanges, docURI)
 	delete(s.changeCount, docURI)
 	delete(s.changeWindowStart, docURI)

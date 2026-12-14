@@ -6,6 +6,12 @@
 
 - **Saving `.clif.json` applies the whole config.** A change to `linting` alone is still applied in place; any other change (mappings, resolvers, formatting, features, the index's scope) now restarts the language server through its supervisor, which replays the session to a server that reads the file afresh. Supervised restarts for a config change are not counted against the crash limit and not announced. A daemon with other editors connected, or a server run with `CLIF_NO_SUPERVISOR`, tells the user to restart instead.
 
+- **Semantic tokens answer `textDocument/semanticTokens/full/delta`.** Each full answer carries a result id, and an editor asking for the difference from it gets only the tokens that changed, rather than the whole array again on every edit of a large template. An id the server no longer holds is answered with the tokens in full.
+
+### Fixed
+
+- **Semantic tokens after an edit inside a function.** A line typed in a function body was coloured as the text that stood there before, until an edit elsewhere made the server split the file again: the tokens were read through the parse's regions, which such an edit leaves split from the old text.
+
 ## [0.9.4]
 
 ### Added
