@@ -471,6 +471,10 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 		return r.viewPrcElement(name, pr, depth)
 	}
 
+	if scope, rest, ok := strings.Cut(expression, "."); ok && strings.EqualFold(scope, "rc") && rest != "" {
+		return r.fw1ViewRcElement(rest, pr, depth)
+	}
+
 	if scope, name, ok := strings.Cut(expression, "."); ok && strings.EqualFold(scope, "args") {
 		return r.viewArgsElement(name, pr, depth)
 	}

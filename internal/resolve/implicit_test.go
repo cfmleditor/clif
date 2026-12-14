@@ -269,3 +269,53 @@ func TestFW1CustomViewsAndLayoutsFoldersResolveBuildURL(t *testing.T) {
 		"buildURL": "no qualifier, not in file",
 	})
 }
+
+func TestFW1ViewRcStructFieldORMElement(t *testing.T) {
+	noPreset := func(string) string { return "" }
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"framework/one.cfc": `component { function view( path ) {} function buildURL( action ) {} }`,
+		"qball/Application.cfc": `component extends="framework.one" {
+	this.ormEnabled = true;
+	this.ormsettings = { cfclocation = "./model/beans" };
+	variables.framework = { diLocations = "./model/services" };
+}`,
+		"qball/model/beans/user.cfc": `component persistent="true" accessors="true" {
+	property name="username" ormtype="string";
+}`,
+		"qball/model/beans/question.cfc": `component persistent="true" accessors="true" {
+	property name="title" ormtype="string";
+	property name="user" fieldType="many-to-one" cfc="user";
+}`,
+		"qball/model/services/question.cfc": `component {
+	public any function list(numeric start=1, numeric perpage=10) {
+		var result = {};
+		var hql = "from question order by created desc";
+		var result.data = ormExecuteQuery(hql, false, { maxResults = arguments.perpage });
+		var totalhql = "select count(id) as total from question";
+		var result.count = ormExecuteQuery(totalhql, true);
+		return result;
+	}
+}`,
+		"qball/controllers/main.cfc": `component accessors="true" {
+	property question;
+	public function default(rc) {
+		rc.questions = variables.question.list(perpage=5);
+	}
+}`,
+		"qball/views/main/default.cfm": `<cfoutput>
+<cfloop index="q" array="#rc.questions.data#">
+	#q.getTitle()#
+	#q.getUser().getUsername()#
+	#q.notAMethod()#
+</cfloop>
+</cfoutput>`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{ImplicitExtends: noPreset}, dir, "qball/views/main/default.cfm"), map[string]string{
+		"q.getTitle":            "",
+		"q.getUser":             "",
+		"q.getUser.getUsername": "",
+		"q.notAMethod":          "method 'notAMethod' not found in question",
+	})
+}

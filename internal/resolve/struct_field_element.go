@@ -76,6 +76,10 @@ func (r *Resolver) fieldElement(call, field string, header int, caller string, p
 		return ""
 	}
 
+	if info, err := r.fs().Stat(entity); err == nil && !info.IsDir() {
+		return r.withSubclasses(entity)
+	}
+
 	return r.withSubclasses(r.ComponentPath(entity, baseDir))
 }
 
@@ -172,6 +176,10 @@ func (r *Resolver) structFieldEntity(body, params []parser.Token, field, callArg
 		}
 
 		e := r.criteriaListEntity(v, statements, params, callArgs, service, baseDir)
+		if e == "" {
+			e = r.ormQueryFieldEntity(v, statements, baseDir)
+		}
+
 		if e == "" {
 			return ""
 		}
@@ -587,4 +595,88 @@ func (r *Resolver) isBuilderMethod(name string) bool {
 	}
 
 	return false
+}
+
+// ormQueryFieldEntity resolves the ORM entity for `ormExecuteQuery(hql, ...)`
+// stored in a returned struct field, when the HQL selects a single entity (not
+// unique=true, not a projection, not a join).
+func (r *Resolver) ormQueryFieldEntity(value []parser.Token, statements [][]parser.Token, baseDir string) string {
+	if len(value) < 3 || value[0].Kind != parser.TokIdent || !strings.EqualFold(value[0].Value, "ormExecuteQuery") || value[1].Kind != parser.TokLParen {
+		return ""
+	}
+
+	end := producerGroupEnd(value, 1, parser.TokLParen, parser.TokRParen)
+	if end != len(value)-1 {
+		return ""
+	}
+
+	pieces := producerSplit(value[2:end])
+	if len(pieces) == 0 || len(pieces[0]) != 1 {
+		return ""
+	}
+
+	// Unique query returns a single value/aggregate, not an array of entities.
+	if len(pieces) >= 2 && len(pieces[1]) == 1 && strings.EqualFold(pieces[1][0].Value, "true") {
+		return ""
+	}
+
+	var raw string
+
+	switch pieces[0][0].Kind {
+	case parser.TokString:
+		raw = pieces[0][0].Value
+	case parser.TokIdent:
+		raw = localStringLiteral(statements, pieces[0][0].Value)
+	default:
+		return ""
+	}
+
+	if len(raw) < 2 {
+		return ""
+	}
+
+	query := raw[1 : len(raw)-1]
+	if strings.Contains(query, "#") {
+		return ""
+	}
+
+	selected, entity, alias, ok := hqlEntityHeader(query)
+	if !ok {
+		return ""
+	}
+
+	if selected != "" && !strings.EqualFold(selected, alias) {
+		return ""
+	}
+
+	if hqlHasJoin(raw) || strings.Contains(hqlBeforeWhere(raw), ",") {
+		return ""
+	}
+
+	return r.nearestEntity(entity, baseDir)
+}
+
+// localStringLiteral returns the string literal assigned to local var name
+// in statements, or "" if not uniquely assigned a string literal.
+func localStringLiteral(statements [][]parser.Token, name string) string {
+	found := ""
+
+	for _, s := range statements {
+		i := 0
+		if len(s) > 0 && strings.EqualFold(s[0].Value, "var") {
+			i = 1
+		}
+
+		if i+3 != len(s) || s[i].Kind != parser.TokIdent || !strings.EqualFold(s[i].Value, name) || s[i+1].Kind != parser.TokEquals {
+			continue
+		}
+
+		if s[i+2].Kind != parser.TokString {
+			return ""
+		}
+
+		found = s[i+2].Value
+	}
+
+	return found
 }
