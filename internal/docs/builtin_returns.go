@@ -54,7 +54,7 @@ var builtinReturnObjects = map[string]*BuiltinObject{
 		"setdrawingcolor", "setdrawingstroke", "setdrawingtransparency",
 		"drawtext", "drawline", "drawlines", "drawpoint",
 		"drawrect", "drawroundrect", "drawoval", "drawarc", "drawcubiccurve", "drawquadraticcurve",
-		"getwidth", "getheight", "getexifmetadata", "getiptcmetadata",
+		"getwidth", "getheight", "getexifmetadata", "getiptcmetadata", "getbase64string",
 		"info", "paste", "translate", "writeto", "write",
 		"addborder", "setantialiasing", "setbackgroundcolor",
 	}},
@@ -65,7 +65,7 @@ var builtinReturnObjects = map[string]*BuiltinObject{
 		"setdrawingcolor", "setdrawingstroke", "setdrawingtransparency",
 		"drawtext", "drawline", "drawlines", "drawpoint",
 		"drawrect", "drawroundrect", "drawoval", "drawarc", "drawcubiccurve", "drawquadraticcurve",
-		"getwidth", "getheight", "getexifmetadata", "getiptcmetadata",
+		"getwidth", "getheight", "getexifmetadata", "getiptcmetadata", "getbase64string",
 		"info", "paste", "translate", "writeto", "write",
 		"addborder", "setantialiasing", "setbackgroundcolor",
 	}},
@@ -108,7 +108,7 @@ var builtinReturnObjects = map[string]*BuiltinObject{
 		"getlastchild", "getchildnodes", "getattributes", "getnodename", "getnodevalue", "getnodetype",
 		"getparentnode", "haschildnodes", "normalize", "getdoctype", "getimplementation", "getxmlencoding",
 		"setxmlversion", "setxmlstandalone", "setdocumenturi",
-		"search", "transform", "tostring", "getnode",
+		"search", "transform", "tostring", "getnode", "keyexists",
 		"xmlroot", "xmlchildren", "xmlattributes", "xmltext",
 	}},
 	"xmlnew": {Methods: []string{
@@ -119,7 +119,7 @@ var builtinReturnObjects = map[string]*BuiltinObject{
 		"getlastchild", "getchildnodes", "getattributes", "getnodename", "getnodevalue", "getnodetype",
 		"getparentnode", "haschildnodes", "normalize", "getdoctype", "getimplementation", "getxmlencoding",
 		"setxmlversion", "setxmlstandalone", "setdocumenturi",
-		"search", "transform", "tostring", "getnode",
+		"search", "transform", "tostring", "getnode", "keyexists",
 		"xmlroot", "xmlchildren", "xmlattributes", "xmltext",
 	}},
 }
@@ -151,8 +151,13 @@ func memberType(funcName string) string {
 		return typ
 	}
 
-	if strings.EqualFold(funcName, "querynew") || strings.EqualFold(funcName, "queryexecute") {
+	switch strings.ToLower(funcName) {
+	case "querynew", "queryexecute":
 		return "query"
+	case "imagenew", "imageread", "imagecaptcha":
+		return "image"
+	case "xmlnew", "xmlparse":
+		return "xml"
 	}
 
 	return ""

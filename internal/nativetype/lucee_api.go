@@ -92,7 +92,7 @@ func init() {
 // luceeQueryAPI is the Java surface of lucee.runtime.type.Query and QueryImpl,
 // which a Lucee test calls on a query directly.
 const luceeQueryAPI = "addcolumn addrow call callwithnamedvalues charat clear clone containskey enableshowqueryusage " +
-	"executiontime get getat getcachetype getcolumncount getcolumnlist getcolumnnames getcolumnnamesasstring " +
+	"executiontime get getat getcachetype getcolumncount getcolumnlist getcolumnnames getcolumnnamesasstring getdatasourcename " +
 	"getexecutiontime getgeneratedkeys getmeta getmetadatasimple getname getsql getstring gettemplate gettypes " +
 	"gettypesasmap getupdatecount go iscached keys length remove removecolumn removecolumnel removeel " +
 	"removerow removerowel rename set setat setatel setcachetype setcached setel setexecutiontime size"

@@ -37,9 +37,15 @@ func TestBuiltinReturnObjectsKeepTheirJavaMembers(t *testing.T) {
 	for _, tc := range [][2]string{
 		{"xmlparse", "createCDATASection"},
 		{"xmlnew", "getDocumentURI"},
+		{"xmlnew", "elemNew"},
+		{"xmlnew", "keyExists"},
 		{"fileopen", "getStatus"},
 		{"imagenew", "drawBeveledRect"},
+		{"imagenew", "shear"},
+		{"imagenew", "getBase64String"},
 		{"imageread", "writeBase64"},
+		{"querynew", "duplicate"},
+		{"queryexecute", "getDatasourceName"},
 	} {
 		if !LookupBuiltinMethod(tc[0], tc[1]) {
 			t.Errorf("%s.%s not accepted", tc[0], tc[1])
