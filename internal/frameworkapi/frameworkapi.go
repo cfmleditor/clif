@@ -19,6 +19,7 @@ package frameworkapi
 import (
 	"embed"
 	"io/fs"
+	"net/url"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -291,4 +292,52 @@ func StubText(p string) (string, bool) {
 	}
 
 	return string(data), true
+}
+
+// ContentScheme is the URI scheme a stub is named by for an editor that asks
+// the server for a document's text (LSP 3.18 workspace/textDocumentContent):
+// clif-stub:///coldbox/system/web/context/RequestContext.cfc. A stub's own
+// path is under Root, which is on no disk the editor can read.
+const ContentScheme = "clif-stub"
+
+// ContentURI is the clif-stub URI of the stub at path p, a path under Root.
+func ContentURI(p string) (string, bool) {
+	e, ok := embedded(p)
+	if !ok || e == "stubs" {
+		return "", false
+	}
+
+	// No authority, written as VS Code writes such a URI (clif-stub:/a/b) and
+	// as go.lsp.dev/uri reads one back, so the URI the editor sends is the
+	// one the server gave it.
+	u := url.URL{Scheme: ContentScheme, Path: "/" + strings.TrimPrefix(e, "stubs/"), OmitHost: true}
+
+	return u.String(), true
+}
+
+// ContentPath is the path under Root that a clif-stub URI names, when it
+// names a stub: no URI of another scheme, and none that climbs out of the
+// stubs, names one.
+func ContentPath(u string) (string, bool) {
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme != ContentScheme || parsed.Host != "" {
+		return "", false
+	}
+
+	rel := strings.TrimPrefix(path.Clean("/"+parsed.Path), "/")
+	if rel == "" || rel == "." {
+		return "", false
+	}
+
+	p := filepath.Join(Root, filepath.FromSlash(rel))
+	if _, ok := StubText(p); !ok {
+		return "", false
+	}
+
+	return p, true
+}
+
+// IsContentURI reports whether u is of the clif-stub scheme.
+func IsContentURI(u string) bool {
+	return strings.HasPrefix(u, ContentScheme+":")
 }

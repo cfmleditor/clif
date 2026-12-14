@@ -13,6 +13,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lint"
 	lintreport "github.com/cfmleditor/clif/internal/lint/report"
@@ -142,6 +143,13 @@ type Server struct {
 	// workspace/didChangeConfiguration, compacted, nil for none; under mu.
 	// They go over editorOptions (editorConfigs).
 	editorSettings []byte
+	// clientConfiguration is true when the client answers
+	// workspace/configuration: the server asks it for its settings.
+	clientConfiguration bool
+	// stubContent is true when the client fetches a document's text from the
+	// server (workspace/textDocumentContent): a framework stub is then a
+	// location it can open, by its clif-stub URI (stubs.go).
+	stubContent bool
 	// reloadNotified is the configKey the user was last told needs a
 	// restart, so each change is reported once.
 	reloadNotified string
@@ -227,7 +235,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 	supported := true
 	fileScheme := "file"
 
-	return protocol.ServerCapabilities{
+	caps := protocol.ServerCapabilities{
 		TextDocumentSync: &protocol.TextDocumentSyncOptions{
 			OpenClose: &openClose,
 			Change:    &change,
@@ -306,6 +314,14 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 			},
 		},
 	}
+
+	// Framework stubs, for an editor that fetches a document's text by URI
+	// (stubs.go).
+	if s.stubContent {
+		caps.Workspace.TextDocumentContent = &protocol.TextDocumentContentOptions{Schemes: []string{frameworkapi.ContentScheme}}
+	}
+
+	return caps
 }
 
 func (s *Server) initLinter() {

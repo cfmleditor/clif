@@ -1071,8 +1071,11 @@ Without it, the LSP uses the framework's API bundled into the binary: stubs
 generated from each framework's own source, with every method's signature and
 doc comment. So `event.` still completes, `event.getValue(` still shows its
 signature, hover shows ColdBox's documentation for it, and `event.getValu()` is
-reported as not found in `RequestContext` — but go-to-definition answers
-nothing, since there is no file to open. The bundled API is for one version of
+reported as not found in `RequestContext`. There is no file to open, so
+go-to-definition opens the stub as a read-only `clif-stub:` document in an
+editor that fetches virtual documents from the server
+(`workspace/textDocumentContent`, LSP 3.18), and answers nothing in one that
+does not. The bundled API is for one version of
 each framework (pinned in `internal/frameworkapi/sources.go`); a checkout of
 the framework, whatever its version, always wins. A chain that runs beyond what
 is bundled is accepted as dynamic, as is anything a preset implies when neither
@@ -1984,7 +1987,7 @@ In Zed, via `settings.json`:
 
 In VS Code and most other clients the equivalent key is `initializationOptions`.
 
-Settings can also come as `workspace/didChangeConfiguration`, which is where Neovim (`settings = { clif = { ... } }`) and Zed (`"settings"` beside `"initialization_options"`) send theirs. The server reads the `clif` object in them, or the whole settings object when it has no `clif` key, in the same shape as the file. They go over `initializationOptions` and under `.clif.json`, and are applied as a change to the file is (see below). A client that sends its settings this way right after startup costs one quiet restart while the server starts. Settings that change nothing cost nothing.
+Settings can also come as `workspace/didChangeConfiguration`, which is where Neovim (`settings = { clif = { ... } }`) and Zed (`"settings"` beside `"initialization_options"`) send theirs. The server reads the `clif` object in them, or the whole settings object when it has no `clif` key, in the same shape as the file. They go over `initializationOptions` and under `.clif.json`, and are applied as a change to the file is (see below). A client that sends its settings this way right after startup costs one quiet restart while the server starts. Settings that change nothing cost nothing. An editor that answers `workspace/configuration` (VS Code does) is asked for the `clif` section once the session starts, and again each time it says its configuration changed without sending the settings; the answer is applied the same way.
 
 Precedence, when both are present:
 

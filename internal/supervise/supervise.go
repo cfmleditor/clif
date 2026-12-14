@@ -42,11 +42,13 @@ const ExitBrokenPipe = 128 + 13
 const ExitReload = 75
 
 // SettingsField is the field the supervisor adds to the initialize it replays
-// to a restarted server: the last workspace/didChangeConfiguration the editor
-// sent, as sent. The editor sent those settings after initialize, so the
-// initialize it sent does not carry them; a server that started without them
-// would find the replayed didChangeConfiguration a change, and restart to
-// apply it, for ever.
+// to a restarted server: the editor's settings as it last gave them, in the
+// shape of workspace/didChangeConfiguration's params (the last such
+// notification, or the server's section of the last answer to its
+// workspace/configuration). The editor gave those settings after initialize,
+// so the initialize it sent does not carry them; a server that started
+// without them would find them a change when they came again, and restart to
+// apply them, for ever.
 const SettingsField = "clifSettings"
 
 // Child is one running language server.
@@ -123,10 +125,16 @@ type supervisor struct {
 	initAnswered bool
 	initialized  bool
 	config       jsonrpc2.RawMessage
-	folders      []jsonrpc2.RawMessage
-	docs         map[string]*document
-	order        []string // docs' URIs in the order they were opened
-	notice       string   // a restart notice held until the editor's initialize is answered
+	// settings is the editor's settings as it last gave them, in the shape of
+	// workspace/didChangeConfiguration's params: that notification's, or the
+	// server's own section of an answer to its workspace/configuration
+	// (configuring holds those requests until the editor answers).
+	settings    jsonrpc2.RawMessage
+	configuring map[jsonrpc2.ID]bool
+	folders     []jsonrpc2.RawMessage
+	docs        map[string]*document
+	order       []string // docs' URIs in the order they were opened
+	notice      string   // a restart notice held until the editor's initialize is answered
 
 	registered    map[string]bool          // registration ids the editor has accepted
 	registering   map[jsonrpc2.ID][]string // registration ids sent to the editor, by request, until it answers
@@ -163,6 +171,7 @@ func Run(ctx context.Context, opts Options) int {
 		serverPending: map[jsonrpc2.ID]int{},
 		registered:    map[string]bool{},
 		registering:   map[jsonrpc2.ID][]string{},
+		configuring:   map[jsonrpc2.ID]bool{},
 		exits:         make(chan exitEvent, 4),
 	}
 
@@ -453,7 +462,7 @@ func (s *supervisor) replayInitialize(ctx context.Context, child Child, gen int)
 
 	s.mu.Lock()
 	s.replayID, s.replayDone = jsonrpc2.NewStringID(fmt.Sprintf("clif-supervisor-initialize-%d", gen)), done
-	id, params, dead := s.replayID, withSettings(s.initParams, s.config), s.dead
+	id, params, dead := s.replayID, withSettings(s.initParams, s.settings), s.dead
 	s.mu.Unlock()
 
 	_, _ = child.Stream().Write(ctx, jsonrpc2.NewCall(id, protocol.MethodInitialize, params))
@@ -662,6 +671,15 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 		msg = jsonrpc2.NewNotification(method, params)
 		closeAfter = method == protocol.MethodExit
 	case *jsonrpc2.Response:
+		// The settings it gave the server's own request are the latest.
+		if s.configuring[m.ID()] {
+			delete(s.configuring, m.ID())
+
+			if settings, ok := answeredSettings(m.Result()); ok && m.Err() == nil {
+				s.settings = settings
+			}
+		}
+
 		// The editor holds what it accepted whichever server asked.
 		if ids, ok := s.registering[m.ID()]; ok {
 			delete(s.registering, m.ID())
@@ -700,7 +718,7 @@ func (s *supervisor) track(method string, params jsonrpc2.RawMessage) notificati
 
 		return relayed
 	case protocol.MethodWorkspaceDidChangeConfiguration:
-		s.config = params
+		s.config, s.settings = params, params
 	case protocol.MethodWorkspaceDidChangeWorkspaceFolders:
 		s.folders = append(s.folders, params)
 	case protocol.MethodTextDocumentDidOpen:
@@ -860,6 +878,10 @@ func (s *supervisor) routeFromChild(msg jsonrpc2.Message, gen int) (out, toServe
 			s.registering[m.ID()] = ids
 		}
 
+		if method == protocol.MethodWorkspaceConfiguration && asksForSettings(m.Params()) {
+			s.configuring[m.ID()] = true
+		}
+
 		s.serverPending[m.ID()] = gen
 
 		return jsonrpc2.NewCall(m.ID(), method, clone(m.Params())), nil, ""
@@ -868,6 +890,40 @@ func (s *supervisor) routeFromChild(msg jsonrpc2.Message, gen int) (out, toServe
 	}
 
 	return msg, nil, ""
+}
+
+// SettingsSection is the section of the editor's settings that is the
+// server's: what its workspace/configuration asks for, and what a
+// workspace/didChangeConfiguration carrying every server's settings names.
+const SettingsSection = "clif"
+
+// asksForSettings reports whether a workspace/configuration asks, first, for
+// the server's own section.
+func asksForSettings(params jsonrpc2.RawMessage) bool {
+	var p struct {
+		Items []struct {
+			Section string `json:"section"`
+		} `json:"items"`
+	}
+
+	return json.Unmarshal(params, &p) == nil && len(p.Items) > 0 && p.Items[0].Section == SettingsSection
+}
+
+// answeredSettings is the editor's answer to a workspace/configuration for the
+// server's section, as the params of a workspace/didChangeConfiguration that
+// carried it.
+func answeredSettings(result jsonrpc2.RawMessage) (jsonrpc2.RawMessage, bool) {
+	var items []jsontext.Value
+	if json.Unmarshal(result, &items) != nil || len(items) == 0 {
+		return nil, false
+	}
+
+	out, err := json.Marshal(map[string]any{"settings": map[string]jsontext.Value{SettingsSection: items[0]}})
+	if err != nil {
+		return nil, false
+	}
+
+	return out, true
 }
 
 // registrationIDs is the ids a client/registerCapability registers.

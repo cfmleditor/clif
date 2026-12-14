@@ -18,12 +18,13 @@ import (
 )
 
 // handleDefinition answers go-to-definition. A framework's bundled API is
-// resolved like its source but is nowhere the editor can open, so a stub is
-// never the answer (see stubs.go).
+// resolved like its source but is nowhere on disk: a stub is answered by its
+// clif-stub URI to an editor that can fetch it, and not at all to another
+// (see stubs.go).
 func (s *Server) handleDefinition(ctx context.Context, rawParams []byte) (any, error) {
 	v, err := s.definitionAnswer(ctx, rawParams)
 
-	return withoutStubLocations(v), err
+	return s.stubLocations(v), err
 }
 
 func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, error) {

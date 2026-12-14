@@ -2,30 +2,41 @@ package server
 
 import (
 	"context"
+	"encoding/json/v2"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"go.lsp.dev/jsonrpc2"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
 
 // The clif settings are the settings' "clif" object, for an editor that sends
-// every server's together, or the settings themselves; none at all is nil.
+// every server's together, or the settings themselves. Settings that are not
+// an object are none given (the editor would have the server ask); an empty
+// object or section is settings cleared.
 func TestEditorSettingsAreTheClifSection(t *testing.T) {
-	for _, c := range []struct{ params, want string }{
-		{`{"settings":{"clif":{"formatting":{"indentWidth":2}},"other":{"x":1}}}`, `{"formatting":{"indentWidth":2}}`},
-		{`{"settings":{ "formatting": {"indentWidth": 2} }}`, `{"formatting":{"indentWidth":2}}`},
-		{`{"settings":null}`, ``},
-		{`{"settings":{}}`, ``},
-		{`{"settings":{"clif":{}}}`, ``},
-		{`{"settings":{"clif":null}}`, ``},
-		{`{"settings":[1]}`, ``},
-		{`{}`, ``},
-		{`not json`, ``},
+	for _, c := range []struct {
+		params, want string
+		present      bool
+	}{
+		{`{"settings":{"clif":{"formatting":{"indentWidth":2}},"other":{"x":1}}}`, `{"formatting":{"indentWidth":2}}`, true},
+		{`{"settings":{ "formatting": {"indentWidth": 2} }}`, `{"formatting":{"indentWidth":2}}`, true},
+		{`{"settings":{}}`, ``, true},
+		{`{"settings":{"clif":{}}}`, ``, true},
+		{`{"settings":{"clif":null}}`, ``, true},
+		{`{"settings":{"clif":3}}`, ``, false},
+		{`{"settings":null}`, ``, false},
+		{`{"settings":[1]}`, ``, false},
+		{`{}`, ``, false},
+		{`not json`, ``, false},
 	} {
-		if got := string(editorSettingsOf([]byte(c.params))); got != c.want {
-			t.Errorf("%s: %q, want %q", c.params, got, c.want)
+		got, present := editorSettingsOf([]byte(c.params))
+		if string(got) != c.want || present != c.present {
+			t.Errorf("%s: %q present %v, want %q present %v", c.params, got, present, c.want, c.present)
 		}
 	}
 }
@@ -164,5 +175,122 @@ func TestWithNoConfigFileALintingSettingRestarts(t *testing.T) {
 
 	if restarts != 1 {
 		t.Fatalf("a linting setting asked for %d restarts, want 1", restarts)
+	}
+}
+
+// settingsConn answers workspace/configuration with answer, and counts the
+// requests.
+type settingsConn struct {
+	messageConn
+
+	mu     sync.Mutex
+	answer string
+	asked  int
+}
+
+func (c *settingsConn) Call(_ context.Context, method string, _, result any) (jsonrpc2.ID, error) {
+	if method != protocol.MethodWorkspaceConfiguration {
+		return jsonrpc2.ID{}, nil
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.asked++
+
+	return jsonrpc2.ID{}, json.Unmarshal([]byte(c.answer), result)
+}
+
+func (c *settingsConn) set(answer string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.answer = answer
+}
+
+func (c *settingsConn) requests() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.asked
+}
+
+// An editor that gives its settings only when asked (VS Code's client) is
+// asked, and its answer is applied as settings it sent would be: a change
+// restarts, the same answer again does not, and a null section clears them.
+// A didChangeConfiguration that carries no settings is the cue to ask again.
+func TestSettingsTheServerAsksForAreApplied(t *testing.T) {
+	srv, _, _, _ := configReloadSession(t, `{"mappings": {"/app": "app"}}`, `null`)
+
+	conn := &settingsConn{answer: `[{"formatting":{"indentWidth":2}}]`}
+	srv.conn = conn
+	srv.clientConfiguration = true
+	srv.initialized = true
+
+	restarts := 0
+	srv.RequestRestart = func() bool {
+		restarts++
+		srv.configKey = srv.sessionConfigKey(srv.readConfigFile(srv.lintConfigPath))
+
+		return true
+	}
+
+	ctx := context.Background()
+
+	srv.pullSettings(ctx)
+
+	if restarts != 1 {
+		t.Fatalf("a setting given when asked: %d restarts, want 1", restarts)
+	}
+
+	srv.pullSettings(ctx)
+
+	if restarts != 1 {
+		t.Fatalf("the same answer again asked for %d restarts, want still 1", restarts)
+	}
+
+	conn.set(`[null]`)
+	srv.pullSettings(ctx)
+
+	if restarts != 2 {
+		t.Fatalf("settings cleared: %d restarts, want 2", restarts)
+	}
+
+	// Told the settings changed, with none in the notification: it asks.
+	before := conn.requests()
+
+	didChangeConfiguration(t, srv, `null`)
+
+	for deadline := time.Now().Add(5 * time.Second); conn.requests() == before; {
+		if time.Now().After(deadline) {
+			t.Fatal("a didChangeConfiguration with no settings did not ask for them")
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// A client that does not answer workspace/configuration is not asked.
+	srv.clientConfiguration = false
+	before = conn.requests()
+
+	srv.pullSettings(ctx)
+
+	if conn.requests() != before {
+		t.Fatal("a client without workspace/configuration was asked")
+	}
+}
+
+// A null notification carried into a replayed initialize keeps what the
+// server asked for since: only a notification that carries settings, or an
+// answer to the server's own request, changes them.
+func TestANotificationWithNoSettingsKeepsWhatWasAskedFor(t *testing.T) {
+	srv := NewServer(&messageConn{}, cflog.NewLogger(false))
+	srv.setEditorSettings([]byte(`{"formatting":{"indentWidth":2}}`))
+	srv.initialized = false
+
+	didChangeConfiguration(t, srv, `null`)
+
+	if got := string(srv.editorSettings); got != `{"formatting":{"indentWidth":2}}` {
+		t.Fatalf("settings after a notification with none: %s", got)
 	}
 }

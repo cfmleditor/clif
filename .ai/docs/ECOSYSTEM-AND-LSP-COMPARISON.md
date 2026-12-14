@@ -12,8 +12,8 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 ### Implemented in `clif v0.9.1`
 | Category | Methods |
 |---|---|
-| **Document & workspace sync** | `didOpen`, `didChange`, `didClose`, `didSave`, `workspace/didChangeConfiguration`, `workspace/didChangeWorkspaceFolders`, `workspace/didChangeWatchedFiles`, `workspace/willRenameFiles` |
-| **Navigation** | `definition`, `typeDefinition`, `implementation`, `references`, `documentSymbol`, `workspace/symbol` (+ `resolve`), `documentLink` (+ `resolve`) |
+| **Document & workspace sync** | `didOpen`, `didChange`, `didClose`, `didSave`, `workspace/didChangeConfiguration`, `workspace/configuration` (server → client), `workspace/didChangeWorkspaceFolders`, `workspace/didChangeWatchedFiles`, `workspace/willRenameFiles` |
+| **Navigation** | `definition`, `typeDefinition` (bundled framework stubs served as `workspace/textDocumentContent`, 3.18), `implementation`, `references`, `documentSymbol`, `workspace/symbol` (+ `resolve`), `documentLink` (+ `resolve`) |
 | **Hierarchies** | `prepareTypeHierarchy`, `typeHierarchy/supertypes`, `typeHierarchy/subtypes`, `prepareCallHierarchy`, `callHierarchy/incomingCalls`, `callHierarchy/outgoingCalls` |
 | **Editing & intelligence** | `completion` (+ `resolve`), `hover`, `signatureHelp`, `inlayHint` (+ `resolve`), `inlineValue`, `prepareRename`, `rename`, `codeAction` (+ `resolve`), `codeLens` (+ `resolve`), `workspace/executeCommand` |
 | **Formatting** | `formatting`, `rangeFormatting`, `onTypeFormatting` |

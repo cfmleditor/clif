@@ -237,6 +237,23 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   which `reloadLintConfig` cannot repeat, so there linting is in the key and restarts too.
   `TestAReplayedInitializeIsConfiguredFromTheSettings`,
   `TestAReplayedInitializeCarriesTheEditorsSettings`.
+  A client with `workspace.configuration` is asked for section `clif` (`supervise.SettingsSection`)
+  in `handleInitialized`, and again on a didChangeConfiguration whose params hold no `settings`
+  object (`editorSettingsOf` tells absent or null from `{}`, which clears them): `pullSettings`.
+  The supervisor watches the server's `workspace/configuration` calls that ask for that section
+  (`asksForSettings`) and keeps the editor's answer as the settings it replays, as it keeps a
+  pushed notification, so a pulled change also restarts once and not for ever.
+  `TestSettingsTheServerAsksForAreApplied`,
+  `TestAReplayedInitializeCarriesTheSettingsTheServerAskedFor`.
+- **Framework stubs open as `clif-stub:` documents** (`stubs.go`). A definition or type definition
+  that reaches a bundled stub (`frameworkapi.IsStubURI`, a path under the virtual `Root`) is dropped
+  for most clients, since the file does not exist; one that declares
+  `workspace.textDocumentContent` is advertised the scheme and sent `frameworkapi.ContentURI`
+  instead (`clif-stub:/<framework>/<path>`, no authority, which is how VS Code and `go.lsp.dev/uri`
+  both write it: a `clif-stub:///` URI comes back as `clif-stub:/`). `handleTextDocumentContent`
+  serves only what `ContentPath` maps back to an embedded stub. `handleDidOpen` ignores the scheme,
+  or the editor opening the stub would index a second copy of the framework.
+  `TestAClientThatFetchesContentIsSentToTheStub`, `TestAContentURINamesItsStub`.
 - **`features`** (`config.Features`/`ResolvedFeatures`) switches off individual capabilities.
   `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile` and `semanticTokens` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
   defaults-true flag as a plain bool cannot tell "turned off" from "not mentioned", so naming one

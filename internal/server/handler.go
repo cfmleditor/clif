@@ -12,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -180,6 +181,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleCodeLensResolve(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWorkspaceFolders:
 			return s.handleDidChangeWorkspaceFolders(ctx, req.Params())
+		case protocol.MethodWorkspaceTextDocumentContent:
+			return s.handleTextDocumentContent(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeConfiguration:
 			return s.handleDidChangeConfiguration(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWatchedFiles:
@@ -207,6 +210,8 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.inlayHintResolve = clientResolvesInlayHintTooltips(params.Capabilities)
 	s.refreshes = clientRefreshes(params.Capabilities)
 	s.workDoneProgress = clientShowsProgress(params.Capabilities)
+	s.stubContent = clientFetchesContent(params.Capabilities)
+	s.clientConfiguration = params.Capabilities.Workspace != nil && params.Capabilities.Workspace.Configuration != nil && *params.Capabilities.Workspace.Configuration
 	s.completionDefaultSnippet = clientSupportsSnippetDefault(params.Capabilities)
 	s.workspaceSymbolDefer = clientDefersWorkspaceSymbol(params.Capabilities)
 	s.clientDocChanges = clientTakesDocumentChanges(params.Capabilities)
@@ -259,10 +264,8 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 
 	// A server the supervisor restarted is given the settings the editor sent
 	// after its own initialize, which configure it from the start.
-	if settings := replayedSettings(rawParams); settings != nil {
-		s.mu.Lock()
-		s.editorSettings = settings
-		s.mu.Unlock()
+	if settings, present := replayedSettings(rawParams); present {
+		s.setEditorSettings(settings)
 	}
 
 	s.configureSession(config.Merge(s.editorConfig(params.InitializationOptions), parseEditorConfig(s.editorSettings)))
@@ -333,6 +336,11 @@ func clientWatchesFiles(caps protocol.ClientCapabilities) bool {
 func (s *Server) handleInitialized(_ context.Context) (any, error) {
 	s.clientReady.Store(true)
 
+	// The editor's settings, for one that gives them only when asked.
+	if s.clientConfiguration {
+		s.safeGo("pullSettings", func() { s.pullSettings(context.Background()) })
+	}
+
 	// Known issues are published whether or not files are watched: watching
 	// only decides whether an edit to the file is picked up without a restart.
 	if len(s.KnownIssues) > 0 {
@@ -370,7 +378,10 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 
 	docURI := params.TextDocument.URI
 
-	if !cfpath.IsCFMLFile(string(docURI)) {
+	// A framework stub the editor opened by its clif-stub URI is read-only
+	// text the server already holds: indexing it as a document would put a
+	// second copy of the framework in the index.
+	if !cfpath.IsCFMLFile(string(docURI)) || frameworkapi.IsContentURI(string(docURI)) {
 		return nil, nil
 	}
 
