@@ -123,6 +123,15 @@ func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, p
 			return ""
 		}
 
+		if len(call.Chain) == 0 && variable != "" {
+			if guard := r.existsCheckGuarding(pr, variable, funcName, int(call.Line)); guard != "" {
+				tr.addf("guarded by %s — accepted", guard)
+				tr.hit(TargetDynamic, comp, nil)
+
+				return ""
+			}
+		}
+
 		return "method '" + funcName + "' not found on builtin " + builtinName
 	}
 

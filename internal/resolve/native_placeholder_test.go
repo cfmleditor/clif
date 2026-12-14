@@ -38,3 +38,55 @@ func TestAStringPlaceholderAnotherWriteReplacesIsNotAString(t *testing.T) {
 		t.Errorf("VARIABLES._s.write: %q, want %q", got, onString)
 	}
 }
+
+func TestGetterReturnReplacesEmptyStringPropertyPlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"util/Stats.cfc": `component { function clearStatistics() {} }`,
+		"Provider.cfc": `component accessors="true" {
+	property name="stats" default="";
+
+	function init() {
+		variables.stats = "";
+		return this;
+	}
+
+	/**
+	 * @return util.Stats
+	 */
+	function getStats() {
+		return variables.stats;
+	}
+
+	function reset() {
+		variables.stats.clearStatistics();
+		variables.stats.missingMethod();
+	}
+}`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Provider.cfc"), map[string]string{
+		"variables.stats.clearStatistics": "",
+		"variables.stats.missingMethod":   "method 'missingMethod' not found in util.Stats",
+	})
+}
+
+func TestExistsGuardAcceptedOnBuiltinReceiver(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Server.cfc": `<cfcomponent>
+<cffunction name="doRequest">
+	<cfset var servlet = "" />
+	<cfif isDefined("servlet.onRequestStart")>
+		<cfset servlet.onRequestStart()>
+	</cfif>
+	<cfset servlet.unguardedCall()>
+</cffunction>
+</cfcomponent>`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Server.cfc"), map[string]string{
+		"servlet.onRequestStart": "",
+		"servlet.unguardedCall":  "method 'unguardedCall' not found on builtin native.string",
+	})
+}

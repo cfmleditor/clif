@@ -216,38 +216,7 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 	}
 
 	if native := reachingLiteral(rhs, evalCaller == caller, container, pr.Assignments(), pr.Content, name, start, at, int(line)); native != "" {
-		// A placeholder set outside the function asking, which another
-		// function's write replaces, is not that native whatever the order
-		// the functions are written in.
-		if (evalCaller != caller || at < start) && placeholderReplaced(pr, name, native, at) {
-			tr.addf("%q is %s where it is set, but another function writes it a value that is not one — left untyped", variable, native)
-
-			return ""
-		}
-
-		if container == "" && !scoped && evalCaller == caller {
-			if output, written := r.literalQueryOutput(pr, name, at, int(line), caller, baseDir, ctx.call); written {
-				native = output
-				if native == "" {
-					return ""
-				}
-			}
-		}
-
-		// A loop header assigns its receiver anew. An earlier literal
-		// initializer does not describe an unknown collection element.
-		end := -1
-		if scope, found := enclosingScope(pr, line); found {
-			end = scope.End
-		}
-
-		if _, loop := enclosingLoop(r.loopsOf(pr)[strings.ToLower(name)], strings.ToLower(name), int(line), start, end); loop {
-			return ""
-		}
-
-		tr.addf("resolved %q to %q from its local assignment and output lifetime", variable, native)
-
-		return native
+		return r.resolveReachingLiteral(native, rhs, variable, name, caller, evalCaller, container, baseDir, scoped, start, at, line, pr, tr, ctx)
 	}
 
 	// `var mmRBF = application.rbFactory`: an alias of a name, which is
@@ -834,7 +803,141 @@ func placeholderReplaced(pr *parser.ParseResult, name, native string, at int) bo
 	return false
 }
 
-// textDeclaresLocal reports whether text declares name as a local or an argument:
+func (r *Resolver) resolveReachingLiteral(native, rhs, variable, name, caller, evalCaller, container, baseDir string, scoped bool, start, at int, line uint32, pr *parser.ParseResult, tr *callTrace, ctx lookupCtx) string {
+	outside := evalCaller != caller || at < start
+
+	// An empty-string placeholder on a component field whose own getter
+	// documents or declares a component return type (e.g. ColdBox's
+	// `property name="stats" default=""` + `@return ...IStats getStats()`)
+	// holds that component, not a string.
+	if outside && native == "$builtin.native.string" && isEmptyStringLiteral(rhs) {
+		if comp := r.getterFieldComponent(pr, name, baseDir); comp != "" {
+			tr.addf("resolved %q to %q from its getter's return type (replacing empty-string placeholder)", variable, comp)
+
+			return comp
+		}
+	}
+
+	// A placeholder set outside the function asking, which another
+	// function's write replaces, is not that native whatever the order
+	// the functions are written in.
+	if outside && placeholderReplaced(pr, name, native, at) {
+		tr.addf("%q is %s where it is set, but another function writes it a value that is not one — left untyped", variable, native)
+
+		return ""
+	}
+
+	if container == "" && !scoped && evalCaller == caller {
+		if output, written := r.literalQueryOutput(pr, name, at, int(line), caller, baseDir, ctx.call); written {
+			native = output
+			if native == "" {
+				return ""
+			}
+		}
+	}
+
+	// A loop header assigns its receiver anew. An earlier literal
+	// initializer does not describe an unknown collection element.
+	end := -1
+	if scope, found := enclosingScope(pr, line); found {
+		end = scope.End
+	}
+
+	if _, loop := enclosingLoop(r.loopsOf(pr)[strings.ToLower(name)], strings.ToLower(name), int(line), start, end); loop {
+		return ""
+	}
+
+	tr.addf("resolved %q to %q from its local assignment and output lifetime", variable, native)
+
+	return native
+}
+
+func isEmptyStringLiteral(rhs string) bool {
+	s := strings.TrimSpace(rhs)
+
+	return s == `""` || s == `''`
+}
+
+func isNonComponentReturn(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "", "any", "void", "string", "numeric", "boolean", "struct", "array", "query", "date", "binary", "xml", "uuid", "guid", "function", "component":
+		return true
+	default:
+		return false
+	}
+}
+
+// getterFieldComponent returns the component type of a component-level field
+// when the same file defines a zero-argument getter `get<Name>()` whose
+// declared or documented return type resolves to a component file and whose
+// body returns `variables.<name>` (or `<name>`).
+func (r *Resolver) getterFieldComponent(pr *parser.ParseResult, name, baseDir string) string {
+	want := "get" + strings.ToLower(name)
+	wantVar := "variables." + strings.ToLower(name)
+	wantBare := strings.ToLower(name)
+
+	for i := range pr.Funcs {
+		f := &pr.Funcs[i]
+		if len(f.Arguments) != 0 || !strings.EqualFold(f.Name, want) {
+			continue
+		}
+
+		cand := f.ReturnType
+		if cand == "" || isNonComponentReturn(cand) {
+			cand = f.DocReturn
+		}
+
+		if cand == "" || isNonComponentReturn(cand) {
+			continue
+		}
+
+		if r.ComponentPath(cand, baseDir) == "" {
+			continue
+		}
+
+		if getterReturnsField(pr, f.Name, wantVar, wantBare) {
+			return cand
+		}
+	}
+
+	return ""
+}
+
+func getterReturnsField(pr *parser.ParseResult, funcName, wantVar, wantBare string) bool {
+	spans := pr.FunctionSpans()
+	for i := range spans {
+		sp := &spans[i]
+		if !strings.EqualFold(sp.Name, funcName) {
+			continue
+		}
+
+		sc := parser.NewScriptScanner(sp.BodyText(pr.Content))
+
+		tok := sc.NextSkipComments()
+		if tok.Kind != parser.TokIdent || !strings.EqualFold(tok.Value, "return") {
+			continue
+		}
+
+		var b strings.Builder
+
+		for {
+			t := sc.NextSkipComments()
+			if t.Kind == parser.TokEOF || t.Kind == parser.TokSemicolon {
+				break
+			}
+
+			b.WriteString(t.Value)
+		}
+
+		expr := strings.ToLower(b.String())
+		if expr == wantVar || expr == wantBare {
+			return true
+		}
+	}
+
+	return false
+}
+
 // `var name`, `local.name` or a <cfargument …name="name">, case-insensitively,
 // as the expression
 //

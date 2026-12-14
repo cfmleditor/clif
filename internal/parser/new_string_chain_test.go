@@ -1,0 +1,55 @@
+package parser
+
+import (
+	"strings"
+	"testing"
+
+	"go.lsp.dev/uri"
+)
+
+func TestParseStandaloneNewWithStringAndDynamicPath(t *testing.T) {
+	src := `component {
+	function run(required class) {
+		var reg = {};
+		reg["a"] = new "#getLoggerClass(arguments.class)#"(argumentCollection = arguments)
+			.setLogBox(this)
+			.setColdBox(variables.coldbox);
+		var u = new "models.User"().save();
+	}
+}`
+
+	pr := ParseWithOptions(uri.File("/test/LogBox.cfc"), src, &ParseOptions{ExtractCalls: true, ScanAllScopes: true})
+
+	var sawGetLogger, sawSetLogBox, sawSetColdBox, sawSave bool
+
+	calls := pr.AllCalls()
+	for i := range calls {
+		c := &calls[i]
+		switch strings.ToLower(c.FuncName) {
+		case "getloggerclass":
+			sawGetLogger = true
+		case "setlogbox":
+			sawSetLogBox = true
+
+			if c.Component != "$any" {
+				t.Errorf("setLogBox Component = %q, want $any", c.Component)
+			}
+		case "setcoldbox":
+			sawSetColdBox = true
+
+			if c.Component != "$any" {
+				t.Errorf("setColdBox Component = %q, want $any", c.Component)
+			}
+		case "save":
+			sawSave = true
+
+			if c.Component != "models.User" {
+				t.Errorf("save Component = %q, want models.User", c.Component)
+			}
+		}
+	}
+
+	if !sawGetLogger || !sawSetLogBox || !sawSetColdBox || !sawSave {
+		t.Fatalf("missing expected calls (got %+v): getLogger=%v setLogBox=%v setColdBox=%v save=%v", calls, sawGetLogger, sawSetLogBox, sawSetColdBox, sawSave)
+	}
+}

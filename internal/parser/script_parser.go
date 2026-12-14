@@ -1054,11 +1054,27 @@ func unquoteDoubled(s string) string {
 // variable.method() call site. Any chained `.method()` calls after the constructor
 // are recorded as resolved call sites against the instantiated component.
 func (p *scriptParser) parseStandaloneNew() {
-	if p.sc.PeekSkipComments().Kind != TokIdent {
+	peek := p.sc.PeekSkipComments()
+	if peek.Kind != TokIdent && peek.Kind != TokString {
 		return
 	}
 
-	component := p.readNewComponent()
+	var component string
+
+	if peek.Kind == TokString {
+		tok := p.sc.NextSkipComments()
+		p.handleLiteralToken(tok)
+
+		path := unquote(tok.Value)
+		if strings.Contains(path, "#") {
+			component = "$any"
+		} else {
+			component = path
+			p.addInstantiation(component, tok)
+		}
+	} else {
+		component = p.readNewComponent()
+	}
 
 	if p.sc.PeekSkipComments().Kind != TokLParen {
 		return
