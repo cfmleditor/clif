@@ -27,11 +27,12 @@ import (
 
 // wireboxWorkspace is that knowledge, for one set of configuration files.
 type wireboxWorkspace struct {
-	key        [][]string
-	namespaces map[string][]string // lowercased namespace -> module directories
-	modelRoots map[string][]string // eligible auto-mapped roots in those modules
-	cfmappings map[string]string   // lowercased cfmapping -> module directory
-	ids        map[string]idTarget // lowercased id -> what it is mapped to
+	key         [][]string
+	namespaces  map[string][]string // lowercased namespace -> module directories
+	manualRoots map[string]string   // evidence only, never used by wireboxID
+	modelRoots  map[string][]string // eligible auto-mapped roots in those modules
+	cfmappings  map[string]string   // lowercased cfmapping -> module directory
+	ids         map[string]idTarget // lowercased id -> what it is mapped to
 }
 
 // idTarget is a `map( id ).to( path )`: path is a dot-path, read from dir.
@@ -68,11 +69,12 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 	}
 
 	wb := &wireboxWorkspace{
-		key:        key,
-		namespaces: map[string][]string{},
-		modelRoots: map[string][]string{},
-		cfmappings: map[string]string{},
-		ids:        map[string]idTarget{},
+		key:         key,
+		namespaces:  map[string][]string{},
+		manualRoots: map[string]string{},
+		modelRoots:  map[string][]string{},
+		cfmappings:  map[string]string{},
+		ids:         map[string]idTarget{},
 	}
 
 	for _, m := range modules {
@@ -94,6 +96,10 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 		wb.namespaces[strings.ToLower(ns)] = append(wb.namespaces[strings.ToLower(ns)], dir)
 		if root := moduleModelRoot(src, dir); root != "" {
 			wb.modelRoots[strings.ToLower(ns)] = append(wb.modelRoots[strings.ToLower(ns)], root)
+		} else if propertiesKnown && diString(properties["modelnamespace"]) != "" {
+			if root := readModuleModelRoot(src, dir, false); root != "" {
+				wb.manualRoots[dir] = root
+			}
 		}
 
 		disabled, disabledSet := properties["disabled"]
@@ -322,7 +328,7 @@ func moduleModelRoot(content, dir string) string {
 		return root
 	}
 
-	root = readModuleModelRoot(content, dir)
+	root = readModuleModelRoot(content, dir, true)
 
 	moduleRootMu.Lock()
 	if len(moduleRoots) >= maxModuleMemo {
@@ -362,7 +368,7 @@ type moduleWriteAnswer struct {
 	ok     bool
 }
 
-func readModuleModelRoot(content, dir string) string {
+func readModuleModelRoot(content, dir string, auto bool) string {
 	constructor, methods := parser.ApplicationSections(content)
 
 	flags, ok := moduleAssignments(constructor, true)
@@ -370,7 +376,11 @@ func readModuleModelRoot(content, dir string) string {
 		return ""
 	}
 
-	for key, required := range map[string]bool{"automapmodels": true, "activate": true, "disabled": false, "moduleinjector": false} {
+	if !auto && len(flags["automapmodels"]) == 0 {
+		return ""
+	}
+
+	for key, required := range map[string]bool{"automapmodels": auto, "activate": true, "disabled": false, "moduleinjector": false} {
 		if value, exists := flags[key]; exists {
 			if len(value) != 1 || !strings.EqualFold(value[0].Value, "true") && !strings.EqualFold(value[0].Value, "false") || strings.EqualFold(value[0].Value, "true") != required {
 				return ""
@@ -606,4 +616,45 @@ func (r *Resolver) uninstalledModule(component string) bool {
 	wb := r.wirebox()
 
 	return wb == nil || len(wb.namespaces[strings.ToLower(ns)]) == 0
+}
+
+// UnregisteredModel suggests source for an unbound WireBox ID only inside
+// the declaring module. A matching file cannot establish registration when
+// the module explicitly disables automatic model mapping.
+func (r *Resolver) UnregisteredModel(id, file string) string {
+	name, ns, ok := strings.Cut(strings.ToLower(id), "@")
+	if !ok || name == "" || ns == "" || strings.ContainsAny(ns, "@#/\\") {
+		return ""
+	}
+
+	wb := r.wirebox()
+	if wb == nil || len(wb.namespaces[ns]) != 1 {
+		return ""
+	}
+
+	if _, mapped := wb.ids[strings.ToLower(id)]; mapped {
+		return ""
+	}
+
+	dir := wb.namespaces[ns][0]
+
+	root := wb.manualRoots[dir]
+	if root == "" || !underAny([]string{dir}, file) {
+		return ""
+	}
+
+	path := r.inModuleModels(name, []string{root}, "")
+	if path == "" {
+		return ""
+	}
+	// A nested module owns its own callers and models.
+	for _, dirs := range wb.namespaces {
+		for _, other := range dirs {
+			if other != dir && underAny([]string{dir}, other) && (underAny([]string{other}, file) || underAny([]string{other}, path)) {
+				return ""
+			}
+		}
+	}
+
+	return path
 }
