@@ -443,6 +443,10 @@ func (r *Resolver) extendsFor(declared, path string) string {
 		ext = "commandbox.system.BaseTask"
 	}
 
+	if ext == "" {
+		ext = r.fw1CustomFolderBase(path)
+	}
+
 	if ext == parser.MuraAdminBase {
 		ext = r.muraAdminBase(path)
 	} else if fallback, ok := strings.CutPrefix(ext, parser.ApplicationBase); ok {
@@ -483,6 +487,103 @@ func (r *Resolver) applicationBase(path, fallback string) string {
 	}
 
 	return app
+}
+
+// fw1CustomFolderBase returns the governing Application.cfc when path is a
+// .cfm file under a custom viewsFolder or layoutsFolder configured in
+// variables.framework (e.g. `variables.framework = { viewsFolder: "pages" }`).
+func (r *Resolver) fw1CustomFolderBase(path string) string {
+	if !strings.EqualFold(filepath.Ext(path), ".cfm") {
+		return ""
+	}
+
+	root := r.FindApplicationRoot(filepath.Dir(path))
+	if root == "" {
+		return ""
+	}
+
+	app := filepath.Join(root, "Application.cfc")
+	if info, err := r.fs().Stat(app); err != nil || info.IsDir() || pathKey(app) == pathKey(path) {
+		return ""
+	}
+
+	text, err := r.readText(app)
+	if err != nil {
+		return ""
+	}
+
+	folders := fw1CustomFolders(text)
+	if len(folders) == 0 {
+		return ""
+	}
+
+	rel, err := filepath.Rel(root, filepath.Dir(path))
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+
+	matched := false
+
+	for seg := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+		for _, folder := range folders {
+			if strings.EqualFold(seg, folder) {
+				matched = true
+
+				break
+			}
+		}
+
+		if matched {
+			break
+		}
+	}
+
+	if !matched {
+		return ""
+	}
+
+	if r.ResolveFunc(app, "view", root) == nil || r.ResolveFunc(app, "buildURL", root) == nil {
+		return ""
+	}
+
+	return app
+}
+
+// fw1CustomFolders extracts string literal values of viewsFolder and
+// layoutsFolder from an Application.cfc's variables.framework configuration.
+func fw1CustomFolders(src string) []string {
+	if parser.IndexFold(src, "viewsfolder") < 0 && parser.IndexFold(src, "layoutsfolder") < 0 {
+		return nil
+	}
+
+	tokens := allTokens(src)
+
+	var out []string
+
+	for i := 0; i+2 < len(tokens); i++ {
+		if tokens[i].Kind != parser.TokIdent {
+			continue
+		}
+
+		if !strings.EqualFold(tokens[i].Value, "viewsFolder") && !strings.EqualFold(tokens[i].Value, "layoutsFolder") {
+			continue
+		}
+
+		if tokens[i+1].Kind != parser.TokColon && tokens[i+1].Kind != parser.TokEquals {
+			continue
+		}
+
+		if tokens[i+2].Kind != parser.TokString || len(tokens[i+2].Value) < 2 {
+			continue
+		}
+
+		val := strings.Trim(tokens[i+2].Value[1:len(tokens[i+2].Value)-1], "/\\ ")
+		if val != "" && !strings.ContainsAny(val, "#/\\") {
+			out = append(out, val)
+		}
+	}
+
+	return out
 }
 
 // extendsOf reports what cfcPath extends, reading and parsing the file only if

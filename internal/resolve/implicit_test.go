@@ -235,3 +235,37 @@ func TestAFrameworkViewRunsInsideTheApplication(t *testing.T) {
 		"buildURL": "",
 	})
 }
+
+func TestFW1CustomViewsAndLayoutsFoldersResolveBuildURL(t *testing.T) {
+	noPreset := func(string) string { return "" }
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"framework/one.cfc": `component { function view( path ) {} function buildURL( action ) {} }`,
+		"app/Application.cfc": `component extends="framework.one" {
+	variables.framework = {
+		viewsFolder : "pages",
+		layoutsFolder : "wrappers"
+	};
+	function appHelper() {}
+}`,
+		"app/pages/main/default.cfm":             `<cfoutput>#buildURL("suba:")# #appHelper()# #nope()#</cfoutput>`,
+		"app/plugins/suba/pages/main/detail.cfm": `<cfoutput>#buildURL("main:")#</cfoutput>`,
+		"app/wrappers/default.cfm":               `<cfoutput>#view("main/default")#</cfoutput>`,
+		"app/other/plain.cfm":                    `<cfoutput>#buildURL("main:")#</cfoutput>`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{ImplicitExtends: noPreset}, dir, "app/pages/main/default.cfm"), map[string]string{
+		"buildURL":  "",
+		"appHelper": "",
+		"nope":      "not found in extends chain",
+	})
+	expectReasons(t, reasonsWith(t, &Resolver{ImplicitExtends: noPreset}, dir, "app/plugins/suba/pages/main/detail.cfm"), map[string]string{
+		"buildURL": "",
+	})
+	expectReasons(t, reasonsWith(t, &Resolver{ImplicitExtends: noPreset}, dir, "app/wrappers/default.cfm"), map[string]string{
+		"view": "",
+	})
+	expectReasons(t, reasonsWith(t, &Resolver{ImplicitExtends: noPreset}, dir, "app/other/plain.cfm"), map[string]string{
+		"buildURL": "no qualifier, not in file",
+	})
+}
