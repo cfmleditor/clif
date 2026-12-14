@@ -155,6 +155,9 @@ type Server struct {
 	// server (workspace/textDocumentContent): a framework stub is then a
 	// location it can open, by its clif-stub URI (stubs.go).
 	stubContent bool
+	// stubCacheDir overrides the directory where bundled stubs are materialized
+	// read-only for clients without workspace/textDocumentContent (e.g. Zed).
+	stubCacheDir string
 	// reloadNotified is the configKey the user was last told needs a
 	// restart, so each change is reported once.
 	reloadNotified string

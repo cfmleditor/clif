@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -22,19 +24,42 @@ import (
 // stubLocations is a definition-style answer (a Location, a *Location, or a
 // list of either) as the editor can follow it: a stub location named by its
 // clif-stub URI for an editor that asks the server for a document's text
-// (handleTextDocumentContent), and left out for any other. Nothing left is no
-// answer.
+// (handleTextDocumentContent), or a materialized read-only file in the stub
+// cache directory for editors without workspace/textDocumentContent (e.g. Zed).
 func (s *Server) stubLocations(v any) any {
 	if s.stubContent {
 		return editStubLocations(v, stubContentURI)
 	}
 
-	return withoutStubLocations(v)
+	return editStubLocations(v, s.materializeStubURI)
 }
 
-// withoutStubLocations drops stub locations from a definition-style answer.
-func withoutStubLocations(v any) any {
-	return editStubLocations(v, func(uri.URI) (uri.URI, bool) { return "", false })
+func (s *Server) stubCacheRoot() string {
+	if s.stubCacheDir != "" {
+		return s.stubCacheDir
+	}
+
+	return frameworkapi.DefaultStubCacheDir()
+}
+
+func (s *Server) materializeStubURI(u uri.URI) (uri.URI, bool) {
+	dst, ok := frameworkapi.MaterializeStub(cfpath.FromURI(string(u)), s.stubCacheRoot())
+	if !ok {
+		return "", false
+	}
+
+	return uri.File(dst), true
+}
+
+func (s *Server) isMaterializedStubURI(u uri.URI) bool {
+	p := cfpath.FromURI(string(u))
+	if p == "" {
+		return false
+	}
+
+	root := filepath.Clean(s.stubCacheRoot()) + string(filepath.Separator)
+
+	return strings.HasPrefix(filepath.Clean(p), root)
 }
 
 // stubContentURI is the clif-stub URI of a stub's file URI.

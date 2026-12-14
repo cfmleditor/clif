@@ -392,7 +392,7 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 	// A framework stub the editor opened by its clif-stub URI is read-only
 	// text the server already holds: indexing it as a document would put a
 	// second copy of the framework in the index.
-	if !cfpath.IsCFMLFile(string(docURI)) || frameworkapi.IsContentURI(string(docURI)) {
+	if !cfpath.IsCFMLFile(string(docURI)) || frameworkapi.IsContentURI(string(docURI)) || s.isMaterializedStubURI(docURI) {
 		return nil, nil
 	}
 

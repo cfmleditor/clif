@@ -20,6 +20,7 @@ import (
 	"embed"
 	"io/fs"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -340,4 +341,55 @@ func ContentPath(u string) (string, bool) {
 // IsContentURI reports whether u is of the clif-stub scheme.
 func IsContentURI(u string) bool {
 	return strings.HasPrefix(u, ContentScheme+":")
+}
+
+// DefaultStubCacheDir returns the per-user cache directory where bundled stubs
+// are materialized read-only for editors that do not support LSP 3.18
+// workspace/textDocumentContent.
+func DefaultStubCacheDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		dir = os.TempDir()
+	}
+
+	return filepath.Join(dir, "clif", "stubs")
+}
+
+// MaterializeStub writes the embedded stub at p (under Root) into cacheRoot as
+// a read-only file and returns its disk path, skipping the write when the
+// cached file already has the exact same bytes.
+func MaterializeStub(p, cacheRoot string) (string, bool) {
+	e, ok := embedded(p)
+	if !ok || e == "stubs" {
+		return "", false
+	}
+
+	text, ok := StubText(p)
+	if !ok {
+		return "", false
+	}
+
+	if cacheRoot == "" {
+		cacheRoot = DefaultStubCacheDir()
+	}
+
+	rel := strings.TrimPrefix(e, "stubs/")
+	dst := filepath.Join(cacheRoot, filepath.FromSlash(rel))
+
+	if existing, err := os.ReadFile(dst); err == nil && string(existing) == text { //nolint:gosec // dst is rooted under cacheRoot with a validated embedded stub path.
+		return dst, true
+	}
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+		return "", false
+	}
+
+	// Existing read-only copy from an older clif build must be writable before replacement.
+	_ = os.Chmod(dst, 0o600)
+
+	if err := os.WriteFile(dst, []byte(text), 0o400); err != nil {
+		return "", false
+	}
+
+	return dst, true
 }

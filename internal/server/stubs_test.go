@@ -10,6 +10,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -38,6 +39,7 @@ func stubServer(t *testing.T) (*Server, uri.URI) {
 	}
 
 	s := newTestServer()
+	s.stubCacheDir = filepath.Join(t.TempDir(), "stubs")
 	s.Frameworks = []string{"coldbox"}
 	s.ComponentResolvers = config.FrameworkResolvers(s.Frameworks)
 
@@ -117,8 +119,48 @@ func TestStubsAreDocumentedButNeverJumpedTo(t *testing.T) {
 		t.Fatalf("definition should have reached the stub before being filtered, got %#v", found)
 	}
 
-	if def, err := s.handleDefinition(ctx, onGetValue); err != nil || def != nil {
-		t.Errorf("definition answered %#v, %v; want nothing for a stub", def, err)
+	def, err := s.handleDefinition(ctx, onGetValue)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	matLoc, ok := def.(protocol.Location)
+	if !ok {
+		t.Fatalf("definition answered %#v; want materialized stub Location", def)
+	}
+
+	matPath := cfpath.FromURI(string(matLoc.URI))
+	if !strings.HasPrefix(matPath, s.stubCacheDir+string(filepath.Separator)) {
+		t.Fatalf("definition path %q not under stubCacheDir %q", matPath, s.stubCacheDir)
+	}
+
+	data, err := os.ReadFile(matPath)
+	if err != nil {
+		t.Fatalf("materialized stub unreadable: %v", err)
+	}
+
+	matLines := strings.Split(string(data), "\n")
+	if int(matLoc.Range.Start.Line) >= len(matLines) || !strings.Contains(strings.ToLower(matLines[matLoc.Range.Start.Line]), "getvalue") {
+		t.Errorf("materialized stub line %d does not declare getValue: %q", matLoc.Range.Start.Line, matLines[min(int(matLoc.Range.Start.Line), len(matLines)-1)])
+	}
+
+	openMat, err := json.Marshal(protocol.DidOpenTextDocumentParams{
+		TextDocument: protocol.TextDocumentItem{URI: matLoc.URI, LanguageID: "cfml", Version: 1, Text: string(data)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.handleDidOpen(ctx, openMat); err != nil {
+		t.Fatal(err)
+	}
+
+	s.mu.RLock()
+	_, matParsed := s.parseResults[matLoc.URI]
+	s.mu.RUnlock()
+
+	if matParsed || s.index.HasFile(matLoc.URI) {
+		t.Errorf("opening materialized stub %s took it for workspace code", matLoc.URI)
 	}
 
 	sig, err := s.handleSignatureHelp(ctx, stubParams(t, docURI, stubPos(t, 2, `"x"`, 0)))
