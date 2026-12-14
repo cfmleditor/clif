@@ -40,6 +40,10 @@ func (r *Resolver) LocalFactoryDependency(pr *parser.ParseResult, variable strin
 			return ""
 		}
 
+		if parser.IndexFold(text, "framework.ioc") < 0 {
+			continue
+		}
+
 		calls := beanCalls(text)
 		for i := range calls {
 			c := &calls[i]

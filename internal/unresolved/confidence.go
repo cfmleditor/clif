@@ -32,9 +32,9 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 
 	// A diagnostic has no byte offset. A chained call on the same line
 	// must not borrow evidence belonging to a direct call.
-	for i := range a.calls {
-		s := &a.calls[i]
-		if s.Line == c.Line && s.Caller == c.Caller && s.Variable == c.Variable && s.FuncName == c.Function && s.StartByte != site.StartByte {
+	for _, idx := range a.callsOnLine(c.Line) {
+		s := &a.calls[idx]
+		if s.Caller == c.Caller && s.Variable == c.Variable && s.FuncName == c.Function && s.StartByte != site.StartByte {
 			// Repeated bare calls use the same workspace evidence regardless of offset.
 			if c.Category == CategoryMethod && c.Variable == "" && s.HasSpan && !s.This && len(s.Chain) == 0 && len(site.Chain) == 0 && openWorldPolicy(c) == "runtime-function-mixin" {
 				continue

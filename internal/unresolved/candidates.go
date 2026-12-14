@@ -281,7 +281,21 @@ type annotator struct {
 	resolver            *resolve.Resolver
 	pr                  *parser.ParseResult
 	calls               []parser.CallSite
+	callsByLine         map[uint32][]int
+	localDICache        map[string]string
 	file                string
+}
+
+func (a *annotator) callsOnLine(line uint32) []int {
+	if a.callsByLine == nil {
+		a.callsByLine = make(map[uint32][]int, len(a.calls))
+		for i := range a.calls {
+			l := a.calls[i].Line
+			a.callsByLine[l] = append(a.callsByLine[l], i)
+		}
+	}
+
+	return a.callsByLine[line]
 }
 
 // baseReceiverCandidates constrains the original receiver using its first

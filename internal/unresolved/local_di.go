@@ -8,11 +8,25 @@ import (
 )
 
 func (a *annotator) localDI(site *parser.CallSite, fsys vfs.FS) *Inference {
-	if len(site.Chain) != 0 || !strings.HasPrefix(strings.ToLower(site.Variable), "this.") {
+	if len(site.Chain) != 0 {
 		return nil
 	}
 
-	path := a.resolver.LocalFactoryDependency(a.pr, site.Variable)
+	key := strings.ToLower(site.Variable)
+	if !strings.HasPrefix(key, "this.") {
+		return nil
+	}
+
+	if a.localDICache == nil {
+		a.localDICache = make(map[string]string)
+	}
+
+	path, cached := a.localDICache[key]
+	if !cached {
+		path = a.resolver.LocalFactoryDependency(a.pr, site.Variable)
+		a.localDICache[key] = path
+	}
+
 	if path == "" || !a.visibleMethods(fsys, path, []string{site.FuncName}) {
 		return nil
 	}
