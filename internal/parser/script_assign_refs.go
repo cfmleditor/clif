@@ -655,6 +655,13 @@ chainWalk:
 
 	// The last identifier is the method; everything before it is the receiver variable.
 	funcName := identChain[len(identChain)-1]
+	if strings.HasSuffix(funcName, "[]") {
+		p.skipParens()
+		p.scanChainedCalls("$any")
+
+		return
+	}
+
 	varName := strings.Join(identChain[:len(identChain)-1], ".")
 
 	caller := ""

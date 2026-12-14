@@ -90,3 +90,22 @@ func TestExistsGuardAcceptedOnBuiltinReceiver(t *testing.T) {
 		"servlet.unguardedCall":  "method 'unguardedCall' not found on builtin native.string",
 	})
 }
+
+func TestThisStructMemberChainResolvesAgainstStruct(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Scopes.cfc": `component {
+	this.NONE = "none";
+	array function getValidScopes() {
+		var ok = this.filter(function(k, v) { return isSimpleValue(v); }).keyArray();
+		var bad = this.filter(function(k, v) { return isSimpleValue(v); }).notAStructMethod();
+		return ok;
+	}
+}`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Scopes.cfc"), map[string]string{
+		"filter.keyArray":         "",
+		"filter.notAStructMethod": "method 'notAStructMethod' not found on builtin native.struct",
+	})
+}

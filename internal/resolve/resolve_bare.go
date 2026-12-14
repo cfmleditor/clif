@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -273,6 +274,19 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 			rest := *call
 			rest.Chain = call.Chain[1:]
 			rest.Component = e
+
+			return r.canResolveCall(&rest, pr, baseDir, tr)
+		}
+	}
+
+	if def == nil && call.This {
+		if ret, ok := nativetype.Method(nativetype.Type("struct"), first); ok && ret != "" {
+			tr.addf("this.%s() is a struct member method on this, returning %q", first, ret)
+
+			rest := *call
+			rest.This = false
+			rest.Chain = call.Chain[1:]
+			rest.Component = ret
 
 			return r.canResolveCall(&rest, pr, baseDir, tr)
 		}

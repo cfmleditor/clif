@@ -53,3 +53,35 @@ func TestParseStandaloneNewWithStringAndDynamicPath(t *testing.T) {
 		t.Fatalf("missing expected calls (got %+v): getLogger=%v setLogBox=%v setColdBox=%v save=%v", calls, sawGetLogger, sawSetLogBox, sawSetColdBox, sawSave)
 	}
 }
+
+func TestDynamicBracketInvocationIsNotRecordedAsLiteralCall(t *testing.T) {
+	src := `component {
+	function run(required type) {
+		this["on#arguments.type#Exception"](getArg());
+		variables[arguments.type]().after();
+	}
+}`
+
+	pr := ParseWithOptions(uri.File("/test/Handler.cfc"), src, &ParseOptions{ExtractCalls: true, ScanAllScopes: true})
+
+	var sawGetArg, sawAfter bool
+
+	for _, c := range pr.AllCalls() {
+		switch strings.ToLower(c.FuncName) {
+		case "this[]", "variables[]":
+			t.Errorf("dynamic bracket call recorded as literal call: %+v", c)
+		case "getarg":
+			sawGetArg = true
+		case "after":
+			sawAfter = true
+
+			if c.Component != "$any" {
+				t.Errorf("chained call after dynamic bracket invocation has Component=%q, want $any", c.Component)
+			}
+		}
+	}
+
+	if !sawGetArg || !sawAfter {
+		t.Fatalf("expected nested/chained calls to survive: getArg=%v after=%v", sawGetArg, sawAfter)
+	}
+}
