@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -44,7 +46,11 @@ type workProgress struct {
 // line and pct as its percentage (nil for work with no measure of how far it
 // has gone), or answers one that reports nothing. It waits for the client to
 // create the token: call it off the read loop.
-func (s *Server) startProgress(ctx context.Context, title, message string, pct *uint32) *workProgress {
+//
+// With a cancel, the editor shows a cancel button, and pressing it
+// (window/workDoneProgress/cancel) calls cancel: the work stops and ends its
+// progress as it would have anyway. Only work it is safe to abandon takes one.
+func (s *Server) startProgress(ctx context.Context, title, message string, pct *uint32, cancel context.CancelFunc) *workProgress {
 	p := &workProgress{s: s}
 	if !s.workDoneProgress || !s.clientReady.Load() || s.conn == nil {
 		return p
@@ -63,7 +69,14 @@ func (s *Server) startProgress(ctx context.Context, title, message string, pct *
 		p.pct = *pct
 	}
 
-	p.send(ctx, &protocol.WorkDoneProgressBegin{Kind: "begin", Title: title, Message: &message, Percentage: pct})
+	begin := &protocol.WorkDoneProgressBegin{Kind: "begin", Title: title, Message: &message, Percentage: pct}
+	if cancel != nil {
+		begin.Cancellable = new(true)
+
+		s.progressCancels.Store(p.token, cancel)
+	}
+
+	p.send(ctx, begin)
 
 	return p
 }
@@ -97,6 +110,7 @@ func (p *workProgress) end(ctx context.Context, message string) {
 	}
 
 	p.ended = true
+	p.s.progressCancels.Delete(p.token)
 
 	end := &protocol.WorkDoneProgressEnd{Kind: "end"}
 	if message != "" {
@@ -141,13 +155,40 @@ func (s *Server) indexProgress(total int, done *atomic.Int64, stop <-chan struct
 				}
 
 				n := int(done.Load())
-				p = s.startProgress(ctx, "Indexing CFML workspace", fmt.Sprintf("%d/%d files", n, total), new(conv.Uint32(min(100, n*100/total))))
+				// Not cancellable: every feature reads the index, and one
+				// abandoned part way is wrong rather than smaller.
+				p = s.startProgress(ctx, "Indexing CFML workspace", fmt.Sprintf("%d/%d files", n, total), new(conv.Uint32(min(100, n*100/total))), nil)
 
 				continue
 			}
 
 			n := int(done.Load())
 			p.report(ctx, n, total, fmt.Sprintf("%d/%d files", n, total))
+		}
+	}
+}
+
+// handleWorkDoneProgressCancel stops the work behind a cancellable progress
+// whose cancel button the user pressed. A token that is not running (ended
+// already, or never cancellable) is ignored.
+func (s *Server) handleWorkDoneProgressCancel(rawParams []byte) {
+	var params struct {
+		Token jsontext.Value `json:"token"`
+	}
+
+	if err := json.Unmarshal(rawParams, &params); err != nil {
+		return
+	}
+
+	// Every token the server makes is a string.
+	var token string
+	if err := json.Unmarshal(params.Token, &token); err != nil {
+		return
+	}
+
+	if v, ok := s.progressCancels.LoadAndDelete(protocol.String(token)); ok {
+		if cancel, ok := v.(context.CancelFunc); ok {
+			cancel()
 		}
 	}
 }

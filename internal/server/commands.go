@@ -470,12 +470,20 @@ func (s *Server) cmdFindRefs(ctx context.Context, args []protocol.LSPAny) (any, 
 		SourceFile: sourceFile,
 		Resolver:   s.getResolver(),
 		Explain:    true,
+		Done:       ctx.Done(),
 	}
 	if sourceFile != "" {
 		findOpts.AlsoSources = s.relatedSources(sourceFile, funcName)
 	}
 
 	entries := refs.Trace(s.FS, s.searchRoots(), &findOpts)
+
+	// Cancelled: what was found so far is not the answer, and no report of it
+	// is written.
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	result := refs.FormatResult(entries, funcName, sourceURI, s.searchRoots())
 
 	s.log.Debug("findRefs: complete", cflog.String("funcName", funcName), cflog.Int("results", len(entries)))

@@ -191,7 +191,7 @@ func TestProgressIsShownOnlyOnATokenTheClientCreated(t *testing.T) {
 	ctx := context.Background()
 
 	run := func() []string {
-		p := s.startProgress(ctx, "Lint", "a.cfm", nil)
+		p := s.startProgress(ctx, "Lint", "a.cfm", nil, nil)
 		p.end(ctx, "")
 
 		return conn.taken()
@@ -266,5 +266,52 @@ func TestIndexingReportsItsProgress(t *testing.T) {
 	// Eight updates over four intervals: no more reports than intervals.
 	if reports == 0 || reports > 5 {
 		t.Fatalf("%d reports in %v, want one per interval at most", reports, got)
+	}
+}
+
+// A cancellable progress shows a cancel button, and pressing it stops the work
+// behind it; once the progress has ended, or for one that took no cancel, the
+// button's request does nothing.
+func TestTheCancelButtonStopsTheWork(t *testing.T) {
+	conn := &recordConn{}
+	s := NewServer(conn, cflog.NewLogger(false))
+	s.workDoneProgress = true
+	s.clientReady.Store(true)
+
+	ctx := context.Background()
+
+	press := func(p *workProgress) {
+		raw, err := json.Marshal(map[string]any{"token": p.token})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		s.handleWorkDoneProgressCancel(raw)
+	}
+
+	work, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	p := s.startProgress(work, "Lint", "a.cfm", nil, cancel)
+	press(p)
+
+	if work.Err() == nil {
+		t.Fatal("the cancel button did not stop the work")
+	}
+
+	p.end(ctx, "")
+
+	var cancelled atomic.Bool
+
+	later := s.startProgress(ctx, "Lint", "b.cfm", nil, func() { cancelled.Store(true) })
+	later.end(ctx, "")
+	press(later)
+
+	plain := s.startProgress(ctx, "Indexing", "c", nil, nil)
+	press(plain)
+	plain.end(ctx, "")
+
+	if cancelled.Load() {
+		t.Error("a progress that had ended was cancelled")
 	}
 }

@@ -92,6 +92,11 @@ type Server struct {
 	// starts, and progressSeq numbers its tokens (progress.go).
 	workDoneProgress bool
 	progressSeq      atomic.Uint64
+	// progressCancels holds, by token, what the cancel button of a running
+	// cancellable progress stops (window/workDoneProgress/cancel).
+	progressCancels sync.Map // protocol.String -> context.CancelFunc
+	// traceLevel is the editor's trace setting (editor_trace.go).
+	traceLevel atomic.Int32
 
 	mu        sync.RWMutex
 	documents map[uri.URI]string
@@ -322,6 +327,16 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 				},
 			},
 		},
+	}
+
+	// Files created, deleted and renamed in an editor that does not watch
+	// files for the server (fileoperations.go).
+	if !s.watchedFilesDynamic {
+		filters := fileOperationFilters()
+		ops := caps.Workspace.FileOperations
+		ops.DidCreate = protocol.FileOperationRegistrationOptions{Filters: filters}
+		ops.DidDelete = protocol.FileOperationRegistrationOptions{Filters: filters}
+		ops.DidRename = protocol.FileOperationRegistrationOptions{Filters: filters}
 	}
 
 	// Framework stubs, for an editor that fetches a document's text by URI

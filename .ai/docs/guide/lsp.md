@@ -371,6 +371,27 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   handler that reads it must stay inline. `TestFormattingDoesNotHoldTheReadLoop` holds the
   formatter on a channel and requires a didChange and a request sent meanwhile to be
   handled.
+- **Cancellation** (`cancellable` in `handler.go`). Every request's context is cancelled by a
+  `$/cancelRequest` naming it, and a request whose context was cancelled before its handler
+  returned is answered `RequestCancelled`, whatever the handler returned. A handler sees a
+  cancel only after `releaseReadLoop`, since until then the cancel is not read; references,
+  incoming calls and code lenses release just before their workspace scan (after the last read of
+  a cached parse) and pass `ctx.Done()` to `refs` (`Options.Done`, `FindCallsMany`'s `done`),
+  which stops scheduling files. Not `protocol.CancelHandler`: it calls `context.WithCancel` on
+  jsonrpc2's pooled request context, whose propagation goroutine can call `Done` on a recycled
+  request with a nil parent and panic; `context.WithoutCancel(ctx)` keeps the request's values
+  (Async's release token) and gives WithCancel nothing to watch.
+  `TestACancelledReferencesSearchStops` (over a pipe with a deadline, so a handler that never
+  releases fails rather than hangs), `TestTheCancelButtonStopsTheWork` for
+  `window/workDoneProgress/cancel` (`startProgress`'s cancel; only CFLint's scan takes one).
+- **`$/setTrace` / `$/logTrace`** (`editor_trace.go`): the level from initialize's `trace` and
+  `$/setTrace`; each handled message is reported with its server-side time, and the result or
+  error at `verbose`. `TestTheServerTracesAtTheEditorsLevel`.
+- **File operations** (`fileoperations.go`): didCreate/didDelete/didRenameFiles become watched-file
+  events through `applyWatchedFileChanges` (same gate, same invalidation), a folder expanded to
+  its CFML files (on disk when created, from the index when deleted). Advertised only when the
+  client did not accept dynamic file watching, which reports the same changes.
+  `TestFileOperationsKeepTheIndexInStep`.
 - **Completion hands its cached items over, it does not copy them.** The
   `inHashExpr` branch and the default branch both return
   `completionFromCache`'s slice directly when there is nothing to merge with it,
