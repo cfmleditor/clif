@@ -83,12 +83,14 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
 			s.stopRefresh()
+			s.stopDiagnosticRefresh()
 
 			return nil, nil
 		case protocol.MethodExit:
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
 			s.stopRefresh()
+			s.stopDiagnosticRefresh()
 
 			return nil, nil
 		case protocol.MethodTextDocumentDidOpen:
@@ -107,6 +109,12 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleDefinition(ctx, req.Params())
 		case protocol.MethodTextDocumentImplementation:
 			return s.handleImplementation(ctx, req.Params())
+		case protocol.MethodTextDocumentDiagnostic:
+			return s.handleDocumentDiagnostic(ctx, req.Params())
+		case protocol.MethodWorkspaceDiagnostic:
+			return s.handleWorkspaceDiagnostic(ctx, req.Params())
+		case protocol.MethodTextDocumentDeclaration:
+			return s.handleDeclaration(ctx, req.Params())
 		case protocol.MethodTextDocumentTypeDefinition:
 			return s.handleTypeDefinition(ctx, req.Params())
 		case protocol.MethodTextDocumentInlayHint:
@@ -125,6 +133,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleFormatting(ctx, req.Params())
 		case protocol.MethodTextDocumentRangeFormatting:
 			return s.handleRangeFormatting(ctx, req.Params())
+		case protocol.MethodTextDocumentRangesFormatting:
+			return s.handleRangesFormatting(ctx, req.Params())
 		case protocol.MethodTextDocumentOnTypeFormatting:
 			return s.handleOnTypeFormatting(ctx, req.Params())
 		case protocol.MethodTextDocumentDocumentHighlight:
@@ -209,6 +219,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.codeActionResolve = clientResolvesCodeActionEdits(params.Capabilities)
 	s.inlayHintResolve = clientResolvesInlayHintTooltips(params.Capabilities)
 	s.refreshes = clientRefreshes(params.Capabilities)
+	s.pullDiagnostics = clientPullsDiagnostics(&params.Capabilities)
 	s.workDoneProgress = clientShowsProgress(params.Capabilities)
 	s.stubContent = clientFetchesContent(params.Capabilities)
 	s.clientConfiguration = params.Capabilities.Workspace != nil && params.Capabilities.Workspace.Configuration != nil && *params.Capabilities.Workspace.Configuration

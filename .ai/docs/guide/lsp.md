@@ -108,6 +108,23 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   synchronously. A run is numbered per opening of the document (`structureRun`), so one that
   finishes after a close, or after a reopen, publishes nothing and takes nothing back that is not
   its own.
+  **Pull diagnostics** (`pull_diagnostics.go`). Every publish goes through `publishDiagnostics`: a
+  push, or, in a session whose client pulls *and* takes `workspace/diagnostic/refresh`
+  (`clientPullsDiagnostics`), a debounced refresh (100 ms) and no push, since an editor keeps
+  pushed and pulled sets apart and would show both. Without the refresh a source that finishes
+  after the pull (CFLint, the structure timer, a known-issues reload) would not be seen, so a
+  client that pulls without it is pushed to. `textDocument/diagnostic` answers `diagnosticsFor`;
+  `workspace/diagnostic` answers the closed files the store holds diagnostics for, an empty
+  report for each previous id the store no longer has, and leaves open files to document pulls.
+  Result ids are a hash of the set (`diagnosticsResultID`), so nothing is versioned per file and an
+  unchanged set, an empty one included, answers `unchanged`.
+  `TestAPullingSessionIsAskedToPullAgain`, `TestTheWorkspacePullReportsClosedFiles`.
+- `textDocument/declaration` (`internal/server/declaration.go`) is the inverse of
+  implementation: on a method's name, the methods of that name its supertypes declare, breadth
+  first over `implements` and `extends` (`supertypeDeclarations`; open document, then index, then
+  the file); elsewhere, the definition answer with each method location it holds lifted the same
+  way. A method no supertype declares answers itself, so "Go to Declaration" is never emptier than
+  "Go to Definition". `TestDeclarationIsWhatTheSupertypesDeclare`.
 - `textDocument/documentHighlight` (`internal/server/documenthighlight.go`) shades the other
   occurrences of the identifier under the cursor. Deliberately a *textual* answer, reported as
   `DocumentHighlightKindText`: matching is whole-identifier and case-folded through the same
@@ -171,6 +188,9 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   alone is the obvious approach and wrong twice over: a selection rarely parses standalone, and
   its indentation depends on everything enclosing it. Going through the whole document makes the
   result identical line-for-line to format-on-save, so the two commands cannot disagree.
+  `textDocument/rangesFormatting` (3.18; `rangesSupport` in the provider options) formats once
+  and keeps an edit that lies within any one range by the single-range rule (`inRanges`), which
+  `TestRangesFormattingIsEachRangeFormatted` checks against each range alone for every pair.
 
   Lines are matched on their **trimmed** text (`internal/textdiff`, a Myers line diff). Matching
   raw lines collapses a reindented block into one hunk with nothing to anchor on; trimmed, a

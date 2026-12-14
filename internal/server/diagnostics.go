@@ -91,7 +91,7 @@ func (s *Server) setDiagnosticsIf(ctx context.Context, u uri.URI, source string,
 		return
 	}
 
-	s.notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, s.storeDiagnostics(u, source, d))
+	s.publishDiagnostics(ctx, s.storeDiagnostics(u, source, d))
 }
 
 // storeDiagnostics is setDiagnostics without the publish: it records d and
@@ -237,7 +237,7 @@ func (s *Server) diagnosticsOpened(ctx context.Context, u uri.URI) {
 	st.mu.Unlock()
 
 	if params != nil {
-		s.notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params)
+		s.publishDiagnostics(ctx, params)
 	}
 }
 
@@ -419,7 +419,7 @@ func (s *Server) loadKnownIssuesFile(ctx context.Context, file string) {
 
 		params := s.storeDiagnostics(u, source, d)
 		if !openOnly || s.isDiagnosticsOpen(u) {
-			s.notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params)
+			s.publishDiagnostics(ctx, params)
 		}
 	}
 

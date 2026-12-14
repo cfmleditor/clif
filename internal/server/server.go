@@ -83,6 +83,11 @@ type Server struct {
 	// refresh the timer that sends them (refresh.go).
 	refreshes refreshSupport
 	refresh   refresher
+	// pullDiagnostics is set when the client pulls diagnostics and takes the
+	// refresh that asks it to pull again: the session then pushes none (see
+	// pull_diagnostics.go). diagRefresh debounces that refresh.
+	pullDiagnostics bool
+	diagRefresh     refresher
 	// workDoneProgress is true when the client takes progress the server
 	// starts, and progressSeq numbers its tokens (progress.go).
 	workDoneProgress bool
@@ -255,12 +260,16 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		// Advertised only when enabled, so a client told the server has no
 		// provider offers no command at all and falls back to its own
 		// behaviour — the same reasoning as ReferencesProvider below.
-		DocumentRangeFormattingProvider: protocol.Boolean(s.Features.RangeFormatting),
+		DocumentRangeFormattingProvider: s.rangeFormattingProvider(),
 		DocumentOnTypeFormattingProvider: protocol.DocumentOnTypeFormattingOptions{
 			FirstTriggerCharacter: ">",
 		},
 		DefinitionProvider:     protocol.Boolean(true),
 		ImplementationProvider: protocol.Boolean(true),
+		// The supertype methods a method implements or overrides; see
+		// handleDeclaration.
+		DeclarationProvider:    protocol.Boolean(true),
+		DiagnosticProvider:     s.diagnosticProvider(),
 		TypeDefinitionProvider: protocol.Boolean(s.Features.TypeDefinition),
 		InlayHintProvider:      s.inlayHintProvider(),
 		InlineValueProvider:    protocol.Boolean(true),
