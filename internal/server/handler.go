@@ -178,6 +178,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleCodeLensResolve(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWorkspaceFolders:
 			return s.handleDidChangeWorkspaceFolders(ctx, req.Params())
+		case protocol.MethodWorkspaceDidChangeConfiguration:
+			return s.handleDidChangeConfiguration(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWatchedFiles:
 			return s.handleDidChangeWatchedFiles(ctx, req.Params())
 		case protocol.MethodWorkspaceWillRenameFiles:
@@ -250,7 +252,16 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	// gives the goroutines a happens-before edge to them, so no locking is
 	// needed for config that is only written here.
 	s.editorOptions = append([]byte(nil), params.InitializationOptions...)
-	s.configureSession(s.editorConfig(params.InitializationOptions))
+
+	// A server the supervisor restarted is given the settings the editor sent
+	// after its own initialize, which configure it from the start.
+	if settings := replayedSettings(rawParams); settings != nil {
+		s.mu.Lock()
+		s.editorSettings = settings
+		s.mu.Unlock()
+	}
+
+	s.configureSession(config.Merge(s.editorConfig(params.InitializationOptions), parseEditorConfig(s.editorSettings)))
 
 	// From here the client can receive window/logMessage, so the server's own
 	// logs stop being indistinguishable from failures in its Output panel.

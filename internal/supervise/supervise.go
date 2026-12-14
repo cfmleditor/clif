@@ -14,6 +14,7 @@ package supervise
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -39,6 +40,14 @@ const ExitBrokenPipe = 128 + 13
 // after a crash, and neither counts the restart against MaxRestarts nor tells
 // the user the server stopped, since nothing went wrong.
 const ExitReload = 75
+
+// SettingsField is the field the supervisor adds to the initialize it replays
+// to a restarted server: the last workspace/didChangeConfiguration the editor
+// sent, as sent. The editor sent those settings after initialize, so the
+// initialize it sent does not carry them; a server that started without them
+// would find the replayed didChangeConfiguration a change, and restart to
+// apply it, for ever.
+const SettingsField = "clifSettings"
 
 // Child is one running language server.
 type Child interface {
@@ -444,7 +453,7 @@ func (s *supervisor) replayInitialize(ctx context.Context, child Child, gen int)
 
 	s.mu.Lock()
 	s.replayID, s.replayDone = jsonrpc2.NewStringID(fmt.Sprintf("clif-supervisor-initialize-%d", gen)), done
-	id, params, dead := s.replayID, s.initParams, s.dead
+	id, params, dead := s.replayID, withSettings(s.initParams, s.config), s.dead
 	s.mu.Unlock()
 
 	_, _ = child.Stream().Write(ctx, jsonrpc2.NewCall(id, protocol.MethodInitialize, params))
@@ -464,6 +473,29 @@ func (s *supervisor) replayInitialize(ctx context.Context, child Child, gen int)
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// withSettings is the initialize params with the editor's last
+// didChangeConfiguration under SettingsField; params as they are when there
+// is none or they are not an object.
+func withSettings(params, config jsonrpc2.RawMessage) jsonrpc2.RawMessage {
+	if len(config) == 0 {
+		return params
+	}
+
+	var fields map[string]jsontext.Value
+	if json.Unmarshal(params, &fields) != nil || fields == nil {
+		return params
+	}
+
+	fields[SettingsField] = jsontext.Value(config)
+
+	out, err := json.Marshal(fields, json.Deterministic(true))
+	if err != nil {
+		return params
+	}
+
+	return out
 }
 
 // takeSnapshot is the session as the new server needs it, and marks the

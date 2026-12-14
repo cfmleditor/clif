@@ -50,9 +50,14 @@ func (s *Server) currentLintSettings() lintSettings {
 // run.
 func (s *Server) reloadLintConfig(ctx context.Context, fileCfg *config.JSON) {
 	var editorCfg *config.JSON
+
+	s.mu.RLock()
+
 	if s.editorLinting != nil {
 		editorCfg = &config.JSON{Linting: s.editorLinting}
 	}
+
+	s.mu.RUnlock()
 
 	r := config.ResolveFile(config.Merge(editorCfg, fileCfg), s.lintConfigPath)
 	next := lintSettings{

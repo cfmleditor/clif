@@ -2,6 +2,7 @@ package supervise
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ type fakeServer struct {
 
 	mu          sync.Mutex
 	inits       int
+	settings    string // the SettingsField of the last initialize
 	initialized bool
 	folders     int
 	docs        map[string]string
@@ -115,8 +117,13 @@ func (f *fakeServer) call(ctx context.Context, s jsonrpc2.Stream, m *jsonrpc2.Ca
 			return 2, true
 		}
 
+		var p map[string]jsontext.Value
+
+		_ = json.Unmarshal(m.Params(), &p)
+
 		f.mu.Lock()
 		f.inits++
+		f.settings = string(p[SettingsField])
 		f.mu.Unlock()
 
 		if f.b.hangInit {
@@ -133,7 +140,7 @@ func (f *fakeServer) call(ctx context.Context, s jsonrpc2.Stream, m *jsonrpc2.Ca
 		f.reply(ctx, s, m.ID(), nil)
 	case "test/state":
 		f.mu.Lock()
-		st := map[string]any{"inits": f.inits, "initialized": f.initialized, "folders": f.folders, "docs": f.docs, "versions": f.versions}
+		st := map[string]any{"inits": f.inits, "settings": f.settings, "initialized": f.initialized, "folders": f.folders, "docs": f.docs, "versions": f.versions}
 		f.mu.Unlock()
 
 		f.reply(ctx, s, m.ID(), st)
@@ -338,6 +345,7 @@ func (e *editor) start() {
 
 type serverState struct {
 	Inits       int               `json:"inits"`
+	Settings    string            `json:"settings"`
 	Initialized bool              `json:"initialized"`
 	Folders     int               `json:"folders"`
 	Docs        map[string]string `json:"docs"`
@@ -517,6 +525,38 @@ func TestAReloadRestartsQuietlyAndIsNotCounted(t *testing.T) {
 	}
 
 	if code := endSession(t, e, done, id+1); code != 0 {
+		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
+	}
+}
+
+// The editor's settings came after initialize, so the initialize it sent does
+// not hold them: the one replayed to a restarted server does, and a server
+// started before any were sent is given none.
+func TestAReplayedInitializeCarriesTheEditorsSettings(t *testing.T) {
+	e, editorEnd := newEditor(t, 64)
+	sv := &servers{plan: []behaviour{{}}}
+	done := run(t, editorEnd, sv, Options{MaxRestarts: 2})
+
+	e.start()
+
+	if st := e.state(10); st.Settings != "" {
+		t.Fatalf("the first server was given settings %s, want none", st.Settings)
+	}
+
+	settings := `{"settings":{"clif":{"formatting":{"indentWidth":2}}}}`
+	e.notify(protocol.MethodWorkspaceDidChangeConfiguration, settings)
+	e.call(11, "test/reload", `{}`)
+
+	if r := e.await(11); !isContentModified(r) {
+		t.Fatalf("got %v, want ContentModified", r.Err())
+	}
+
+	st := e.state(12)
+	if st.Inits != 1 || st.Settings != settings {
+		t.Fatalf("the restarted server saw %d initialize with settings %s, want 1 with %s", st.Inits, st.Settings, settings)
+	}
+
+	if code := endSession(t, e, done, 13); code != 0 {
 		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
 	}
 }

@@ -127,6 +127,10 @@ type Server struct {
 	// as applied: what reloadConfig compares a changed config file with.
 	editorOptions []byte
 	configKey     string
+	// editorSettings is the clif settings the editor last sent in
+	// workspace/didChangeConfiguration, compacted, nil for none; under mu.
+	// They go over editorOptions (editorConfigs).
+	editorSettings []byte
 	// reloadNotified is the configKey the user was last told needs a
 	// restart, so each change is reported once.
 	reloadNotified string

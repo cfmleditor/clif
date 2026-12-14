@@ -1984,6 +1984,8 @@ In Zed, via `settings.json`:
 
 In VS Code and most other clients the equivalent key is `initializationOptions`.
 
+Settings can also come as `workspace/didChangeConfiguration`, which is where Neovim (`settings = { clif = { ... } }`) and Zed (`"settings"` beside `"initialization_options"`) send theirs. The server reads the `clif` object in them, or the whole settings object when it has no `clif` key, in the same shape as the file. They go over `initializationOptions` and under `.clif.json`, and are applied as a change to the file is (see below). A client that sends its settings this way right after startup costs one quiet restart while the server starts. Settings that change nothing cost nothing.
+
 Precedence, when both are present:
 
 | | Result |
@@ -1998,7 +2000,7 @@ Relative paths resolve against the directory of whichever source declared them â
 
 Two caveats:
 
-- Saving `.clif.json` applies it without restarting the editor. A change to `linting` alone is applied in place. Any other change restarts the language server through its supervisor, which replays the session (open documents, unsaved edits included) to the new server, which reads the file afresh and reindexes. A daemon that more than one editor is connected to is not restarted, nor is a server run with `CLIF_NO_SUPERVISOR`; those tell the user to restart instead. Editor settings (`initializationOptions`) are still read once, at `initialize`.
+- Saving `.clif.json` applies it without restarting the editor. A change to `linting` alone is applied in place. Any other change restarts the language server through its supervisor, which replays the session (open documents, unsaved edits included) to the new server, which reads the file afresh and reindexes. A daemon that more than one editor is connected to is not restarted, nor is a server run with `CLIF_NO_SUPERVISOR`; those tell the user to restart instead. Editor settings sent as `workspace/didChangeConfiguration` are applied the same way. `initializationOptions` are read once, at `initialize`.
 - Set `debug` in `.clif.json` to trace LSP traffic. The server reads this setting from disk.
 
 ### Daemon mode

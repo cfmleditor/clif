@@ -30,9 +30,17 @@ func (s *Server) reloadConfig(ctx context.Context) {
 		return
 	}
 
+	s.applyConfigChange(ctx, fileCfg, s.lintConfigPath)
+}
+
+// applyConfigChange applies the session's configuration as it now stands,
+// fileCfg its config file as read (nil for a session with none) and what the
+// thing that changed, for the user's message: linting in place, the rest by
+// a restart, or a message when no restart can be had.
+func (s *Server) applyConfigChange(ctx context.Context, fileCfg *config.JSON, what string) {
 	if key := s.sessionConfigKey(fileCfg); key != s.configKey {
 		if s.RequestRestart != nil && s.RequestRestart() {
-			s.log.Info("config changed; restarting the server to apply it", cflog.String("path", s.lintConfigPath))
+			s.log.Info("config changed; restarting the server to apply it", cflog.String("changed", what))
 
 			return
 		}
@@ -43,44 +51,48 @@ func (s *Server) reloadConfig(ctx context.Context) {
 		s.mu.Unlock()
 
 		if !notified {
-			s.log.Info("config changed; a restart is needed to apply it", cflog.String("path", s.lintConfigPath))
+			s.log.Info("config changed; a restart is needed to apply it", cflog.String("changed", what))
 			s.notify(ctx, protocol.MethodWindowShowMessage, &protocol.ShowMessageParams{
 				Type:    protocol.MessageTypeInfo,
-				Message: "clif: " + s.lintConfigPath + " changed. Linting settings are applied now; restart the language server to apply the rest.",
+				Message: "clif: " + what + " changed. Linting settings are applied now; restart the language server to apply the rest.",
 			})
 		}
 	}
 
 	// A fresh read: sessionConfigKey leaves its argument as it found it.
-	s.reloadLintConfig(ctx, fileCfg)
+	if fileCfg != nil {
+		s.reloadLintConfig(ctx, fileCfg)
+	}
 }
 
 // sessionConfigKey is the configuration this session runs with, given its
-// config file as read, without the linting block, in a form two reads can be
-// compared by: the editor's initializationOptions merged under it, as
-// configureSession merges them, and the merge marshalled.
+// config file as read (nil when it has none), without the linting block when
+// it has one, in a form two reads can be compared by: the editor's
+// initializationOptions and settings merged under it, as configureSession
+// merges them, and the merge marshalled.
 //
 // Paths are compared as written, not resolved: the file and the workspace
 // roots they are resolved against do not move under a running session.
 func (s *Server) sessionConfigKey(fileCfg *config.JSON) string {
-	var editorCfg *config.JSON
+	var file *config.JSON
 
-	if len(s.editorOptions) > 0 && string(s.editorOptions) != "null" {
-		var c config.JSON
-		if json.Unmarshal(s.editorOptions, &c) == nil {
-			editorCfg = &c
-		}
+	if fileCfg != nil {
+		f := *fileCfg
+		file = &f
 	}
 
-	file := *fileCfg
-	merged := config.Merge(editorCfg, &file)
-
+	merged := config.Merge(s.editorConfigs(), file)
 	if merged == nil {
 		return ""
 	}
 
+	// A session with no config file has its linting resolved against the
+	// workspace root at initialize, which reloadLintConfig, resolving against
+	// the file, cannot repeat: there a change to linting restarts too.
 	out := *merged
-	out.Linting = nil
+	if fileCfg != nil {
+		out.Linting = nil
+	}
 
 	data, err := json.Marshal(&out)
 	if err != nil {

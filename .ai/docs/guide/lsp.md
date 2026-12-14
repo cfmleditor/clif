@@ -227,6 +227,16 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   nothing. `RequestRestart` is nil without a supervisor and declines in a daemon with more than
   one editor (`ConnTracker.Count`); the user is then told once per change.
   `TestAConfigChangeBeyondLintingAsksForARestart`, `TestAReloadRestartsQuietlyAndIsNotCounted`.
+- **Editor settings (`workspace/didChangeConfiguration`) are applied as the file is**
+  (`editor_settings.go`): the `clif` object of the settings, or the settings themselves, go over
+  `initializationOptions` (`editorConfigs`) and under the file, and `applyConfigChange` compares
+  and restarts as for a saved file. A restarted server must start with them, or the replayed
+  didChangeConfiguration would restart it again for ever: the supervisor adds the last one to
+  the initialize it replays (`supervise.SettingsField`), and `handleInitialize` reads it
+  (`replayedSettings`). With no config file, linting was resolved against the workspace root,
+  which `reloadLintConfig` cannot repeat, so there linting is in the key and restarts too.
+  `TestAReplayedInitializeIsConfiguredFromTheSettings`,
+  `TestAReplayedInitializeCarriesTheEditorsSettings`.
 - **`features`** (`config.Features`/`ResolvedFeatures`) switches off individual capabilities.
   `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile` and `semanticTokens` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
   defaults-true flag as a plain bool cannot tell "turned off" from "not mentioned", so naming one
