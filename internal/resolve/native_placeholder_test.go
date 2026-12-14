@@ -155,3 +155,26 @@ func TestCatchVariableResolvesThrowableAndStructMethods(t *testing.T) {
 		"e.notACatchMethod":                   "method 'notACatchMethod' not found on builtin native.catchblock",
 	})
 }
+
+func TestDirectCallbackGuardAllowsAssignAndReturn(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Controller.cfc": `component {
+	function run(required results, required obj) {
+		if (structKeyExists(local.results.data, "$renderdata")) {
+			local.results.data = local.results.data.$renderdata();
+		}
+		if (structKeyExists(arguments.obj, "render")) {
+			return arguments.obj.render();
+		}
+		return arguments.obj.unguarded();
+	}
+}`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Controller.cfc"), map[string]string{
+		"local.results.data.$renderdata": "",
+		"arguments.obj.render":           "",
+		"arguments.obj.unguarded":        "variable 'arguments.obj' has no component ref",
+	})
+}

@@ -362,6 +362,26 @@ func TestAStaticCallIsReadAsANewPathIs(t *testing.T) {
 	}
 }
 
+func TestWildcardImportStillFallsBackToImplicitJavaLang(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Static.cfc")
+
+	src := `component {
+	import java.util.*;
+	function go() {
+		return Double::valueOf("123");
+	}
+}`
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := Scan(vfs.OS{}, []string{file}, []string{file}, &Options{WorkspaceFolders: []string{dir}, Confidence: true})
+	if len(got.Calls) != 1 || got.Calls[0].Inference == nil || got.Calls[0].Inference.Target != "java.lang.Double" {
+		t.Fatalf("calls=%+v", got.Calls)
+	}
+}
+
 // A call through a script function's parameter is a call through its value:
 // `function apply( fn, v ) { return fn( v ); }` calls whatever it was handed.
 // The body walk declares the locals and <cfargument> tags, not these, and every

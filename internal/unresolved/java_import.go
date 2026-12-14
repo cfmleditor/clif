@@ -47,6 +47,9 @@ func (a *annotator) javaImport(c *Call, site *parser.CallSite) *Inference {
 	basis := "Qualified class " + name
 	if !strings.Contains(name, ".") {
 		class, basis = importedClass(prefix, name)
+		if javaMembers[class] != member && strings.HasSuffix(basis, ".*") && javaMembers["java.lang."+name] == member {
+			class, basis = "java.lang."+name, "Implicit java.lang class"
+		}
 	}
 
 	if javaMembers[class] != member {

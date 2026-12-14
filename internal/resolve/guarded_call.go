@@ -637,7 +637,16 @@ func (r *Resolver) directCallbackGuard(pr *parser.ParseResult, call *parser.Call
 
 	const space = " \t\r\n"
 
-	before, ok := strings.CutSuffix(strings.TrimRight(pr.Content[:at], space), "{")
+	prefix := strings.TrimRight(pr.Content[:at], space)
+	if trimmed, ok := strings.CutSuffix(prefix, "="); ok && !strings.HasSuffix(trimmed, "=") && !strings.HasSuffix(trimmed, "!") && !strings.HasSuffix(trimmed, "<") && !strings.HasSuffix(trimmed, ">") {
+		if brace := strings.LastIndexByte(trimmed, '{'); brace >= 0 && isSimpleAssignLHS(trimmed[brace+1:]) {
+			prefix = trimmed[:brace+1]
+		}
+	} else if hasWordSuffix(prefix, "return") {
+		prefix = strings.TrimRight(prefix[:len(prefix)-len("return")], space)
+	}
+
+	before, ok := strings.CutSuffix(prefix, "{")
 	if !ok {
 		return ""
 	}
@@ -664,4 +673,22 @@ func (r *Resolver) directCallbackGuard(pr *parser.ParseResult, call *parser.Call
 	}
 
 	return ""
+}
+
+// isSimpleAssignLHS reports whether s is a single assignment target immediately
+// after `{`, such as `x`, `var x`, or `local.results.data`.
+func isSimpleAssignLHS(s string) bool {
+	tokens := allTokens(s)
+	if len(tokens) == 0 {
+		return false
+	}
+
+	if tokens[0].Kind == parser.TokIdent && strings.EqualFold(tokens[0].Value, "var") {
+		tokens = tokens[1:]
+		if len(tokens) == 0 {
+			return false
+		}
+	}
+
+	return producerPath(tokens) != ""
 }
