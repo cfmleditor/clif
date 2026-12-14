@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.4]
+
 ### Added
 
 - **Query-syntax lint rules (`SQL_ALLOWED_KEYWORD`, `SQL_MUTATION_WITHOUT_WHERE`, `SQL_NOLOCK_HINT`).** Report SQL statements starting with keywords rejected by Adobe ColdFusion's Allowed SQL validation (APSB26-192), `UPDATE`/`DELETE` statements lacking a top-level `WHERE` clause, and `NOLOCK` table hints, sharing the single-pass `FileContext` query scan with `SQL_SEMICOLON` and `SQL_COMMENT`.
