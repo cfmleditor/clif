@@ -24,6 +24,7 @@ import (
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/server"
+	"github.com/cfmleditor/clif/internal/supervise"
 	"github.com/cfmleditor/clif/internal/vfs"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	"go.lsp.dev/jsonrpc2"
@@ -253,6 +254,13 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 	srv := server.NewServer(conn, log, sharedIndex)
 	srv.Version = version
 	settings.Apply(srv)
+
+	// A daemon restarts for a config change only while this editor is its
+	// only one: ending it would cut every other editor's session too, and
+	// those are not this editor's to restart.
+	restart, reload := reloadRequests(func() bool { return ct.Count() == 1 })
+	srv.RequestRestart = restart
+
 	conn.Go(ctx, srv.Handler())
 
 	go func() {
@@ -265,6 +273,12 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 		}
 
 		ct.Remove()
+	}()
+
+	go func() {
+		<-reload
+		cancel()
+		os.Exit(supervise.ExitReload)
 	}()
 
 	// Shut down when all clients have disconnected — but not on a zero
@@ -291,8 +305,17 @@ func runStandalone(log cflog.Logger) {
 	conn := jsonrpc2.NewConn(stream)
 	srv := server.NewServer(conn, log)
 	srv.Version = version
+
+	restart, reload := reloadRequests(func() bool { return true })
+	srv.RequestRestart = restart
+
 	conn.Go(context.Background(), srv.Handler())
-	<-conn.Done()
+
+	select {
+	case <-conn.Done():
+	case <-reload:
+		os.Exit(supervise.ExitReload)
+	}
 }
 
 func cmdParse(args []string) {

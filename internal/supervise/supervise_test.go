@@ -147,6 +147,8 @@ func (f *fakeServer) call(ctx context.Context, s jsonrpc2.Stream, m *jsonrpc2.Ca
 		f.reply(ctx, s, m.ID(), "flooded")
 	case "test/crash":
 		return 2, true
+	case "test/reload":
+		return ExitReload, true
 	}
 
 	return 0, false
@@ -468,6 +470,53 @@ func TestACrashedServerIsRestartedWithTheSessionReplayed(t *testing.T) {
 	}
 
 	if code := endSession(t, e, done, 5); code != 0 {
+		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
+	}
+}
+
+// A server that exits to reload its configuration is restarted with the
+// session replayed, without telling the user it stopped and without the
+// restart counting against the limit: more reloads than MaxRestarts in a row
+// still leave a server running.
+func TestAReloadRestartsQuietlyAndIsNotCounted(t *testing.T) {
+	e, editorEnd := newEditor(t, 64)
+	sv := &servers{plan: []behaviour{{}}}
+	done := run(t, editorEnd, sv, Options{MaxRestarts: 2})
+
+	e.start()
+	e.notify(protocol.MethodTextDocumentDidOpen, `{"textDocument":{"uri":"file:///a.cfm","languageId":"cfml","version":1,"text":"a"}}`)
+	e.state(20)
+
+	id := int64(30)
+
+	for range 4 {
+		e.call(id, "test/reload", `{}`)
+
+		if r := e.await(id); !isContentModified(r) {
+			t.Fatalf("request %d: got %v, want ContentModified", id, r.Err())
+		}
+
+		id++
+	}
+
+	st := e.state(id)
+	if st.Inits != 1 || !st.Initialized || st.Docs["file:///a.cfm"] != "a" {
+		t.Fatalf("the reloaded server saw %d initialize, initialized=%v, docs %v; want the session replayed", st.Inits, st.Initialized, st.Docs)
+	}
+
+	e.mu.Lock()
+	shown := len(e.shown)
+	e.mu.Unlock()
+
+	if shown != 0 {
+		t.Fatalf("the editor was told %d times about a reload, want never", shown)
+	}
+
+	if n := sv.count(); n != 5 {
+		t.Fatalf("%d servers started, want 5 (the first and four reloads)", n)
+	}
+
+	if code := endSession(t, e, done, id+1); code != 0 {
 		t.Fatalf("exit code %d after a clean shutdown, want 0", code)
 	}
 }

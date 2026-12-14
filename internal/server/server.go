@@ -58,6 +58,11 @@ type Server struct {
 	workspaceSymbolDefer bool
 	Version              string
 	FS                   vfs.FS // filesystem abstraction for portability
+	// RequestRestart asks the process to end this server so that a new one,
+	// started by the supervisor, reads the configuration afresh
+	// (config_reload.go). It reports false when that cannot be done (no
+	// supervisor, or a daemon other editors are connected to). Nil for none.
+	RequestRestart func() bool
 	// workspaceIndexed is set once indexWorkspace has indexed the workspace:
 	// the lint rule UNRESOLVED reports nothing before then, when every call
 	// into a component not yet indexed would read as unresolved.
@@ -104,6 +109,14 @@ type Server struct {
 	// re-reads and re-merges when that file changes.
 	lintConfigPath string
 	editorLinting  *config.Linting
+	// editorOptions is the initializationOptions the editor sent, as sent,
+	// and configKey the session's configuration without its linting block,
+	// as applied: what reloadConfig compares a changed config file with.
+	editorOptions []byte
+	configKey     string
+	// reloadNotified is the configKey the user was last told needs a
+	// restart, so each change is reported once.
+	reloadNotified string
 	lintCancels    map[uri.URI]*lintScan
 	lintTimers     map[uri.URI]*time.Timer
 	// shadowChecked holds the directories whose .cflintrc was compared with

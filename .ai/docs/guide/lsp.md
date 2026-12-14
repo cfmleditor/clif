@@ -215,6 +215,18 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   component entries whose line does not name the component are dropped rather than reported as a
   whole-line match, because the parser also records the variables a component ref flows into
   (`report = myCtrl.getReport()` is a ref to myCtrl's component on a line that never names it).
+- **A saved `.clif.json` is applied by restarting, not in place** (`config_reload.go`).
+  `applyConfig` writes settings that index scans, diagnostics timers and released handlers read
+  with no lock, on the promise that nothing writes them after `initialize`; rewriting them live
+  would race all of those. So `reloadConfig` applies the `linting` block in place
+  (`reloadLintConfig`, under `s.mu`) and, when anything else differs, calls `RequestRestart`:
+  `cmd/clif` then exits with `supervise.ExitReload`, and the supervisor restarts the server and
+  replays the session without counting or announcing it. The comparison is `sessionConfigKey`:
+  the editor's `initializationOptions` merged under the file as `configureSession` merges them,
+  linting removed, marshalled, so reordered keys or a file repeating an editor setting restart
+  nothing. `RequestRestart` is nil without a supervisor and declines in a daemon with more than
+  one editor (`ConnTracker.Count`); the user is then told once per change.
+  `TestAConfigChangeBeyondLintingAsksForARestart`, `TestAReloadRestartsQuietlyAndIsNotCounted`.
 - **`features`** (`config.Features`/`ResolvedFeatures`) switches off individual capabilities.
   `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile` and `semanticTokens` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
   defaults-true flag as a plain bool cannot tell "turned off" from "not mentioned", so naming one

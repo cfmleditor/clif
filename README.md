@@ -191,7 +191,7 @@ For a fatal Go error, such as a stack overflow, the one-line reason (`fatal erro
 
 ### Restart after a crash
 
-The `clif` an editor starts supervises the language server rather than being it: it runs the server as a child process and relays the session. If the server ever exits without being asked to, whatever the cause (a fatal error no recovery can catch included), the supervisor starts a new one and replays the session to it: the editor's `initialize`, its configuration and workspace folders, and every open document as it stands, unsaved edits included. A request the old server left unanswered is answered `ContentModified`, which editors retry or drop quietly, and the editor is told the server was restarted. A server that exits more than five times in three minutes is not restarted again. In daemon mode each editor's supervisor restarts its own session, so the daemon dying is recovered from by every editor connected to it.
+The `clif` an editor starts supervises the language server rather than being it: it runs the server as a child process and relays the session. If the server ever exits without being asked to, whatever the cause (a fatal error no recovery can catch included), the supervisor starts a new one and replays the session to it: the editor's `initialize`, its configuration and workspace folders, and every open document as it stands, unsaved edits included. A request the old server left unanswered is answered `ContentModified`, which editors retry or drop quietly, and the editor is told the server was restarted. A server that exits more than five times in three minutes is not restarted again; a restart to apply a `.clif.json` change is neither counted nor announced. In daemon mode each editor's supervisor restarts its own session, so the daemon dying is recovered from by every editor connected to it.
 
 Set `CLIF_NO_SUPERVISOR=1` in the environment the editor starts the server with to run the server directly. The wasm build always does.
 
@@ -1998,7 +1998,7 @@ Relative paths resolve against the directory of whichever source declared them â
 
 Two caveats:
 
-- Settings are read once, at `initialize`. Changing them requires restarting the language server.
+- Saving `.clif.json` applies it without restarting the editor. A change to `linting` alone is applied in place. Any other change restarts the language server through its supervisor, which replays the session (open documents, unsaved edits included) to the new server, which reads the file afresh and reindexes. A daemon that more than one editor is connected to is not restarted, nor is a server run with `CLIF_NO_SUPERVISOR`; those tell the user to restart instead. Editor settings (`initializationOptions`) are still read once, at `initialize`.
 - Set `debug` in `.clif.json` to trace LSP traffic. The server reads this setting from disk.
 
 ### Daemon mode

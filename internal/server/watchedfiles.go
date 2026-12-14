@@ -188,7 +188,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 	}
 
 	if lintConfigChanged {
-		s.reloadLintConfig(context.Background())
+		s.reloadConfig(context.Background())
 	}
 
 	if indexed == 0 && removed == 0 && mappingChanged == 0 && openChanged == 0 && !discoveryChanged {

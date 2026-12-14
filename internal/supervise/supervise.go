@@ -33,6 +33,13 @@ import (
 // session, not a crash.
 const ExitBrokenPipe = 128 + 13
 
+// ExitReload is the code a server exits with to be restarted on purpose: its
+// configuration changed in a way it cannot apply in place, and a new server
+// reads it afresh. The supervisor restarts it at once, replays the session as
+// after a crash, and neither counts the restart against MaxRestarts nor tells
+// the user the server stopped, since nothing went wrong.
+const ExitReload = 75
+
 // Child is one running language server.
 type Child interface {
 	// Stream is the server's stdio as an LSP stream.
@@ -276,6 +283,12 @@ func (s *supervisor) restart(ctx context.Context, code int) bool {
 		s.restarts = s.restarts[1:]
 	}
 
+	// A reload is asked for, once per saved config change: counting it would
+	// leave a user who saves .clif.json a few times in a row with no server.
+	if code == ExitReload {
+		s.restarts = s.restarts[:len(s.restarts)-1]
+	}
+
 	tooMany := len(s.restarts) > s.opts.MaxRestarts
 	s.restarting, s.snapshot = true, false
 	s.queue = withoutReplayedState(s.queue)
@@ -298,7 +311,12 @@ func (s *supervisor) restart(ctx context.Context, code int) bool {
 	}
 
 	s.adopt(child)
-	s.logf("the language server exited (code %d); restarted it", code)
+
+	if code == ExitReload {
+		s.logf("the language server restarted to apply a configuration change")
+	} else {
+		s.logf("the language server exited (code %d); restarted it", code)
+	}
 
 	if !s.replay(ctx, child) {
 		// The new server died, or was killed for not answering, during
@@ -306,7 +324,7 @@ func (s *supervisor) restart(ctx context.Context, code int) bool {
 		return true
 	}
 
-	if code != 0 {
+	if code != 0 && code != ExitReload {
 		s.noticeOnce(ctx, "clif's language server stopped after an internal error and was restarted. The crash log has the details.")
 	}
 

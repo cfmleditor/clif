@@ -52,6 +52,9 @@ func (s *Server) configureSession(editorCfg *config.JSON) {
 
 	if fileCfg != nil {
 		s.lintConfigPath = filepath.Clean(path)
+		// Before the paths below are resolved in place: reloadConfig keys a
+		// freshly read file the same way.
+		s.configKey = s.sessionConfigKey(fileCfg)
 	}
 
 	if editorCfg != nil && editorCfg.Linting != nil {

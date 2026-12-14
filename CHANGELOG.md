@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Saving `.clif.json` applies the whole config.** A change to `linting` alone is still applied in place; any other change (mappings, resolvers, formatting, features, the index's scope) now restarts the language server through its supervisor, which replays the session to a server that reads the file afresh. Supervised restarts for a config change are not counted against the crash limit and not announced. A daemon with other editors connected, or a server run with `CLIF_NO_SUPERVISOR`, tells the user to restart instead.
+
 ## [0.9.4]
 
 ### Added

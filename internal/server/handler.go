@@ -241,6 +241,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	// diagnostics for the rest of the session. Spawning after the writes also
 	// gives the goroutines a happens-before edge to them, so no locking is
 	// needed for config that is only written here.
+	s.editorOptions = append([]byte(nil), params.InitializationOptions...)
 	s.configureSession(s.editorConfig(params.InitializationOptions))
 
 	// From here the client can receive window/logMessage, so the server's own
