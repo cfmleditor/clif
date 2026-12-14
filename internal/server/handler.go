@@ -81,11 +81,13 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			// logged about logging.
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
+			s.stopRefresh()
 
 			return nil, nil
 		case protocol.MethodExit:
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
+			s.stopRefresh()
 
 			return nil, nil
 		case protocol.MethodTextDocumentDidOpen:
@@ -203,6 +205,8 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.completionDefer = clientDefers(params.Capabilities)
 	s.codeActionResolve = clientResolvesCodeActionEdits(params.Capabilities)
 	s.inlayHintResolve = clientResolvesInlayHintTooltips(params.Capabilities)
+	s.refreshes = clientRefreshes(params.Capabilities)
+	s.workDoneProgress = clientShowsProgress(params.Capabilities)
 	s.completionDefaultSnippet = clientSupportsSnippetDefault(params.Capabilities)
 	s.workspaceSymbolDefer = clientDefersWorkspaceSymbol(params.Capabilities)
 	s.clientDocChanges = clientTakesDocumentChanges(params.Capabilities)
@@ -327,6 +331,8 @@ func clientWatchesFiles(caps protocol.ClientCapabilities) bool {
 }
 
 func (s *Server) handleInitialized(_ context.Context) (any, error) {
+	s.clientReady.Store(true)
+
 	// Known issues are published whether or not files are watched: watching
 	// only decides whether an edit to the file is picked up without a restart.
 	if len(s.KnownIssues) > 0 {
@@ -767,6 +773,10 @@ func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error)
 		// panics ("cannot create context from nil parent").
 		s.safeGo("runDiagnostics", func() { s.runDiagnostics(context.Background(), docURI) })
 		s.safeGo("rebuildFileCompletionCache", func() { s.rebuildFileCompletionCache(docURI) })
+
+		// Other open documents' hints, tokens and lenses may read what the
+		// saved file declares.
+		s.scheduleRefresh()
 	}
 
 	return nil, nil
@@ -875,18 +885,14 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 	} else {
 		s.log.Info("lint scan starting", cflog.String("file", filePath))
 
-		// Show progress for external subprocess scans.
-		s.notify(scanCtx, protocol.MethodProgress, map[string]any{
-			"token": "lint",
-			"value": map[string]any{"kind": "begin", "title": "Lint", "message": filepath.Base(filePath)},
-		})
+		// Shown, for an external subprocess scan, on a token the client
+		// created: one it never asked for was a $/progress a strict client
+		// rejects.
+		p := s.startProgress(scanCtx, "Lint", filepath.Base(filePath), nil)
 
 		diags, err = linter.Scan(scanCtx, filePath)
 
-		s.notify(scanCtx, protocol.MethodProgress, map[string]any{
-			"token": "lint",
-			"value": map[string]any{"kind": "end"},
-		})
+		p.end(scanCtx, "")
 	}
 
 	if scanCtx.Err() != nil {

@@ -75,6 +75,17 @@ type Server struct {
 	// the lint rule UNRESOLVED reports nothing before then, when every call
 	// into a component not yet indexed would read as unresolved.
 	workspaceIndexed atomic.Bool
+	// clientReady is set when the client says it is initialized: refreshes
+	// and progress, which are requests to it, wait for that.
+	clientReady atomic.Bool
+	// refreshes is which workspace refresh requests the client takes, and
+	// refresh the timer that sends them (refresh.go).
+	refreshes refreshSupport
+	refresh   refresher
+	// workDoneProgress is true when the client takes progress the server
+	// starts, and progressSeq numbers its tokens (progress.go).
+	workDoneProgress bool
+	progressSeq      atomic.Uint64
 
 	mu        sync.RWMutex
 	documents map[uri.URI]string
@@ -644,7 +655,8 @@ func (s *Server) notify(ctx context.Context, method string, params any) {
 	}
 }
 
-// call makes a request to the client and waits for its reply.
+// call makes a request to the client and waits for its reply, which it
+// discards.
 //
 // jsonrpc2.Async is what makes that safe. Handlers run inline on the read
 // goroutine, so while one is running the connection reads nothing — and a
@@ -667,7 +679,7 @@ func (s *Server) notify(ctx context.Context, method string, params any) {
 // concurrently with the rest of the handler. Shared state is already guarded
 // (s.mu, resolverMu, and the per-document locks), which is what makes that
 // acceptable.
-func (s *Server) call(ctx context.Context, method string, params, result any) {
+func (s *Server) call(ctx context.Context, method string, params any) {
 	if s.conn == nil {
 		return
 	}
@@ -679,17 +691,14 @@ func (s *Server) call(ctx context.Context, method string, params, result any) {
 		// reply here so an action such as clif.format shows whether the
 		// editor actually applied the edits.
 		var raw jsonrpc2.RawMessage
-		if result == nil {
-			result = &raw
-		}
 
-		id, err := s.conn.Call(ctx, method, params, result)
-		traceLSPClientCall(debug, method, id, params, result, err)
+		id, err := s.conn.Call(ctx, method, params, &raw)
+		traceLSPClientCall(debug, method, id, params, &raw, err)
 
 		return
 	}
 
-	_, _ = s.conn.Call(ctx, method, params, result)
+	_, _ = s.conn.Call(ctx, method, params, nil)
 }
 
 // releaseReadLoop lets the rest of a slow request run alongside the messages

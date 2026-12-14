@@ -309,6 +309,15 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   `inlayHint/resolve` makes the hints again for that one position and takes the tooltip of
   the one with the same label there. That saves the payload, not the resolution, which the
   label needs anyway.
+- **Refreshes and progress are requests to the client, sent only after `initialized`**
+  (`refresh.go`, `progress.go`; `s.clientReady`). `scheduleRefresh` debounces
+  (`refreshDelay`) the semantic-tokens, inlay-hint and code-lens refresh requests the client
+  takes (`clientRefreshes`) and the session serves; it is called when indexing ends, after
+  watched-file changes and on didSave, and `stopRefresh` ends it at shutdown. Inline values are
+  not refreshed: they come from the debugger, not the index. Progress goes only on a token the
+  client created (`startProgress` asks with `window/workDoneProgress/create` and reports nothing
+  if refused); `indexProgress` reads a counter on its own ticker, so indexing never waits on the
+  client. `TestARefreshIsSentOnceForABurst`, `TestProgressIsShownOnlyOnATokenTheClientCreated`.
 - **Formatting answers with the changed runs of lines, not the document.** `lineEdits`
   diffs the source against the formatted text (a patience diff on trimmed lines, so a
   reindented line still anchors, with adjacent changed lines merged into one edit) and

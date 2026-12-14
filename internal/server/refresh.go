@@ -1,0 +1,137 @@
+package server
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"go.lsp.dev/protocol"
+)
+
+// refreshDelay is how long a refresh waits for the next change to the index
+// before it is sent: a checkout arrives as a burst of watched-file batches,
+// and one refresh after the last is what the editor needs.
+const refreshDelay = 300 * time.Millisecond
+
+// refreshSupport is which workspace refresh requests the client said at
+// initialize it takes.
+type refreshSupport struct {
+	semanticTokens, inlayHints, codeLens bool
+}
+
+// clientRefreshes reads which refresh requests the client takes.
+func clientRefreshes(caps protocol.ClientCapabilities) refreshSupport {
+	w := caps.Workspace
+	if w == nil {
+		return refreshSupport{}
+	}
+
+	on := func(b *bool) bool { return b != nil && *b }
+
+	var r refreshSupport
+
+	if w.SemanticTokens != nil {
+		r.semanticTokens = on(w.SemanticTokens.RefreshSupport)
+	}
+
+	if w.InlayHint != nil {
+		r.inlayHints = on(w.InlayHint.RefreshSupport)
+	}
+
+	if w.CodeLens != nil {
+		r.codeLens = on(w.CodeLens.RefreshSupport)
+	}
+
+	return r
+}
+
+// refresher sends the editor the workspace refresh requests, once for a
+// burst of changes.
+type refresher struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	stopped bool
+}
+
+// scheduleRefresh asks the editor, refreshDelay after the last of a burst of
+// calls, to ask again for what the index decides: semantic tokens, inlay
+// hints and code lenses. (Inline values come from the debugger's stopped
+// frame, not the index.)
+//
+// An editor asks for those when a document opens or changes, and an answer
+// reads the index as it stands: a parameter hint for a call into a component
+// not indexed yet, a code lens counting references, a semantic token for a
+// function another file declares. Without a refresh, what it was given before
+// indexing finished, or before a file changed on disk or was saved, stayed on
+// screen until the document itself was next edited.
+//
+// Called when the workspace has been indexed, when watched files changed the
+// index, and when a component is saved.
+func (s *Server) scheduleRefresh() {
+	if s.refreshes == (refreshSupport{}) {
+		return
+	}
+
+	r := &s.refresh
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.stopped {
+		return
+	}
+
+	if r.timer != nil {
+		r.timer.Reset(refreshDelay)
+
+		return
+	}
+
+	r.timer = time.AfterFunc(refreshDelay, func() {
+		r.mu.Lock()
+		r.timer = nil
+		stopped := r.stopped
+		r.mu.Unlock()
+
+		if !stopped {
+			s.sendRefresh(context.Background())
+		}
+	})
+}
+
+// stopRefresh ends the refreshes for a session that is shutting down.
+func (s *Server) stopRefresh() {
+	r := &s.refresh
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.stopped = true
+
+	if r.timer != nil {
+		r.timer.Stop()
+		r.timer = nil
+	}
+}
+
+// sendRefresh sends the refresh requests the client takes, for the features
+// this session serves. Not before the client has said it is initialized: an
+// index that finished before then is the one its first requests read.
+func (s *Server) sendRefresh(ctx context.Context) {
+	if !s.clientReady.Load() {
+		return
+	}
+
+	for _, m := range []struct {
+		on     bool
+		method string
+	}{
+		{s.refreshes.semanticTokens && s.Features.SemanticTokens, protocol.MethodWorkspaceSemanticTokensRefresh},
+		{s.refreshes.inlayHints && s.Features.InlayHints, protocol.MethodWorkspaceInlayHintRefresh},
+		{s.refreshes.codeLens && s.codeLensProvider() != nil, protocol.MethodWorkspaceCodeLensRefresh},
+	} {
+		if m.on {
+			s.call(ctx, m.method, nil)
+		}
+	}
+}

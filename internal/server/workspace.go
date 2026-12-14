@@ -5,6 +5,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cfmleditor/clif/internal/index"
@@ -85,6 +86,19 @@ func (s *Server) indexWorkspace() {
 
 	results := make(chan parseResult, 64)
 
+	// Progress counts files read, whether or not they index: the total is
+	// every file the scan will read.
+	var parsed atomic.Int64
+
+	progressDone := make(chan struct{})
+	progressStopped := make(chan struct{})
+
+	go func() {
+		defer close(progressStopped)
+
+		s.indexProgress(total, &parsed, progressDone)
+	}()
+
 	// Start consumer first (prevents deadlock when channel fills)
 	var indexWg sync.WaitGroup
 
@@ -122,6 +136,9 @@ func (s *Server) indexWorkspace() {
 			}()
 
 			pr, ok := s.parseForIndex(f)
+
+			parsed.Add(1)
+
 			if !ok {
 				return
 			}
@@ -133,6 +150,8 @@ func (s *Server) indexWorkspace() {
 	wg.Wait()
 	close(results)
 	indexWg.Wait()
+	close(progressDone)
+	<-progressStopped
 
 	// Hand the scan's working memory back to the operating system.
 	//
@@ -155,6 +174,10 @@ func (s *Server) indexWorkspace() {
 	runtime.ReadMemStats(&after)
 
 	s.workspaceIndexed.Store(true)
+
+	// What the editor was given while the index was filling (inlay hints,
+	// semantic tokens, code lenses) is asked for again.
+	s.scheduleRefresh()
 
 	s.log.Info("indexing complete",
 		cflog.Int("files", indexed), cflog.Int("total", total),

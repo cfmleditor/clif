@@ -189,7 +189,7 @@ func (s *Server) cmdFormat(ctx context.Context, args []protocol.LSPAny) (any, er
 	s.call(ctx, protocol.MethodWorkspaceApplyEdit, &protocol.ApplyWorkspaceEditParams{
 		Label: &formatLabel,
 		Edit:  *s.documentEdit(fileURI, edits),
-	}, nil)
+	})
 
 	return nil, nil
 }
@@ -369,7 +369,7 @@ func (s *Server) cmdOpenActiveApplicationFile(ctx context.Context, args []protoc
 			s.call(ctx, "window/showDocument", map[string]any{
 				"uri":       target,
 				"takeFocus": true,
-			}, nil)
+			})
 
 			return target, nil
 		}
