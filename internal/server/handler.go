@@ -252,6 +252,8 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 			return s.handleSelectionRange(ctx, req.Params())
 		case protocol.MethodTextDocumentLinkedEditingRange:
 			return s.handleLinkedEditingRange(ctx, req.Params())
+		case protocol.MethodTextDocumentInlineCompletion:
+			return s.handleInlineCompletion(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensFull:
 			return s.handleSemanticTokensFull(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensFullDelta:
@@ -329,6 +331,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.completionDefer = clientDefers(params.Capabilities)
 	s.codeActionResolve = clientResolvesCodeActionEdits(params.Capabilities)
 	s.inlayHintResolve = clientResolvesInlayHintTooltips(params.Capabilities)
+	s.inlineCompletion = clientShowsInlineCompletions(params.Capabilities)
 	s.refreshes = clientRefreshes(params.Capabilities)
 	s.pullDiagnostics = clientPullsDiagnostics(&params.Capabilities)
 	s.traceLevel.Store(traceLevelOf(params.Trace))
@@ -415,6 +418,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 		cflog.Bool("inlayHints", s.Features.InlayHints),
 		cflog.Bool("rename", s.Features.Rename),
 		cflog.Bool("semanticTokens", s.Features.SemanticTokens),
+		cflog.Bool("inlineCompletion", s.Features.InlineCompletion),
 		cflog.Bool("watchedFiles", s.Features.WatchedFiles),
 		cflog.Bool("rangeFormatting", s.Features.RangeFormatting),
 		cflog.Bool("routesConfigured", s.Routes.Enabled()))

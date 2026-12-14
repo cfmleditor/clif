@@ -57,6 +57,8 @@ type Server struct {
 	// hint's tooltip lazily: parameter hints are sent without theirs, and
 	// inlayHint/resolve makes it. See inlay_hint_resolve.go.
 	inlayHintResolve bool
+	// inlineCompletion: the client takes textDocument/inlineCompletion.
+	inlineCompletion bool
 	// completionDefaultSnippet is true when the client advertised
 	// completionList.itemDefaults containing "insertTextFormat" at initialize,
 	// so built-in snippet completions hoist insertTextFormat into itemDefaults.
@@ -277,9 +279,11 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		DiagnosticProvider:     s.diagnosticProvider(),
 		TypeDefinitionProvider: protocol.Boolean(s.Features.TypeDefinition),
 		InlayHintProvider:      s.inlayHintProvider(),
-		InlineValueProvider:    protocol.Boolean(true),
-		RenameProvider:         s.renameProvider(),
-		SemanticTokensProvider: s.semanticTokensProvider(),
+		// Ghost text the index shows is right; see handleInlineCompletion.
+		InlineCompletionProvider: s.inlineCompletionProvider(),
+		InlineValueProvider:      protocol.Boolean(true),
+		RenameProvider:           s.renameProvider(),
+		SemanticTokensProvider:   s.semanticTokensProvider(),
 		// Advertised only when opted in. A client that is told the server has
 		// no references provider does not offer "Find All References" at all,
 		// which is what keeps the flag from being a capability the editor

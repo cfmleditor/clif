@@ -275,7 +275,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   or the editor opening the stub would index a second copy of the framework.
   `TestAClientThatFetchesContentIsSentToTheStub`, `TestAContentURINamesItsStub`.
 - **`features`** (`config.Features`/`ResolvedFeatures`) switches off individual capabilities.
-  `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile` and `semanticTokens` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
+  `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, `semanticTokens` and `inlineCompletion` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
   defaults-true flag as a plain bool cannot tell "turned off" from "not mentioned", so naming one
   key would switch off its siblings. `mergeFeatures` unions key by key for the same reason
   `mergeFormatting` does. `featureDefaults` in `features_chain_test.go` states every default and
@@ -392,6 +392,15 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   its CFML files (on disk when created, from the index when deleted). Advertised only when the
   client did not accept dynamic file watching, which reports the same changes.
   `TestFileOperationsKeepTheIndexInStep`.
+- **Inline completion** (`inline_completion.go`, LSP 3.18): ghost text only where the index
+  settles it — a call's required arguments after its `(` (the builtin only for an unqualified
+  name, a user function unqualified only when this file declares it or one file does, qualified
+  through `resolveUserFunc`), a cfinvoke's missing required arguments, the component after
+  `x = new ` (a property's type that resolves, else the one `.cfc` of that name whose dot path
+  resolves back to it). Any ambiguity is no answer, as is an open completion list
+  (`selectedCompletionInfo`), whose item Tab would accept instead. Advertised only to a client that
+  declares `textDocument.inlineCompletion`. `TestInlineCompletionOffersOnlyWhatItIsSureOf`,
+  `TestInlineCompletionFillsACfinvoke`.
 - **Completion hands its cached items over, it does not copy them.** The
   `inHashExpr` branch and the default branch both return
   `completionFromCache`'s slice directly when there is nothing to merge with it,

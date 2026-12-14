@@ -20,6 +20,7 @@
 - **CFLint's progress has a cancel button** (`window/workDoneProgress/cancel`): pressing it stops the scan, which publishes nothing; the next save lints again. Indexing cannot be cancelled: every feature reads the index, and one abandoned part way would be wrong rather than smaller.
 - **The editor's trace setting is honoured** (`$/setTrace`, initialize's `trace`). With it on, each message the server handles is reported as `$/logTrace`: method, request id, document and how long the server took; with `verbose`, the result (cut to 4 KB) or error too. Off by default.
 - **Files created, deleted and renamed in an editor that does not watch files** (`workspace/didCreateFiles`, `didDeleteFiles`, `didRenameFiles`) update the index as watched-file events do; a folder counts as the CFML files in it. An editor that watches files for the server is not asked for them, as it reports the same changes that way.
+- **Inline completion** (`textDocument/inlineCompletion`, LSP 3.18), for an editor that asks for it: ghost text accepted with Tab. After a call's `(`, the function's required arguments as tab stops (`find(${1:id})`); after a `<cfinvoke ... method="save"`, the required arguments the tag does not pass yet; after `user = new `, the component a property called `user` is typed as, or the one component in the workspace called `User`. It offers nothing where it would have to guess: a name several components declare, an optional argument ahead of a required one, the completion list open. `features.inlineCompletion` switches it off.
 
 ### Fixed
 

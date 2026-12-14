@@ -674,6 +674,13 @@ type Features struct {
 	// highlighting overhead. Turn it on with
 	// `{"features": {"semanticTokens": true}}`.
 	SemanticTokens *bool `json:"semanticTokens"`
+	// InlineCompletion answers textDocument/inlineCompletion with ghost text
+	// the server can show is right: a call's required arguments after its
+	// `(`, a cfinvoke's required attributes after its method, and the
+	// component a `x = new ` most likely names. No guessing: where it is not
+	// sure it offers nothing. Asked for only by an editor that declares
+	// inline completion support.
+	InlineCompletion *bool `json:"inlineCompletion"`
 }
 
 // ResolvedFeatures holds the feature switches with defaults applied.
@@ -693,6 +700,7 @@ type ResolvedFeatures struct {
 	Rename                     bool
 	RenameCrossFile            bool
 	SemanticTokens             bool
+	InlineCompletion           bool
 }
 
 // foldingDefault is on. Named rather than inlined so the tests that assert the
@@ -716,6 +724,9 @@ const renameCrossFileDefault = true
 
 // semanticTokensDefault is on.
 const semanticTokensDefault = true
+
+// inlineCompletionDefault is on.
+const inlineCompletionDefault = true
 
 // ResolveFeatures applies the defaults for a `features` block: absent means
 // every feature is on except structureDiagnostics, inlayHints, rename and
@@ -748,6 +759,7 @@ func ResolveFeatures(f *Features) ResolvedFeatures {
 		Rename:                     BoolDefault(f.Rename, renameDefault),
 		RenameCrossFile:            BoolDefault(f.RenameCrossFile, renameCrossFileDefault),
 		SemanticTokens:             BoolDefault(f.SemanticTokens, semanticTokensDefault),
+		InlineCompletion:           BoolDefault(f.InlineCompletion, inlineCompletionDefault),
 	}
 }
 
@@ -1404,6 +1416,7 @@ func mergeFeatures(base, over *Features) *Features {
 		{&out.Rename, &over.Rename},
 		{&out.RenameCrossFile, &over.RenameCrossFile},
 		{&out.SemanticTokens, &over.SemanticTokens},
+		{&out.InlineCompletion, &over.InlineCompletion},
 	} {
 		if *f.src != nil {
 			*f.dst = *f.src
