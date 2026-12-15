@@ -1,0 +1,2 @@
+// Java stub for java.io.FileReader - provides LSP resolution for createObject('java','java.io.FileReader')
+component { java.io.FileReader function init(required any file) {} function read() {} function close() {} java.lang.String function getEncoding() {} function mark(any arg1) {} function markSupported() {} function nullReader() {} function of(any arg1) {} java.lang.String function readAllAsString() {} function readAllLines() {} function ready() {} function reset() {} function skip(any arg1) {} function transferTo(any arg1) {} }

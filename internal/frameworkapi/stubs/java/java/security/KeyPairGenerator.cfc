@@ -1,0 +1,2 @@
+// Java stub for java.security.KeyPairGenerator - provides LSP resolution for createObject('java','java.security.KeyPairGenerator')
+component { java.security.KeyPairGenerator function getInstance(required string algorithm) {} function initialize(required any params) {} java.security.KeyPair function generateKeyPair() {} java.security.KeyPair function genKeyPair() {} java.lang.String function getAlgorithm() {} function getProvider() {} }

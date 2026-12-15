@@ -1,0 +1,2 @@
+// Java stub for java.io.BufferedInputStream - provides LSP resolution for createObject('java','java.io.BufferedInputStream')
+component { java.io.BufferedInputStream function init(required any inputStream) {} function read() {} function close() {} function available() {} function mark(any arg1) {} function markSupported() {} function nullInputStream() {} function readAllBytes() {} function readNBytes(any arg1, any arg2, any arg3) {} function reset() {} function skip(any arg1) {} function skipNBytes(any arg1) {} function transferTo(any arg1) {} }

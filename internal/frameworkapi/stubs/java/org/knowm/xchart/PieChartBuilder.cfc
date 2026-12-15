@@ -1,0 +1,2 @@
+// Java stub for org.knowm.xchart.PieChartBuilder
+component { org.knowm.xchart.PieChartBuilder function init() {} org.knowm.xchart.PieChartBuilder function width(required numeric width) {} org.knowm.xchart.PieChartBuilder function height(required numeric height) {} org.knowm.xchart.PieChart function build() {} org.knowm.xchart.PieChartBuilder function title(any arg1) {} org.knowm.xchart.PieChartBuilder function theme(any arg1) {} }

@@ -309,6 +309,22 @@ func Namespaced(dotted string) string {
 	return ""
 }
 
+// JavaStub returns the bundled Java stub path for a fully-qualified Java class
+// name (e.g. "java.io.File", "com.lowagie.text.pdf.PdfWriter"), or "" when no
+// bundled stub exists.
+func JavaStub(class string) string {
+	if class == "" || strings.ContainsAny(class, "/\\# ") || !strings.Contains(class, ".") {
+		return ""
+	}
+
+	key := strings.ToLower(strings.ReplaceAll(class, ".", "/")) + ".cfc"
+	if rel, ok := index()["java"][key]; ok {
+		return filepath.Join(Root, "java", filepath.FromSlash(rel))
+	}
+
+	return ""
+}
+
 // NamespaceOf is the framework whose namespace dotted is in, or "".
 func NamespaceOf(dotted string) string {
 	for _, n := range namespaces {
@@ -323,6 +339,18 @@ func NamespaceOf(dotted string) string {
 // IsStub reports whether a path is one of the stubs.
 func IsStub(p string) bool {
 	return p == Root || strings.HasPrefix(p, Root+string(filepath.Separator))
+}
+
+// IsJavaStub reports whether a path is one of the bundled Java stubs.
+func IsJavaStub(p string) bool {
+	prefix := filepath.Join(Root, "java") + string(filepath.Separator)
+
+	return strings.HasPrefix(p, prefix)
+}
+
+// IsJavaStubURI reports whether a file URI names one of the bundled Java stubs.
+func IsJavaStubURI(u string) bool {
+	return strings.Contains(u, "__cfmleditor_frameworks__") && IsJavaStub(cfpath.FromURI(u))
 }
 
 // IsStubURI reports whether a file URI names one of the stubs.

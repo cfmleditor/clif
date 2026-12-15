@@ -1,0 +1,2 @@
+// Java stub for java.io.StringReader - provides LSP resolution for createObject('java','java.io.StringReader')
+component { java.io.StringReader function init(required string s) {} function read() {} function close() {} function mark(any arg1) {} function markSupported() {} function nullReader() {} function of(any arg1) {} java.lang.String function readAllAsString() {} function readAllLines() {} function ready() {} function reset() {} function skip(any arg1) {} function transferTo(any arg1) {} }

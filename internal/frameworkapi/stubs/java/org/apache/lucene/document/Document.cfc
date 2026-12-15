@@ -1,0 +1,2 @@
+// Java stub for org.apache.lucene.document.Document
+component { org.apache.lucene.document.Document function init() {} function add(required any field) {} function getFields() {} java.lang.String function get(required string name) {} function removeField(required string name) {} function clear() {} org.apache.lucene.util.BytesRef function getBinaryValue(any arg1) {} function getBinaryValues(any arg1) {} function getField(any arg1) {} function getValues(any arg1) {} function iterator() {} function removeFields(any arg1) {} java.lang.String function toString() {} }

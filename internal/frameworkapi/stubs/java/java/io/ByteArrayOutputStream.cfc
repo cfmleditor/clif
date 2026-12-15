@@ -1,0 +1,2 @@
+// Java stub for java.io.ByteArrayOutputStream - provides LSP resolution for createObject('java','java.io.ByteArrayOutputStream')
+component { java.io.ByteArrayOutputStream function init() {} function write(required any b) {} function toByteArray() {} java.lang.String function toString() {} function size() {} function close() {} function getClass() {} function flush() {} function nullOutputStream() {} function reset() {} function writeBytes(any arg1) {} function writeTo(any arg1) {} }

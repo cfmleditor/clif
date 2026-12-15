@@ -239,6 +239,13 @@ func (r *Resolver) missingChainHop(comp, softComp, hop, funcName string, pr *par
 		return MissingBaseReason(base)
 	}
 
+	if frameworkapi.IsJavaStub(r.ComponentPath(comp, baseDir)) {
+		tr.addf("%q is a bundled Java stub and may not declare %q — the rest of the chain is dynamic", comp, hop)
+		tr.hit(TargetDynamic, comp, nil)
+
+		return ""
+	}
+
 	return "method '" + hop + "' not found in " + displayComponent(comp) + " (chain to '" + funcName + "')" + r.commentedOutNote(comp, hop, baseDir)
 }
 

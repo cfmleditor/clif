@@ -252,6 +252,10 @@ func (r *Resolver) componentPathUncached(component, baseDir string) string {
 		return p
 	}
 
+	if p := r.bundledJavaStub(component); p != "" {
+		return p
+	}
+
 	// An id a WireBox binder maps, `map( "Mailer" ).to( … )`: asked only
 	// once no path answered, since reading the binders lists the index.
 	if p, ok := r.wireboxID(component, baseDir); ok && p != "" {
@@ -603,6 +607,35 @@ func (r *Resolver) inFolderNamed(component string, dirs *cfpath.DirCache) string
 
 		if p := cfpath.ResolvePathCached(rest, root, nil, dirs); p != "" {
 			return p
+		}
+	}
+
+	return ""
+}
+
+// bundledJavaStub resolves a fully-qualified Java class name (or a
+// javaStubsPath-prefixed class name whose project-local stub does not exist)
+// against clif's bundled Java stubs.
+func (r *Resolver) bundledJavaStub(component string) string {
+	if p := frameworkapi.JavaStub(component); p != "" {
+		return p
+	}
+
+	for i := range r.Resolvers {
+		res := &r.Resolvers[i]
+		if !res.IsSoft() {
+			continue
+		}
+
+		prefix, ok := strings.CutSuffix(res.Resolve, ".$1")
+		if !ok || prefix == "" {
+			continue
+		}
+
+		if len(component) > len(prefix)+1 && strings.EqualFold(component[:len(prefix)], prefix) && component[len(prefix)] == '.' {
+			if p := frameworkapi.JavaStub(component[len(prefix)+1:]); p != "" {
+				return p
+			}
 		}
 	}
 

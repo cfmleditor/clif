@@ -1,0 +1,2 @@
+// Java stub for org.glowroot.agent.api.Glowroot - provides LSP resolution for createObject('java','org.glowroot.agent.api.Glowroot'); generated from its class file by javap
+component { function addTransactionAttribute(any arg1, any arg2) {} function getClass() {} function setTransactionName(any arg1) {} function setTransactionOuter() {} function setTransactionSlowThreshold(any arg1, any arg2) {} function setTransactionType(any arg1) {} function setTransactionUser(any arg1) {} }

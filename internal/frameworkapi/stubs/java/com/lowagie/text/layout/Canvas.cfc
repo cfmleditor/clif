@@ -1,0 +1,2 @@
+// Java stub for com.lowagie.text.layout.Canvas
+component { com.lowagie.text.layout.Canvas function init(required any pdfCanvas, required any pageSize) {} function beginText() {} function endText() {} function setFontAndSize(required any font, required numeric size) {} com.lowagie.text.layout.Canvas function showTextAligned(required any paragraph, required numeric x, required numeric y, required numeric alignment) {} com.lowagie.text.layout.Canvas function setFontSize(required numeric fontSize) {} com.lowagie.text.layout.Canvas function setFont(required any font) {} }

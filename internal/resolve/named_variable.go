@@ -260,7 +260,7 @@ func isBeanAccessorOfUnknown(call *parser.CallSite, reason string) bool {
 // members; this is the Java side, from the same tables that type a
 // `createObject( "java", … )` result.
 func (r *Resolver) isKnownNativeMember(call *parser.CallSite, reason string) bool {
-	return r.knownNativeGuard(call, reason) && r.Index.CountFunctions(call.FuncName) == 0
+	return r.knownNativeGuard(call, reason) && !r.hasWorkspaceFunction(call.FuncName)
 }
 
 // knownNativeGuard is isKnownNativeMember but for how many components declare

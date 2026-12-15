@@ -356,6 +356,17 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 		return ""
 	}
 
+	// Bundled Java stubs are partial declarations: they provide hover,
+	// completion and return-type chaining for declared methods, while
+	// undeclared JVM methods (Object methods, overloads, newer JDK APIs)
+	// remain dynamic rather than false-positive errors.
+	if frameworkapi.IsJavaStub(r.ComponentPath(comp, baseDir)) {
+		tr.addf("%q is a bundled Java stub and may not declare %q — accepted as dynamic", comp, funcName)
+		tr.hit(TargetDynamic, comp, nil)
+
+		return ""
+	}
+
 	return "method '" + funcName + "' not found in " + displayComponent(comp) + r.commentedOutNote(comp, funcName, baseDir)
 }
 

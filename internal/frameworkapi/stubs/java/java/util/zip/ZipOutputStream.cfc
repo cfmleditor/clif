@@ -1,0 +1,2 @@
+// Java stub for java.util.zip.ZipOutputStream - provides LSP resolution for createObject('java','java.util.zip.ZipOutputStream')
+component { java.util.zip.ZipOutputStream function init(required any outputStream) {} function putNextEntry(required any entry) {} function write(required any b) {} function closeEntry() {} function close() {} function setLevel(required numeric level) {} function finish() {} function flush() {} function nullOutputStream() {} function setComment(any arg1) {} function setMethod(any arg1) {} }

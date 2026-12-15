@@ -587,5 +587,5 @@ func (r *Resolver) requestListConversion(call *parser.CallSite) bool {
 
 	scope, field, ok := strings.Cut(call.Variable, ".")
 
-	return ok && strings.EqualFold(scope, "rc") && field != "" && !strings.ContainsAny(field, ".[") && r.Index.CountFunctions(first) == 0
+	return ok && strings.EqualFold(scope, "rc") && field != "" && !strings.ContainsAny(field, ".[") && !r.hasWorkspaceFunction(first)
 }

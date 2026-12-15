@@ -1,0 +1,2 @@
+// Java stub for org.xml.sax.InputSource
+component { org.xml.sax.InputSource function init(any reader) {} function setCharacterStream(required any reader) {} function getByteStream() {} function getCharacterStream() {} java.lang.String function getEncoding() {} java.lang.String function getPublicId() {} java.lang.String function getSystemId() {} function isEmpty() {} function setByteStream(any arg1) {} function setEncoding(any arg1) {} function setPublicId(any arg1) {} function setSystemId(any arg1) {} }

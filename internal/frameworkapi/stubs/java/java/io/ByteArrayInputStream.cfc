@@ -1,0 +1,2 @@
+// Java stub for java.io.ByteArrayInputStream - provides LSP resolution for createObject('java','java.io.ByteArrayInputStream')
+component { java.io.ByteArrayInputStream function init(required any buf) {} function read() {} function close() {} function available() {} function mark(any arg1) {} function markSupported() {} function nullInputStream() {} function readAllBytes() {} function readNBytes(any arg1, any arg2, any arg3) {} function reset() {} function skip(any arg1) {} function skipNBytes(any arg1) {} function transferTo(any arg1) {} }

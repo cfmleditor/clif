@@ -1,0 +1,2 @@
+// Java stub for org.apache.catalina.util.ServerInfo - provides LSP resolution for createObject('java','org.apache.catalina.util.ServerInfo'); generated from its class file by javap
+component { org.apache.catalina.util.ServerInfo function init() {} function getClass() {} java.lang.String function getServerBuilt() {} java.lang.String function getServerBuiltISO() {} java.lang.String function getServerInfo() {} java.lang.String function getServerNumber() {} function main(any arg1) {} }

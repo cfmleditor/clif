@@ -1,0 +1,2 @@
+// Java stub for java.io.FileInputStream - provides LSP resolution for createObject('java','java.io.FileInputStream')
+component { java.io.FileInputStream function init(required any file) {} function read() {} function close() {} function available() {} function getChannel() {} function getFD() {} function mark(any arg1) {} function markSupported() {} function nullInputStream() {} function readAllBytes() {} function readNBytes(any arg1, any arg2, any arg3) {} function reset() {} function skip(any arg1) {} function skipNBytes(any arg1) {} function transferTo(any arg1) {} }

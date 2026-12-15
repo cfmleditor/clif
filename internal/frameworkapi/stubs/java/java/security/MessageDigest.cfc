@@ -1,0 +1,2 @@
+// Java stub for java.security.MessageDigest - provides LSP resolution for createObject('java','java.security.MessageDigest')
+component { java.security.MessageDigest function getInstance(required string algorithm) {} function digest(required any input) {} function update(required any input) {} function reset() {} function isEqual(required any a, required any b) {} function clone() {} java.lang.String function getAlgorithm() {} function getDigestLength() {} function getProvider() {} java.lang.String function toString() {} }

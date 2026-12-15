@@ -1,0 +1,2 @@
+// Java stub for com.google.firebase.messaging.Notification$Builder - provides LSP resolution for createObject('java','com.google.firebase.messaging.Notification$Builder'); generated from its class file by javap
+component { com.google.firebase.messaging.Notification function build() {} function getClass() {} com.google.firebase.messaging.Notification$Builder function setBody(any arg1) {} com.google.firebase.messaging.Notification$Builder function setImage(any arg1) {} com.google.firebase.messaging.Notification$Builder function setTitle(any arg1) {} }

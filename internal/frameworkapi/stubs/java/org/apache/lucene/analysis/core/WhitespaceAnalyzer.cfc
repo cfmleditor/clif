@@ -1,0 +1,2 @@
+// Java stub for org.apache.lucene.analysis.core.WhitespaceAnalyzer
+component { org.apache.lucene.analysis.core.WhitespaceAnalyzer function init() {} function close() {} function getOffsetGap(any arg1) {} function getPositionIncrementGap(any arg1) {} function getReuseStrategy() {} org.apache.lucene.util.Version function getVersion() {} org.apache.lucene.util.BytesRef function normalize(any arg1, any arg2) {} function setVersion(any arg1) {} function tokenStream(any arg1, any arg2) {} }

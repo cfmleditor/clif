@@ -1,0 +1,2 @@
+// Java stub for org.knowm.xchart.BitmapEncoder
+component { function saveBitmap(required any chart, required string fileName, required any format) {} java.lang.String function addFileExtension(any arg1, any arg2) {} function getBitmapBytes(any arg1, any arg2) {} java.awt.image.BufferedImage function getBufferedImage(any arg1) {} function saveBitmapWithDPI(any arg1, any arg2, any arg3, any arg4) {} function saveJPGWithQuality(any arg1, any arg2, any arg3) {} }

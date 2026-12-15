@@ -3,6 +3,7 @@ package resolve
 import (
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -94,5 +95,71 @@ func TestIntermediateParentReassigningFieldAsAnyShadowsGrandparent(t *testing.T)
 	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "BaseService.cfc"), map[string]string{
 		"VARIABLES.persist.load":          "",
 		"VARIABLES.persist.missingOnBase": "method 'missingOnBase' not found in Persist",
+	})
+}
+
+func TestBundledJavaStubsResolveAndFallback(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"javastubs/com/example/Custom.cfc": `component {
+	string function hello() {}
+}`,
+		"Service.cfc": `component {
+	function run() {
+		var stamper = createObject("java", "com.lowagie.text.pdf.PdfStamper");
+		var writer = stamper.getWriter();
+		var hash = stamper.hashCode();
+		var custom = createObject("java", "com.example.Custom");
+		custom.hello();
+		var list = createObject("java", "java.util.ArrayList");
+		list.add("x");
+	}
+}`,
+	})
+
+	// 1. Default bundled resolver (no javaStubsPath configured) resolves
+	// com.lowagie.text.pdf.PdfStamper directly and allows undeclared JVM methods.
+	rDefault := &Resolver{
+		Resolvers: []parser.Resolver{BundledJavaStubResolver()},
+	}
+
+	gotDefault := reasonsWithOptions(t, rDefault, dir, "Service.cfc", func(_ string, o *parser.ParseOptions) {
+		o.Resolvers = rDefault.Resolvers
+	})
+	if p := rDefault.ComponentPath("com.lowagie.text.pdf.PdfStamper", dir); !frameworkapi.IsJavaStub(p) {
+		t.Fatalf("expected bundled Java stub for PdfStamper, got %q", p)
+	}
+
+	expectReasons(t, gotDefault, map[string]string{
+		"stamper.getWriter": "",
+		"stamper.hashCode":  "",
+		"list.add":          "",
+	})
+
+	// 2. Project with javaStubsPath resolves local stubs first and falls back
+	// to bundled Java stubs when the prefix-stripped class is bundled.
+	rPrefixed := &Resolver{
+		Resolvers: []parser.Resolver{
+			{
+				Matcher: parser.JavaClass(),
+				Resolve: "javastubs.$1",
+				Prefix:  "createObject",
+			},
+			BundledJavaStubResolver(),
+		},
+	}
+
+	gotPrefixed := reasonsWithOptions(t, rPrefixed, dir, "Service.cfc", func(_ string, o *parser.ParseOptions) {
+		o.Resolvers = rPrefixed.Resolvers
+	})
+	if p := rPrefixed.ComponentPath("javastubs.java.util.ArrayList", dir); !frameworkapi.IsJavaStub(p) {
+		t.Fatalf("expected javaStubsPath fallback to bundled ArrayList stub, got %q", p)
+	}
+
+	expectReasons(t, gotPrefixed, map[string]string{
+		"stamper.getWriter": "",
+		"stamper.hashCode":  "",
+		"custom.hello":      "",
+		"list.add":          "",
 	})
 }

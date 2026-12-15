@@ -1,0 +1,2 @@
+// Java stub for java.util.Base64 - provides LSP resolution for createObject('java','java.util.Base64')
+component { java.util.Base64$Encoder function getEncoder() {} java.util.Base64$Decoder function getDecoder() {} java.util.Base64$Encoder function getMimeEncoder() {} java.util.Base64$Decoder function getMimeDecoder() {} java.util.Base64$Encoder function getUrlEncoder() {} java.util.Base64$Decoder function getUrlDecoder() {} }

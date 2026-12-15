@@ -81,8 +81,44 @@ func SettingsFromConfig(r *config.Resolved, folders []string) Settings {
 		s.Resolvers = config.ParserResolvers(r.ComponentResolvers)
 	}
 
+	// Fallback to bundled Java stubs for createObject("java", "...") and
+	// `new java:...` after any project-configured resolvers or javaStubsPath.
+	s.Resolvers = append(s.Resolvers, BundledJavaStubResolver())
+
 	return s
 }
+
+// BundledJavaStubResolver is the fallback resolver that maps
+// createObject("java", "some.Class") (and `new java:some.Class()`) directly to
+// "some.Class" when a bundled Java stub exists and clif does not already have
+// a built-in native Java contract for that class. Classes with native
+// contracts (e.g. java.lang.String, java.lang.StringBuilder, java.util.Date)
+// and unstubbed classes are left to the parser's native/dynamic handling.
+func BundledJavaStubResolver() parser.Resolver {
+	return parser.Resolver{
+		Matcher: bundledJavaClassMatcher{inner: parser.JavaClass()},
+		Resolve: "$1",
+		Prefix:  "createObject",
+	}
+}
+
+type bundledJavaClassMatcher struct{ inner parser.Matcher }
+
+func (m bundledJavaClassMatcher) Match(expr string) ([]string, bool) {
+	caps, ok := m.inner.Match(expr)
+	if !ok || len(caps) == 0 {
+		return nil, false
+	}
+
+	class := caps[0]
+	if parser.NativeJavaComponent(class) != "" || frameworkapi.JavaStub(class) == "" {
+		return nil, false
+	}
+
+	return caps, true
+}
+
+func (m bundledJavaClassMatcher) String() string { return m.inner.String() }
 
 // NewBatchResolver is the resolver a batch run checks calls with, over idx.
 //

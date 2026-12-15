@@ -5,6 +5,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -174,6 +175,21 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 		if def := r.staticScopeMethod(pr, call); def != nil {
 			comp = fileuri.Path(def.URI)
 			tr.addf("resolved static.%s to the static declaration in %q", funcName, comp)
+		}
+	}
+
+	// A field read on a bundled Java stub (e.g. sys.out.println where sys is
+	// java.lang.System) is dynamic when the stub does not declare that field.
+	if comp == "" {
+		if dot := strings.LastIndexByte(variable, '.'); dot > 0 {
+			parent := variable[:dot]
+			if parentComp, _ := r.receiverComponentD(parent, call.Line, call.Caller, "", pr, baseDir, nil, lookupCtx{}); parentComp != "" {
+				if frameworkapi.IsJavaStub(r.ComponentPath(parentComp, baseDir)) {
+					tr.addf("%q is a field on bundled Java stub %q — accepted as dynamic", variable, parentComp)
+
+					return "$any"
+				}
+			}
 		}
 	}
 
@@ -430,6 +446,13 @@ func (r *Resolver) propertyHop(comp, property string, call *parser.CallSite, i i
 
 	switch {
 	case ret == "":
+		if frameworkapi.IsJavaStub(r.ComponentPath(comp, baseDir)) {
+			tr.addf("%q is a bundled Java stub and may not declare field %q — the rest of the chain is dynamic", comp, property)
+			tr.hit(TargetDynamic, comp, nil)
+
+			return "", false, "", true
+		}
+
 		return "", false, "property '" + property + "' in " + displayComponent(comp) + " has no component type (chain to '" + call.FuncName + "')", true
 	case noFollow:
 		tr.hit(TargetDynamic, ret, nil)

@@ -1,0 +1,2 @@
+// Java stub for com.onelogin.saml2.settings.SettingsBuilder
+component { com.onelogin.saml2.settings.SettingsBuilder function init() {} com.onelogin.saml2.settings.SettingsBuilder function fromValues(required any values) {} function build() {} com.onelogin.saml2.settings.SettingsBuilder function fromFile(any arg1, any arg2) {} com.onelogin.saml2.settings.SettingsBuilder function fromProperties(any arg1) {} }

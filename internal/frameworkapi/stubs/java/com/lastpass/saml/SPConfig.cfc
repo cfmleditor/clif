@@ -1,0 +1,2 @@
+// Java stub for com.lastpass.saml.SPConfig
+component { com.lastpass.saml.SPConfig function init() {} function setPrivateKey(required any key) {} function setEntityId(required string entityId) {} function setAcs(required string acs) {} java.lang.String function getAcs() {} java.security.cert.Certificate function getCert() {} java.lang.String function getEntityId() {} function getPrivateKey() {} function setCert(any arg1) {} }

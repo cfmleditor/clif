@@ -1,0 +1,2 @@
+// Java stub for javax.crypto.Mac - provides LSP resolution for createObject('java','javax.crypto.Mac')
+component { javax.crypto.Mac function getInstance(required string algorithm) {} javax.crypto.Mac function init(required any key) {} function doFinal(required any input) {} function update(required any input) {} function clone() {} java.lang.String function getAlgorithm() {} function getMacLength() {} function getProvider() {} function reset() {} }

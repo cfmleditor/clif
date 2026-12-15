@@ -118,11 +118,13 @@ func TestStubsParseAndTheirBasesResolve(t *testing.T) {
 		}
 
 		fw, _, _ := strings.Cut(strings.TrimPrefix(p, "stubs/"), "/")
-		// The Playwright signatures are maintained from Java interfaces,
-		// outside the CFML generator's Sources list.
+		// The Playwright and Java signatures are maintained from Java
+		// interfaces/classes, outside the CFML generator's Sources list.
 		prefix := "com.microsoft.playwright"
 
-		if fw != "playwright" {
+		if fw == "java" {
+			prefix = ""
+		} else if fw != "playwright" {
 			i := slices.IndexFunc(Sources, func(s Source) bool { return s.Framework == fw })
 			if i < 0 {
 				t.Errorf("%s: missing stub source", p)
@@ -133,7 +135,7 @@ func TestStubsParseAndTheirBasesResolve(t *testing.T) {
 			prefix = Sources[i].Prefix
 		}
 
-		if ext := pr.Extends; strings.HasPrefix(strings.ToLower(ext), strings.ToLower(prefix)+".") && all.Path(ext) == "" {
+		if ext := pr.Extends; prefix != "" && strings.HasPrefix(strings.ToLower(ext), strings.ToLower(prefix)+".") && all.Path(ext) == "" {
 			t.Errorf("%s: extends %s, which has no stub", p, ext)
 		}
 
@@ -188,7 +190,9 @@ func TestAStubKeepsWhatItsVariablesHold(t *testing.T) {
 // constantsOnly are the stubs of classes that hold constants and no
 // methods, reached because a framework variable holds one.
 var constantsOnly = map[string]bool{
-	"stubs/coldbox/coldbox/system/ioc/Types.cfc": true, // this.CFC = "cfc" and the like
+	"stubs/coldbox/coldbox/system/ioc/Types.cfc":                 true, // this.CFC = "cfc" and the like
+	"stubs/java/org/apache/lucene/document/Field$Index.cfc":      true, // Lucene enum constants
+	"stubs/java/org/apache/lucene/document/Field$TermVector.cfc": true, // Lucene enum constants
 }
 
 // TestPathIsCaseInsensitiveAndOnlyForTheSet: a dot-path's case is the
@@ -326,5 +330,39 @@ func TestContentBoxFileBrowserDisk(t *testing.T) {
 		if For([]string{"coldbox"}).Path(component) != "" {
 			t.Errorf("ColdBox alone loaded %s", component)
 		}
+	}
+}
+
+func TestJavaStubLookup(t *testing.T) {
+	for _, class := range []string{
+		"java.lang.StringBuffer",
+		"java.time.LocalDate",
+		"java.util.ArrayList",
+		"java.util.Base64$Decoder",
+		"com.lowagie.text.pdf.PdfWriter",
+		"org.jsoup.Jsoup",
+	} {
+		p := JavaStub(class)
+		if p == "" {
+			t.Errorf("JavaStub(%q) = empty, want stub path", class)
+
+			continue
+		}
+
+		if !IsStub(p) {
+			t.Errorf("IsStub(%q) = false", p)
+		}
+
+		if text, ok := StubText(p); !ok || text == "" {
+			t.Errorf("StubText(%q) failed", p)
+		}
+	}
+
+	if got := JavaStub("java.lang.NoSuchClass"); got != "" {
+		t.Errorf("JavaStub(missing) = %q, want empty", got)
+	}
+
+	if got := JavaStub("coldbox.system.EventHandler"); got != "" {
+		t.Errorf("JavaStub(coldbox) = %q, want empty", got)
 	}
 }

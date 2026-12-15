@@ -1,0 +1,2 @@
+// Java stub for java.security.KeyFactory - provides LSP resolution for createObject('java','java.security.KeyFactory')
+component { java.security.KeyFactory function getInstance(required string algorithm) {} java.security.PublicKey function generatePublic(required any keySpec) {} function generatePrivate(required any keySpec) {} java.lang.String function getAlgorithm() {} function getKeySpec(any arg1, any arg2) {} function getProvider() {} java.security.Key function translateKey(any arg1) {} }

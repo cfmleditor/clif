@@ -973,17 +973,8 @@ func (s *Server) buildResolvers() []parser.Resolver {
 		rules = append(rules, assumed.ComponentResolvers...)
 	}
 
-	// A workspace with no rules is an answer too, kept like any other until the
-	// next invalidation. Left unkept, every caller found nothing built and read
-	// the project's files again to rediscover that there were none: once per
-	// call site of every inlay hint, hover and completion.
-	if len(rules) == 0 {
-		s.resolversBuilt = true
-
-		return nil
-	}
-
 	r := config.ParserResolvers(rules)
+	r = append(r, resolve.BundledJavaStubResolver())
 
 	// Discovery uses a private index: parsing startup files while holding
 	// resolverMu must not re-enter the server's shared index locks.

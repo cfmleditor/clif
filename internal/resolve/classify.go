@@ -5,6 +5,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -217,7 +218,25 @@ func isUntypedHop(reason string) bool {
 // of whatever value the receiver is. `listenerChain.len()` and
 // `registry.keyExists( k )` name no component to check.
 func (r *Resolver) isUndeclaredMemberCall(call *parser.CallSite, reason string) bool {
-	return r.undeclaredMemberGuard(call, reason) && r.Index.CountFunctions(call.FuncName) == 0
+	return r.undeclaredMemberGuard(call, reason) && !r.hasWorkspaceFunction(call.FuncName)
+}
+
+// hasWorkspaceFunction reports whether any non-Java-stub component in the
+// index declares a function with this name. Bundled Java stubs are loaded into
+// the index on demand and declare common JVM names (length, size, flush,
+// replaceAll, lastModified), which must not mask CFML member-method guards.
+func (r *Resolver) hasWorkspaceFunction(name string) bool {
+	if r.Index.CountFunctions(name) == 0 {
+		return false
+	}
+
+	for _, d := range r.Index.Lookup(name) {
+		if !frameworkapi.IsJavaStubURI(string(d.URI)) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // undeclaredMemberGuard is isUndeclaredMemberCall but for how many components

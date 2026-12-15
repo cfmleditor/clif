@@ -1,0 +1,2 @@
+// Java stub for org.apache.lucene.search.BooleanQuery$Builder
+component { org.apache.lucene.search.BooleanQuery$Builder function init() {} org.apache.lucene.search.BooleanQuery$Builder function add(required any clause, any occur) {} org.apache.lucene.search.BooleanQuery function build() {} function setMaxClauseCount(required numeric max) {} org.apache.lucene.search.BooleanQuery$Builder function setMinimumNumberShouldMatch(any arg1) {} }

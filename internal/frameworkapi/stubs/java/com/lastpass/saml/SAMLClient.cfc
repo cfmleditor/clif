@@ -1,0 +1,2 @@
+// Java stub for com.lastpass.saml.SAMLClient
+component { com.onelogin.saml2.authn.SamlResponse function validateResponse(required string samlResponse) {} java.lang.String function generateAuthnRequest(required string relayState) {} function getIdPConfig() {} function getNameId() {} function getAttributes() {} function isValid() {} com.lastpass.saml.SPConfig function getSPConfig() {} com.lastpass.saml.SAMLClient function init(any arg1, any arg2) {} }

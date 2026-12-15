@@ -232,7 +232,7 @@ var contracts = map[string]map[string]string{
 		methods(Type("numeric"), "getyear getmonthvalue getdayofmonth getdayofyear gethour getminute getsecond getnano toepochsecond"),
 		methods(Type("enum"), "getmonth"),
 	),
-	"zoneid":    contract(methods(Type("zoneid"), "of systemdefault ofhours ofhoursminutes"), methods(Type("string"), "getid")),
+	"zoneid":    contract(methods(Type("zoneid"), "of systemdefault ofhours ofhoursminutes"), methods(Type("string"), "getid"), methods(Type("set"), "getavailablezoneids")),
 	"duration":  contract(methods(Type("duration"), "ofdays ofhours ofminutes ofseconds ofmillis between parse plus minus"), methods(Type("numeric"), "todays tohours tominutes toseconds tomillis getseconds getnano"), methods(Type("boolean"), "iszero isnegative")),
 	"enum":      contract(methods(Type("numeric"), "ordinal getvalue"), methods(Type("string"), "name"), methods(Type("enum"), "valueof"), methods(Type("collection"), "values")),
 	"adjusters": methods(Type("object"), "firstinmonth lastinmonth firstdayofmonth lastdayofmonth next previous nextorsame previousorsame"),

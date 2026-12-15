@@ -1,0 +1,2 @@
+// Java stub for com.onelogin.saml2.settings.IdPMetadataParser
+component { function parseXML(required any xmlDocument) {} function put(required string key, required any value) {} com.onelogin.saml2.settings.IdPMetadataParser function init() {} function injectIntoSettings(any arg1, any arg2) {} function parseFileXML(any arg1, any arg2, any arg3, any arg4, any arg5) {} function parseRemoteXML(any arg1, any arg2, any arg3, any arg4, any arg5) {} }
