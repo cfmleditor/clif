@@ -113,12 +113,10 @@ func (s *Server) fileOperationEvents(rawURI string, kind protocol.FileChangeType
 
 	// A deleted path with no CFML extension is taken for a folder: what the
 	// index holds under it went with it.
-	prefix := strings.TrimSuffix(path, "/") + "/"
-
 	var events []protocol.FileEvent
 
 	for _, u := range s.index.ComponentFiles() {
-		if strings.HasPrefix(cfpath.FromURI(string(u)), prefix) {
+		if _, ok := cfpath.Under(cfpath.FromURI(string(u)), path); ok {
 			events = append(events, protocol.FileEvent{URI: u, Type: kind})
 		}
 	}
