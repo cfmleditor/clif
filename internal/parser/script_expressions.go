@@ -152,6 +152,11 @@ func (p *scriptParser) skipInlineComponentAttrs() bool {
 // can use one only when the workspace confirms the qualified component.
 func (p *scriptParser) parseImport() {
 	tok := p.sc.NextSkipComments()
+	if tok.Kind == TokIdent && strings.EqualFold(tok.Value, "java") && p.sc.PeekSkipComments().Kind == TokColon {
+		p.sc.NextSkipComments() // consume ':'
+		tok = p.sc.NextSkipComments()
+	}
+
 	if tok.Kind == TokString {
 		p.parseQuotedImport(unquote(tok.Value))
 

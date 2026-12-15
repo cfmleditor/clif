@@ -443,20 +443,14 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 	}
 
 	arrowLParens := findArrowParamLParens(toks)
+	skipUntil := -1
 
 	for i, cur := range toks {
-		var prev2, prev, next parser.Token
-		if i >= 2 {
-			prev2 = toks[i-2]
+		if i <= skipUntil {
+			continue
 		}
 
-		if i >= 1 {
-			prev = toks[i-1]
-		}
-
-		if i+1 < len(toks) {
-			next = toks[i+1]
-		}
+		prev2, prev, next := neighborTokens(toks, i)
 
 		switch cur.Kind {
 		case parser.TokSemicolon:
@@ -521,6 +515,12 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 				scanScriptBodyScopeDepth(expr, baseOffset+cur.Offset+relOff, a, closureDepth)
 			})
 		case parser.TokIdent:
+			if end := tryDestructuringScopeVar(toks, i, baseOffset, cur, next, a); end >= 0 {
+				skipUntil = end
+
+				continue
+			}
+
 			if handleScriptIdentToken(toks, i, baseOffset, prev2, prev, cur, next, braceKinds, parens, &tagStmtName, closureDepth > 0, a) {
 				continue
 			}

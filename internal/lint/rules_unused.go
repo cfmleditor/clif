@@ -284,14 +284,22 @@ func scanScriptForUnused(text string, baseOffset int, a *unusedFuncAnalysis) {
 			prevKind = toks[i-1].Kind
 		}
 
-		// 1. `var name` declaration
-		if low == "var" && prevKind != parser.TokDot && i+1 < len(toks) && toks[i+1].Kind == parser.TokIdent {
-			nameTok := toks[i+1]
-			a.addLocal(nameTok.Value, baseOffset+nameTok.Offset)
+		// 1. `var name` or `var { a, b } = ...` / `var [ a, b ] = ...` declaration
+		if low == "var" && prevKind != parser.TokDot && i+1 < len(toks) {
+			if toks[i+1].Kind == parser.TokIdent {
+				nameTok := toks[i+1]
+				a.addLocal(nameTok.Value, baseOffset+nameTok.Offset)
 
-			i++
+				i++
 
-			continue
+				continue
+			}
+
+			if toks[i+1].Kind == parser.TokLBrace || toks[i+1].Kind == parser.TokLBracket {
+				i = walkDestructuringDecls(toks, i+1, baseOffset, a.addLocal)
+
+				continue
+			}
 		}
 
 		// 2. `local.name` (assignment declares if not yet declared; otherwise marks used)

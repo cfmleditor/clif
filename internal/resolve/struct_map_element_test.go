@@ -63,4 +63,30 @@ for ( id in users ) {
 			"it.missing":  "method 'missing' not found in Item",
 		})
 	})
+
+	t.Run("struct map callback second parameter is typed", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"Task.cfc": `component {
+	function run() {}
+}`,
+			"Runner.cfc": `component {
+	variables.tasks = {};
+	function add( name ) {
+		variables.tasks[ arguments.name ] = new Task();
+	}
+	function runAll() {
+		variables.tasks.each( function( key, task ) {
+			task.run();
+			task.missing();
+		} );
+	}
+}`,
+		})
+
+		expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Runner.cfc"), map[string]string{
+			"task.run":     "",
+			"task.missing": "method 'missing' not found in Task",
+		})
+	})
 }
