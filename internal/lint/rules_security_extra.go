@@ -1,0 +1,834 @@
+package lint
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/parser"
+)
+
+func init() {
+	registerExtraSecurityRules(DefaultRegistry)
+}
+
+func registerExtraSecurityRules(reg *Registry) {
+	reg.Register(Rule{
+		Code:            "INSECURE_FILE_UPLOAD",
+		DefaultSeverity: "ERROR",
+		Check:           checkInsecureFileUpload,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
+		Code:            "UNSAFE_DYNAMIC_EVAL",
+		DefaultSeverity: "ERROR",
+		Check:           checkUnsafeDynamicEval,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
+		Code:            "SSRF_CFHTTP",
+		DefaultSeverity: "ERROR",
+		Check:           checkSSRFCHttp,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
+		Code:            "INSECURE_COOKIE",
+		DefaultSeverity: "WARNING",
+		Check:           checkInsecureCookie,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
+		Code:            "WEAK_ENCRYPTION",
+		DefaultSeverity: "WARNING",
+		Check:           checkWeakEncryption,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
+		Code:            "INSECURE_APP_SETTINGS",
+		DefaultSeverity: "WARNING",
+		Check:           checkInsecureAppSettings,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
+		Code:            "UNSAFE_XML_PARSE",
+		DefaultSeverity: "ERROR",
+		Check:           checkUnsafeXMLParse,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
+		Code:            "HARDCODED_SECRET",
+		DefaultSeverity: "WARNING",
+		Check:           checkHardcodedSecret,
+		OptIn:           true,
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Shared call & literal helpers for security and compatibility rules
+// ---------------------------------------------------------------------------
+
+// forEachCodeCall invokes fn for every function call in CFScript regions and in
+// tag-based <cfset>, <cfif>, <cfelseif>, and <cfreturn> expressions. When
+// allowMember is false, dotted member calls (obj.method()) are skipped.
+func forEachCodeCall(fc *FileContext, allowMember bool, fn func(name string, offset int, argsText string, isMember bool)) {
+	src := fc.Text()
+
+	scanChunk := func(code string, baseOffset int) {
+		sc := parser.NewScriptScanner(code)
+		prev := parser.Token{Kind: parser.TokEOF}
+
+		for {
+			tok := nextCode(sc)
+			if tok.Kind == parser.TokEOF {
+				return
+			}
+
+			isMember := prev.Kind == parser.TokDot
+			if tok.Kind == parser.TokIdent && (allowMember || !isMember) && peekCode(sc).Kind == parser.TokLParen {
+				if argsText, ok := readBalancedParenText(code, tok.Offset+len(tok.Value)); ok {
+					fn(tok.Value, baseOffset+tok.Offset, argsText, isMember)
+				}
+			}
+
+			prev = tok
+		}
+	}
+
+	lt := fc.LineTable()
+
+	for _, reg := range fc.Regions() {
+		if reg.Kind != parser.RegionScript {
+			continue
+		}
+
+		base, _ := lt.Start(reg.StartLine)
+		scanChunk(reg.Text, base)
+	}
+
+	for _, tag := range fc.Tags() {
+		if tag.Close {
+			continue
+		}
+
+		switch tag.Name {
+		case "cfset", "cfif", "cfelseif", "cfreturn":
+			exprStart := tag.Start + 1 + len(tag.Name)
+
+			exprEnd := tag.End - 1
+			if exprEnd > exprStart && src[exprEnd-1] == '/' {
+				exprEnd--
+			}
+
+			if exprEnd > exprStart && exprEnd <= len(src) {
+				scanChunk(src[exprStart:exprEnd], exprStart)
+			}
+		}
+	}
+}
+
+// unquoteSimpleLiteral returns the unquoted text and true if expr is a single
+// quoted CFML string literal with no `#...#` interpolation or concatenation.
+func unquoteSimpleLiteral(expr string) (string, bool) {
+	s := strings.TrimSpace(expr)
+	if len(s) < 2 {
+		return "", false
+	}
+
+	q := s[0]
+	if (q != '"' && q != '\'') || s[len(s)-1] != q {
+		return "", false
+	}
+
+	inner := s[1 : len(s)-1]
+	// Reject string concatenation like "a" & "b" or unescaped inner quote.
+	for i := 0; i < len(inner); i++ {
+		if inner[i] == q {
+			if i+1 < len(inner) && inner[i+1] == q {
+				i++
+
+				continue
+			}
+
+			return "", false
+		}
+
+		if inner[i] == '#' {
+			return "", false
+		}
+	}
+
+	return inner, true
+}
+
+// namedOrPositionalArg extracts a named argument (`key = val`) or falls back to
+// the 0-based positional argument when no named argument matches.
+func namedOrPositionalArg(args []string, name string, pos int) (string, bool) {
+	for _, a := range args {
+		if k, v, ok := splitNamedArg(a); ok && strings.EqualFold(k, name) {
+			return v, true
+		}
+	}
+
+	// Only use positional index if the argument at pos is not a named arg for another param.
+	if pos >= 0 && pos < len(args) {
+		if _, _, named := splitNamedArg(args[pos]); !named {
+			return strings.TrimSpace(args[pos]), true
+		}
+	}
+
+	return "", false
+}
+
+// splitNamedArg splits `name = value` or `name: value` (outside quotes/parens).
+func splitNamedArg(arg string) (key, val string, ok bool) {
+	s := strings.TrimSpace(arg)
+	if s == "" || !lex.IsWordStart(s[0]) {
+		return "", "", false
+	}
+
+	i := 1
+	for i < len(s) && lex.IsIdent(s[i]) {
+		i++
+	}
+
+	j := lex.SkipSpace(s, i)
+	if j >= len(s) {
+		return "", "", false
+	}
+
+	if s[j] == '=' && (j+1 >= len(s) || s[j+1] != '=') {
+		return s[:i], strings.TrimSpace(s[j+1:]), true
+	}
+
+	if s[j] == ':' {
+		return s[:i], strings.TrimSpace(s[j+1:]), true
+	}
+
+	return "", "", false
+}
+
+// ---------------------------------------------------------------------------
+// 1. INSECURE_FILE_UPLOAD
+// ---------------------------------------------------------------------------
+
+func checkInsecureFileUpload(fc *FileContext) []report.Issue {
+	var out []report.Issue
+
+	// A. <cffile action="upload|uploadAll">
+	for _, tag := range fc.Tags() {
+		if tag.Close || tag.Name != "cffile" {
+			continue
+		}
+
+		action, ok := tag.Attr("action")
+		if !ok {
+			continue
+		}
+
+		actLower := strings.ToLower(strings.TrimSpace(action))
+		if actLower != "upload" && actLower != "uploadall" {
+			continue
+		}
+
+		accept, hasAccept := tag.Attr("accept")
+		if !hasAccept || isWildcardAccept(accept) {
+			out = append(out, fc.IssueAt(tag.Start,
+				"Insecure file upload: <cffile action=\""+actLower+"\"> is missing a restrictive accept allowlist.",
+				"cffile"))
+		}
+
+		if strict, hasStrict := tag.Attr("strict"); hasStrict && strings.EqualFold(strings.TrimSpace(strict), "false") {
+			out = append(out, fc.IssueAt(tag.Start,
+				"Insecure file upload: <cffile action=\""+actLower+"\" strict=\"false\"> disables MIME-type verification.",
+				"strict"))
+		}
+
+		if dest, hasDest := tag.Attr("destination"); hasDest && parser.IndexFold(dest, "expandpath") >= 0 {
+			out = append(out, fc.IssueAt(tag.Start,
+				"Insecure file upload: <cffile action=\""+actLower+"\"> writes directly to an expandPath() webroot destination; upload to getTempDirectory() first.",
+				"destination"))
+		}
+	}
+
+	// B. Script fileUpload(...) / fileUploadAll(...)
+	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
+		lower := strings.ToLower(name)
+		if lower != "fileupload" && lower != "fileuploadall" {
+			return
+		}
+
+		args := splitArgs(argsText)
+		if dest, ok := namedOrPositionalArg(args, "destination", 0); ok && parser.IndexFold(dest, "expandpath") >= 0 {
+			out = append(out, fc.IssueAt(offset,
+				fmt.Sprintf("Insecure file upload: %s() writes directly to an expandPath() destination; upload to getTempDirectory() first.", name),
+				name))
+		}
+
+		acceptPos := 2
+		strictPos := 4
+
+		if lower == "fileuploadall" {
+			acceptPos = 1
+			strictPos = 3
+		}
+
+		accept, hasAccept := namedOrPositionalArg(args, "accept", acceptPos)
+		if !hasAccept {
+			out = append(out, fc.IssueAt(offset,
+				fmt.Sprintf("Insecure file upload: %s() is missing a restrictive accept allowlist.", name),
+				name))
+		} else if lit, ok := unquoteSimpleLiteral(accept); ok && isWildcardAccept(lit) {
+			out = append(out, fc.IssueAt(offset,
+				fmt.Sprintf("Insecure file upload: %s() uses wildcard accept %q.", name, lit),
+				name))
+		}
+
+		if strict, ok := namedOrPositionalArg(args, "strict", strictPos); ok && strings.EqualFold(strings.TrimSpace(strict), "false") {
+			out = append(out, fc.IssueAt(offset,
+				fmt.Sprintf("Insecure file upload: %s() sets strict=false, disabling MIME-type verification.", name),
+				name))
+		}
+	})
+
+	return out
+}
+
+func isWildcardAccept(accept string) bool {
+	trimmed := strings.TrimSpace(accept)
+
+	return trimmed == "" || trimmed == "*" || trimmed == "*/*"
+}
+
+// ---------------------------------------------------------------------------
+// 2. UNSAFE_DYNAMIC_EVAL
+// ---------------------------------------------------------------------------
+
+func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
+	var out []report.Issue
+
+	// A. evaluate(), iif(), de(), precisionEvaluate()
+	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
+		lower := strings.ToLower(name)
+		switch lower {
+		case "evaluate", "iif", "de", "precisionevaluate":
+		default:
+			return
+		}
+
+		if ref := findUntrustedScopeRef(argsText); ref != "" {
+			msg := fmt.Sprintf("Remote code execution risk: %s() evaluates untrusted input %s.", name, ref)
+			out = append(out, fc.IssueAt(offset, msg, name))
+
+			return
+		}
+
+		// Even without a direct url/form ref, evaluate()/precisionEvaluate() on
+		// a non-literal expression is a classic dynamic evaluation sink.
+		if lower == "evaluate" || lower == "precisionevaluate" {
+			if _, isLit := unquoteSimpleLiteral(argsText); !isLit && strings.TrimSpace(argsText) != "" {
+				msg := fmt.Sprintf("Avoid dynamic code evaluation with %s(); use bracket notation or explicit logic instead.", name)
+				out = append(out, fc.IssueAt(offset, msg, name))
+			}
+		}
+	})
+
+	// B. <cfinclude template="..."> with untrusted input
+	for _, tag := range fc.Tags() {
+		if tag.Close || tag.Name != "cfinclude" {
+			continue
+		}
+
+		if tmpl, ok := tag.Attr("template"); ok {
+			if ref := findUntrustedScopeRef(tmpl); ref != "" {
+				msg := fmt.Sprintf("Remote/local file inclusion risk: <cfinclude template> references untrusted input %s.", ref)
+				out = append(out, fc.IssueAt(tag.Start, msg, ref))
+			}
+		}
+	}
+
+	// C. CFScript `include <expr>;` with untrusted input
+	lt := fc.LineTable()
+
+	for _, reg := range fc.Regions() {
+		if reg.Kind != parser.RegionScript {
+			continue
+		}
+
+		base, _ := lt.Start(reg.StartLine)
+		out = append(out, scanScriptIncludes(fc, reg.Text, base)...)
+	}
+
+	return out
+}
+
+func scanScriptIncludes(fc *FileContext, code string, baseOffset int) []report.Issue {
+	var out []report.Issue
+
+	sc := parser.NewScriptScanner(code)
+	prev := parser.Token{Kind: parser.TokEOF}
+
+	for {
+		tok := nextCode(sc)
+		if tok.Kind == parser.TokEOF {
+			return out
+		}
+
+		if tok.Kind == parser.TokIdent && prev.Kind != parser.TokDot &&
+			(prev.Kind != parser.TokIdent || !strings.EqualFold(prev.Value, "var")) &&
+			strings.EqualFold(tok.Value, "include") {
+			next := peekCode(sc)
+			switch next.Kind {
+			case parser.TokLParen, parser.TokEquals, parser.TokColon, parser.TokDot, parser.TokComma, parser.TokRParen, parser.TokRBrace, parser.TokEOF:
+				prev = tok
+
+				continue
+			default:
+			}
+
+			exprStart := tok.Offset + len(tok.Value)
+			exprEnd := exprStart
+
+			for exprEnd < len(code) && code[exprEnd] != ';' && code[exprEnd] != '\n' {
+				exprEnd++
+			}
+
+			if ref := findUntrustedScopeRef(code[exprStart:exprEnd]); ref != "" {
+				msg := fmt.Sprintf("Remote/local file inclusion risk: include statement references untrusted input %s.", ref)
+				out = append(out, fc.IssueAt(baseOffset+tok.Offset, msg, ref))
+			}
+		}
+
+		prev = tok
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 3. SSRF_CFHTTP
+// ---------------------------------------------------------------------------
+
+func checkSSRFCHttp(fc *FileContext) []report.Issue {
+	var out []report.Issue
+
+	for _, tag := range fc.Tags() {
+		if tag.Close || tag.Name != "cfhttp" {
+			continue
+		}
+
+		if urlVal, ok := tag.Attr("url"); ok {
+			if ref := findUntrustedScopeRef(urlVal); ref != "" {
+				msg := fmt.Sprintf("Potential SSRF: <cfhttp url> references untrusted input %s. Validate against an allowlist of hosts/schemes.", ref)
+				out = append(out, fc.IssueAt(tag.Start, msg, ref))
+			}
+		}
+	}
+
+	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
+		if !strings.EqualFold(name, "cfhttp") {
+			return
+		}
+
+		args := splitArgs(argsText)
+		if urlVal, ok := namedOrPositionalArg(args, "url", 0); ok {
+			if ref := findUntrustedScopeRef(urlVal); ref != "" {
+				msg := fmt.Sprintf("Potential SSRF: cfhttp() url references untrusted input %s. Validate against an allowlist of hosts/schemes.", ref)
+				out = append(out, fc.IssueAt(offset, msg, ref))
+			}
+		}
+	})
+
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// 4. INSECURE_COOKIE
+// ---------------------------------------------------------------------------
+
+func checkInsecureCookie(fc *FileContext) []report.Issue {
+	var out []report.Issue
+
+	for _, tag := range fc.Tags() {
+		if tag.Close || tag.Name != "cfcookie" {
+			continue
+		}
+
+		// Deleting a cookie (expires="now") does not expose a secret value.
+		if exp, ok := tag.Attr("expires"); ok && strings.EqualFold(strings.TrimSpace(exp), "now") {
+			continue
+		}
+
+		httpOnly, hasHTTPOnly := tag.Attr("httponly")
+		if !hasHTTPOnly || strings.EqualFold(strings.TrimSpace(httpOnly), "false") || strings.TrimSpace(httpOnly) == "0" {
+			out = append(out, fc.IssueAt(tag.Start,
+				"Insecure cookie: <cfcookie> should set httpOnly=\"true\" to prevent client-side script access.",
+				"cfcookie"))
+		}
+
+		secure, hasSecure := tag.Attr("secure")
+		if !hasSecure || strings.EqualFold(strings.TrimSpace(secure), "false") || strings.TrimSpace(secure) == "0" {
+			out = append(out, fc.IssueAt(tag.Start,
+				"Insecure cookie: <cfcookie> should set secure=\"true\" so it is only sent over HTTPS.",
+				"cfcookie"))
+		}
+	}
+
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// 5. WEAK_ENCRYPTION
+// ---------------------------------------------------------------------------
+
+var weakEncryptionAlgs = []string{"cfmx_compat", "des", "desede", "blowfish", "rc4", "arcfour"}
+
+func checkWeakEncryption(fc *FileContext) []report.Issue {
+	var out []report.Issue
+
+	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
+		lower := strings.ToLower(name)
+		algPos := 2
+
+		switch lower {
+		case "encrypt", "decrypt", "encryptbinary", "decryptbinary":
+		case "generatesecretkey":
+			algPos = 0
+		default:
+			return
+		}
+
+		args := splitArgs(argsText)
+
+		algArg, ok := namedOrPositionalArg(args, "algorithm", algPos)
+		if !ok {
+			return
+		}
+
+		algLit, ok := unquoteSimpleLiteral(algArg)
+		if !ok {
+			return
+		}
+
+		algLower := strings.ToLower(strings.TrimSpace(algLit))
+		if strings.Contains(algLower, "/ecb") {
+			msg := fmt.Sprintf("Weak cipher mode %q in %s(): ECB mode leaks patterns. Prefer AES/GCM or AES/CBC with a random IV.", algLit, name)
+			out = append(out, fc.IssueAt(offset, msg, algLit))
+
+			return
+		}
+
+		baseAlg, _, _ := strings.Cut(algLower, "/")
+		if slices.Contains(weakEncryptionAlgs, baseAlg) {
+			msg := fmt.Sprintf("Weak encryption algorithm %q in %s(). Prefer AES/GCM or AES/CBC.", algLit, name)
+			out = append(out, fc.IssueAt(offset, msg, algLit))
+		}
+	})
+
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// 6. INSECURE_APP_SETTINGS
+// ---------------------------------------------------------------------------
+
+func checkInsecureAppSettings(fc *FileContext) []report.Issue {
+	if !strings.EqualFold(filepath.Base(fc.Path), "Application.cfc") {
+		return nil
+	}
+
+	pr := fc.ParseResult()
+	if pr == nil {
+		return nil
+	}
+
+	var out []report.Issue
+
+	assigns := pr.Assignments()
+	for i := range assigns {
+		a := &assigns[i]
+		if a.Op != parser.AssignSet {
+			continue
+		}
+
+		target := strings.ToLower(a.Target)
+		val := strings.TrimSpace(a.ValueText(pr.Content))
+		valLit, _ := unquoteSimpleLiteral(val)
+
+		valNorm := strings.ToLower(valLit)
+		if valNorm == "" {
+			valNorm = strings.ToLower(val)
+		}
+
+		switch target {
+		case "this.sessioncookie":
+			out = append(out, checkSessionCookieStructLiteral(fc, a.At, val)...)
+		case "this.sessioncookie.httponly":
+			if valNorm == "false" || valNorm == "0" {
+				out = append(out, fc.IssueAt(a.At,
+					"Insecure Application.cfc setting: this.sessionCookie.httpOnly should be true.",
+					a.Target))
+			}
+		case "this.sessioncookie.secure":
+			if valNorm == "false" || valNorm == "0" {
+				out = append(out, fc.IssueAt(a.At,
+					"Insecure Application.cfc setting: this.sessionCookie.secure should be true.",
+					a.Target))
+			}
+		case "this.scriptprotect":
+			if valNorm == "none" || valNorm == "false" {
+				out = append(out, fc.IssueAt(a.At,
+					"Insecure Application.cfc setting: this.scriptProtect is disabled (\"none\").",
+					a.Target))
+			}
+		case "this.searchimplicitscopes":
+			if valNorm == "true" || valNorm == "1" {
+				out = append(out, fc.IssueAt(a.At,
+					"Insecure Application.cfc setting: this.searchImplicitScopes = true enables implicit scope lookup (scope injection risk).",
+					a.Target))
+			}
+		case "this.clientmanagement":
+			if valNorm == "true" || valNorm == "1" {
+				out = append(out, fc.IssueAt(a.At,
+					"Insecure Application.cfc setting: this.clientManagement = true enables legacy client scope storage.",
+					a.Target))
+			}
+		}
+	}
+
+	return out
+}
+
+func checkSessionCookieStructLiteral(fc *FileContext, at int, val string) []report.Issue {
+	s := strings.TrimSpace(val)
+	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
+		return nil
+	}
+
+	var out []report.Issue
+
+	for _, entry := range splitArgs(s[1 : len(s)-1]) {
+		k, v, ok := splitStructEntry(entry)
+		if !ok {
+			continue
+		}
+
+		keyLower := strings.ToLower(k)
+
+		valLit, _ := unquoteSimpleLiteral(v)
+		valNorm := strings.ToLower(valLit)
+
+		if valNorm == "" {
+			valNorm = strings.ToLower(strings.TrimSpace(v))
+		}
+
+		switch keyLower {
+		case "httponly":
+			if valNorm == "false" || valNorm == "0" {
+				out = append(out, fc.IssueAt(at,
+					"Insecure Application.cfc setting: this.sessionCookie.httpOnly should be true.",
+					"this.sessionCookie.httpOnly"))
+			}
+		case "secure":
+			if valNorm == "false" || valNorm == "0" {
+				out = append(out, fc.IssueAt(at,
+					"Insecure Application.cfc setting: this.sessionCookie.secure should be true.",
+					"this.sessionCookie.secure"))
+			}
+		}
+	}
+
+	return out
+}
+
+// splitStructEntry splits a struct literal entry with either a bare or quoted
+// key (`httpOnly: false`, `"httpOnly": false`, `'secure' = false`).
+func splitStructEntry(entry string) (key, val string, ok bool) {
+	s := strings.TrimSpace(entry)
+	if s == "" {
+		return "", "", false
+	}
+
+	if s[0] != '"' && s[0] != '\'' {
+		return splitNamedArg(s)
+	}
+
+	q := s[0]
+	end := 1
+
+	for end < len(s) && s[end] != q {
+		end++
+	}
+
+	if end >= len(s) {
+		return "", "", false
+	}
+
+	j := lex.SkipSpace(s, end+1)
+	if j >= len(s) || (s[j] != ':' && (s[j] != '=' || (j+1 < len(s) && s[j+1] == '='))) {
+		return "", "", false
+	}
+
+	return s[1:end], strings.TrimSpace(s[j+1:]), true
+}
+
+// ---------------------------------------------------------------------------
+// 7. UNSAFE_XML_PARSE
+// ---------------------------------------------------------------------------
+
+var unsafeJavaXMLFactories = []string{
+	"javax.xml.parsers.documentbuilderfactory",
+	"javax.xml.parsers.saxparserfactory",
+	"javax.xml.stream.xmlinputfactory",
+}
+
+func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
+	src := fc.Text()
+	hasXXEGuard := parser.IndexFold(src, "disallow-doctype-decl") >= 0
+
+	var out []report.Issue
+
+	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
+		lower := strings.ToLower(name)
+		switch lower {
+		case "xmlparse", "xmlsearch":
+			if ref := findUntrustedScopeRef(argsText); ref != "" {
+				msg := fmt.Sprintf("Potential XXE / XML injection: %s() receives untrusted input %s.", name, ref)
+				out = append(out, fc.IssueAt(offset, msg, ref))
+
+				return
+			}
+
+			if parser.IndexFold(argsText, "gethttprequestdata") >= 0 {
+				msg := fmt.Sprintf("Potential XXE: %s() parses raw HTTP request body from getHttpRequestData().", name)
+				out = append(out, fc.IssueAt(offset, msg, name))
+			}
+		case "createobject":
+			if hasXXEGuard {
+				return
+			}
+
+			args := splitArgs(argsText)
+			if len(args) < 2 {
+				return
+			}
+
+			kind, ok1 := unquoteSimpleLiteral(args[0])
+
+			class, ok2 := unquoteSimpleLiteral(args[1])
+			if !ok1 || !ok2 || !strings.EqualFold(kind, "java") {
+				return
+			}
+
+			classLower := strings.ToLower(strings.TrimSpace(class))
+			if slices.Contains(unsafeJavaXMLFactories, classLower) {
+				msg := fmt.Sprintf("Potential XXE: Java XML factory %q instantiated without disabling DOCTYPE declarations (disallow-doctype-decl).", class)
+				out = append(out, fc.IssueAt(offset, msg, class))
+			}
+		}
+	})
+
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// 8. HARDCODED_SECRET
+// ---------------------------------------------------------------------------
+
+var secretNameHints = []string{"password", "passwd", "secret", "apikey", "api_key", "privatekey", "private_key", "accesskey", "access_key"}
+
+var secretPlaceholders = map[string]bool{
+	"password": true, "secret": true, "changeme": true, "example": true,
+	"test": true, "dummy": true, "placeholder": true, "your_password": true,
+	"your-password": true, "your_api_key": true, "your-api-key": true,
+}
+
+func checkHardcodedSecret(fc *FileContext) []report.Issue {
+	// Skip test/spec files where fixture credentials are intentional.
+	baseLower := strings.ToLower(filepath.Base(fc.Path))
+	if strings.HasSuffix(baseLower, "test.cfc") || strings.HasSuffix(baseLower, "spec.cfc") {
+		return nil
+	}
+
+	var out []report.Issue
+
+	// A. <cfhttp|cfmail|cfldap|cfftp password="...">
+	for _, tag := range fc.Tags() {
+		if tag.Close {
+			continue
+		}
+
+		switch tag.Name {
+		case "cfhttp", "cfmail", "cfldap", "cfftp":
+			if pw, ok := tag.Attr("password"); ok && isHardcodedSecretValue(pw) {
+				msg := fmt.Sprintf("Potential hardcoded credential in <%s password=\"...\">; load secrets from environment variables or a secret store.", tag.Name)
+				out = append(out, fc.IssueAt(tag.Start, msg, "password"))
+			}
+		}
+	}
+
+	// B. Variable/property assignments to secret-like names with non-empty literal values.
+	if pr := fc.ParseResult(); pr != nil {
+		assigns := pr.Assignments()
+		for i := range assigns {
+			a := &assigns[i]
+			if a.Op != parser.AssignSet || !looksLikeSecretName(a.Target) {
+				continue
+			}
+
+			val := strings.TrimSpace(a.ValueText(pr.Content))
+
+			lit, ok := unquoteSimpleLiteral(val)
+			if !ok || !isHardcodedSecretValue(lit) {
+				continue
+			}
+
+			msg := fmt.Sprintf("Potential hardcoded secret assigned to %q; load secrets from environment variables or a secret store.", a.Target)
+			out = append(out, fc.IssueAt(a.At, msg, a.Target))
+		}
+	}
+
+	return out
+}
+
+func looksLikeSecretName(target string) bool {
+	// Check the last dotted segment (e.g. `variables.apiKey` -> `apikey`).
+	seg := target
+	if idx := strings.LastIndexByte(seg, '.'); idx >= 0 {
+		seg = seg[idx+1:]
+	}
+
+	lower := strings.ToLower(seg)
+	for _, hint := range secretNameHints {
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func isHardcodedSecretValue(val string) bool {
+	s := strings.TrimSpace(val)
+	if len(s) < 4 || strings.Contains(s, "#") {
+		return false
+	}
+
+	lower := strings.ToLower(s)
+	if secretPlaceholders[lower] {
+		return false
+	}
+
+	// Ignore repeated-character masks like "****" or "xxxx".
+	allSame := true
+
+	for i := 1; i < len(lower); i++ {
+		if lower[i] != lower[0] {
+			allSame = false
+
+			break
+		}
+	}
+
+	return !allSame
+}
