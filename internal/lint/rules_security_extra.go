@@ -70,11 +70,25 @@ func registerExtraSecurityRules(reg *Registry) {
 // Shared call & literal helpers for security and compatibility rules
 // ---------------------------------------------------------------------------
 
-// forEachCodeCall invokes fn for every function call in CFScript regions and in
-// tag-based <cfset>, <cfif>, <cfelseif>, and <cfreturn> expressions. When
+// forEachCodeCall invokes fn for every cached CodeCall in the file. When
 // allowMember is false, dotted member calls (obj.method()) are skipped.
 func forEachCodeCall(fc *FileContext, allowMember bool, fn func(name string, offset int, argsText string, isMember bool)) {
+	for _, c := range fc.CodeCalls() {
+		if !allowMember && c.IsMember {
+			continue
+		}
+
+		fn(c.Name, c.Offset, c.ArgsText, c.IsMember)
+	}
+}
+
+// collectCodeCalls scans CFScript regions, tag expressions (<cfset>, <cfif>,
+// <cfelseif>, <cfreturn>), and #...# interpolations inside <cfoutput> blocks
+// once per file.
+func collectCodeCalls(fc *FileContext) []CodeCall {
 	src := fc.Text()
+
+	var out []CodeCall
 
 	scanChunk := func(code string, baseOffset int) {
 		sc := parser.NewScriptScanner(code)
@@ -87,9 +101,14 @@ func forEachCodeCall(fc *FileContext, allowMember bool, fn func(name string, off
 			}
 
 			isMember := prev.Kind == parser.TokDot
-			if tok.Kind == parser.TokIdent && (allowMember || !isMember) && peekCode(sc).Kind == parser.TokLParen {
+			if tok.Kind == parser.TokIdent && peekCode(sc).Kind == parser.TokLParen {
 				if argsText, ok := readBalancedParenText(code, tok.Offset+len(tok.Value)); ok {
-					fn(tok.Value, baseOffset+tok.Offset, argsText, isMember)
+					out = append(out, CodeCall{
+						Name:     tok.Value,
+						Offset:   baseOffset + tok.Offset,
+						ArgsText: argsText,
+						IsMember: isMember,
+					})
 				}
 			}
 
@@ -108,7 +127,28 @@ func forEachCodeCall(fc *FileContext, allowMember bool, fn func(name string, off
 		scanChunk(reg.Text, base)
 	}
 
+	cfoutputDepth := 0
+	cfoutputStart := -1
+
 	for _, tag := range fc.Tags() {
+		if tag.Name == "cfoutput" {
+			if !tag.Close {
+				if cfoutputDepth == 0 {
+					cfoutputStart = tag.End
+				}
+
+				cfoutputDepth++
+			} else if cfoutputDepth > 0 {
+				cfoutputDepth--
+				if cfoutputDepth == 0 && cfoutputStart >= 0 && tag.Start > cfoutputStart {
+					scanPoundExprs(src[cfoutputStart:tag.Start], cfoutputStart, scanChunk)
+					cfoutputStart = -1
+				}
+			}
+
+			continue
+		}
+
 		if tag.Close {
 			continue
 		}
@@ -126,6 +166,77 @@ func forEachCodeCall(fc *FileContext, allowMember bool, fn func(name string, off
 				scanChunk(src[exprStart:exprEnd], exprStart)
 			}
 		}
+	}
+
+	return out
+}
+
+// scanPoundExprs scans `#expr#` interpolations inside a <cfoutput> body
+// (skipping `##` escapes and `<cf...>` tags) and passes each expression to fn.
+func scanPoundExprs(body string, baseOffset int, fn func(code string, base int)) {
+	n := len(body)
+	i := 0
+
+	for i < n {
+		// Skip CFML tags inside <cfoutput> so <cfset>/<cfif> aren't double-scanned.
+		if body[i] == '<' && i+3 < n && (body[i+1] == 'c' || body[i+1] == 'C') && (body[i+2] == 'f' || body[i+2] == 'F') {
+			end := i + 3
+			for end < n && body[end] != '>' {
+				end++
+			}
+
+			i = end + 1
+
+			continue
+		}
+
+		if body[i] == '#' {
+			if i+1 < n && body[i+1] == '#' {
+				i += 2
+
+				continue
+			}
+
+			j := i + 1
+			depth := 0
+
+		loopPound:
+			for j < n {
+				c := body[j]
+				if c == '"' || c == '\'' {
+					q := c
+					j++
+
+					for j < n && body[j] != q {
+						j++
+					}
+
+					j++
+
+					continue
+				}
+
+				switch {
+				case c == '(':
+					depth++
+				case c == ')' && depth > 0:
+					depth--
+				case c == '#' && depth == 0:
+					break loopPound
+				}
+
+				j++
+			}
+
+			if j < n && body[j] == '#' {
+				fn(body[i+1:j], baseOffset+i+1)
+				i = j + 1
+
+				continue
+			}
+		}
+
+		i++
 	}
 }
 

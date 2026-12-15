@@ -95,3 +95,45 @@ function second(employee) { return employee; }
 		}
 	}
 }
+
+func TestUnderscoreGenericArgumentAndCollectionDocReturn(t *testing.T) {
+	content := `component {
+	/**
+	 * @validationResult_generic cbvalidation.models.result.ValidationResult
+	 */
+	boolean function validate( required any validationResult ) {
+		return true;
+	}
+
+	/**
+	 * @return models.User[]
+	 */
+	array function listBracket() { return []; }
+
+	/**
+	 * @return array<models.User>
+	 */
+	array function listGeneric() { return []; }
+}`
+
+	pr := Parse(testURI, content)
+	if len(pr.Funcs) != 3 {
+		t.Fatalf("expected 3 functions, got %d", len(pr.Funcs))
+	}
+
+	if got := pr.Funcs[0].Arguments[0].Type; got != "cbvalidation.models.result.ValidationResult" {
+		t.Errorf("@validationResult_generic arg type = %q, want cbvalidation.models.result.ValidationResult", got)
+	}
+
+	if got := pr.Funcs[1].ElementComponent; got != "models.User" {
+		t.Errorf("@return models.User[] ElementComponent = %q, want models.User", got)
+	}
+
+	if got := pr.Funcs[1].DocReturn; got != "" {
+		t.Errorf("@return models.User[] DocReturn = %q, want empty", got)
+	}
+
+	if got := pr.Funcs[2].ElementComponent; got != "models.User" {
+		t.Errorf("@return array<models.User> ElementComponent = %q, want models.User", got)
+	}
+}

@@ -360,6 +360,41 @@ func (r *Resolver) untypedReceiverComponent(variable, lookupVar string, line uin
 	return comp
 }
 
+// resolveRecordReceiver resolves a dotted member receiver (e.g. `a.b`,
+// `arguments.appScope.cbBootstrap`, `application.functions.general`).
+func (r *Resolver) resolveRecordReceiver(variable, name string, scope parser.RefScope, line uint32, caller, funcName string, pr *parser.ParseResult, baseDir string, tr *callTrace, ctx lookupCtx) string {
+	// A keyed element read whose key holds a dot — drivers[form.type] —
+	// reads as a member to the scope split, and is the read it spells.
+	if elem := r.keyedReceiverElement(variable, line, caller, pr, baseDir, tr, ctx); elem != "" {
+		return elem
+	}
+
+	if comp := r.memberReceiver(variable, name, scope, line, caller, funcName, pr, baseDir, tr, ctx); comp != "" {
+		return comp
+	}
+
+	if t := r.threadAttributeComponent(pr, variable, ctx.call); t != "" {
+		tr.addf("resolved %q to %q via enclosing thread attribute", variable, t)
+
+		return t
+	}
+
+	if ctx.depth < maxAssignedDepth {
+		if aliased := lifecycleScopeAlias(variable, caller, pr); aliased != "" {
+			next := ctx
+			next.depth++
+
+			if comp, _ := r.receiverComponentD(aliased, line, "", funcName, pr, baseDir, tr, next); comp != "" {
+				tr.addf("resolved %q to %q via lifecycle scope alias %q", variable, comp, aliased)
+
+				return comp
+			}
+		}
+	}
+
+	return r.startupComponent(variable, baseDir, tr)
+}
+
 // receiverComponentD is receiverComponent with a lookupCtx: the depth of
 // assignments read to type a variable, which bounds `x = y.f()` through
 // `y = z.g()`, and the subclass a handoff reads on behalf of.
@@ -382,36 +417,7 @@ func (r *Resolver) receiverComponentD(variable string, line uint32, caller, func
 	}
 
 	if name, scope, record := parser.MemberReceiverName(variable); record {
-		// A keyed element read whose key holds a dot — drivers[form.type] —
-		// reads as a member to the scope split, and is the read it spells.
-		if elem := r.keyedReceiverElement(variable, line, caller, pr, baseDir, tr, ctx); elem != "" {
-			return elem, false
-		}
-
-		if comp := r.memberReceiver(variable, name, scope, line, caller, funcName, pr, baseDir, tr, ctx); comp != "" {
-			return comp, false
-		}
-
-		if t := r.threadAttributeComponent(pr, variable, ctx.call); t != "" {
-			tr.addf("resolved %q to %q via enclosing thread attribute", variable, t)
-
-			return t, false
-		}
-
-		if ctx.depth < maxAssignedDepth {
-			if aliased := lifecycleScopeAlias(variable, caller, pr); aliased != "" {
-				next := ctx
-				next.depth++
-
-				if comp, _ := r.receiverComponentD(aliased, line, "", funcName, pr, baseDir, tr, next); comp != "" {
-					tr.addf("resolved %q to %q via lifecycle scope alias %q", variable, comp, aliased)
-
-					return comp, false
-				}
-			}
-		}
-
-		return "", false
+		return r.resolveRecordReceiver(variable, name, scope, line, caller, funcName, pr, baseDir, tr, ctx), false
 	}
 
 	// Strip scope prefix for matching (VARIABLES.x -> x). Bracket-aware: a "."

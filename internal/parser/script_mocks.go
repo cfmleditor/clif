@@ -143,6 +143,11 @@ func docReturn(comment string) string {
 		end++
 	}
 
+	// `models.User[]` names an array of components, not a single component return.
+	if strings.HasPrefix(rest[end:], "[]") {
+		return ""
+	}
+
 	word := strings.Trim(rest[:end], ".")
 	if !strings.Contains(word, ".") {
 		line, _, _ := strings.Cut(rest, "\n")
@@ -163,6 +168,57 @@ func docReturn(comment string) string {
 	}
 
 	return word
+}
+
+// docReturnElement extracts the element component type from collection @return
+// annotations: `@return models.User[]` or `@return array<models.User>`.
+func docReturnElement(comment string) string {
+	_, after, ok := strings.Cut(comment, "@return")
+	if !ok {
+		return ""
+	}
+
+	rest := after
+	if strings.HasPrefix(rest, "s ") || strings.HasPrefix(rest, "s\t") {
+		rest = rest[1:]
+	}
+
+	if rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
+		return ""
+	}
+
+	rest = strings.TrimLeft(rest, " \t")
+
+	// Pattern 1: `array<models.User>`
+	const arrayPrefix = "array<"
+	if len(rest) > len(arrayPrefix) && strings.EqualFold(rest[:len(arrayPrefix)], arrayPrefix) {
+		inner := rest[len(arrayPrefix):]
+		if closeIdx := strings.IndexByte(inner, '>'); closeIdx > 0 {
+			candidate := strings.TrimSpace(inner[:closeIdx])
+			if isComponentType(candidate) {
+				return candidate
+			}
+		}
+
+		return ""
+	}
+
+	// Pattern 2: `models.User[]`
+	end := 0
+	for end < len(rest) && (isIdentPart(rest[end]) || rest[end] == '.') {
+		end++
+	}
+
+	if !strings.HasPrefix(rest[end:], "[]") {
+		return ""
+	}
+
+	candidate := strings.Trim(rest[:end], ".")
+	if isComponentType(candidate) {
+		return candidate
+	}
+
+	return ""
 }
 
 // MockPrefix marks a component a MockBox mock was made from:

@@ -239,6 +239,7 @@ variables.envSecret = getEnv("SECRET");
 
 func TestCompatRule_DateFormatUppercaseD(t *testing.T) {
 	src := `<cfset a = dateFormat(now(), "YYYY-MM-DD") />
+<cfoutput>#dateTimeFormat(now(), "DD-mmm-yyyy")#</cfoutput>
 <cfscript>
 b = dateTimeFormat(dt, "DD/MM/YYYY HH:nn:ss");
 c = dt.dateFormat("DD-mmm-yyyy");
@@ -249,8 +250,8 @@ ok3 = dateFormat(now(), "medium");
 `
 
 	got := runSecurityRule(t, "DATEFORMAT_UPPERCASE_D", "Dates.cfc", src)
-	if len(got) != 3 {
-		t.Fatalf("expected 3 DATEFORMAT_UPPERCASE_D findings, got %d: %v", len(got), got)
+	if len(got) != 4 {
+		t.Fatalf("expected 4 DATEFORMAT_UPPERCASE_D findings, got %d: %v", len(got), got)
 	}
 }
 

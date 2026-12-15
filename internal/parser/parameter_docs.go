@@ -19,14 +19,22 @@ func applyParameterDocs(comment string, args []Argument) {
 			continue
 		}
 
-		name, kind, ok := strings.Cut(annotation[:end], ".")
+		tag := annotation[:end]
+
+		name, kind, ok := strings.Cut(tag, ".")
 		if ok && strings.EqualFold(kind, "inject") {
 			applyInjectDoc(name, strings.TrimSpace(annotation[end:]), args)
 
 			continue
 		}
 
-		if !ok || !strings.EqualFold(kind, "doc_generic") {
+		isGeneric := ok && strings.EqualFold(kind, "doc_generic")
+		if !isGeneric && len(tag) > len("_generic") && strings.EqualFold(tag[len(tag)-len("_generic"):], "_generic") {
+			name = tag[:len(tag)-len("_generic")]
+			isGeneric = true
+		}
+
+		if !isGeneric {
 			continue
 		}
 

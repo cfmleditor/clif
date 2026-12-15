@@ -75,8 +75,20 @@ func tagSharedAssignIndex(s string) []int {
 	}
 
 	nameEnd := nameStart + 1
-	for nameEnd < len(s) && lex.IsIdent(s[nameEnd]) {
-		nameEnd++
+	for nameEnd < len(s) {
+		if lex.IsIdent(s[nameEnd]) {
+			nameEnd++
+
+			continue
+		}
+
+		if s[nameEnd] == '.' && nameEnd+1 < len(s) && (lex.IsWordStart(s[nameEnd+1]) || s[nameEnd+1] == '$') {
+			nameEnd += 2
+
+			continue
+		}
+
+		break
 	}
 
 	eq := lex.SkipRegexpSpace(s, nameEnd)
@@ -207,17 +219,24 @@ type startupAssign struct {
 	component     string // source-verified immediate Injector result
 }
 
-// splitSharedScope splits "REQUEST.context" into its lowercased key, or reports
-// that variable is not a shared-scope variable of one segment.
+// splitSharedScope splits "REQUEST.context" or "application.functions.general"
+// into its lowercased key, or reports that variable is not a shared-scope path.
 func splitSharedScope(variable string) (string, bool) {
 	scope, name, ok := strings.Cut(variable, ".")
-	if !ok || name == "" || strings.ContainsAny(name, ".[(") {
+	if !ok || name == "" || strings.ContainsAny(name, "[(") {
 		return "", false
 	}
 
 	scope = strings.ToLower(scope)
 	if !slices.Contains(sharedScopes, scope) {
 		return "", false
+	}
+
+	// Reject empty segments like "application..a" or trailing dot "application.a.".
+	for seg := range strings.SplitSeq(name, ".") {
+		if seg == "" {
+			return "", false
+		}
 	}
 
 	return scope + "." + strings.ToLower(name), true
@@ -451,7 +470,30 @@ func sharedAssignments(content, dir string) []startupAssign {
 		}
 
 		name := cursor.NextSkipComments()
-		if name.Kind != parser.TokIdent || cursor.NextSkipComments().Kind != parser.TokEquals || cursor.PeekSkipComments().Kind == parser.TokEquals {
+		if name.Kind != parser.TokIdent {
+			continue
+		}
+
+		keyBuf := strings.Builder{}
+		keyBuf.WriteString(t.Value)
+		keyBuf.WriteByte('.')
+		keyBuf.WriteString(name.Value)
+
+		for cursor.PeekSkipComments().Kind == parser.TokDot {
+			cursor.NextSkipComments()
+
+			seg := cursor.NextSkipComments()
+			if seg.Kind != parser.TokIdent {
+				keyBuf.Reset()
+
+				break
+			}
+
+			keyBuf.WriteByte('.')
+			keyBuf.WriteString(seg.Value)
+		}
+
+		if keyBuf.Len() == 0 || cursor.NextSkipComments().Kind != parser.TokEquals || cursor.PeekSkipComments().Kind == parser.TokEquals {
 			continue
 		}
 
@@ -459,7 +501,7 @@ func sharedAssignments(content, dir string) []startupAssign {
 
 		end := assignEnd(content[start:], ';')
 		if end >= 0 {
-			out = append(out, startupAssign{key: strings.ToLower(t.Value + "." + name.Value), rhs: strings.TrimSpace(content[start : start+end]), dir: dir})
+			out = append(out, startupAssign{key: strings.ToLower(keyBuf.String()), rhs: strings.TrimSpace(content[start : start+end]), dir: dir})
 		}
 	}
 

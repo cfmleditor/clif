@@ -206,6 +206,10 @@ func (r *Resolver) returnComponentOfWithVisiting(fd *parser.FunctionDef, depth i
 		return p
 	}
 
+	if ret := r.superOverrideReturn(fd, depth, budget, startupVisiting); ret != "" {
+		return ret
+	}
+
 	// An inferred $any, with nothing declared, is still the answer; a doc
 	// comment is not a contract, so it does not outrank one.
 	if fd.ReturnComponent != "" {
@@ -221,6 +225,80 @@ func (r *Resolver) returnComponentOfWithVisiting(fd *parser.FunctionDef, depth i
 	}
 
 	return r.aboveDeclaring(fd, fd.ReturnType)
+}
+
+// superOverrideReturn inherits the parent method's return component when an
+// untyped override delegates via `return super.<sameMethod>(...)`.
+func (r *Resolver) superOverrideReturn(fd *parser.FunctionDef, depth int, budget *int, startupVisiting map[string]bool) string {
+	if fd == nil || !fd.URI.IsFile() || depth >= 8 {
+		return ""
+	}
+
+	if fd.ReturnType != "" && !strings.EqualFold(fd.ReturnType, "any") {
+		return ""
+	}
+
+	if fd.ReturnComponent != "" && fd.ReturnComponent != "$any" {
+		return ""
+	}
+
+	cfcPath := fileuri.Path(fd.URI)
+
+	info := r.sourceInfo(cfcPath)
+	if info.content == "" || !mentions(info.content, "super") {
+		return ""
+	}
+
+	body, _, ok := scriptFunction(allTokens(info.content), fd.Name, int(fd.Line))
+	if !ok || !bodyReturnsSuperSameMethod(body, fd.Name) {
+		return ""
+	}
+
+	ext, ok := r.declaredExtendsOf(cfcPath, fd.URI)
+	if !ok || ext == "" {
+		return ""
+	}
+
+	parent := r.ComponentPath(ext, filepath.Dir(cfcPath))
+	if parent == "" || strings.EqualFold(parent, cfcPath) {
+		return ""
+	}
+
+	parentFD := r.LookupFuncWithExtends(parent, fd.Name)
+	if parentFD == nil || parentFD == fd {
+		return ""
+	}
+
+	ret := r.returnComponentOfWithVisiting(parentFD, depth+1, budget, startupVisiting)
+	if ret == "" || ret == "$any" {
+		return ""
+	}
+
+	return ret
+}
+
+func bodyReturnsSuperSameMethod(body []parser.Token, methodName string) bool {
+	found := false
+
+	for i := 0; i+4 < len(body); i++ {
+		if body[i].Kind != parser.TokIdent || !strings.EqualFold(body[i].Value, "return") {
+			continue
+		}
+
+		if body[i+1].Kind == parser.TokIdent && strings.EqualFold(body[i+1].Value, "super") &&
+			body[i+2].Kind == parser.TokDot &&
+			body[i+3].Kind == parser.TokIdent && strings.EqualFold(body[i+3].Value, methodName) &&
+			body[i+4].Kind == parser.TokLParen {
+			found = true
+
+			continue
+		}
+
+		// If another return statement returns something else, do not assume.
+		return false
+	}
+
+	return found
 }
 
 // producerReturn is the component a function that declares none returns, as

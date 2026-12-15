@@ -515,6 +515,10 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 				return comp
 			}
 
+			if comp := r.localStructMapElement(k[1], caller, pr, baseDir); comp != "" {
+				return comp
+			}
+
 			// A native handle's struct-notation element, as its contract
 			// states it: a MongoDB database handle's db["coll"].
 			return r.nativeElementOf(k[1], conv.Uint32(header), caller, pr, baseDir, lookupCtx{depth: depth, leaf: leaf})
@@ -651,6 +655,10 @@ func (r *Resolver) methodElement(comp, method, arguments, baseDir string) string
 	// field, and the file's own assignments fill it — a local assigned an
 	// empty array, appended with values, assigned to the field.
 	if elem := r.builtFieldElement(fd); elem != "" {
+		return elem
+	}
+
+	if elem := r.builtStructMapElement(fd); elem != "" {
 		return elem
 	}
 

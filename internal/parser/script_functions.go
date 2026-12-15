@@ -211,15 +211,16 @@ func (p *scriptParser) parseFunction(startTok Token, access string, returnType s
 	nameLine, nameCol, nameEndCol := p.tokenNameRange(nameTok)
 
 	p.funcs = append(p.funcs, FunctionDef{
-		Name:       nameTok.Value,
-		URI:        uriFromString(p.fileURI),
-		Line:       conv.Uint32(funcLine),
-		NameLine:   nameLine,
-		NameCol:    nameCol,
-		NameEndCol: nameEndCol,
-		Arguments:  args,
-		ReturnType: returnType,
-		DocReturn:  docReturn(docComment),
+		Name:             nameTok.Value,
+		URI:              uriFromString(p.fileURI),
+		Line:             conv.Uint32(funcLine),
+		NameLine:         nameLine,
+		NameCol:          nameCol,
+		NameEndCol:       nameEndCol,
+		Arguments:        args,
+		ReturnType:       returnType,
+		DocReturn:        docReturn(docComment),
+		ElementComponent: docReturnElement(docComment),
 	})
 
 	// Process body: set inFunc scope, parse assignments, then clear

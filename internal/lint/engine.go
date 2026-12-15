@@ -173,8 +173,31 @@ type FileContext struct {
 	querySyntaxOnce sync.Once
 	querySyntax     *querySyntaxAnalysis
 
+	codeCallsOnce sync.Once
+	codeCalls     []CodeCall
+
 	treeOnce sync.Once
 	tree     *sitter.Tree
+}
+
+// CodeCall is one function or method call in CFScript, tag expressions
+// (<cfset>, <cfif>, <cfelseif>, <cfreturn>), or #...# interpolations inside
+// <cfoutput> blocks.
+type CodeCall struct {
+	Name     string
+	Offset   int
+	ArgsText string
+	IsMember bool
+}
+
+// CodeCalls returns all function and method calls in the file, computed once
+// and cached on FileContext.
+func (fc *FileContext) CodeCalls() []CodeCall {
+	fc.codeCallsOnce.Do(func() {
+		fc.codeCalls = collectCodeCalls(fc)
+	})
+
+	return fc.codeCalls
 }
 
 // functionScopes lazily analyzes every FunctionSpan in the file once so all

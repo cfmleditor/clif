@@ -7,7 +7,7 @@ import (
 
 // oracleTagSharedAssign is the expression tagSharedAssignIndex replaced, kept
 // as the oracle it is held to, as the shapes in expression_shapes_test.go are.
-var oracleTagSharedAssign = regexp.MustCompile(`(?i)^<cfset\s+(request|session|application|server)\.([A-Za-z_$][\w$]*)\s*=`)
+var oracleTagSharedAssign = regexp.MustCompile(`(?i)^<cfset\s+(request|session|application|server)\.([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*=`)
 
 func init() {
 	expressionShapes["tagSharedAssign"] = expressionShape{
