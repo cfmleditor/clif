@@ -241,7 +241,7 @@ func scanHashXSS(fc *FileContext, body string, baseOffset int) []report.Issue {
 
 			if j < n && body[j] == '#' {
 				expr := body[i+1 : j]
-				if ref := findUntrustedScopeRef(expr); ref != "" && !hasSafeWrapper(expr, xssSafeWrappers) {
+				if ref := findTaintedRef(fc, baseOffset+i, expr, taintXSS); ref != "" && !hasSafeWrapper(expr, xssSafeWrappers) {
 					msg := fmt.Sprintf("Potential XSS: unescaped %s inside <cfoutput>. Wrap with encodeForHTML() or an appropriate ESAPI encoder.", ref)
 					out = append(out, fc.IssueAt(baseOffset+i, msg, ref))
 				}
@@ -274,7 +274,7 @@ func checkOpenRedirectCFLocation(fc *FileContext) []report.Issue {
 		}
 
 		if val, ok := tag.Attr("url"); ok {
-			if ref := findUntrustedScopeRef(val); ref != "" {
+			if ref := findTaintedRef(fc, tag.Start, val, taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Potential open redirect: <cflocation> url references untrusted input %s. Validate against an allowlist of destinations.", ref)
 				out = append(out, fc.IssueAt(tag.Start, msg, ref))
 			}
@@ -312,7 +312,7 @@ func checkCommandInjectionCFExecute(fc *FileContext) []report.Issue {
 
 		for _, attr := range []string{"name", "arguments"} {
 			if val, ok := tag.Attr(attr); ok {
-				if ref := findUntrustedScopeRef(val); ref != "" {
+				if ref := findTaintedRef(fc, tag.Start, val, taintGeneric); ref != "" {
 					msg := fmt.Sprintf("Potential command injection: <cfexecute %s> references untrusted input %s.", attr, ref)
 					out = append(out, fc.IssueAt(tag.Start, msg, ref))
 
@@ -355,7 +355,7 @@ func checkPathTraversalFileOp(fc *FileContext) []report.Issue {
 
 		for _, attr := range attrs {
 			if val, ok := tag.Attr(attr); ok {
-				if ref := findUntrustedScopeRef(val); ref != "" && !hasSafeWrapper(val, pathSafeWrappers) {
+				if ref := findTaintedRef(fc, tag.Start, val, taintPath); ref != "" && !hasSafeWrapper(val, pathSafeWrappers) {
 					msg := fmt.Sprintf("Potential path traversal: <%s %s> references untrusted input %s. Sanitize with getFileFromPath() or validate against an allowlist.", tag.Name, attr, ref)
 					out = append(out, fc.IssueAt(tag.Start, msg, ref))
 
@@ -506,6 +506,13 @@ func scanScriptCallUntrusted(
 ) []report.Issue {
 	var out []report.Issue
 
+	kind := taintGeneric
+	if len(safeWrappers) > 0 && &safeWrappers[0] == &xssSafeWrappers[0] {
+		kind = taintXSS
+	} else if len(safeWrappers) > 0 && &safeWrappers[0] == &pathSafeWrappers[0] {
+		kind = taintPath
+	}
+
 	sc := parser.NewScriptScanner(code)
 	prev := parser.Token{Kind: parser.TokEOF}
 
@@ -518,7 +525,7 @@ func scanScriptCallUntrusted(
 		if tok.Kind == parser.TokIdent && prev.Kind != parser.TokDot &&
 			strings.EqualFold(tok.Value, fnLower) && peekCode(sc).Kind == parser.TokLParen {
 			if argsText, ok := readBalancedParenText(code, tok.Offset+len(tok.Value)); ok {
-				if ref := findUntrustedScopeRef(argsText); ref != "" && !hasSafeWrapper(argsText, safeWrappers) {
+				if ref := findTaintedRef(fc, baseOffset+tok.Offset, argsText, kind); ref != "" && !hasSafeWrapper(argsText, safeWrappers) {
 					out = append(out, fc.IssueAt(baseOffset+tok.Offset, msgFn(ref), ref))
 				}
 			}

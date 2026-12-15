@@ -429,7 +429,7 @@ func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
 			return
 		}
 
-		if ref := findUntrustedScopeRef(argsText); ref != "" {
+		if ref := findTaintedRef(fc, offset, argsText, taintGeneric); ref != "" {
 			msg := fmt.Sprintf("Remote code execution risk: %s() evaluates untrusted input %s.", name, ref)
 			out = append(out, fc.IssueAt(offset, msg, name))
 
@@ -453,7 +453,7 @@ func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
 		}
 
 		if tmpl, ok := tag.Attr("template"); ok {
-			if ref := findUntrustedScopeRef(tmpl); ref != "" {
+			if ref := findTaintedRef(fc, tag.Start, tmpl, taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Remote/local file inclusion risk: <cfinclude template> references untrusted input %s.", ref)
 				out = append(out, fc.IssueAt(tag.Start, msg, ref))
 			}
@@ -506,7 +506,7 @@ func scanScriptIncludes(fc *FileContext, code string, baseOffset int) []report.I
 				exprEnd++
 			}
 
-			if ref := findUntrustedScopeRef(code[exprStart:exprEnd]); ref != "" {
+			if ref := findTaintedRef(fc, baseOffset+tok.Offset, code[exprStart:exprEnd], taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Remote/local file inclusion risk: include statement references untrusted input %s.", ref)
 				out = append(out, fc.IssueAt(baseOffset+tok.Offset, msg, ref))
 			}
@@ -529,7 +529,7 @@ func checkSSRFCHttp(fc *FileContext) []report.Issue {
 		}
 
 		if urlVal, ok := tag.Attr("url"); ok {
-			if ref := findUntrustedScopeRef(urlVal); ref != "" {
+			if ref := findTaintedRef(fc, tag.Start, urlVal, taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Potential SSRF: <cfhttp url> references untrusted input %s. Validate against an allowlist of hosts/schemes.", ref)
 				out = append(out, fc.IssueAt(tag.Start, msg, ref))
 			}
@@ -543,7 +543,7 @@ func checkSSRFCHttp(fc *FileContext) []report.Issue {
 
 		args := splitArgs(argsText)
 		if urlVal, ok := namedOrPositionalArg(args, "url", 0); ok {
-			if ref := findUntrustedScopeRef(urlVal); ref != "" {
+			if ref := findTaintedRef(fc, offset, urlVal, taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Potential SSRF: cfhttp() url references untrusted input %s. Validate against an allowlist of hosts/schemes.", ref)
 				out = append(out, fc.IssueAt(offset, msg, ref))
 			}
@@ -803,7 +803,7 @@ func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
 		lower := strings.ToLower(name)
 		switch lower {
 		case "xmlparse", "xmlsearch":
-			if ref := findUntrustedScopeRef(argsText); ref != "" {
+			if ref := findTaintedRef(fc, offset, argsText, taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Potential XXE / XML injection: %s() receives untrusted input %s.", name, ref)
 				out = append(out, fc.IssueAt(offset, msg, ref))
 

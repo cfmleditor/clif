@@ -7,9 +7,16 @@ import (
 	"github.com/cfmleditor/clif/internal/fileuri"
 )
 
-// parseBodyVarDecl handles: var name = expr inside a function body.
+// parseBodyVarDecl handles: var name = expr, var { a, b } = expr, and
+// var [ a, b ] = expr inside a function body.
 func (p *scriptParser) parseBodyVarDecl(varTok Token) {
 	nameTok := p.sc.NextSkipComments()
+	if nameTok.Kind == TokLBrace || nameTok.Kind == TokLBracket {
+		p.parseDestructuringVarDecl(nameTok, ScopeLocal, 0)
+
+		return
+	}
+
 	if nameTok.Kind != TokIdent {
 		return
 	}

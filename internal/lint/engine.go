@@ -176,6 +176,9 @@ type FileContext struct {
 	codeCallsOnce sync.Once
 	codeCalls     []CodeCall
 
+	taintOnce sync.Once
+	taint     *fileTaintMap
+
 	treeOnce sync.Once
 	tree     *sitter.Tree
 }

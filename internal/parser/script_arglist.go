@@ -39,13 +39,10 @@ func (p *scriptParser) parseArgs(recordDeclarations bool) ([]Argument, int, map[
 			continue
 		}
 
+		tok, isRest := p.nextArgStartToken(tok)
 		if tok.Kind != TokIdent {
 			continue
 		}
-
-		var required bool
-
-		var typeName, name string
 
 		// Stack-backed array of 3 because the loop below stops there: an argument
 		// is at most `required type name`.
@@ -82,22 +79,7 @@ func (p *scriptParser) parseArgs(recordDeclarations bool) ([]Argument, int, map[
 			}
 		}
 
-		switch len(idents) {
-		case 1:
-			name = idents[0]
-		case 2:
-			if identEq(idents[0], "required") {
-				required = true
-				name = idents[1]
-			} else {
-				typeName = idents[0]
-				name = idents[1]
-			}
-		case 3:
-			required = identEq(idents[0], "required")
-			typeName = idents[1]
-			name = idents[2]
-		}
+		required, typeName, name := argTypeAndName(idents, isRest)
 
 		var defaultExpr *string
 
@@ -184,4 +166,58 @@ func (p *scriptParser) skipDefault() (string, bool) {
 			// Any other token is passed over.
 		}
 	}
+}
+
+// argTypeAndName splits the 1–3 identifier tokens of a parameter declaration
+// (`name`, `required name`, `type name`, `required type name`) and defaults
+// rest parameters (`...args`) to type "array".
+func argTypeAndName(idents []string, isRest bool) (required bool, typeName, name string) {
+	switch len(idents) {
+	case 1:
+		name = idents[0]
+	case 2:
+		if identEq(idents[0], "required") {
+			required = true
+			name = idents[1]
+		} else {
+			typeName = idents[0]
+			name = idents[1]
+		}
+	case 3:
+		required = identEq(idents[0], "required")
+		typeName = idents[1]
+		name = idents[2]
+	}
+
+	if isRest && typeName == "" {
+		typeName = "array"
+	}
+
+	return required, typeName, name
+}
+
+// nextArgStartToken resolves a leading `...` rest prefix on an argument,
+// returning the argument's first identifier token and whether it was a rest param.
+func (p *scriptParser) nextArgStartToken(tok Token) (Token, bool) {
+	if tok.Kind == TokDot && p.consumeRestDots() {
+		return p.sc.NextSkipComments(), true
+	}
+
+	return tok, false
+}
+
+// consumeRestDots consumes the remaining two dots of a `...rest` parameter
+// after the caller has already read the first TokDot.
+func (p *scriptParser) consumeRestDots() bool {
+	saved := *p.sc
+	second := p.sc.NextSkipComments()
+	third := p.sc.NextSkipComments()
+
+	if second.Kind == TokDot && third.Kind == TokDot {
+		return true
+	}
+
+	*p.sc = saved
+
+	return false
 }

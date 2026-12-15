@@ -544,9 +544,16 @@ func (p *scriptParser) fileLinks(links []DocumentLink) {
 	p.funcLinks = extractLinksByScope(links, p.scopes, p.funcLinks, &p.links)
 }
 
-// parseVarDecl handles: var name = expr.
+// parseVarDecl handles: var name = expr, var { a, b } = expr, and
+// var [ a, b ] = expr.
 func (p *scriptParser) parseVarDecl(tok Token) {
 	nameTok := p.sc.NextSkipComments()
+	if nameTok.Kind == TokLBrace || nameTok.Kind == TokLBracket {
+		p.parseDestructuringVarDecl(nameTok, ScopeLocal, 0)
+
+		return
+	}
+
 	if nameTok.Kind != TokIdent {
 		return
 	}
