@@ -205,14 +205,25 @@ func (r *Resolver) isDistinctiveMember(call *parser.CallSite, reason string) boo
 		return false
 	}
 
-	defs := r.Index.Lookup(call.FuncName)
-	if len(defs) != 1 {
+	var only *parser.FunctionDef
+
+	for _, d := range r.Index.Lookup(call.FuncName) {
+		if frameworkapi.IsStub(cfpath.FromURI(string(d.URI))) {
+			continue
+		}
+
+		if only != nil {
+			return false
+		}
+
+		only = d
+	}
+
+	if only == nil {
 		return false
 	}
 
-	file := cfpath.FromURI(string(defs[0].URI))
-
-	return strings.EqualFold(filepath.Ext(file), ".cfc") && !frameworkapi.IsStub(file)
+	return strings.EqualFold(filepath.Ext(cfpath.FromURI(string(only.URI))), ".cfc")
 }
 
 // distinctiveGuard is isDistinctiveMember but for how many components declare
