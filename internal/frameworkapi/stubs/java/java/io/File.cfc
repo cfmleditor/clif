@@ -9,7 +9,7 @@
 	<cffunction name="delete" output="false"></cffunction>
 	<cffunction name="mkdir" output="false"></cffunction>
 	<cffunction name="mkdirs" output="false"></cffunction>
-	<cffunction name="listFiles" output="false"></cffunction>
+	<cffunction name="listFiles" output="false" returntype="java.io.File[]"></cffunction>
 	<cffunction name="list" output="false"></cffunction>
 	<cffunction name="isDirectory" output="false"></cffunction>
 	<cffunction name="isFile" output="false"></cffunction>

@@ -1097,7 +1097,9 @@ func (r *Resolver) argumentExprComponentSource(expr []parser.Token, line uint32,
 		if comp == "" {
 			// The variable of a loop around the call holds the loop's elements:
 			// `for ( var e in found ) { save( e ); }` passes what found holds.
-			comp = r.loopElement(&parser.CallSite{Variable: name, Line: line}, pr, dir, nil)
+			// depth=1 prevents re-entering caller-based argument inference from
+			// inside a loop collection expression.
+			comp = r.loopElementD(&parser.CallSite{Variable: name, Line: line}, pr, dir, nil, 1)
 		}
 
 		if comp == "" {
