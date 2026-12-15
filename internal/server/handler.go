@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cfmleditor/clif/internal/cache"
@@ -44,7 +46,103 @@ func docOf(params []byte) string {
 }
 
 // Handler returns a jsonrpc2.Handler that dispatches LSP method calls.
+//
+// A request the editor cancels ($/cancelRequest) has its context cancelled,
+// which the slow handlers watch; it is answered with RequestCancelled. A
+// handler sees the cancel only once it has released the read loop
+// (releaseReadLoop): until then nothing behind it is read, the cancel
+// included, and its answer is on its way anyway.
 func (s *Server) Handler() jsonrpc2.Handler {
+	return cancellable(s.dispatch())
+}
+
+// cancellable gives each request a context that $/cancelRequest cancels,
+// and answers a request cancelled before its handler finished with
+// RequestCancelled, as the protocol asks, rather than with whatever partial
+// answer the handler stopped at.
+//
+// Not protocol.CancelHandler, which derives the request's context with
+// context.WithCancel from the one jsonrpc2 passes in. That context is the
+// library's own type, recycled once the request is answered, so WithCancel
+// watches it from a goroutine of its own; the goroutine could call Done on a
+// recycled request, whose parent is nil, and the server panicked ("cannot
+// create context from nil parent"), one run in thirty of
+// TestTheServerTracesAtTheEditorsLevel. context.WithoutCancel keeps the
+// request's values (Async's release token among them) and gives WithCancel
+// nothing to watch.
+func cancellable(handler jsonrpc2.Handler) jsonrpc2.Handler {
+	var (
+		mu       sync.Mutex
+		handling = map[jsonrpc2.ID]context.CancelFunc{}
+	)
+
+	return func(ctx context.Context, req *jsonrpc2.Request) (any, error) {
+		if req.Method() == protocol.MethodCancelRequest {
+			if id, ok := cancelledID(req.Params()); ok {
+				mu.Lock()
+				cancel := handling[id]
+				mu.Unlock()
+
+				if cancel != nil {
+					cancel()
+				}
+			}
+
+			return nil, nil
+		}
+
+		if !req.IsCall() {
+			return handler(ctx, req)
+		}
+
+		id := req.ID()
+		reqCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+
+		mu.Lock()
+		handling[id] = cancel
+		mu.Unlock()
+
+		defer func() {
+			mu.Lock()
+			delete(handling, id)
+			mu.Unlock()
+			cancel()
+		}()
+
+		result, err := handler(reqCtx, req)
+		if reqCtx.Err() != nil {
+			return nil, protocol.ErrRequestCancelled
+		}
+
+		return result, err
+	}
+}
+
+// cancelledID is the id a $/cancelRequest names: a number or a string.
+func cancelledID(rawParams []byte) (jsonrpc2.ID, bool) {
+	var params struct {
+		ID jsontext.Value `json:"id"`
+	}
+
+	if err := json.Unmarshal(rawParams, &params); err != nil || len(params.ID) == 0 {
+		return jsonrpc2.ID{}, false
+	}
+
+	var str string
+	if json.Unmarshal(params.ID, &str) == nil {
+		return jsonrpc2.NewStringID(str), true
+	}
+
+	var num int64
+	if json.Unmarshal(params.ID, &num) == nil {
+		return jsonrpc2.NewNumberID(num), true
+	}
+
+	return jsonrpc2.ID{}, false
+}
+
+// dispatch is the handler of every method, by name.
+func (s *Server) dispatch() jsonrpc2.Handler {
 	return func(ctx context.Context, req *jsonrpc2.Request) (result any, err error) {
 		start := time.Now()
 
@@ -69,6 +167,7 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			}
 
 			s.traceLSPRequest(req, result, err, dur)
+			s.logTrace(req, result, err, dur)
 		}()
 
 		switch req.Method() {
@@ -109,6 +208,14 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleDefinition(ctx, req.Params())
 		case protocol.MethodTextDocumentImplementation:
 			return s.handleImplementation(ctx, req.Params())
+		case protocol.MethodSetTrace:
+			s.handleSetTrace(req.Params())
+
+			return nil, nil
+		case protocol.MethodWindowWorkDoneProgressCancel:
+			s.handleWorkDoneProgressCancel(req.Params())
+
+			return nil, nil
 		case protocol.MethodTextDocumentDiagnostic:
 			return s.handleDocumentDiagnostic(ctx, req.Params())
 		case protocol.MethodWorkspaceDiagnostic:
@@ -145,6 +252,8 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleSelectionRange(ctx, req.Params())
 		case protocol.MethodTextDocumentLinkedEditingRange:
 			return s.handleLinkedEditingRange(ctx, req.Params())
+		case protocol.MethodTextDocumentInlineCompletion:
+			return s.handleInlineCompletion(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensFull:
 			return s.handleSemanticTokensFull(ctx, req.Params())
 		case protocol.MethodTextDocumentSemanticTokensFullDelta:
@@ -197,6 +306,10 @@ func (s *Server) Handler() jsonrpc2.Handler {
 			return s.handleDidChangeConfiguration(ctx, req.Params())
 		case protocol.MethodWorkspaceDidChangeWatchedFiles:
 			return s.handleDidChangeWatchedFiles(ctx, req.Params())
+		case protocol.MethodWorkspaceDidCreateFiles, protocol.MethodWorkspaceDidDeleteFiles, protocol.MethodWorkspaceDidRenameFiles:
+			s.handleFileOperations(ctx, req.Method(), req.Params())
+
+			return nil, nil
 		case protocol.MethodWorkspaceWillRenameFiles:
 			return s.handleWillRenameFiles(ctx, req.Params())
 		case protocol.MethodWorkspaceExecuteCommand:
@@ -218,8 +331,10 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.completionDefer = clientDefers(params.Capabilities)
 	s.codeActionResolve = clientResolvesCodeActionEdits(params.Capabilities)
 	s.inlayHintResolve = clientResolvesInlayHintTooltips(params.Capabilities)
+	s.inlineCompletion = clientShowsInlineCompletions(params.Capabilities)
 	s.refreshes = clientRefreshes(params.Capabilities)
 	s.pullDiagnostics = clientPullsDiagnostics(&params.Capabilities)
+	s.traceLevel.Store(traceLevelOf(params.Trace))
 	s.workDoneProgress = clientShowsProgress(params.Capabilities)
 	s.stubContent = clientFetchesContent(params.Capabilities)
 	s.clientConfiguration = params.Capabilities.Workspace != nil && params.Capabilities.Workspace.Configuration != nil && *params.Capabilities.Workspace.Configuration
@@ -303,6 +418,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 		cflog.Bool("inlayHints", s.Features.InlayHints),
 		cflog.Bool("rename", s.Features.Rename),
 		cflog.Bool("semanticTokens", s.Features.SemanticTokens),
+		cflog.Bool("inlineCompletion", s.Features.InlineCompletion),
 		cflog.Bool("watchedFiles", s.Features.WatchedFiles),
 		cflog.Bool("rangeFormatting", s.Features.RangeFormatting),
 		cflog.Bool("routesConfigured", s.Routes.Enabled()))
@@ -910,11 +1026,21 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 		// Shown, for an external subprocess scan, on a token the client
 		// created: one it never asked for was a $/progress a strict client
 		// rejects.
-		p := s.startProgress(scanCtx, "Lint", filepath.Base(filePath), nil)
+		// Cancellable: a scan abandoned publishes nothing, and the next save
+		// lints again.
+		progressCtx, cancel := context.WithCancel(scanCtx)
+		p := s.startProgress(progressCtx, "Lint", filepath.Base(filePath), nil, cancel)
 
-		diags, err = linter.Scan(scanCtx, filePath)
+		diags, err = linter.Scan(progressCtx, filePath)
 
 		p.end(scanCtx, "")
+		cancel()
+
+		if progressCtx.Err() != nil && scanCtx.Err() == nil {
+			s.log.Info("lint scan cancelled from the editor", cflog.String("file", filePath))
+
+			return
+		}
 	}
 
 	if scanCtx.Err() != nil {

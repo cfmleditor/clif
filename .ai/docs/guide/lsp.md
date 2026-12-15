@@ -275,7 +275,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   or the editor opening the stub would index a second copy of the framework.
   `TestAClientThatFetchesContentIsSentToTheStub`, `TestAContentURINamesItsStub`.
 - **`features`** (`config.Features`/`ResolvedFeatures`) switches off individual capabilities.
-  `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile` and `semanticTokens` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
+  `documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes` and `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, `semanticTokens` and `inlineCompletion` default **on**, as opt-outs (#458 turned the last five on; they were opt-ins while new). The fields are `*bool` for the reason the `completions` block documents — a
   defaults-true flag as a plain bool cannot tell "turned off" from "not mentioned", so naming one
   key would switch off its siblings. `mergeFeatures` unions key by key for the same reason
   `mergeFormatting` does. `featureDefaults` in `features_chain_test.go` states every default and
@@ -371,6 +371,36 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   handler that reads it must stay inline. `TestFormattingDoesNotHoldTheReadLoop` holds the
   formatter on a channel and requires a didChange and a request sent meanwhile to be
   handled.
+- **Cancellation** (`cancellable` in `handler.go`). Every request's context is cancelled by a
+  `$/cancelRequest` naming it, and a request whose context was cancelled before its handler
+  returned is answered `RequestCancelled`, whatever the handler returned. A handler sees a
+  cancel only after `releaseReadLoop`, since until then the cancel is not read; references,
+  incoming calls and code lenses release just before their workspace scan (after the last read of
+  a cached parse) and pass `ctx.Done()` to `refs` (`Options.Done`, `FindCallsMany`'s `done`),
+  which stops scheduling files. Not `protocol.CancelHandler`: it calls `context.WithCancel` on
+  jsonrpc2's pooled request context, whose propagation goroutine can call `Done` on a recycled
+  request with a nil parent and panic; `context.WithoutCancel(ctx)` keeps the request's values
+  (Async's release token) and gives WithCancel nothing to watch.
+  `TestACancelledReferencesSearchStops` (over a pipe with a deadline, so a handler that never
+  releases fails rather than hangs), `TestTheCancelButtonStopsTheWork` for
+  `window/workDoneProgress/cancel` (`startProgress`'s cancel; only CFLint's scan takes one).
+- **`$/setTrace` / `$/logTrace`** (`editor_trace.go`): the level from initialize's `trace` and
+  `$/setTrace`; each handled message is reported with its server-side time, and the result or
+  error at `verbose`. `TestTheServerTracesAtTheEditorsLevel`.
+- **File operations** (`fileoperations.go`): didCreate/didDelete/didRenameFiles become watched-file
+  events through `applyWatchedFileChanges` (same gate, same invalidation), a folder expanded to
+  its CFML files (on disk when created, from the index when deleted). Advertised only when the
+  client did not accept dynamic file watching, which reports the same changes.
+  `TestFileOperationsKeepTheIndexInStep`.
+- **Inline completion** (`inline_completion.go`, LSP 3.18): ghost text only where the index
+  settles it — a call's required arguments after its `(` (the builtin only for an unqualified
+  name, a user function unqualified only when this file declares it or one file does, qualified
+  through `resolveUserFunc`), a cfinvoke's missing required arguments, the component after
+  `x = new ` (a property's type that resolves, else the one `.cfc` of that name whose dot path
+  resolves back to it). Any ambiguity is no answer, as is an open completion list
+  (`selectedCompletionInfo`), whose item Tab would accept instead. Advertised only to a client that
+  declares `textDocument.inlineCompletion`. `TestInlineCompletionOffersOnlyWhatItIsSureOf`,
+  `TestInlineCompletionFillsACfinvoke`.
 - **Completion hands its cached items over, it does not copy them.** The
   `inHashExpr` branch and the default branch both return
   `completionFromCache`'s slice directly when there is nothing to merge with it,

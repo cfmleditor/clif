@@ -25,7 +25,7 @@ func (s *Server) codeLensProvider() *protocol.CodeLensOptions {
 // handleCodeLens answers textDocument/codeLens with usage counts above each
 // function declaration in the document that has known calls. All functions in
 // the document share one workspace reference pass via refs.FindCallsMany.
-func (s *Server) handleCodeLens(_ context.Context, rawParams []byte) (any, error) {
+func (s *Server) handleCodeLens(ctx context.Context, rawParams []byte) (any, error) {
 	if !s.References {
 		return nil, nil
 	}
@@ -84,7 +84,11 @@ func (s *Server) handleCodeLens(_ context.Context, rawParams []byte) (any, error
 		also[strings.ToLower(name)] = related(name)
 	}
 
-	byName := refs.FindCallsMany(s.refsFS(), s.searchRoots(), names, sourceFile, also, s.getResolver())
+	// The functions were copied out under the lock; an editor typing in the
+	// document cancels this lens request for the next, and now can.
+	releaseReadLoop(ctx)
+
+	byName := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRoots(), names, sourceFile, also, s.getResolver())
 
 	lenses := make([]protocol.CodeLens, 0, len(funcs))
 

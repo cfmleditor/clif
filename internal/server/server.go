@@ -57,6 +57,8 @@ type Server struct {
 	// hint's tooltip lazily: parameter hints are sent without theirs, and
 	// inlayHint/resolve makes it. See inlay_hint_resolve.go.
 	inlayHintResolve bool
+	// inlineCompletion: the client takes textDocument/inlineCompletion.
+	inlineCompletion bool
 	// completionDefaultSnippet is true when the client advertised
 	// completionList.itemDefaults containing "insertTextFormat" at initialize,
 	// so built-in snippet completions hoist insertTextFormat into itemDefaults.
@@ -92,6 +94,11 @@ type Server struct {
 	// starts, and progressSeq numbers its tokens (progress.go).
 	workDoneProgress bool
 	progressSeq      atomic.Uint64
+	// progressCancels holds, by token, what the cancel button of a running
+	// cancellable progress stops (window/workDoneProgress/cancel).
+	progressCancels sync.Map // protocol.String -> context.CancelFunc
+	// traceLevel is the editor's trace setting (editor_trace.go).
+	traceLevel atomic.Int32
 
 	mu        sync.RWMutex
 	documents map[uri.URI]string
@@ -275,9 +282,11 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 		DiagnosticProvider:     s.diagnosticProvider(),
 		TypeDefinitionProvider: protocol.Boolean(s.Features.TypeDefinition),
 		InlayHintProvider:      s.inlayHintProvider(),
-		InlineValueProvider:    protocol.Boolean(true),
-		RenameProvider:         s.renameProvider(),
-		SemanticTokensProvider: s.semanticTokensProvider(),
+		// Ghost text the index shows is right; see handleInlineCompletion.
+		InlineCompletionProvider: s.inlineCompletionProvider(),
+		InlineValueProvider:      protocol.Boolean(true),
+		RenameProvider:           s.renameProvider(),
+		SemanticTokensProvider:   s.semanticTokensProvider(),
 		// Advertised only when opted in. A client that is told the server has
 		// no references provider does not offer "Find All References" at all,
 		// which is what keeps the flag from being a capability the editor
@@ -325,6 +334,16 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 				},
 			},
 		},
+	}
+
+	// Files created, deleted and renamed in an editor that does not watch
+	// files for the server (fileoperations.go).
+	if !s.watchedFilesDynamic {
+		filters := fileOperationFilters()
+		ops := caps.Workspace.FileOperations
+		ops.DidCreate = protocol.FileOperationRegistrationOptions{Filters: filters}
+		ops.DidDelete = protocol.FileOperationRegistrationOptions{Filters: filters}
+		ops.DidRename = protocol.FileOperationRegistrationOptions{Filters: filters}
 	}
 
 	// Framework stubs, for an editor that fetches a document's text by URI

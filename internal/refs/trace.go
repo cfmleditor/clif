@@ -56,6 +56,10 @@ func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
 	tracedFuncs[opts.SourceFile+"\t"+strings.ToLower(opts.FuncName)] = true
 
 	for range maxTraceHops {
+		if stopped(opts.Done) {
+			break
+		}
+
 		var newFuncs []traceFuncRef
 
 		for i := range entries {
@@ -132,6 +136,10 @@ func findTraceHopInFiles(fsys vfs.FS, files []string, targets []traceFuncRef, ba
 	)
 
 	for _, f := range files {
+		if stopped(baseOpts.Done) {
+			break
+		}
+
 		wg.Add(1)
 
 		sem <- struct{}{}

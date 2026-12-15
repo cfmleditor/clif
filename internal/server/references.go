@@ -31,7 +31,7 @@ import (
 // a component dot-path (`new models.UserDAO()`, an `extends`, a `<cfinvoke
 // component>`) is matched against parsed component refs, and anything else is
 // treated as a function name and matched against parsed call sites.
-func (s *Server) handleReferences(_ context.Context, rawParams []byte) (any, error) {
+func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, error) {
 	// Defensive: a client that sends the request anyway gets an empty answer
 	// rather than a workspace scan it was never offered.
 	if !s.References {
@@ -61,7 +61,7 @@ func (s *Server) handleReferences(_ context.Context, rawParams []byte) (any, err
 	)
 
 	if comp := parser.ComponentPathAtCursor(content, line, char); comp != "" {
-		locs := s.componentReferences(comp)
+		locs := s.componentReferences(ctx, comp)
 		s.log.Debug("references: component", cflog.String("component", comp), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 		return locs, nil
@@ -78,7 +78,7 @@ func (s *Server) handleReferences(_ context.Context, rawParams []byte) (any, err
 		return locs, nil
 	}
 
-	locs := s.functionReferences(word, content, docURI, line, char, params.Context.IncludeDeclaration)
+	locs := s.functionReferences(ctx, word, content, docURI, line, char, params.Context.IncludeDeclaration)
 	s.log.Debug("references: function", cflog.String("word", word), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 	return locs, nil
@@ -312,7 +312,7 @@ func (s *Server) refsFS() vfs.FS {
 }
 
 // functionReferences finds the call sites of the function under the cursor.
-func (s *Server) functionReferences(word, content string, docURI uri.URI, line, char int, includeDecl bool) []protocol.Location {
+func (s *Server) functionReferences(ctx context.Context, word, content string, docURI uri.URI, line, char int, includeDecl bool) []protocol.Location {
 	decl := s.declarationOf(word, content, docURI, line, char)
 
 	// Which file declares the function decides two things inside refs.Find: a
@@ -327,11 +327,16 @@ func (s *Server) functionReferences(word, content string, docURI uri.URI, line, 
 		sourceFile = cfpath.FromURI(string(decl.URI))
 	}
 
+	// The scan reads open documents as text and the index's copies, never a
+	// document's cached parse, so the editor may go on (and cancel) meanwhile.
+	releaseReadLoop(ctx)
+
 	entries := refs.Find(s.refsFS(), s.searchRoots(), &refs.Options{
 		FuncName:    word,
 		SourceFile:  sourceFile,
 		AlsoSources: s.relatedSources(sourceFile, word),
 		Resolver:    s.getResolver(),
+		Done:        ctx.Done(),
 	})
 
 	// A call site always writes the name it calls, so a line the name cannot be
@@ -352,10 +357,13 @@ func (s *Server) functionReferences(word, content string, docURI uri.URI, line, 
 }
 
 // componentReferences finds the places a component dot-path is referred to.
-func (s *Server) componentReferences(component string) []protocol.Location {
+func (s *Server) componentReferences(ctx context.Context, component string) []protocol.Location {
+	releaseReadLoop(ctx)
+
 	entries := refs.Find(s.refsFS(), s.searchRoots(), &refs.Options{
 		Component: component,
 		Resolver:  s.getResolver(),
+		Done:      ctx.Done(),
 	})
 
 	// The line holds the whole dot-path; its last segment is the part worth

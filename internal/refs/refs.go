@@ -68,6 +68,21 @@ type Options struct {
 	// Explain gives a call that did not resolve the reason it did not, from the
 	// same resolution `unresolved` runs.
 	Explain bool
+
+	// Done, once closed, stops the search: no further file is read, and what
+	// was found so far is returned. The language server closes it when the
+	// editor cancels the request. Nil never stops.
+	Done <-chan struct{}
+}
+
+// stopped reports whether done has been closed; a nil done never is.
+func stopped(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Find scans all CFML files under roots and returns matching references.
@@ -109,8 +124,9 @@ func FindComponentRefs(fsys vfs.FS, roots []string, component string, r *resolve
 // (such as an unsaved editor buffer served through fsys), it is still included.
 //
 // also names, by lowercased function name, the further files whose calls count
-// as references to that function ([Options.AlsoSources]); nil for none.
-func FindCallsMany(fsys vfs.FS, roots []string, funcNames []string, sourceFile string, also map[string][]string, r *resolve.Resolver) map[string][]Entry {
+// as references to that function ([Options.AlsoSources]); nil for none. done
+// stops the search as [Options.Done] does.
+func FindCallsMany(done <-chan struct{}, fsys vfs.FS, roots []string, funcNames []string, sourceFile string, also map[string][]string, r *resolve.Resolver) map[string][]Entry {
 	if len(funcNames) == 0 {
 		return nil
 	}
@@ -150,6 +166,10 @@ func FindCallsMany(fsys vfs.FS, roots []string, funcNames []string, sourceFile s
 	)
 
 	for _, f := range files {
+		if stopped(done) {
+			break
+		}
+
 		wg.Add(1)
 
 		sem <- struct{}{}
@@ -274,6 +294,10 @@ func findInFiles(fsys vfs.FS, files []string, opts *Options) []Entry {
 	sem := make(chan struct{}, 8)
 
 	for _, f := range files {
+		if stopped(opts.Done) {
+			break
+		}
+
 		wg.Add(1)
 
 		sem <- struct{}{}

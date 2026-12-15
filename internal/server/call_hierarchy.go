@@ -84,7 +84,7 @@ func (s *Server) handlePrepareCallHierarchy(_ context.Context, rawParams []byte)
 
 // handleCallHierarchyIncomingCalls answers callHierarchy/incomingCalls using
 // the workspace-bounded refs.FindCallsMany scanner, grouped by caller function.
-func (s *Server) handleCallHierarchyIncomingCalls(_ context.Context, rawParams []byte) (any, error) {
+func (s *Server) handleCallHierarchyIncomingCalls(ctx context.Context, rawParams []byte) (any, error) {
 	var params protocol.CallHierarchyIncomingCallsParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil, err
@@ -97,7 +97,11 @@ func (s *Server) handleCallHierarchyIncomingCalls(_ context.Context, rawParams [
 
 	sourceFile := cfpath.FromURI(string(params.Item.URI))
 	also := map[string][]string{strings.ToLower(name): s.relatedSources(sourceFile, name)}
-	byName := refs.FindCallsMany(s.refsFS(), s.searchRoots(), []string{name}, sourceFile, also, s.getResolver())
+	// Nothing below reads a document's cached parse (callHierarchyItemForFunc
+	// parses the text), so the editor may go on, and cancel, meanwhile.
+	releaseReadLoop(ctx)
+
+	byName := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRoots(), []string{name}, sourceFile, also, s.getResolver())
 	entries := byName[strings.ToLower(name)]
 
 	if len(entries) == 0 {

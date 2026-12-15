@@ -101,6 +101,7 @@ var featureDefaults = map[string]bool{
 	"Rename":                     renameDefault,
 	"RenameCrossFile":            renameCrossFileDefault,
 	"SemanticTokens":             semanticTokensDefault,
+	"InlineCompletion":           inlineCompletionDefault,
 }
 
 // TestFeaturesDefaultToOn is the property that makes these opt-outs. An absent
