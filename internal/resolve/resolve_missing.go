@@ -160,7 +160,7 @@ func (r *Resolver) chainBreak(extends, baseDir string, implied bool) (string, bo
 // dynamicIfMissing; describe is told about a match, for the trace.
 func (r *Resolver) matchResolver(text string, tr *callTrace, describe func(comp, desc string, noFollow bool)) (comp string, noFollow, soft bool) {
 	comp, noFollow, idx := parser.ResolveFromCallMatch(text, r.Resolvers)
-	soft = idx >= 0 && r.Resolvers[idx].DynamicIfMissing
+	soft = idx >= 0 && r.Resolvers[idx].IsSoft()
 
 	if comp != "" && tr != nil {
 		describe(comp, r.describeResolver(idx), noFollow)

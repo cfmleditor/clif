@@ -733,9 +733,29 @@ type resolverAnswer struct {
 
 const maxResolverAnswers = 1 << 16
 
-// noteSoft records comp as produced by r, when r is DynamicIfMissing.
+// IsSoft reports whether a missing component produced by r should be accepted
+// as dynamic rather than reported as missing: resolvers marked DynamicIfMissing,
+// and Java stub resolvers (`createObject("java", "...")`), which overlay
+// optional local stub CFCs onto JDK/Java classes.
+func (r *Resolver) IsSoft() bool {
+	if r == nil {
+		return false
+	}
+
+	if r.DynamicIfMissing {
+		return true
+	}
+
+	if _, ok := r.Matcher.(javaClassMatcher); ok {
+		return true
+	}
+
+	return strings.EqualFold(r.Prefix, "createObject") && strings.Contains(strings.ToLower(r.Match), "java")
+}
+
+// noteSoft records comp as produced by r, when r is soft.
 func (rs *ResolverSet) noteSoft(r *Resolver, comp string) {
-	if rs == nil || r == nil || !r.DynamicIfMissing || comp == "" {
+	if rs == nil || !r.IsSoft() || comp == "" {
 		return
 	}
 

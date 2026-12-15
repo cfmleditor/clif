@@ -959,6 +959,16 @@ func (r *Resolver) walkExtendsRefs(extends, baseDir, name string, visit func(ref
 			}
 		}
 
+		// If this intermediate ancestor has no concrete ComponentRef for name
+		// but explicitly reassigns variables.<name> / this.<name> from an
+		// untyped (any) parameter (e.g. a test subclass injecting a fake),
+		// do not borrow a grandparent's concrete type.
+		if r.parentReassignsFieldAsAny(cfcPath, name) {
+			if visit(&parser.ComponentRef{Variable: name, Component: "$any"}, extends) {
+				return
+			}
+		}
+
 		// Walk up the extends chain. The parent was just indexed, so its
 		// extends is read from the index: a full parse of each parent on
 		// every lookup was 43% of a Masa CMS scan once its display objects

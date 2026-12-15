@@ -85,3 +85,62 @@ func (r *Resolver) presideSuperClassField(name string, pr *parser.ParseResult) s
 
 	return ""
 }
+
+// parentReassignsFieldAsAny reports whether the ancestor at cfcPath explicitly
+// assigns variables.<name> or this.<name> from an untyped (or type="any")
+// parameter of the enclosing method.
+func (r *Resolver) parentReassignsFieldAsAny(cfcPath, name string) bool {
+	if cfcPath == "" || name == "" {
+		return false
+	}
+
+	info := r.sourceInfo(cfcPath)
+	if info.content == "" || !mentions(info.content, name) {
+		return false
+	}
+
+	ppr := r.plainParseOf(cfcPath, info.content)
+	if ppr == nil {
+		return false
+	}
+
+	assigns := ppr.Assignments()
+
+	for i := range assigns {
+		a := &assigns[i]
+		if a.Op != parser.AssignSet {
+			continue
+		}
+
+		if !strings.EqualFold(a.Target, "variables."+name) && !strings.EqualFold(a.Target, "this."+name) {
+			continue
+		}
+
+		rhs := strings.TrimSpace(a.ValueText(ppr.Content))
+		if rhs == "" {
+			continue
+		}
+
+		argName := rhs
+
+		const argsPrefix = "arguments."
+		if len(argName) > len(argsPrefix) && strings.EqualFold(argName[:len(argsPrefix)], argsPrefix) {
+			argName = argName[len(argsPrefix):]
+		}
+
+		if argName == "" || strings.ContainsAny(argName, ".()[] \t\r\n") {
+			continue
+		}
+
+		caller := ppr.FuncScopeAt(a.Line).Name
+		if caller == "" {
+			continue
+		}
+
+		if arg := argumentOf(ppr, caller, argName); arg != nil && (arg.Type == "" || strings.EqualFold(arg.Type, "any")) {
+			return true
+		}
+	}
+
+	return false
+}
