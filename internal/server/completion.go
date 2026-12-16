@@ -17,6 +17,7 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -872,14 +873,15 @@ func appendScopedVars(items []protocol.CompletionItem, names []string, prefix st
 }
 
 // queryColumnItems are the completions after `name.` when name is a query the
-// document declares: its columns, which the declaration names
-// (parser.QueryColumns), and the properties every query has.
+// document declares (parser.QueryColumns), or one returned by a local or
+// service method call whose body declares its query columns
+// (parser.ReturnedQueryColumns).
 //
 // A query is a variable of the function that declares it, so only the function
 // around the cursor is read: a variable of another function, or an argument,
 // that shares the name is not it.
 func (s *Server) queryColumnItems(docURI uri.URI, content, name string, line, char int) []protocol.CompletionItem {
-	if !parser.MayDeclareQueryNamed(content, name) || memberOfAnother(content, line, char) {
+	if memberOfAnother(content, line, char) {
 		return nil
 	}
 
@@ -887,14 +889,39 @@ func (s *Server) queryColumnItems(docURI uri.URI, content, name string, line, ch
 		name = owner + "." + name
 	}
 
-	return queryColumnItems(content, name, line, char, s.functionSpansOfDoc(docURI, content))
+	spans := s.functionSpansOfDoc(docURI, content)
+	if parser.MayDeclareQueryNamed(content, unscopedQueryName(name)) {
+		if items := queryColumnItems(content, name, line, char, spans); len(items) > 0 {
+			return items
+		}
+	}
+
+	return s.returnedQueryColumnItems(docURI, content, name, line, char, spans)
+}
+
+func unscopedQueryName(name string) string {
+	if _, rest, ok := strings.Cut(name, "."); ok {
+		return rest
+	}
+
+	return name
 }
 
 // queryColumnItems is s.queryColumnItems for the function spans of content, nil
 // when there are none: the whole text is then read.
 func queryColumnItems(content, name string, line, char int, spans []parser.FunctionSpan) []protocol.CompletionItem {
 	off := lineStartOffset(content, line) + char
+	scope := queryScopeForCursor(name, off, spans)
 
+	cols, ok := parser.DeclaredQueryColumns(content, name, off, scope)
+	if !ok {
+		return nil
+	}
+
+	return queryColumnItemsFromCols(cols)
+}
+
+func queryScopeForCursor(name string, off int, spans []parser.FunctionSpan) *parser.QueryScope {
 	// The innermost function around the cursor.
 	var around *parser.FunctionSpan
 
@@ -904,13 +931,11 @@ func queryColumnItems(content, name string, line, char int, spans []parser.Funct
 		}
 	}
 
-	var scope *parser.QueryScope
-
 	switch {
 	case around != nil && strings.HasPrefix(name, "variables."):
 		// The component (or page) can initialize variables outside this function.
 		// Assignments in other functions do not run just because they occur first.
-		scope = &parser.QueryScope{}
+		scope := &parser.QueryScope{}
 
 		for i := range spans {
 			sp := &spans[i]
@@ -918,18 +943,92 @@ func queryColumnItems(content, name string, line, char int, spans []parser.Funct
 				scope.Skip = append(scope.Skip, *sp)
 			}
 		}
+
+		return scope
 	case around != nil:
-		scope = &parser.QueryScope{From: around.Start, To: around.End}
+		return &parser.QueryScope{From: around.Start, To: around.End}
 	case len(spans) > 0:
 		// Outside every function: what the functions declare is theirs.
-		scope = &parser.QueryScope{Skip: spans}
+		return &parser.QueryScope{Skip: spans}
+	default:
+		return nil
 	}
+}
 
-	cols, ok := parser.DeclaredQueryColumns(content, name, off, scope)
-	if !ok {
+func (s *Server) returnedQueryColumnItems(docURI uri.URI, content, name string, line, char int, spans []parser.FunctionSpan) []protocol.CompletionItem {
+	off := lineStartOffset(content, line) + char
+	scope := queryScopeForCursor(name, off, spans)
+
+	recv, method, ok := parser.QuerySourceCall(content, name, off, scope)
+	if !ok || method == "" {
 		return nil
 	}
 
+	// Same-file / self call: check current document first, then its extends chain.
+	if recv == "" || strings.EqualFold(recv, "this") || strings.EqualFold(recv, "variables") {
+		if cols, found := parser.ReturnedQueryColumns(content, method); found {
+			return queryColumnItemsFromCols(cols)
+		}
+
+		if fn := s.getResolver().LookupFuncWithExtends(fileuri.Path(docURI), method); fn != nil && fn.URI != "" {
+			if cols, found := s.returnedQueryColumnsInFile(fn.URI, method); found {
+				return queryColumnItemsFromCols(cols)
+			}
+		}
+
+		return nil
+	}
+
+	// Receiver call: resolve receiver component, locate method (with extends),
+	// and inspect its returned query columns.
+	s.ensureFuncRefsIndexed(docURI, line)
+
+	comp := s.componentOfAt(docURI, recv, conv.Uint32(line))
+	if comp == "" {
+		if ref := s.index.LookupComponentRefInFile(recv, docURI, conv.Uint32(line)); ref != nil {
+			comp = ref.Component
+		}
+	}
+
+	if comp == "" {
+		comp = s.cfResolverSet().Resolve(recv)
+	}
+
+	if comp == "" {
+		return nil
+	}
+
+	cfcPath := s.getResolver().ComponentPath(comp, filepath.Dir(fileuri.Path(docURI)))
+	if cfcPath == "" {
+		return nil
+	}
+
+	targetURI := cfpath.ToURI(cfcPath)
+	if fn := s.getResolver().LookupFuncWithExtends(cfcPath, method); fn != nil && fn.URI != "" {
+		targetURI = fn.URI
+	}
+
+	if cols, found := s.returnedQueryColumnsInFile(targetURI, method); found {
+		return queryColumnItemsFromCols(cols)
+	}
+
+	return nil
+}
+
+func (s *Server) returnedQueryColumnsInFile(targetURI uri.URI, method string) ([]string, bool) {
+	if text, ok := s.getDocument(targetURI); ok {
+		return parser.ReturnedQueryColumns(text, method)
+	}
+
+	data, err := (vfs.OS{}).ReadFile(fileuri.Path(targetURI))
+	if err != nil {
+		return nil, false
+	}
+
+	return parser.ReturnedQueryColumns(string(data), method)
+}
+
+func queryColumnItemsFromCols(cols []string) []protocol.CompletionItem {
 	items := make([]protocol.CompletionItem, 0, len(cols)+3)
 	seen := map[string]bool{}
 

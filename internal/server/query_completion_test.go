@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cfmleditor/clif/internal/parser"
 
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 )
 
 func dotCompletionLabels(t *testing.T, text string, line, char uint32) []string {
@@ -173,5 +177,59 @@ func TestQueryColumnsSeeComponentScopeFromAFunction(t *testing.T) {
 	got := dotCompletionLabels(t, text, 5, uint32(len("  variables.rows.")))
 	if !hasLabel(got, "component_id") || hasLabel(got, "local_id") || hasLabel(got, "other_id") {
 		t.Errorf("variables.rows columns = %q, want component_id only", got)
+	}
+}
+
+func TestQueryColumnsFromSameFileAndServiceCall(t *testing.T) {
+	// 1. Same-file helper returning a query.
+	sameFile := "component {\nfunction loadUsers() {\n return queryExecute(\"SELECT id, email FROM users\");\n}\nfunction run() {\n var rows = loadUsers();\n rows.\n}\n}\n"
+
+	got := dotCompletionLabels(t, sameFile, 6, uint32(len(" rows.")))
+	if !hasLabel(got, "id") || !hasLabel(got, "email") || !hasLabel(got, "recordCount") {
+		t.Errorf("same-file returned query columns = %q, want id, email, recordCount", got)
+	}
+
+	// 2. Cross-file service call returning a <cfquery>.
+	dir := t.TempDir()
+	svcPath := filepath.Join(dir, "UserService.cfc")
+	callerPath := filepath.Join(dir, "Handler.cfc")
+
+	svcSrc := "<cfcomponent>\n<cffunction name=\"getUsers\">\n<cfquery name=\"local.q\">\nSELECT user_id, display_name FROM users\n</cfquery>\n<cfreturn local.q>\n</cffunction>\n</cfcomponent>\n"
+	callerSrc := "component {\nfunction index() {\n var svc = new UserService();\n var users = svc.getUsers();\n users.\n}\n}\n"
+
+	if err := os.WriteFile(svcPath, []byte(svcSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(callerPath, []byte(callerSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestServer()
+	s.workspaceRoots = []string{dir}
+
+	callerURI := uri.File(callerPath)
+	openDoc(t, s, callerURI, callerSrc)
+
+	res, err := s.handleCompletion(context.Background(), makeCall(t, protocol.MethodTextDocumentCompletion, protocol.CompletionParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: callerURI},
+		Position:     protocol.Position{Line: 4, Character: uint32(len(" users."))},
+	}))
+	if err != nil {
+		t.Fatalf("handleCompletion error: %v", err)
+	}
+
+	list, _ := res.(*protocol.CompletionList)
+	if list == nil {
+		t.Fatalf("got nil CompletionList")
+	}
+
+	labels := make([]string, len(list.Items))
+	for i, it := range list.Items {
+		labels[i] = it.Label
+	}
+
+	if !hasLabel(labels, "user_id") || !hasLabel(labels, "display_name") || !hasLabel(labels, "recordCount") {
+		t.Errorf("service-returned query columns = %q, want user_id, display_name, recordCount", labels)
 	}
 }

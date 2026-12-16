@@ -26,6 +26,7 @@
 - **Declarative HTTP routes in `clif routes` (and `--match`).** Scans ColdBox `Router.cfc`, Taffy `@taffy_uri`, and native CFML `rest="true" restpath="..."` declarations across `.cfc` files even without a `routes` block in `.clif.json`, resolves ColdBox handlers/actions against the workspace, and supports `--match "<METHOD> <path>"` in text, Markdown, and JSON output.
 - **100% Lucee 7.1.3 built-in function catalog parity.** Added the 4 missing Lucee 7.1 AI/image built-ins (`AICreateSession`, `AIInquireSession`, `LuceeCreateAISession`, `ImageGetPoint`) via `docs/retained/`.
 - **Opt-in suppression audit rules (`UNUSED_SUPPRESSION`, `MISPLACED_SUPPRESSION`) and context-aware ignore quick-fix.** Report stale `@CFLintIgnore` / `// cflint ignore:` / `CFLINT-DISABLE` comments that suppress no finding from enabled rules, `CFQUERYPARAM_REQ`/`QUERYPARAM_REQ` ignores placed above `<cfquery>` (silencing the whole query), and `<cfoutput>`-level ignores that hide multiple findings. In the LSP, lint diagnostics now offer a quick-fix that inserts `// cflint ignore:<CODE>` in CFScript or `<!--- @CFLintIgnore <CODE> --->` above the line in tag CFML/`<cfquery>` (appending to an existing ignore comment when present).
+- **Query column completion for queries returned by function/service calls.** Typing `rows.` after `rows = userService.getUsers()` or `rows = loadUsers()` now infers columns from the callee's `<cfquery>` SELECT list, `queryExecute(...)`, or `queryNew(...)` return value (falling back to unknown for `SELECT *` or disagreeing branches).
 
 ### Fixed
 
