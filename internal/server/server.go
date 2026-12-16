@@ -182,7 +182,8 @@ type Server struct {
 	docVersions      map[uri.URI]int32               // the version the client last gave each open document
 	clientDocChanges bool                            // the client takes versioned document edits
 	lifecycleCache   map[uri.URI]lifecycleCached     // the lifecycle actions of an Application.cfc, by text
-	diagSendMu       sync.Mutex                      // orders a diagnostics store with its publish
+	diagSendMu       sync.Mutex                      // orders a diagnostics store with its publish/enqueue
+	diagSender       diagSender                      // coalescing async push sender for active sessions
 	structure        map[uri.URI]*structureState     // the open documents' structure checks; see scheduleStructureDiagnostics
 	structureStopped bool                            // the server is going: no more checks are scheduled
 	structureSeq     uint64                          // the last structure check started, over all documents

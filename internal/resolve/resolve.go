@@ -93,6 +93,7 @@ type Resolver struct {
 	mappingsKey     string            // a view's callerMappings as a key; see leafSubclasses
 	beanPathsCache  map[string]string // merged application/configured bean roots
 	diOnce          sync.Once
+	diCache         *diSharedCache
 	diPolicies      []diPolicy // source-backed DI/1 injection contracts
 	discoveringDI   bool       // private policy discovery never re-enters injection lookup
 	sourceFacts     spanCache[lexicalSourceFacts]

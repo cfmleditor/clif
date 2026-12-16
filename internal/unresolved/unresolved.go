@@ -336,10 +336,19 @@ func NewResolver(fsys vfs.FS, files []string, opt *Options) *resolve.Resolver {
 	}
 
 	// Each config's DI policies are built at once, side by side, before any
-	// worker needs them; see resolve.Resolver.PrepareDI.
+	// worker needs them; see resolve.Resolver.PrepareDI. Share a single DI
+	// discovery cache so sibling configs do not re-walk the same workspace
+	// folders or re-parse the same Application.cfc files.
+	diResolvers := make([]*resolve.Resolver, 0, len(distinct))
+	for r := range distinct {
+		diResolvers = append(diResolvers, r)
+	}
+
+	resolve.ShareDICache(diResolvers)
+
 	var wg sync.WaitGroup
 
-	for r := range distinct {
+	for _, r := range diResolvers {
 		wg.Go(r.PrepareDI)
 	}
 

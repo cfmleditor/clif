@@ -65,6 +65,10 @@ func (s *Server) publishDiagnostics(ctx context.Context, params *protocol.Publis
 		return
 	}
 
+	if s.enqueueDiagPush(params) {
+		return
+	}
+
 	s.notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params)
 }
 

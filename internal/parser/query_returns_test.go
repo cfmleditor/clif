@@ -91,3 +91,19 @@ func TestQuerySourceCall(t *testing.T) {
 		t.Fatalf("expected false after reassignment, got (%q, %q, true)", r, m)
 	}
 }
+
+func TestQuerySourceCallDoesNotAllocateWithoutAssignment(t *testing.T) {
+	// Ordinary component receiver (parameter, never assigned `=`) should hit
+	// the zero-allocation fast gate without tokenizing the function.
+	src := "component {\nfunction run(userService) {\n userService.find(1);\n userService.save(2);\n userService.\n}\n}\n"
+	before := len(src) - len(" userService.\n}\n}\n")
+
+	allocs := testing.AllocsPerRun(20, func() {
+		if _, _, ok := QuerySourceCall(src, "userService", before, nil); ok {
+			t.Fatal("expected false")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("QuerySourceCall allocated %.1f times on unassigned receiver, want 0", allocs)
+	}
+}

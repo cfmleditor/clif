@@ -99,12 +99,12 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   ./internal/parser/` lists what it finds in a corpus; read each by hand. `TestTagProblems` holds
   the rules, and the mutation checks in its history show each one fails when removed.
   **Publishing.** The check runs on a timer goroutine, 300 ms after the last change, and publishes
-  through `setDiagnostics`, which stores a source's set and sends the file's merged set under one
-  mutex (`diagSendMu`), so a later set cannot be overtaken by an earlier one; the known-issues
-  reload and `diagnosticsOpened` take the same mutex. The cost is that a client that stops reading
-  holds every publisher, the timer goroutine and the close handler among them. `notify` already
-  blocks the handler that calls it, and an ordered stream was judged worth that; a sender goroutine
-  with a queue would remove it, at the price of diagnostics tests that watch notifications
+  through `setDiagnostics`, which stores a source's set and enqueues the file's merged snapshot under
+  one mutex (`diagSendMu`), so a later set cannot be overtaken by an earlier one; the known-issues
+  reload and `diagnosticsOpened` take the same mutex. In active sessions (started on `initialize`,
+  stopped on `shutdown`/`exit`), `diagSender` (`diag_sender.go`) delivers queued pushes asynchronously
+  through a per-URI coalescing FIFO queue so a slow or stalled client cannot block `didClose`,
+  `didChange`, or background timers, while bare unit tests without `initialize` still notify
   synchronously. A run is numbered per opening of the document (`structureRun`), so one that
   finishes after a close, or after a reopen, publishes nothing and takes nothing back that is not
   its own.

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/confine"
 
@@ -334,6 +335,107 @@ type diSource struct {
 	application *parser.ParseResult
 }
 
+// diSharedCache shares Application.cfc directory walks, plain Application.cfc
+// parses, and bean-call extractions across sibling resolvers in a single batch
+// scan (see ShareDICache). Each entry computes once under a per-key sync.Once
+// so concurrent PrepareDI goroutines never duplicate the same folder walk.
+type diSharedCache struct {
+	mu       sync.Mutex
+	appWalks map[string]*diAppWalkEntry
+	appParse map[string]*diParseEntry
+	calls    map[string]*diCallsEntry
+}
+
+type diAppWalkEntry struct {
+	once  sync.Once
+	files []string
+}
+
+type diParseEntry struct {
+	once sync.Once
+	pr   *parser.ParseResult
+}
+
+type diCallsEntry struct {
+	once  sync.Once
+	calls []beanCall
+}
+
+// ShareDICache attaches one shared DI discovery cache to every resolver in rs
+// so a multi-config batch scan walks shared WorkspaceFolders and parses their
+// Application.cfc files once rather than once per config.
+func ShareDICache(rs []*Resolver) {
+	if len(rs) < 2 {
+		return
+	}
+
+	c := &diSharedCache{
+		appWalks: make(map[string]*diAppWalkEntry),
+		appParse: make(map[string]*diParseEntry),
+		calls:    make(map[string]*diCallsEntry),
+	}
+
+	for _, r := range rs {
+		if r != nil {
+			r.owner().diCache = c
+		}
+	}
+}
+
+func (c *diSharedCache) appFiles(key string, compute func() []string) []string {
+	c.mu.Lock()
+
+	e, ok := c.appWalks[key]
+	if !ok {
+		e = &diAppWalkEntry{}
+		c.appWalks[key] = e
+	}
+
+	c.mu.Unlock()
+
+	e.once.Do(func() {
+		e.files = compute()
+	})
+
+	return e.files
+}
+
+func (c *diSharedCache) parseApplication(key string, compute func() *parser.ParseResult) *parser.ParseResult {
+	c.mu.Lock()
+
+	e, ok := c.appParse[key]
+	if !ok {
+		e = &diParseEntry{}
+		c.appParse[key] = e
+	}
+
+	c.mu.Unlock()
+
+	e.once.Do(func() {
+		e.pr = compute()
+	})
+
+	return e.pr
+}
+
+func (c *diSharedCache) beanCallsFor(key string, compute func() []beanCall) []beanCall {
+	c.mu.Lock()
+
+	e, ok := c.calls[key]
+	if !ok {
+		e = &diCallsEntry{}
+		c.calls[key] = e
+	}
+
+	c.mu.Unlock()
+
+	e.once.Do(func() {
+		e.calls = compute()
+	})
+
+	return e.calls
+}
+
 // PrepareDI builds the resolver's dependency-injection policies now rather than
 // on the first lookup that needs them. A scan reading files under several
 // configs calls it for each resolver at once: built on first use, every worker
@@ -447,12 +549,28 @@ func (r *Resolver) diExecutionSources(d *Resolver, file, content string) []diSou
 		execution.WriteByte('\n')
 	}
 
-	application := parser.Parse(cfpath.ToURI(file), execution.String(), nil)
 	original := r.plainParseOf(file, content)
 
-	application.Extends = original.Extends
+	extends := original.Extends
 	if strings.EqualFold(filepath.Base(file), "Application.cfc") && r.applicationInheritsFramework(file, "framework.one") {
-		application.Extends = "framework.one"
+		extends = "framework.one"
+	}
+
+	execText := execution.String()
+
+	var application *parser.ParseResult
+
+	if cache := r.owner().diCache; cache != nil {
+		key := pathKey(file) + "\x00" + extends + "\x00" + execText
+		application = cache.parseApplication(key, func() *parser.ParseResult {
+			pr := parser.Parse(cfpath.ToURI(file), execText, nil)
+			pr.Extends = extends
+
+			return pr
+		})
+	} else {
+		application = parser.Parse(cfpath.ToURI(file), execText, nil)
+		application.Extends = extends
 	}
 
 	sources := make([]diSource, 0, len(parts))
@@ -460,7 +578,18 @@ func (r *Resolver) diExecutionSources(d *Resolver, file, content string) []diSou
 	for j, part := range parts {
 		pr := parser.ParseWithOptions(cfpath.ToURI(part.file), part.content, &parser.ParseOptions{Resolvers: r.Resolvers, FuncLookup: d.FuncLookup(filepath.Dir(part.file))})
 
-		source := diSource{file: part.file, pr: pr, calls: beanCalls(part.content)}
+		var calls []beanCall
+
+		if cache := r.owner().diCache; cache != nil {
+			key := pathKey(part.file) + "\x00" + part.content
+			calls = cache.beanCallsFor(key, func() []beanCall {
+				return beanCalls(part.content)
+			})
+		} else {
+			calls = beanCalls(part.content)
+		}
+
+		source := diSource{file: part.file, pr: pr, calls: calls}
 		if j == 0 && strings.EqualFold(filepath.Base(file), "Application.cfc") {
 			source.application = application
 		}
@@ -482,6 +611,16 @@ const maxAppWalkDirs = 20000
 // policies are built while the index is still being filled, so the index
 // cannot answer this.
 func (r *Resolver) applicationFiles() []string {
+	if cache := r.owner().diCache; cache != nil {
+		key := strings.Join(r.WorkspaceFolders, "\x00")
+
+		return cache.appFiles(key, r.walkApplicationFiles)
+	}
+
+	return r.walkApplicationFiles()
+}
+
+func (r *Resolver) walkApplicationFiles() []string {
 	var (
 		out   []string
 		dirs  = 0

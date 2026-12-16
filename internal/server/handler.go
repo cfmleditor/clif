@@ -172,6 +172,8 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 
 		switch req.Method() {
 		case protocol.MethodInitialize:
+			s.startDiagSender()
+
 			return s.handleInitialize(ctx, req.Params())
 		case protocol.MethodInitialized:
 			return s.handleInitialized(ctx)
@@ -183,6 +185,7 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 			s.stopStructureDiagnostics()
 			s.stopRefresh()
 			s.stopDiagnosticRefresh()
+			s.stopDiagSender()
 
 			return nil, nil
 		case protocol.MethodExit:
@@ -190,6 +193,7 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 			s.stopStructureDiagnostics()
 			s.stopRefresh()
 			s.stopDiagnosticRefresh()
+			s.stopDiagSender()
 
 			return nil, nil
 		case protocol.MethodTextDocumentDidOpen:

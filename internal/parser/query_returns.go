@@ -222,8 +222,13 @@ func QuerySourceCall(content, name string, before int, scope *QueryScope) (recei
 		from, to = scope.From, scope.To
 	}
 
+	limit := min(to, before)
+	if limit <= from || !mayAssignCallTo(content[from:limit], name) {
+		return "", "", false
+	}
+
 	inSkip := scope.skips
-	sc, base := sourceScannerRange(content, from, to, isScriptFile(content))
+	sc, base := sourceScannerRange(content, from, limit, isScriptFile(content))
 
 	var (
 		prev, owner, last Token
@@ -313,4 +318,50 @@ func readSimpleCallTarget(read func() Token, sc *Scanner) (receiver, method stri
 	}
 
 	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1], true
+}
+
+// mayAssignCallTo is a zero-allocation byte pre-check for QuerySourceCall:
+// it reports whether window contains `name = ...(` (with word boundaries on
+// name and `=` not part of `==` or `=>`), so dot-completion on ordinary
+// receivers (parameters, properties, unscoped refs) skips tokenization.
+func mayAssignCallTo(window, name string) bool {
+	if !strings.Contains(window, "=") || !strings.Contains(window, "(") {
+		return false
+	}
+
+	nLen := len(name)
+
+	for pos := 0; pos+nLen <= len(window); {
+		rel := IndexFold(window[pos:], name)
+		if rel < 0 {
+			return false
+		}
+
+		idx := pos + rel
+		end := idx + nLen
+		pos = idx + 1
+
+		if idx > 0 && lex.IsIdent(window[idx-1]) {
+			continue
+		}
+
+		if end < len(window) && lex.IsIdent(window[end]) {
+			continue
+		}
+
+		j := lex.SkipSpace(window, end)
+		if j >= len(window) || window[j] != '=' {
+			continue
+		}
+
+		if j+1 < len(window) && (window[j+1] == '=' || window[j+1] == '>') {
+			continue
+		}
+
+		if strings.IndexByte(window[j+1:], '(') >= 0 {
+			return true
+		}
+	}
+
+	return false
 }
