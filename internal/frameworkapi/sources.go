@@ -115,6 +115,7 @@ var Sources = []Source{
 		"cbsecurity.models.CBSecurity",
 		"cbsecurity.models.validators.AuthValidator",
 		"cbsecurity.models.jwt.JwtService",
+		"cbsecurity.interfaces.jwt.IJwtStorage",
 	}},
 	// cbsecurity 3.9.0 depends on cbcsrf ^3.0.0. Its application
 	// helper exports the functions used in ContentBox handlers and views.

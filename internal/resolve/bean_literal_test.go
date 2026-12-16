@@ -58,3 +58,54 @@ func TestReachingBeanLiteral(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisteredEntityFeedReturn(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Scope.cfc": `component {function getFeed(entityName){return getBean(arguments.entityName).getFeed();}}`,
+		"Article.cfc": `component entityName="article" {
+ function getFeed(){
+ if(getServiceFactory().containsBean(variables.entityName & "Feed")){
+ var feed=getBean(variables.entityName & "Feed");
+ } else {var feed=getBean("beanFeed");}
+ return feed;
+ }
+ }`,
+		"Articles.cfc": `component entityName="article" {function publish(){}}`,
+		"Page.cfc": `component {function run(id) {
+ var factory=new Scope();
+ factory.getFeed("article").publish();
+ factory.getFeed("article").typo();
+ }}`,
+	})
+
+	rule := func(id, comp string) parser.Resolver {
+		return parser.Resolver{Matcher: &parser.LiteralCall{Func: "getBean", Form: parser.IDLiteral, Literal: id}, Prefix: "getBean", Resolve: comp}
+	}
+	r := &Resolver{Resolvers: []parser.Resolver{rule("article", "Article"), rule("articleFeed", "Articles")}}
+
+	got := reasonsWith(t, r, dir, "Page.cfc")
+	if reason, ok := got["factory.getFeed.publish"]; !ok || reason != "" {
+		t.Fatal(got)
+	}
+
+	if !strings.Contains(got["factory.getFeed.typo"], "not found in Articles") {
+		t.Fatal(got)
+	}
+
+	fd := r.ResolveFunc("Scope", "getFeed", dir)
+	if fd == nil {
+		t.Fatal("scope method missing")
+	}
+
+	for _, expr := range []string{"getFeed(id)", "getFeed('missing')", "getFeed('article',true)"} {
+		if ret := r.expressionReturn(fd, expr, dir, "Scope"); ret != "" {
+			t.Fatalf("%s: %s", expr, ret)
+		}
+	}
+
+	r.Resolvers = append(r.Resolvers, rule("articleFeed", "Article"))
+	if ret := r.expressionReturn(fd, "getFeed('article')", dir, "Scope"); ret != "" {
+		t.Fatalf("conflict returned %s", ret)
+	}
+}

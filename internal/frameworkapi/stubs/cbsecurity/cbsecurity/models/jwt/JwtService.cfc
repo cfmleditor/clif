@@ -195,7 +195,7 @@ component {
 	 *
 	 * @return cbsecurity.interfaces.jwt.IJwtStorage
 	 */
-	function getTokenStorage( boolean force ) {}
+	cbsecurity.interfaces.jwt.IJwtStorage function getTokenStorage( boolean force ) {}
 	/**
 	 * Generate an access or refresh token bound to the passed user and custom claims.
 	 *
