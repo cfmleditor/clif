@@ -5,16 +5,48 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
 
 // quickFixActions produces concrete CodeActionKindQuickFix edits for diagnostics
-// reported on the current range (structureDiagnostics and CFLint MISSING_VAR).
+// reported on the current range (structureDiagnostics, CFLint MISSING_VAR, and
+// context-aware lint suppression comments).
 func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protocol.Diagnostic) []protocol.CodeAction {
 	lines := strings.Split(content, "\n")
 
-	var out []protocol.CodeAction
+	var (
+		out     []protocol.CodeAction
+		regions []parser.Region
+		parsed  bool
+	)
+
+	lineInScript := func(lineIdx int) bool {
+		if !parsed {
+			regions = parser.ClassifyRegions(content)
+			parsed = true
+		}
+
+		inScript := false
+
+		for _, r := range regions {
+			endLine := r.StartLine + strings.Count(r.Text, "\n")
+			if lineIdx < r.StartLine || lineIdx > endLine {
+				continue
+			}
+
+			if r.Kind == parser.RegionTag && r.Island {
+				return false
+			}
+
+			if r.Kind == parser.RegionScript {
+				inScript = true
+			}
+		}
+
+		return inScript
+	}
 
 	for i := range diags {
 		d := diags[i]
@@ -33,6 +65,12 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 
 		case "MISSING_VAR":
 			out = append(out, s.fixMissingVar(docURI, lines, &d)...)
+		}
+
+		if isSuppressibleLintDiag(&d, code) {
+			if act, ok := s.fixSuppressLint(docURI, lines, &d, code, lineInScript(int(d.Range.Start.Line))); ok {
+				out = append(out, act)
+			}
 		}
 	}
 
@@ -192,4 +230,144 @@ func missingVarInsertOffset(lineText string) (int, bool) {
 	}
 
 	return identStart, true
+}
+
+func isSuppressibleLintDiag(d *protocol.Diagnostic, code string) bool {
+	if code == "" || code == "PARSE_ERROR" || code == "UNUSED_SUPPRESSION" || code == "MISPLACED_SUPPRESSION" {
+		return false
+	}
+
+	rawSrc, ok := d.Source.Get()
+	if !ok {
+		return false
+	}
+
+	src := strings.ToLower(rawSrc)
+	if src != "lint" && src != "cflint" {
+		return false
+	}
+
+	for i := range len(code) {
+		if !lex.IsWord(code[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// fixSuppressLint produces a context-aware ignore comment edit:
+//   - in CFScript: appends ` // cflint ignore:<CODE>` at the end of the line
+//     (or appends `,<CODE>` to an existing `// cflint ignore:` on that line);
+//   - in Tag CFML / `<cfquery>`: inserts `<!--- @CFLintIgnore <CODE> --->` on
+//     the line directly above, matching the line's indentation (or appends
+//     `,<CODE>` to an existing `@CFLintIgnore` on the previous line).
+func (s *Server) fixSuppressLint(docURI uri.URI, lines []string, d *protocol.Diagnostic, code string, inScript bool) (protocol.CodeAction, bool) {
+	lineIdx := int(d.Range.Start.Line)
+	if lineIdx < 0 || lineIdx >= len(lines) {
+		return protocol.CodeAction{}, false
+	}
+
+	lineText := strings.TrimSuffix(lines[lineIdx], "\r")
+
+	var edit protocol.TextEdit
+
+	switch {
+	case inScript:
+		if insByte, ok := existingLineIgnoreEnd(lineText); ok {
+			col := conv.Uint32(lex.UTF16Len(lineText[:insByte]))
+			pos := protocol.Position{Line: d.Range.Start.Line, Character: col}
+			edit = protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: "," + code}
+		} else {
+			col := conv.Uint32(lex.UTF16Len(lineText))
+			pos := protocol.Position{Line: d.Range.Start.Line, Character: col}
+			edit = protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: " // cflint ignore:" + code}
+		}
+	case lineIdx > 0:
+		prevLine := strings.TrimSuffix(lines[lineIdx-1], "\r")
+		if insByte, ok := existingTagIgnoreEnd(prevLine); ok {
+			col := conv.Uint32(lex.UTF16Len(prevLine[:insByte]))
+			pos := protocol.Position{Line: d.Range.Start.Line - 1, Character: col}
+			edit = protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: "," + code}
+		} else {
+			edit = insertTagIgnoreAbove(d.Range.Start.Line, lineText, code)
+		}
+	default:
+		edit = insertTagIgnoreAbove(d.Range.Start.Line, lineText, code)
+	}
+
+	return protocol.CodeAction{
+		Title:       "Suppress " + code + " with ignore comment",
+		Kind:        &quickFixKind,
+		Diagnostics: []protocol.Diagnostic{*d},
+		Edit:        s.documentEdit(docURI, []protocol.TextEdit{edit}),
+	}, true
+}
+
+func insertTagIgnoreAbove(line uint32, lineText, code string) protocol.TextEdit {
+	indentLen := 0
+	for indentLen < len(lineText) && (lineText[indentLen] == ' ' || lineText[indentLen] == '\t') {
+		indentLen++
+	}
+
+	pos := protocol.Position{Line: line, Character: 0}
+
+	return protocol.TextEdit{
+		Range:   protocol.Range{Start: pos, End: pos},
+		NewText: lineText[:indentLen] + "<!--- @CFLintIgnore " + code + " --->\n",
+	}
+}
+
+func existingLineIgnoreEnd(line string) (int, bool) {
+	at := strings.Index(line, "//")
+	for at >= 0 {
+		j := lex.SkipSpace(line, at+2)
+		if strings.HasPrefix(line[j:], "cflint") {
+			k := lex.SkipSpace(line, j+len("cflint"))
+			if k > j+len("cflint") && strings.HasPrefix(line[k:], "ignore:") {
+				end := k + len("ignore:")
+				for end < len(line) && (lex.IsWord(line[end]) || line[end] == ',') {
+					end++
+				}
+
+				if end > k+len("ignore:") {
+					return end, true
+				}
+			}
+		}
+
+		next := strings.Index(line[at+2:], "//")
+		if next < 0 {
+			break
+		}
+
+		at += 2 + next
+	}
+
+	return 0, false
+}
+
+func existingTagIgnoreEnd(line string) (int, bool) {
+	const tag = "@CFLintIgnore"
+
+	at := strings.Index(line, tag)
+	if at < 0 {
+		return 0, false
+	}
+
+	start := lex.SkipSpace(line, at+len(tag))
+	if start == at+len(tag) {
+		return 0, false
+	}
+
+	end := start
+	for end < len(line) && (lex.IsWord(line[end]) || line[end] == ',') {
+		end++
+	}
+
+	if end == start {
+		return 0, false
+	}
+
+	return end, true
 }

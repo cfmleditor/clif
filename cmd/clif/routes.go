@@ -190,7 +190,11 @@ func cmdRoutes(args []string) {
 	case "md", "markdown":
 		err = writeRouteMarkdown(w, res.resolved, res.unresolved, res.declarative, res.scanned, limit)
 	case "text":
-		err = writeRouteText(w, res.resolved, res.unresolved, res.declarative, res.scanned, onlyUnresolved, limit)
+		if matchQuery != "" && len(res.declarative) == 0 {
+			_, err = fmt.Fprintf(w, "No declarative routes matched %q\n", matchQuery)
+		} else {
+			err = writeRouteText(w, res.resolved, res.unresolved, res.declarative, res.scanned, onlyUnresolved, limit)
+		}
 	}
 
 	if err != nil {
@@ -222,7 +226,7 @@ func scanRoutes(paths []string, quiet bool) routeScanResult {
 		root = filepath.Dir(root)
 	}
 
-	configs, files := routeScanSetup(fsys, root, paths, quiet)
+	configs, scanRoots, files := routeScanSetup(fsys, root, paths, quiet)
 
 	var (
 		mu          sync.Mutex
@@ -244,7 +248,7 @@ func scanRoutes(paths []string, quiet bool) routeScanResult {
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			res, unres, decl := scanFileRoutes(fsys, root, file, configs.For(file))
+			res, unres, decl := scanFileRoutes(fsys, root, scanRoots, file, configs.For(file))
 			if len(res) == 0 && len(unres) == 0 && len(decl) == 0 {
 				return
 			}
@@ -274,7 +278,7 @@ func scanRoutes(paths []string, quiet bool) routeScanResult {
 	}
 }
 
-func scanFileRoutes(fsys vfs.FS, root, file string, cfg codemap.FileConfig) (resolved, unresolved []routeFinding, declarative []declarativeRouteFinding) {
+func scanFileRoutes(fsys vfs.FS, root string, scanRoots []string, file string, cfg codemap.FileConfig) (resolved, unresolved []routeFinding, declarative []declarativeRouteFinding) {
 	hasConvention := cfg.Routes != nil && cfg.Routes.Config.Enabled()
 	isCFC := strings.EqualFold(filepath.Ext(file), ".cfc")
 
@@ -303,9 +307,11 @@ func scanFileRoutes(fsys vfs.FS, root, file string, cfg codemap.FileConfig) (res
 	if isCFC {
 		declared := route.ScanDeclarativeRoutes(file, text)
 		if len(declared) > 0 {
+			base := routerWorkspaceDir(file, scanRoots, root)
+
 			declarative = make([]declarativeRouteFinding, 0, len(declared))
 			for i := range declared {
-				declarative = append(declarative, resolveDeclarativeRoute(root, rel, &declared[i], cfg))
+				declarative = append(declarative, resolveDeclarativeRoute(root, base, scanRoots, rel, &declared[i], cfg))
 			}
 		}
 	}
@@ -347,7 +353,7 @@ func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (res
 	return resolved, unresolved
 }
 
-func resolveDeclarativeRoute(root, rel string, dr *route.DeclarativeRoute, cfg codemap.FileConfig) declarativeRouteFinding {
+func resolveDeclarativeRoute(root, base string, scanRoots []string, rel string, dr *route.DeclarativeRoute, cfg codemap.FileConfig) declarativeRouteFinding {
 	f := declarativeRouteFinding{
 		Framework: dr.Framework,
 		Method:    dr.Method,
@@ -376,7 +382,13 @@ func resolveDeclarativeRoute(root, rel string, dr *route.DeclarativeRoute, cfg c
 	var targetPath string
 
 	for _, cand := range []string{"handlers." + dr.Handler, dr.Handler} {
-		if p := cfg.Resolver.ComponentPath(cand, root); p != "" {
+		p := cfg.Resolver.ComponentPath(cand, base)
+		if p == "" {
+			continue
+		}
+
+		owner := routerWorkspaceDir(p, scanRoots, "")
+		if owner == "" || owner == base {
 			targetPath = p
 
 			break
@@ -465,16 +477,32 @@ func sortRouteFindings(findings []routeFinding) {
 	})
 }
 
-func routeScanSetup(fsys vfs.FS, root string, paths []string, quiet bool) (*configSet, []string) {
+func routerWorkspaceDir(file string, scanRoots []string, fallback string) string {
+	var best string
+
+	for _, r := range scanRoots {
+		if _, ok := cfpath.Under(file, r); ok && len(r) > len(best) {
+			best = r
+		}
+	}
+
+	if best != "" {
+		return best
+	}
+
+	return fallback
+}
+
+func routeScanSetup(fsys vfs.FS, root string, paths []string, quiet bool) (configs *configSet, scanRoots, files []string) {
 	f := graphFlags{paths: paths, quiet: quiet}
 
-	scanRoots, fallback, shared, _ := routeWorkspace(fsys, root, &f)
+	roots, fallback, shared, _ := routeWorkspace(fsys, root, &f)
 
-	configs := newConfigSet(fsys, shared, &fallback)
+	configs = newConfigSet(fsys, shared, &fallback)
 	seedRootConfig(fsys, configs, root, &fallback)
-	configs.preload(scanRoots)
+	configs.preload(roots)
 
-	return configs, cfpath.CollectCFML(fsys, scanRoots)
+	return configs, roots, cfpath.CollectCFML(fsys, roots)
 }
 
 // writeRouteText groups the findings by the leading segments of the route,

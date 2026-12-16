@@ -172,4 +172,10 @@ component extends="taffy.core.resource" {
 	if strings.Contains(txtOut, "/taffy/users/{id}") || strings.Contains(txtOut, "/orders/{id}") {
 		t.Errorf("text --unresolved should not list resolved declarative routes:\n%s", txtOut)
 	}
+
+	// Verify --match with no hits prints a clear message in text mode.
+	noMatchOut, code := runClif(t, dir, "routes", "--match", "POST /does/not/exist", dir)
+	if code != 0 || !strings.Contains(noMatchOut, `No declarative routes matched "POST /does/not/exist"`) {
+		t.Errorf("empty --match text output (code %d) = %q", code, noMatchOut)
+	}
 }
