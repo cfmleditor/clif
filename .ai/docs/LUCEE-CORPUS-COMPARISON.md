@@ -37,8 +37,7 @@ Versions compared: `clif v0.9.0` (`tree-sitter-cfml v0.26.47`) vs Lucee `7.1.3.2
 
 ## 4. Lucee 7.1.3 Built-in Function Catalog Parity
 
-- **776 / 780 Lucee 7.1.3 BIFs (99.5%)** are already present in `clif`'s embedded `internal/docs`.
-- **4 missing** (new Lucee 7.1 AI/image functions): `aiCreateSession`, `aiInquireSession`, `imageGetPoint`, `luceeCreateAISession`.
+- **780 / 780 Lucee 7.1.3 BIFs (100%)** are now present in `clif`'s embedded `internal/docs` (the 4 new Lucee 7.1 AI/image functions `aiCreateSession`, `aiInquireSession`, `imageGetPoint`, and `luceeCreateAISession` were added via `docs/retained/`).
 
 ## 5. Breakdown of the 45 `Lucee OK / clif ERR` Files
 

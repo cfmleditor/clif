@@ -6,6 +6,26 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 )
 
+// SuppressionDirective records one inline suppression comment parsed from a
+// file, the span of lines it covers, and how many findings it suppressed.
+type SuppressionDirective struct {
+	// Line is the 1-based line where the ignore directive appears.
+	Line int
+	// Code is the uppercased rule code, or "LINE" for a wildcard disable.
+	Code string
+	// TargetTag is the lowercased opening tag name directly below the
+	// directive (e.g. "cfquery", "cfoutput"), or "" when not above a tag.
+	TargetTag string
+	// FileWide is true when the directive suppresses the entire file.
+	FileWide bool
+	// StartLine and EndLine are the inclusive 1-based lines covered by this
+	// directive (meaningful when FileWide is false).
+	StartLine int
+	EndLine   int
+	// Matched is the number of findings suppressed by this directive.
+	Matched int
+}
+
 // LineSuppressions holds inline rule suppressions parsed from one source file.
 // Line numbers are 1-based to match cflint.Location.Line.
 type LineSuppressions struct {
@@ -13,6 +33,18 @@ type LineSuppressions struct {
 	byLine map[int]map[string]bool
 	// fileWide holds uppercased rule codes suppressed for the whole file.
 	fileWide map[string]bool
+	// directives tracks each parsed directive in source order for unused and
+	// misplaced suppression diagnostics.
+	directives []SuppressionDirective
+}
+
+// Directives returns the parsed suppression directives in source order.
+func (s *LineSuppressions) Directives() []SuppressionDirective {
+	if s == nil {
+		return nil
+	}
+
+	return s.directives
 }
 
 // ParseSuppressions extracts `@CFLintIgnore CODE1,CODE2` and
@@ -37,18 +69,21 @@ func ParseSuppressions(content string) *LineSuppressions {
 		// 1. Inline `// cflint ignore:CODE1,CODE2` applies to this line.
 		if codes := parseLineIgnore(line); len(codes) > 0 {
 			s.addLine(lineNum, codes)
+			s.recordDirectives(lineNum, codes, "", false, lineNum, lineNum)
 		}
 
 		// 2. Single-line `@CFLintIgnore CODE1,CODE2` or `<!--- CFLINT-DISABLE CODE1, CODE2 --->`
 		// applies to this line and the next non-blank line.
 		if codes := parseTagIgnore(line); len(codes) > 0 {
 			s.addLine(lineNum, codes)
-			s.addNextNonBlank(lines, i+1, codes)
+			tag, fw, endLine := s.addNextNonBlank(lines, i+1, codes)
+			s.recordDirectives(lineNum, codes, tag, fw, lineNum, max(lineNum, endLine))
 		}
 
 		if codes := parseCFLintDisable(line); len(codes) > 0 {
 			s.addLine(lineNum, codes)
-			s.addNextNonBlank(lines, i+1, codes)
+			tag, fw, endLine := s.addNextNonBlank(lines, i+1, codes)
+			s.recordDirectives(lineNum, codes, tag, fw, lineNum, max(lineNum, endLine))
 		}
 	}
 
@@ -59,7 +94,7 @@ func ParseSuppressions(content string) *LineSuppressions {
 	return s
 }
 
-func (s *LineSuppressions) addNextNonBlank(lines []string, startIdx int, codes []string) {
+func (s *LineSuppressions) addNextNonBlank(lines []string, startIdx int, codes []string) (targetTag string, fileWide bool, endLine int) {
 	for next := startIdx; next < len(lines); next++ {
 		trimmed := strings.TrimSpace(lines[next])
 		if trimmed == "" {
@@ -67,10 +102,12 @@ func (s *LineSuppressions) addNextNonBlank(lines []string, startIdx int, codes [
 		}
 
 		s.addLine(next+1, codes)
-		s.extendOverTarget(lines, next, trimmed, codes)
+		targetTag, fileWide, endLine = s.extendOverTarget(lines, next, trimmed, codes)
 
-		return
+		return targetTag, fileWide, max(next+1, endLine)
 	}
+
+	return "", false, 0
 }
 
 // extendOverTarget extends a suppression placed directly above a multi-line
@@ -79,14 +116,14 @@ func (s *LineSuppressions) addNextNonBlank(lines []string, startIdx int, codes [
 // `component`/`function` declaration to cover that target's body. Void or
 // self-closing tags without a matching closing tag only cover their own opening
 // tag lines.
-func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimmed string, codes []string) {
+func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimmed string, codes []string) (targetTag string, fileWide bool, endLine int) {
 	low := strings.ToLower(trimmed)
 
 	// Script `component ... {` suppresses the whole component file.
 	if isScriptComponentHeader(low) {
 		s.addFileWide(codes)
 
-		return
+		return "component", true, len(lines)
 	}
 
 	// Script `[access] [returntype] function name(...) {` covers the function body.
@@ -96,11 +133,11 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 			s.addLine(l+1, codes)
 		}
 
-		return
+		return "function", false, endIdx + 1
 	}
 
 	if !strings.HasPrefix(trimmed, "<") || strings.HasPrefix(trimmed, "</") || strings.HasPrefix(trimmed, "<!") {
-		return
+		return "", false, startIdx + 1
 	}
 
 	// 1. Cover all lines of a multi-line opening tag `<tag \n ... >`.
@@ -111,28 +148,32 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 
 	tagName := extractLeadingTagName(low)
 	if tagName == "" {
-		return
+		return "", false, endTagIdx + 1
 	}
 
 	// 2. `<cfcomponent>` suppresses the entire component file.
 	if tagName == "cfcomponent" {
 		s.addFileWide(codes)
 
-		return
+		return tagName, true, len(lines)
 	}
 
 	// 3. Cover the body of any paired opening tag (`<cfquery>`, `<cffunction>`,
 	// `<cfscript>`, `<cftry>`, `<cfif>`, `<div>`, `<form>`, custom tags, etc.)
 	// through its matching closing tag, respecting nesting and CFML comments.
 	if selfClosing || isVoidTagForSuppress(tagName) {
-		return
+		return tagName, false, endTagIdx + 1
 	}
 
 	if closeLine := findMatchingCloseTagLine(lines, endTagIdx, closeCol+1, tagName); closeLine >= startIdx {
 		for l := endTagIdx + 1; l <= closeLine; l++ {
 			s.addLine(l+1, codes)
 		}
+
+		return tagName, false, closeLine + 1
 	}
+
+	return tagName, false, endTagIdx + 1
 }
 
 func extractLeadingTagName(low string) string {
@@ -414,7 +455,80 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 			s.addLine(l, codes)
 		}
 
-		s.addNextNonBlank(lines, endLine, codes)
+		tag, fw, targetEnd := s.addNextNonBlank(lines, endLine, codes)
+		s.updateBlockDirectives(startLine, endLine, codes, tag, fw, max(endLine, targetEnd))
+	}
+}
+
+func (s *LineSuppressions) recordDirectives(line int, codes []string, targetTag string, fileWide bool, startLine, endLine int) {
+	for _, code := range codes {
+		updated := false
+
+		for i := range s.directives {
+			d := &s.directives[i]
+			if d.Line == line && d.Code == code {
+				if targetTag != "" && d.TargetTag == "" {
+					d.TargetTag = targetTag
+				}
+
+				if fileWide {
+					d.FileWide = true
+				}
+
+				if startLine < d.StartLine || d.StartLine == 0 {
+					d.StartLine = startLine
+				}
+
+				if endLine > d.EndLine {
+					d.EndLine = endLine
+				}
+
+				updated = true
+
+				break
+			}
+		}
+
+		if !updated {
+			s.directives = append(s.directives, SuppressionDirective{
+				Line:      line,
+				Code:      code,
+				TargetTag: targetTag,
+				FileWide:  fileWide,
+				StartLine: startLine,
+				EndLine:   endLine,
+			})
+		}
+	}
+}
+
+func (s *LineSuppressions) updateBlockDirectives(startLine, endLine int, codes []string, targetTag string, fileWide bool, coverEnd int) {
+	for _, code := range codes {
+		found := false
+
+		for i := range s.directives {
+			d := &s.directives[i]
+			if d.Code == code && d.Line >= startLine && d.Line <= endLine {
+				d.TargetTag = targetTag
+				if fileWide {
+					d.FileWide = true
+				}
+
+				if startLine < d.StartLine || d.StartLine == 0 {
+					d.StartLine = startLine
+				}
+
+				if coverEnd > d.EndLine {
+					d.EndLine = coverEnd
+				}
+
+				found = true
+			}
+		}
+
+		if !found {
+			s.recordDirectives(startLine, []string{code}, targetTag, fileWide, startLine, coverEnd)
+		}
 	}
 }
 
@@ -430,22 +544,38 @@ func (s *LineSuppressions) addLine(line int, codes []string) {
 	}
 }
 
-// IsSuppressed reports whether rule code is suppressed on 1-based line.
+// IsSuppressed reports whether rule code is suppressed on 1-based line,
+// and records the hit on any matching directive(s).
 func (s *LineSuppressions) IsSuppressed(line int, code string) bool {
 	if s == nil {
 		return false
 	}
 
 	k := strings.ToUpper(strings.TrimSpace(code))
-	if s.fileWide[k] || s.fileWide["LINE"] {
-		return true
+
+	suppressed := s.fileWide[k] || s.fileWide["LINE"]
+	if !suppressed {
+		if m := s.byLine[line]; m != nil {
+			suppressed = m[k] || m["LINE"]
+		}
 	}
 
-	if m := s.byLine[line]; m != nil {
-		return m[k] || m["LINE"]
+	if !suppressed {
+		return false
 	}
 
-	return false
+	for i := range s.directives {
+		d := &s.directives[i]
+		if d.Code != k && d.Code != "LINE" {
+			continue
+		}
+
+		if d.FileWide || (line >= d.StartLine && line <= d.EndLine) {
+			d.Matched++
+		}
+	}
+
+	return true
 }
 
 func parseTagIgnore(line string) []string {

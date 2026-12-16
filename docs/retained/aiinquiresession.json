@@ -1,0 +1,33 @@
+{
+    "engines": {"lucee": {
+        "docs": "https://docs.lucee.org/reference/functions/inquiryaisession.html",
+        "minimum_version": "7.1"
+    }},
+    "name": "AIInquireSession",
+    "description": "Sends a question/message to an AI session and returns the response, preserving conversation context. Alias of InquiryAISession() in Lucee 7.1+.",
+    "syntax": "AIInquireSession( any session, any question, [function listener] )",
+    "returns": "string",
+    "type": "function",
+    "params": [
+        {
+            "name": "session",
+            "description": "The AI session object returned by CreateAISession() / AICreateSession().",
+            "aliases": "aiSession",
+            "type": "any",
+            "required": true
+        },
+        {
+            "name": "question",
+            "description": "The question or message to send to the AI.",
+            "aliases": "message,parts",
+            "type": "any",
+            "required": true
+        },
+        {
+            "name": "listener",
+            "description": "Optional callback function that receives streamed response chunks as they arrive.",
+            "type": "function",
+            "required": false
+        }
+    ]
+}

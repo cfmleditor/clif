@@ -5,8 +5,10 @@ function abs	lucee
 function acos	lucee
 function addsoaprequestheader	lucee
 function addsoapresponseheader	lucee
+function aicreatesession	retained
 function aigetmetadata	lucee
 function aihas	lucee
+function aiinquiresession	retained
 function ajaxlink	cfdocs
 function ajaxonload	lucee
 function applicationpathcacheclear	lucee
@@ -432,6 +434,7 @@ function imagegetheight	lucee
 function imagegetiptcmetadata	lucee
 function imagegetiptctag	cfdocs
 function imagegetmetadata	cfdocs
+function imagegetpoint	retained
 function imagegetwidth	lucee
 function imagegrayscale	lucee
 function imageinfo	lucee
@@ -607,6 +610,7 @@ function lstimeformat	lucee
 function lsucase	lucee
 function lsweek	lucee
 function ltrim	lucee
+function luceecreateaisession	retained
 function manifestread	lucee
 function markdowntohtml	lucee
 function mavenexists	lucee

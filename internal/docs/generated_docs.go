@@ -2385,12 +2385,23 @@ func builtinEntries() []Entry {
 			{Name: "value", Description: "the value for the SOAP header; this can be a XML value.", Type: "object", Required: true},
 			{Name: "mustUnderstand", Description: "Sets the SOAP mustunderstand value for this header.", Type: "boolean", Required: false},
 		}},
+		{Name: "AICreateSession", Description: "Creates a new AI session for interaction with Large Language Models (LLMs). Alias of CreateAISession() in Lucee 7.1+.", Syntax: "AICreateSession( string name, [string systemMessage], [numeric limit], [numeric temperature] )", Member: "", Script: "", Returns: "object", Type: "function", Params: []Param{
+			{Name: "name", Description: "The AI endpoint configuration name as defined in the Lucee Administrator, or a default category reference such as \"default:exception\".", Type: "string", Required: true},
+			{Name: "systemMessage", Description: "Initial instruction set that defines the AI's behavior and expertise for this session.", Type: "string", Required: false},
+			{Name: "limit", Description: "Maximum number of question-answer pairs to keep in the conversation history.", Type: "numeric", Required: false},
+			{Name: "temperature", Description: "Controls response randomness (0.0 to 1.0).", Type: "numeric", Required: false},
+		}},
 		{Name: "AIGetMetaData", Description: "Retrieves metadata about a configured AI endpoint. \nReturns information about the endpoint's configuration, \nand optionally detailed information about available models and associated files.", Syntax: "AIGetMetaData( any name, [boolean detailed] )", Member: "", Script: "", Returns: "struct", Type: "function", Params: []Param{
 			{Name: "name", Description: "The name of the AI endpoint to get metadata for. Can be either:\n\n1. A direct endpoint name as configured in the Lucee Administrator\n2. A default reference (e.g., \"default:exception\") which will resolve to the configured default endpoint for that category\n3. A AI session object from which to retrieve and analyze AI endpoint metadata", Type: "any", Required: true},
 			{Name: "detailed", Description: "When true, includes additional detailed information:\n\n- Models: List of available models with their names, labels, descriptions, and custom settings\n- Files: For file-capable engines, lists associated files with their IDs, purposes, sizes, creation dates, and status information", Type: "boolean", Required: false},
 		}},
 		{Name: "AIHas", Description: "Checks whether a specific AI endpoint is configured and available for use.", Syntax: "AIHas( string name )", Member: "", Script: "", Returns: "boolean", Type: "function", Params: []Param{
 			{Name: "name", Description: "The name of the AI endpoint to check. Can be either:\n\n1. A direct endpoint name as configured in the Lucee Administrator\n2. A default reference (e.g., \"default:exception\") which will check if a default endpoint is configured for that category", Type: "string", Required: true},
+		}},
+		{Name: "AIInquireSession", Description: "Sends a question/message to an AI session and returns the response, preserving conversation context. Alias of InquiryAISession() in Lucee 7.1+.", Syntax: "AIInquireSession( any session, any question, [function listener] )", Member: "", Script: "", Returns: "string", Type: "function", Params: []Param{
+			{Name: "session", Description: "The AI session object returned by CreateAISession() / AICreateSession().", Type: "any", Required: true},
+			{Name: "question", Description: "The question or message to send to the AI.", Type: "any", Required: true},
+			{Name: "listener", Description: "Optional callback function that receives streamed response chunks as they arrive.", Type: "function", Required: false},
 		}},
 		{Name: "ajaxLink", Description: "Causes an HTML href attribute to display link results in the current Ajax container.", Syntax: "ajaxLink(url)", Member: "", Script: "", Returns: "void", Type: "function", Params: []Param{
 			{Name: "url", Description: "The URL of the link.", Type: "string", Required: true},
@@ -4150,6 +4161,11 @@ func builtinEntries() []Entry {
 		{Name: "imageGetMetadata", Description: "A structure containing information about the image.", Syntax: "imageGetMetadata(image)", Member: "someImage.getMetadata()", Script: "", Returns: "struct", Type: "function", Params: []Param{
 			{Name: "name", Description: "The image on which this operation is performed.", Type: "string", Required: true},
 		}},
+		{Name: "ImageGetPoint", Description: "Returns the pixel/point value at the specified (x, y) coordinate of an image in Lucee 7.1+.", Syntax: "ImageGetPoint( any image, number x, number y )", Member: "", Script: "", Returns: "any", Type: "function", Params: []Param{
+			{Name: "image", Description: "The image on which this operation is performed.", Type: "any", Required: true},
+			{Name: "x", Description: "The x coordinate of the point.", Type: "number", Required: true},
+			{Name: "y", Description: "The y coordinate of the point.", Type: "number", Required: true},
+		}},
 		{Name: "ImageGetWidth", Description: "Retrieves the width of the specified image.", Syntax: "ImageGetWidth( any image )", Member: "", Script: "", Returns: "number", Type: "function", Params: []Param{
 			{Name: "image", Description: "The image on which this operation is performed.", Type: "any", Required: true},
 		}},
@@ -4915,6 +4931,12 @@ func builtinEntries() []Entry {
 		}},
 		{Name: "lTrim", Description: "Removes leading spaces from a string.", Syntax: "lTrim( string string )", Member: "", Script: "", Returns: "string", Type: "function", Params: []Param{
 			{Name: "string", Description: "A string or a variable that contains one", Type: "string", Required: true},
+		}},
+		{Name: "LuceeCreateAISession", Description: "Creates a new AI session for interaction with Large Language Models (LLMs). Legacy prefixed alias of CreateAISession().", Syntax: "LuceeCreateAISession( string name, [string systemMessage], [numeric limit], [numeric temperature] )", Member: "", Script: "", Returns: "object", Type: "function", Params: []Param{
+			{Name: "name", Description: "The AI endpoint configuration name as defined in the Lucee Administrator, or a default category reference such as \"default:exception\".", Type: "string", Required: true},
+			{Name: "systemMessage", Description: "Initial instruction set that defines the AI's behavior and expertise for this session.", Type: "string", Required: false},
+			{Name: "limit", Description: "Maximum number of question-answer pairs to keep in the conversation history.", Type: "numeric", Required: false},
+			{Name: "temperature", Description: "Controls response randomness (0.0 to 1.0).", Type: "numeric", Required: false},
 		}},
 		{Name: "ManifestRead", Description: "reads a manifest file and returns the content as struct", Syntax: "ManifestRead( string str )", Member: "", Script: "", Returns: "struct", Type: "function", Params: []Param{
 			{Name: "str", Description: "Path to a jar file containing a \"MANIFEST.MF\" file in the directory \"/META-INF/\",\npath to a Manifest file or the content of a Manifest File", Type: "string", Required: true},
@@ -6724,6 +6746,7 @@ func builtinMembers() []Member {
 		{Type: "image", Name: "getEXIFTag", Function: "ImageGetEXIFTag"},
 		{Type: "image", Name: "getHeight", Function: "ImageGetHeight"},
 		{Type: "image", Name: "getIptcMetadata", Function: "ImageGetIptcMetadata"},
+		{Type: "image", Name: "getPoint", Function: "ImageGetPoint"},
 		{Type: "image", Name: "getWidth", Function: "ImageGetWidth"},
 		{Type: "image", Name: "grayscale", Function: "ImageGrayscale"},
 		{Type: "image", Name: "info", Function: "ImageInfo"},

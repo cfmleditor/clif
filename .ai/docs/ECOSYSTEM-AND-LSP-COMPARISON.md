@@ -1,7 +1,7 @@
 # `clif` vs LSP 3.17 Spec, Mainstream LSPs, and CFML Ecosystem Tooling
 
-Date: 2026-12-09
-Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-cfml v0.2.38`.
+Date: 2026-12-16
+Baseline: `clif v0.9.4+` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-cfml v0.2.38`.
 
 ---
 
@@ -66,6 +66,14 @@ Baseline: `clif v0.9.1` (`tree-sitter-cfml v0.26.47`), `cfmleditor 0.8.1`, `zed-
 ## 4. Highest-Value Future Gaps to Consider
 
 Ranked by practical impact if we want to push `clif` + `cfmleditor` even further:
-1. **Framework routing presets & declarative routers:** Auto-populate default `routes` for `coldbox`, `fw1`, and `wheels` presets, plus parse ColdBox `Router.cfc`, Taffy `@taffy_uri`, and native CFML `rest="true" restpath="..."` annotations.
-2. **VS Code MCP auto-registration in `cfmleditor`:** Register `clif mcp` automatically via VS Code's MCP provider API (matching IntelliLucee's JetBrains Air integration).
-3. **Security-focused native lint rules:** Lightweight static checks (e.g., unparameterized `cfquery` / `queryExecute` interpolation, unsafe `evaluate()` / `cflocation` / XSS sinks) to narrow the gap with Adobe CF Builder's Security Code Analyzer.
+
+### Recently Closed (since 2026-12-09)
+- **Framework routing presets & declarative routers:** Default `routes` for `coldbox`, `fw1`, and `wheels` presets (`internal/config/frameworks.go`), plus ColdBox `Router.cfc`, Taffy `@taffy_uri`, and native CFML `rest="true" restpath="..."` parsing in both the LSP (`clif.resolveRoute`) and the `clif routes` CLI (including `--match`).
+- **Security-focused native lint rules:** Static security & CFML compatibility rules (`internal/lint/rules_security.go` + 11 opt-in rules in `11019b50`) and intra-procedural taint tracking (`0def322a`), narrowing the gap with Adobe CF Builder's Security Code Analyzer.
+- **Lucee 7.1.3 BIF catalog parity (100%):** Added the 4 missing Lucee 7.1 AI/image BIFs (`aiCreateSession`, `aiInquireSession`, `imageGetPoint`, `luceeCreateAISession`) to `docs/retained/` and regenerated `internal/docs`.
+- **Suppression audit lint rules (`UNUSED_SUPPRESSION`, `MISPLACED_SUPPRESSION`):** Opt-in post-pass rules flagging stale ignores, `<cfquery>`-level `CFQUERYPARAM_REQ` ignores, and `<cfoutput>`-level ignores hiding multiple findings.
+
+### Remaining Gaps
+1. **VS Code MCP auto-registration in `cfmleditor`:** Register `clif mcp` automatically via VS Code's MCP provider API (matching IntelliLucee's JetBrains Air integration).
+2. **Live VS Code parity verification:** Complete the 11 side-by-side manual checks in `.ai/docs/CFMLEDITOR-LIVE-PARITY-CHECKLIST.md`.
+3. **Long-tail resolution provenance & workspace scope rules:** Remaining strict corpus unknown-receiver families (Mura/Masa, Wheels, ContentBox) and returned query column inference for `<cfloop query>`.

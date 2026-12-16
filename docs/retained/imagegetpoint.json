@@ -1,0 +1,36 @@
+{
+    "member_details": {
+        "name": "getPoint",
+        "type": "image",
+        "returns": "any"
+    },
+    "engines": {"lucee": {
+        "minimum_version": "7.1"
+    }},
+    "name": "ImageGetPoint",
+    "description": "Returns the pixel/point value at the specified (x, y) coordinate of an image in Lucee 7.1+.",
+    "syntax": "ImageGetPoint( any image, number x, number y )",
+    "returns": "any",
+    "type": "function",
+    "params": [
+        {
+            "name": "image",
+            "description": "The image on which this operation is performed.",
+            "aliases": "name",
+            "type": "any",
+            "required": true
+        },
+        {
+            "name": "x",
+            "description": "The x coordinate of the point.",
+            "type": "number",
+            "required": true
+        },
+        {
+            "name": "y",
+            "description": "The y coordinate of the point.",
+            "type": "number",
+            "required": true
+        }
+    ]
+}

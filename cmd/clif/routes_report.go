@@ -117,7 +117,7 @@ func prefixOf(r string) string {
 
 // writeRouteMarkdown writes a report meant to be worked through, committed beside
 // the config, or pasted into a ticket for whoever knows the framework.
-func writeRouteMarkdown(w io.Writer, resolved, unresolved []routeFinding, scanned int, limit int) error {
+func writeRouteMarkdown(w io.Writer, resolved, unresolved []routeFinding, declarative []declarativeRouteFinding, scanned int, limit int) error {
 	var b strings.Builder
 
 	b.WriteString("# Unresolved framework routes\n\n")
@@ -166,9 +166,40 @@ func writeRouteMarkdown(w io.Writer, resolved, unresolved []routeFinding, scanne
 		writeGroup(&b, &groups[i], limit)
 	}
 
+	writeDeclarativeMarkdown(&b, declarative)
+
 	_, err := io.WriteString(w, b.String())
 
 	return err
+}
+
+func writeDeclarativeMarkdown(b *strings.Builder, declarative []declarativeRouteFinding) {
+	if len(declarative) == 0 {
+		return
+	}
+
+	b.WriteString("## Declarative routes\n\n")
+	b.WriteString("| framework | method | pattern | target | status | declared |\n")
+	b.WriteString("|---|---|---|---|---|---|\n")
+
+	for i := range declarative {
+		d := &declarative[i]
+
+		status := "resolved"
+		if !d.Resolved {
+			status = "unresolved"
+		}
+
+		target := d.Target
+		if target == "" && d.Handler != "" {
+			target = d.Handler + "." + d.Action
+		}
+
+		fmt.Fprintf(b, "| %s | `%s` | `%s` | `%s` | %s | `%s:%d` |\n",
+			d.Framework, d.Method, d.Pattern, target, status, d.File, d.Line)
+	}
+
+	b.WriteString("\n")
 }
 
 func writeSourceTable(b *strings.Builder, resolved, unresolved []routeFinding) {

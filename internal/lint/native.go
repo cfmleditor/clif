@@ -320,24 +320,34 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 	defer fc.Close()
 
 	suppressions := ParseSuppressions(string(content))
+	fc.suppressions = suppressions
+	fc.noSuppress = n.noSuppress
+	fc.ranRules = make(map[string]bool, len(rules))
 
-	var out []report.RunIssue
+	var (
+		out      []report.RunIssue
+		postPass []Rule
+	)
 
-	for _, rule := range rules {
+	runRule := func(rule Rule) {
 		if n.auditRules != nil {
 			if !n.auditRules[rule.Code] {
-				continue
+				return
 			}
 		} else if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) ||
 			(rule.OptIn && !rc.RuleOptedIn(rule.Code)) {
-			continue
+			return
 		}
 
 		sev := rc.RuleSeverity(rule.Code, rule.DefaultSeverity)
 		if n.minRank > 0 {
 			if rank, ok := report.MinSeverityRank(sev); ok && rank > n.minRank {
-				continue
+				return
 			}
+		}
+
+		if !rule.PostPass {
+			fc.ranRules[rule.Code] = true
 		}
 
 		for _, iss := range rule.Check(fc) {
@@ -377,6 +387,20 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 				out = append(out, report.RunIssue{Issue: single, Raw: raw})
 			}
 		}
+	}
+
+	for _, rule := range rules {
+		if rule.PostPass {
+			postPass = append(postPass, rule)
+
+			continue
+		}
+
+		runRule(rule)
+	}
+
+	for _, rule := range postPass {
+		runRule(rule)
 	}
 
 	return out

@@ -51,6 +51,10 @@ type Rule struct {
 	// linting.rules. Without an includes list every other rule runs; an
 	// opt-in rule does not (UNRESOLVED, which reads the whole workspace).
 	OptIn bool
+	// PostPass marks a meta-rule that inspects the results of the other rules
+	// on the same file (such as UNUSED_SUPPRESSION and MISPLACED_SUPPRESSION)
+	// and must run after all non-PostPass rules have finished.
+	PostPass bool
 }
 
 // Registry holds a set of native lint rules keyed by uppercased rule code.
@@ -131,6 +135,11 @@ type FileContext struct {
 	// Unresolved reports the file's unresolved calls, for the rule
 	// UNRESOLVED; nil when the run has no workspace to resolve against.
 	Unresolved UnresolvedChecker
+
+	// Populated by NativeRunner for PostPass rules.
+	suppressions *LineSuppressions
+	ranRules     map[string]bool
+	noSuppress   bool
 
 	textOnce sync.Once
 	text     string

@@ -1,0 +1,42 @@
+{
+    "engines": {"lucee": {
+        "docs": "https://docs.lucee.org/reference/functions/createaisession.html",
+        "minimum_version": "6.2"
+    }},
+    "name": "LuceeCreateAISession",
+    "description": "Creates a new AI session for interaction with Large Language Models (LLMs). Legacy prefixed alias of CreateAISession().",
+    "syntax": "LuceeCreateAISession( string name, [string systemMessage], [numeric limit], [numeric temperature] )",
+    "returns": "object",
+    "type": "function",
+    "params": [
+        {
+            "name": "name",
+            "description": "The AI endpoint configuration name as defined in the Lucee Administrator, or a default category reference such as \"default:exception\".",
+            "aliases": "aiName,nameAI",
+            "type": "string",
+            "required": true
+        },
+        {
+            "name": "systemMessage",
+            "description": "Initial instruction set that defines the AI's behavior and expertise for this session.",
+            "aliases": "initalMesssage,message",
+            "type": "string",
+            "required": false
+        },
+        {
+            "name": "limit",
+            "description": "Maximum number of question-answer pairs to keep in the conversation history.",
+            "default": "50",
+            "aliases": "conversationHistoryLimit",
+            "type": "numeric",
+            "required": false
+        },
+        {
+            "name": "temperature",
+            "description": "Controls response randomness (0.0 to 1.0).",
+            "default": "0.7",
+            "type": "numeric",
+            "required": false
+        }
+    ]
+}
