@@ -252,6 +252,7 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 	stream := jsonrpc2.NewStream(vfs.Stdio())
 	conn := jsonrpc2.NewConn(stream)
 	srv := server.NewServer(conn, log, sharedIndex)
+	defer srv.StopDiagnostics()
 	srv.Version = version
 	settings.Apply(srv)
 
@@ -272,6 +273,7 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 			<-conn.Done()
 		}
 
+		srv.StopDiagnostics()
 		ct.Remove()
 	}()
 
@@ -304,6 +306,7 @@ func runStandalone(log cflog.Logger) {
 	stream := jsonrpc2.NewStream(vfs.Stdio())
 	conn := jsonrpc2.NewConn(stream)
 	srv := server.NewServer(conn, log)
+	defer srv.StopDiagnostics()
 	srv.Version = version
 
 	restart, reload := reloadRequests(func() bool { return true })

@@ -2,7 +2,7 @@
 component {
 	java.lang.ProcessHandle function current() {}
 	any function of(required numeric pid) {}
-	any function allProcesses() {}
+	java.util.stream.Stream function allProcesses() {}
 	numeric function pid() {}
 	any function parent() {}
 	any function children() {}

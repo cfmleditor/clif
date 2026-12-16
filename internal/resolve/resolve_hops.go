@@ -183,7 +183,13 @@ func (r *Resolver) lateReceiverComponent(call *parser.CallSite, pr *parser.Parse
 	if comp == "" {
 		if dot := strings.LastIndexByte(variable, '.'); dot > 0 {
 			parent := variable[:dot]
-			if parentComp, _ := r.receiverComponentD(parent, call.Line, call.Caller, "", pr, baseDir, nil, lookupCtx{}); parentComp != "" {
+
+			parentComp, _ := r.receiverComponentD(parent, call.Line, call.Caller, "", pr, baseDir, nil, lookupCtx{})
+			if parentComp == "" && strings.HasPrefix(strings.ToLower(parent), "arguments.") {
+				parentComp = r.argumentFromCallers(parent, call.Caller, pr, lookupCtx{callers: true})
+			}
+
+			if parentComp != "" {
 				if frameworkapi.IsJavaStub(r.ComponentPath(parentComp, baseDir)) {
 					tr.addf("%q is a field on bundled Java stub %q — accepted as dynamic", variable, parentComp)
 
@@ -326,6 +332,9 @@ func (r *Resolver) walkHops(comp, softComp string, call *parser.CallSite, pr *pa
 		}
 
 		ret, noFollow, soft := r.hopReturn(comp, hop, hopArgsText(expression), fd, baseDir, tr)
+		if callHop && systemEnvironmentMap(comp, expression) && frameworkapi.IsJavaStubURI(string(fd.URI)) {
+			ret = "java.util.Map"
+		}
 		if ret == "" && !callHop {
 			ret = r.expressionReturn(fd, factoryCallExpression(pr.Content, hop, int(call.Line)), baseDir, comp)
 		}

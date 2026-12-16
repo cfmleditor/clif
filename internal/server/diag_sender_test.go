@@ -117,3 +117,28 @@ func TestDiagSenderDoesNotBlockPublishersOnStalledClient(t *testing.T) {
 
 	t.Fatalf("timed out waiting for coalesced notification; got %d", len(conn.snapshot()))
 }
+
+func TestDiagStopDuringBlockedWrite(t *testing.T) {
+	c := &blockingDiagConn{blockFirst: make(chan struct{}), firstHit: make(chan struct{})}
+	defer close(c.blockFirst)
+
+	s := NewServer(c, cflog.NewLogger(false))
+	s.startDiagSender()
+	s.setDiagnostics(context.Background(), uri.File("/a.cfm"), sourceParse, []protocol.Diagnostic{{Message: protocol.String("a")}})
+
+	select {
+	case <-c.firstHit:
+	case <-time.After(time.Second):
+		t.Fatal("no notification")
+	}
+
+	stopped := make(chan struct{})
+
+	go func() { s.stopDiagSender(); close(stopped) }()
+
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("stop blocked on transport")
+	}
+}

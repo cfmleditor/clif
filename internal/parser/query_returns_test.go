@@ -107,3 +107,16 @@ func TestQuerySourceCallDoesNotAllocateWithoutAssignment(t *testing.T) {
 		t.Fatalf("QuerySourceCall allocated %.1f times on unassigned receiver, want 0", allocs)
 	}
 }
+
+func TestQueryExpressionMustEndAtCall(t *testing.T) {
+	for _, suffix := range []string{".recordCount", "[1]", ".len()", " + 1"} {
+		src := "component { function run(){var total=svc.users(filter(1))" + suffix + "; total."
+		if _, _, ok := QuerySourceCall(src, "total", len(src), nil); ok {
+			t.Errorf("accepted assignment suffix %s", suffix)
+		}
+
+		if _, ok := ReturnedQueryColumns("component { function run(){return queryNew('id')"+suffix+";} }", "run"); ok {
+			t.Errorf("accepted return suffix %s", suffix)
+		}
+	}
+}

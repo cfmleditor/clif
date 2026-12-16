@@ -1,0 +1,10 @@
+{
+  "fw1": ["framework-one/fw1", "d7fb9add9b82be4d7c884ebb2d0f88ffb59ed8c9", ["fw1"]],
+  "wheels": ["cfwheels/cfwheels", "ef0436596635d3a717ff81bddb7af048af442f7b", ["wheels", "testbox", "commandbox"]],
+  "coldbox": ["ColdBox/coldbox-platform", "c318d8d9a48a3ab48241d031d6d8b643e6e88393", ["coldbox", "testbox", "commandbox"]],
+  "contentbox": ["Ortus-Solutions/ContentBox", "312f1823ad4450cbe573f47f106a9b99f1934f2e", ["coldbox", "contentbox", "testbox", "commandbox", "cfmigrations"]],
+  "masa": ["MasaCMS/MasaCMS", "696383140578f8dea3ece26f80cd7bfb370ddf0f", ["fw1", "mura"]],
+  "testbox": ["Ortus-Solutions/TestBox", "af36cddb7b6882deab7bebb5af7f4b4d89ef66a4", ["testbox", "commandbox"]],
+  "lucee": ["lucee/Lucee", "4602447e6cd76acd0ce5cb7aca6f4369ad11fe20", []],
+  "galaxie": ["GregoryAlexander77/Galaxie-Blog", "d40017bad22de6e8a1b2fc77580c8257f72ce429", null]
+}

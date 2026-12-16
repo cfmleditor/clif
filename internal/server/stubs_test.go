@@ -332,3 +332,38 @@ func TestAClientThatFetchesContentIsSentToTheStub(t *testing.T) {
 		t.Errorf("opening %s took it for workspace code", loc.URI)
 	}
 }
+
+func TestStubReplacementReadOnly(t *testing.T) {
+	cache := t.TempDir()
+	path := filepath.Join(frameworkapi.Root, "coldbox", "coldbox", "system", "web", "context", "RequestContext.cfc")
+
+	dst, ok := frameworkapi.MaterializeStub(path, cache)
+	if !ok {
+		t.Fatal("missing stub")
+	}
+
+	if err := os.Chmod(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(dst, 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := frameworkapi.MaterializeStub(path, cache); !ok {
+		t.Fatal("replacement failed")
+	}
+
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if info.Mode().Perm()&0o222 != 0 {
+		t.Fatal(info.Mode())
+	}
+}

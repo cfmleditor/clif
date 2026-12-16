@@ -22,7 +22,7 @@ type diagSender struct {
 	order   []string
 	latest  map[string]*protocol.PublishDiagnosticsParams
 	wake    chan struct{}
-	done    chan struct{}
+	cancel  context.CancelFunc
 }
 
 func (s *Server) startDiagSender() {
@@ -38,11 +38,15 @@ func (s *Server) startDiagSender() {
 	q.started = true
 	q.latest = make(map[string]*protocol.PublishDiagnosticsParams)
 	q.wake = make(chan struct{}, 1)
-	q.done = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	q.cancel = cancel
 	q.mu.Unlock()
 
-	go s.runDiagSender()
+	go s.runDiagSender(ctx)
 }
+
+// StopDiagnostics releases the session writer even after an abrupt disconnect.
+func (s *Server) StopDiagnostics() { s.stopDiagSender() }
 
 func (s *Server) stopDiagSender() {
 	q := &s.diagSender
@@ -55,23 +59,16 @@ func (s *Server) stopDiagSender() {
 	}
 
 	q.stopped = true
-	started := q.started
-	wake := q.wake
-	done := q.done
+	cancel := q.cancel
 	q.order = nil
 	q.latest = nil
 	q.mu.Unlock()
 
-	if !started {
-		return
+	// Transport writes can block until the connection is closed. Never
+	// wait for a writer here, since shutdown must be able to close it.
+	if cancel != nil {
+		cancel()
 	}
-
-	select {
-	case wake <- struct{}{}:
-	default:
-	}
-
-	<-done
 }
 
 // enqueueDiagPush queues params for asynchronous delivery when the session's
@@ -111,14 +108,17 @@ func (s *Server) enqueueDiagPush(params *protocol.PublishDiagnosticsParams) bool
 	return true
 }
 
-func (s *Server) runDiagSender() {
+func (s *Server) runDiagSender(ctx context.Context) {
 	q := &s.diagSender
-	defer close(q.done)
 
 	for {
 		params, ok := q.pop()
 		if !ok {
-			<-q.wake
+			select {
+			case <-q.wake:
+			case <-ctx.Done():
+				return
+			}
 
 			if q.isStopped() {
 				return
@@ -127,7 +127,7 @@ func (s *Server) runDiagSender() {
 			continue
 		}
 
-		s.notify(context.Background(), protocol.MethodTextDocumentPublishDiagnostics, params)
+		s.notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params)
 	}
 }
 

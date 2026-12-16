@@ -121,6 +121,7 @@ func Serve(ctx context.Context, sockPath string, log cflog.Logger, idx *index.In
 			stream := jsonrpc2.NewStream(c)
 			conn := jsonrpc2.NewConn(stream)
 			srv := server.NewServer(conn, log, idx)
+			defer srv.StopDiagnostics()
 			settings.Apply(srv)
 			conn.Go(ctx, srv.Handler())
 

@@ -564,12 +564,29 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 			return r.publicPropertyComponent(component, property, baseDir)
 		}
 
+		// Defer an overloaded method to the caller's argument-aware lookup.
+		if strings.EqualFold(component, "java.lang.System") && strings.EqualFold(funcName, "getenv") && frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
+			return ""
+		}
 		expression, callHop := parser.CallExpression(funcName)
 		if callHop {
+			if systemEnvironmentMap(component, expression) && frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
+				return "java.util.Map"
+			}
 			// A factory call the configured bean rules name: the
 			// container's getBean( "content" ), whose construction the
 			// policy spells.
 			if comp := parser.ResolveCallHop(expression, r.Resolvers); comp != "" {
+				// A JVM factory argument is not a bean name. Prefer the verified stub.
+				if frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
+					if fd := r.ResolveFunc(component, wheelsCallName(expression), baseDir); fd != nil {
+						if ret := r.ReturnComponentOf(fd); ret != "" {
+							return ret
+						}
+					}
+
+					return "$any"
+				}
 				return comp
 			}
 
@@ -611,6 +628,16 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 
 		return r.receiverReturn(r.ComponentPath(component, baseDir), funcName)
 	}
+}
+
+func systemEnvironmentMap(component, expression string) bool {
+	if !strings.EqualFold(component, "java.lang.System") || !strings.EqualFold(wheelsCallName(expression), "getenv") {
+		return false
+	}
+
+	_, args, ok := strings.Cut(expression, "(")
+
+	return ok && parser.NewSourceScanner(args).NextSkipComments().Kind == parser.TokRParen
 }
 
 // cfmlTypes are the return types CFML itself defines. A component of one of

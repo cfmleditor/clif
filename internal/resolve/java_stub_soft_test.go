@@ -163,3 +163,36 @@ func TestBundledJavaStubsResolveAndFallback(t *testing.T) {
 		"list.add":          "",
 	})
 }
+
+func TestJavaFactoryAndOverloadReturns(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"Service.cfc": `component {
+ function run() {
+ local.sys=createObject("java","java.lang.System");
+ local.env=local.sys.getenv();
+ local.env.keySet();
+ local.sys.getenv().get("x");
+ }
+ }`})
+
+	r := &Resolver{Resolvers: []parser.Resolver{BundledJavaStubResolver(), {Prefix: "getInstance", Match: `getInstance\("([^"]+)"\)`, Resolve: "$1"}}}
+
+	got := reasonsWithOptions(t, r, dir, "Service.cfc", func(_ string, o *parser.ParseOptions) { o.Resolvers = r.Resolvers; o.FuncLookup = r.FuncLookup(dir) })
+	for name, reason := range got {
+		if reason != "" {
+			t.Errorf("%s: %s", name, reason)
+		}
+	}
+
+	lookup := r.FuncLookup(dir)
+	for _, tc := range []struct{ comp, expr, want string }{
+		{"java.lang.System", "getenv()", "java.util.Map"},
+		{"java.lang.System", `getenv("x")`, "$builtin.native.string"},
+		{"javax.crypto.Mac", `getInstance("HmacSHA256")`, "javax.crypto.Mac"},
+		{"java.lang.Thread", "getThreadGroup()", "java.lang.ThreadGroup"},
+	} {
+		if got := lookup(tc.comp, parser.CallHop(tc.expr)); got != tc.want {
+			t.Errorf("%s => %q want %q", tc.expr, got, tc.want)
+		}
+	}
+}
