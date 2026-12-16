@@ -145,6 +145,10 @@ func scanReturnRHS(content string, sc *Scanner, base, retOff int, scope *QuerySc
 			return nil, false
 		}
 
+		if !endsQueryCall(sc, 1) {
+			return nil, false
+		}
+
 		text := arg.Value[1 : len(arg.Value)-1]
 		if strings.EqualFold(first.Value, "queryNew") {
 			cols := splitColumnList(text)
@@ -304,11 +308,10 @@ func readSimpleCallTarget(read func() Token, sc *Scanner) (receiver, method stri
 		parts = append(parts, seg.Value)
 	}
 
-	if sc.PeekSkipComments().Kind != TokLParen {
+	if sc.PeekSkipComments().Kind != TokLParen || !endsQueryCall(sc, 0) {
 		return "", "", false
 	}
 
-	// Ensure no trailing chained call after the closing paren (e.g. `svc.getUsers().len()`).
 	if len(parts) == 1 {
 		if lex.IsWord(parts[0][0]) {
 			return "", parts[0], true
@@ -318,6 +321,31 @@ func readSimpleCallTarget(read func() Token, sc *Scanner) (receiver, method stri
 	}
 
 	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1], true
+}
+
+// endsQueryCall looks ahead without disturbing assignment scanning. A property,
+// index or operator following the call can change the type of the expression.
+func endsQueryCall(scanner *Scanner, depth int) bool {
+	sc := *scanner
+	for {
+		switch sc.NextSkipComments().Kind {
+		case TokEOF:
+			return false
+		case TokLParen:
+			depth++
+		case TokRParen:
+			depth--
+			if depth == 0 {
+				switch sc.NextSkipComments().Kind {
+				case TokSemicolon, TokRBrace, TokEOF:
+					return true
+				default:
+					return false
+				}
+			}
+		default:
+		}
+	}
 }
 
 // mayAssignCallTo is a zero-allocation byte pre-check for QuerySourceCall:

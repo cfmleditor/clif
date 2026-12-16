@@ -272,6 +272,7 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 			<-conn.Done()
 		}
 
+		srv.StopDiagnostics()
 		ct.Remove()
 	}()
 
@@ -313,7 +314,9 @@ func runStandalone(log cflog.Logger) {
 
 	select {
 	case <-conn.Done():
+		srv.StopDiagnostics()
 	case <-reload:
+		srv.StopDiagnostics()
 		os.Exit(supervise.ExitReload)
 	}
 }

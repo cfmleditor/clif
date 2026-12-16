@@ -564,13 +564,21 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 			return r.publicPropertyComponent(component, property, baseDir)
 		}
 
+		// Defer an overloaded method to the caller's argument-aware lookup.
+		if strings.EqualFold(component, "java.lang.System") && strings.EqualFold(funcName, "getenv") && frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
+			return ""
+		}
+
 		expression, callHop := parser.CallExpression(funcName)
 		if callHop {
+			if systemEnvironmentMap(component, expression) && frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
+				return "java.util.Map"
+			}
 			// A factory call the configured bean rules name: the
 			// container's getBean( "content" ), whose construction the
 			// policy spells.
 			if comp := parser.ResolveCallHop(expression, r.Resolvers); comp != "" {
-				return comp
+				return r.factoryReturn(component, expression, baseDir, comp)
 			}
 
 			funcName = wheelsCallName(expression)
@@ -611,6 +619,32 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 
 		return r.receiverReturn(r.ComponentPath(component, baseDir), funcName)
 	}
+}
+
+// A JVM factory takes an algorithm or provider name instead of a bean name.
+func (r *Resolver) factoryReturn(component, expression, baseDir, bean string) string {
+	if !frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
+		return bean
+	}
+
+	fd := r.ResolveFunc(component, wheelsCallName(expression), baseDir)
+	if fd != nil {
+		if ret := r.ReturnComponentOf(fd); ret != "" {
+			return ret
+		}
+	}
+
+	return "$any"
+}
+
+func systemEnvironmentMap(component, expression string) bool {
+	if !strings.EqualFold(component, "java.lang.System") || !strings.EqualFold(wheelsCallName(expression), "getenv") {
+		return false
+	}
+
+	_, args, ok := strings.Cut(expression, "(")
+
+	return ok && parser.NewSourceScanner(args).NextSkipComments().Kind == parser.TokRParen
 }
 
 // cfmlTypes are the return types CFML itself defines. A component of one of

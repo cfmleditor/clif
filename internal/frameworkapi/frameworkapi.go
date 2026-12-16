@@ -470,7 +470,11 @@ func MaterializeStub(p, cacheRoot string) (string, bool) {
 	dst := filepath.Join(cacheRoot, filepath.FromSlash(rel))
 
 	if existing, err := os.ReadFile(dst); err == nil && string(existing) == text { //nolint:gosec // dst is rooted under cacheRoot with a validated embedded stub path.
-		return dst, true
+		if fi, err := os.Stat(dst); err == nil && fi.Mode().Perm()&0o222 == 0 {
+			return dst, true
+		}
+
+		return dst, os.Chmod(dst, 0o400) == nil
 	}
 
 	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
@@ -481,6 +485,11 @@ func MaterializeStub(p, cacheRoot string) (string, bool) {
 	_ = os.Chmod(dst, 0o600)
 
 	if err := os.WriteFile(dst, []byte(text), 0o400); err != nil {
+		return "", false
+	}
+
+	// WriteFile only applies the requested mode when creating a new file.
+	if err := os.Chmod(dst, 0o400); err != nil {
 		return "", false
 	}
 

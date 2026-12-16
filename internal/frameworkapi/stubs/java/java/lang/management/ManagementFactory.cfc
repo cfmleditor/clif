@@ -2,7 +2,7 @@
 component {
 	any function getRuntimeMXBean() {}
 	any function getMemoryMXBean() {}
-	any function getThreadMXBean() {}
+	java.lang.management.ThreadMXBean function getThreadMXBean() {}
 	any function getOperatingSystemMXBean() {}
 	any function getClassLoadingMXBean() {}
 	any function getCompilationMXBean() {}
