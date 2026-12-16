@@ -217,3 +217,24 @@ func TestThreadAttributesPropagateLocalComponentType(t *testing.T) {
 		"attributes.svc.outside": "variable 'attributes.svc' has no component ref",
 	})
 }
+
+func TestComponentStructChainAfterMethodLookup(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Scope.cfc":  `component {}`,
+		"Custom.cfc": `component { Result function filter(fn){} }`,
+		"Result.cfc": `component { function finish(){} }`,
+		"Page.cfc": `component {function run(fn){
+ var scope=new Scope();
+ scope.filter(fn).keyArray();
+ scope.filter(fn).typo();
+ var custom=new Custom();
+ custom.filter(fn).finish();
+ }}`,
+	})
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Page.cfc"), map[string]string{
+		"scope.filter.keyArray": "",
+		"scope.filter.typo":     "method 'typo' not found on builtin native.struct",
+		"custom.filter.finish":  "",
+	})
+}

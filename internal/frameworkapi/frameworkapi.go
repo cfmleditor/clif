@@ -216,6 +216,7 @@ var namespaces = []struct{ prefix, framework string }{
 	{"cbfs.models.", "cbfs"},
 	{"cbvalidation.models.", "cbvalidation"},
 	{"cbsecurity.models.", "cbsecurity"},
+	{"cbsecurity.interfaces.", "cbsecurity"},
 }
 
 // moduleStubs maps a WireBox module namespace (lowercased) to the bundled stub

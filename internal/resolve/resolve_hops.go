@@ -7,6 +7,7 @@ import (
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -380,9 +381,26 @@ func (r *Resolver) undeclaredHopReturn(comp, hop, baseDir string, tr *callTrace)
 		return comp
 	}
 
-	e := r.slatwallGatewayReturn(r.ComponentPath(comp, baseDir), hop, baseDir)
+	path := r.ComponentPath(comp, baseDir)
+
+	e := r.slatwallGatewayReturn(path, hop, baseDir)
 	if e != "" {
 		tr.addf("chain hop %q is answered by Slatwall's BaseService onMissingMethod, which returns %q", hop, e)
+	}
+
+	if e != "" || path == "" || frameworkapi.IsJavaStub(path) {
+		return e
+	}
+
+	// Only collection transformations with a known result can carry a
+	// chain through a component's public struct. A declared method wins.
+	switch strings.ToLower(hop) {
+	case "filter", "map", "keyarray", "valuearray":
+		if !r.isInterface(path) && r.ResolveFunc(comp, "onMissingMethod", baseDir) == nil {
+			e, _ = nativetype.Method(nativetype.Type("struct"), hop)
+			tr.addf("chain hop %q on %q is a struct member returning %q", hop, comp, e)
+		}
+	default:
 	}
 
 	return e
