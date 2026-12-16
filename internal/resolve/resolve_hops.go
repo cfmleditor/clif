@@ -331,10 +331,7 @@ func (r *Resolver) walkHops(comp, softComp string, call *parser.CallSite, pr *pa
 			return comp, softComp, r.missingChainHop(comp, softComp, hop, funcName, pr, baseDir, tr), true
 		}
 
-		ret, noFollow, soft := r.hopReturn(comp, hop, hopArgsText(expression), fd, baseDir, tr)
-		if callHop && systemEnvironmentMap(comp, expression) && frameworkapi.IsJavaStubURI(string(fd.URI)) {
-			ret = "java.util.Map"
-		}
+		ret, noFollow, soft := r.hopReturn(comp, hop, expression, fd, baseDir, tr)
 		if ret == "" && !callHop {
 			ret = r.expressionReturn(fd, factoryCallExpression(pr.Content, hop, int(call.Line)), baseDir, comp)
 		}
@@ -635,8 +632,12 @@ func hopArgsText(expression string) string {
 
 // hopReturn is chainHopReturn, and failing that what the receiver binds the
 // method to: a cborm service's entity, a Wheels model's own type.
-func (r *Resolver) hopReturn(comp, hop, callText string, fd *parser.FunctionDef, baseDir string, tr *callTrace) (ret string, noFollow, soft bool) {
-	ret, noFollow, soft = r.chainHopReturn(comp, hop, callText, fd, tr)
+func (r *Resolver) hopReturn(comp, hop, expression string, fd *parser.FunctionDef, baseDir string, tr *callTrace) (ret string, noFollow, soft bool) {
+	if systemEnvironmentMap(comp, expression) && frameworkapi.IsJavaStubURI(string(fd.URI)) {
+		return "java.util.Map", false, false
+	}
+
+	ret, noFollow, soft = r.chainHopReturn(comp, hop, hopArgsText(expression), fd, tr)
 	if sub := r.selfTyped(comp, baseDir, fd, ret); sub != "" {
 		tr.addf("chain hop %q returns the class declaring it, and is called on its subclass %q", hop, sub)
 		ret = sub

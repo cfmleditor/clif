@@ -40,7 +40,9 @@ def run(before, after):
     failed = False
     for name, (repo, sha, frameworks) in projects.items():
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # The root basename participates in CFML component path matching.
+            root = Path(tmp) / name
+            root.mkdir()
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             subprocess.run(["git", "fetch", "-q", "--depth=1",
                             f"https://github.com/{repo}.git", sha], cwd=root, check=True)

@@ -492,5 +492,6 @@ func MaterializeStub(p, cacheRoot string) (string, bool) {
 	if err := os.Chmod(dst, 0o400); err != nil {
 		return "", false
 	}
+
 	return dst, true
 }

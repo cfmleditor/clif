@@ -568,6 +568,7 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 		if strings.EqualFold(component, "java.lang.System") && strings.EqualFold(funcName, "getenv") && frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
 			return ""
 		}
+
 		expression, callHop := parser.CallExpression(funcName)
 		if callHop {
 			if systemEnvironmentMap(component, expression) && frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
@@ -577,17 +578,7 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 			// container's getBean( "content" ), whose construction the
 			// policy spells.
 			if comp := parser.ResolveCallHop(expression, r.Resolvers); comp != "" {
-				// A JVM factory argument is not a bean name. Prefer the verified stub.
-				if frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
-					if fd := r.ResolveFunc(component, wheelsCallName(expression), baseDir); fd != nil {
-						if ret := r.ReturnComponentOf(fd); ret != "" {
-							return ret
-						}
-					}
-
-					return "$any"
-				}
-				return comp
+				return r.factoryReturn(component, expression, baseDir, comp)
 			}
 
 			funcName = wheelsCallName(expression)
@@ -628,6 +619,22 @@ func (r *Resolver) funcLookupUncached(baseDir string) func(component, funcName s
 
 		return r.receiverReturn(r.ComponentPath(component, baseDir), funcName)
 	}
+}
+
+// A JVM factory takes an algorithm or provider name instead of a bean name.
+func (r *Resolver) factoryReturn(component, expression, baseDir, bean string) string {
+	if !frameworkapi.IsJavaStub(r.ComponentPath(component, baseDir)) {
+		return bean
+	}
+
+	fd := r.ResolveFunc(component, wheelsCallName(expression), baseDir)
+	if fd != nil {
+		if ret := r.ReturnComponentOf(fd); ret != "" {
+			return ret
+		}
+	}
+
+	return "$any"
 }
 
 func systemEnvironmentMap(component, expression string) bool {

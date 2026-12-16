@@ -148,6 +148,7 @@ func scanReturnRHS(content string, sc *Scanner, base, retOff int, scope *QuerySc
 		if !endsQueryCall(sc, 1) {
 			return nil, false
 		}
+
 		text := arg.Value[1 : len(arg.Value)-1]
 		if strings.EqualFold(first.Value, "queryNew") {
 			cols := splitColumnList(text)
