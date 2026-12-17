@@ -138,7 +138,7 @@ func tagSpans(n *sitter.Node, content []byte, inFunction bool, out *conditionalS
 		if hasRowsAttr(n, content) {
 			addSpan(out, n, 0)
 		}
-	case "cf_query_content", "cf_xml_content":
+	case "cf_query_content", "cf_xml_content", "cf_savecontent_content":
 		// The grammar keeps these bodies as text, so any branch inside makes
 		// the whole of one uncertain.
 		if hasBranchTag(n.Utf8Text(content)) {
@@ -187,10 +187,29 @@ func hasRowsAttr(n *sitter.Node, content []byte) bool {
 	return false
 }
 
+// hasBranchTag reports whether unparsed text holds a tag whose body may not
+// run.
 func hasBranchTag(text string) bool {
-	for _, tag := range []string{"<cfif", "<cfloop", "<cfwhile", "<cfswitch", "<cftry"} {
+	for _, tag := range []string{"<cfif", "<cfloop", "<cfwhile", "<cfswitch", "<cftry", "<cfthread"} {
 		if parser.IndexFold(text, tag) >= 0 {
 			return true
+		}
+	}
+
+	// cfoutput and cfmail loop only when given rows to loop over.
+	for _, tag := range []string{"<cfoutput", "<cfmail"} {
+		for rest := text; ; {
+			at := parser.IndexFold(rest, tag)
+			if at < 0 {
+				break
+			}
+
+			rest = rest[at+len(tag):]
+			attrs, _, _ := strings.Cut(rest, ">")
+
+			if parser.IndexFold(attrs, "query") >= 0 || parser.IndexFold(attrs, "group") >= 0 {
+				return true
+			}
 		}
 	}
 
@@ -223,6 +242,11 @@ func scriptSpans(n *sitter.Node, src []byte, base int, inFunction bool, out *con
 	switch n.Kind() {
 	case "ERROR":
 		addSpan(out, n, base)
+	case "cfml_template_content":
+		// A Lucee tag island is text to the grammar, like a query body.
+		if hasBranchTag(n.Utf8Text(src)) {
+			addSpan(out, n, base)
+		}
 	case "if_statement", "ternary_expression":
 		addSpan(out, n.ChildByFieldName("consequence"), base)
 		addSpan(out, n.ChildByFieldName("alternative"), base)

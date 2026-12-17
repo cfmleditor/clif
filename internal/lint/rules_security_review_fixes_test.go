@@ -2,6 +2,7 @@ package lint
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -370,15 +371,30 @@ func TestReviewFix_TwoReadingsOfAScriptBody(t *testing.T) {
 	if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "hb.cfm", handlebars); len(got) != 1 {
 		t.Errorf("handlebars: expected 1 finding, got %d: %v", len(got), got)
 	}
+}
 
-	// Took 25s when the lexer recursed into unclosed expressions.
-	hang := "<script>var x = \"" + strings.Repeat(`#a('#a("`, 2000) + ";</script>\n"
-	start := time.Now()
+// Unclosed `#name(` expressions once took exponential time.
+func TestScriptScanScalesLinearly(t *testing.T) {
+	fastest := func(n int) time.Duration {
+		src := "<script>var x = \"" + strings.Repeat(`#a('#a("`, n) + ";</script>\n"
+		best := time.Duration(math.MaxInt64)
 
-	runSecurityRule(t, "SECRET_IN_FORM_VALUE", "hang.cfm", hang)
+		for range 3 {
+			start := time.Now()
 
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("scan took %s", took)
+			runSecurityRule(t, "SECRET_IN_FORM_VALUE", "hang.cfm", src)
+
+			best = min(best, time.Since(start))
+		}
+
+		return best
+	}
+
+	const scale = 8
+
+	small, large := fastest(2000), fastest(2000*scale)
+	if large > small*scale*3 {
+		t.Errorf("%dx the input took %s against %s", scale, large, small)
 	}
 }
 
@@ -480,5 +496,43 @@ component {
 		if issue.ID == "XSS_UNESCAPED_OUTPUT" && issue.Locations[0].Line != 3 {
 			t.Errorf("writeOutput reported on line %d, want 3", issue.Locations[0].Line)
 		}
+	}
+}
+
+func TestReviewFix_GluedSplitInputIslandsAndAppends(t *testing.T) {
+	split := `<cfoutput><script>e.innerHTML = 'Pwd (required)<input type="password" ' + 'value="#u.password#">';</script></cfoutput>
+`
+	if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "split.cfm", split); len(got) != 1 {
+		t.Fatalf("split: expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	island := "component {\n remote function f(string u) {\n ```\n <cfif form.x><cfset u=\"https://a.example/x\"></cfif>\n ```\n cfhttp(url=u);\n }\n}\n"
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Island.cfc", island); len(got) != 1 {
+		t.Fatalf("island: expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	appended := `component {
+	remote function host(string h) {
+		var u = "https://";
+		u &= arguments.h;
+		cfhttp(url=u);
+	}
+	remote function path(string p) {
+		var u = "https://api.example.com/";
+		u &= arguments.p;
+		cfhttp(url=u);
+	}
+}
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Append.cfc", appended); len(got) != 1 {
+		t.Fatalf("append: expected only the open host, got %d: %v", len(got), got)
+	}
+
+	html := `<cfset s = encodeForHTML(url.a)>
+<cfset s &= url.b>
+<cfoutput>#s#</cfoutput>
+`
+	if got := runSecurityRule(t, "XSS_UNESCAPED_OUTPUT", "append.cfm", html); len(got) != 1 {
+		t.Fatalf("xss append: expected 1 finding, got %d: %v", len(got), got)
 	}
 }

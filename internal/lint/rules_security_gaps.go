@@ -83,6 +83,11 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 	n := len(chunk)
 	i := 0
 
+	var inString []bool
+	if kind == scriptBodyChunk {
+		inString = jsStringBytes(chunk)
+	}
+
 	for i < n {
 		lt := strings.IndexByte(chunk[i:], '<')
 		if lt < 0 {
@@ -122,7 +127,7 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 
 		rawText := name == "script" || name == "style"
 
-		if kind == scriptBodyChunk && !closing && i > 0 && !isCFMLTagAt(chunk, nameEnd, name) &&
+		if kind == scriptBodyChunk && !closing && i > 0 && !inString[i] && !isCFMLTagAt(chunk, nameEnd, name) &&
 			(lex.IsIdent(chunk[i-1]) || chunk[i-1] == ')' || chunk[i-1] == ']') {
 			i = nameEnd
 
@@ -165,6 +170,30 @@ func scanRawTextBody(chunk string, base int, name, attrs string, from int, want 
 	scanScriptBody(chunk[from:from+closeIdx], base+from, name == "script", want, out)
 
 	return from + closeIdx
+}
+
+// jsStringBytes marks the bytes of a script body that lie in a string or
+// template literal. A misreading only changes which `<` the plain reading
+// takes for comparisons; the string reading still sees those in strings.
+func jsStringBytes(body string) []bool {
+	in := make([]bool, len(body))
+
+	for i := 0; i < len(body); {
+		switch {
+		case strings.HasPrefix(body[i:], "//"):
+			i = skipPast(body, i+2, "\n")
+		case strings.HasPrefix(body[i:], "/*"):
+			i = skipPast(body, i+2, "*/")
+		case body[i] == '"' || body[i] == '\'' || body[i] == '`':
+			for end := min(skipJSString(body, i), len(body)); i < end; i++ {
+				in[i] = true
+			}
+		default:
+			i++
+		}
+	}
+
+	return in
 }
 
 func findMarkupTagEnd(s string, from int) int {

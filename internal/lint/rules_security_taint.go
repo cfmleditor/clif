@@ -122,7 +122,7 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 
 		for i := range assigns {
 			a := &assigns[i]
-			if a.Op != parser.AssignSet {
+			if !addsValue(a) {
 				continue
 			}
 
@@ -152,6 +152,14 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 				}
 
 				prev, exists := m.vars[key]
+
+				// An append keeps what was there: taint starts where it did,
+				// and is safe for a sink only if both parts are.
+				if exists && a.Op == parser.AssignCompound {
+					xssSafe, pathSafe = xssSafe && prev.xssSafe, pathSafe && prev.pathSafe
+					src, a = prev.source, &parser.Assignment{Line: prev.line, Op: a.Op}
+				}
+
 				if !exists || prev.source != src || prev.xssSafe != xssSafe || prev.pathSafe != pathSafe {
 					m.vars[key] = taintedVar{
 						source:   src,
@@ -184,9 +192,13 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 	ordered := slices.Clone(assigns)
 	slices.SortStableFunc(ordered, func(x, y parser.Assignment) int { return x.Line - y.Line })
 
+	// hostFixed marks a variable last set to a URL whose host is written out:
+	// what is appended to it cannot change where it points.
+	hostFixed := map[string]bool{}
+
 	for i := range ordered {
 		a := &ordered[i]
-		if a.Op != parser.AssignSet {
+		if !addsValue(a) {
 			continue
 		}
 
@@ -200,8 +212,14 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 			continue
 		}
 
+		if a.Op == parser.AssignSet {
+			hostFixed[key] = urlPrefixLocksHost(rhs, false)
+		} else if hostFixed[key] {
+			continue
+		}
+
 		src := ""
-		if !urlPrefixLocksHost(rhs, false) {
+		if a.Op != parser.AssignSet || !urlPrefixLocksHost(rhs, false) {
 			src = rhsArgSource(unsanitised(rhs), fnName, a.Line, m)
 		}
 
@@ -225,6 +243,12 @@ func (m *fileTaintMap) mayHoldArg(key, fnName string) bool {
 
 	// `arguments.x` is an argument whether or not x is declared.
 	return strings.HasPrefix(name, "arguments.") || m.params[fnName][name]
+}
+
+// addsValue reports whether the assignment can put a value into its target:
+// `=`, or `&=`, which appends and so never clears.
+func addsValue(a *parser.Assignment) bool {
+	return a.Op == parser.AssignSet || (a.Op == parser.AssignCompound && a.Operator == "&=")
 }
 
 // clearsTaint reports whether the assignment plainly replaces the variable with
