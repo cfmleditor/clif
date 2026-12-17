@@ -378,7 +378,8 @@ func (s *Server) initLinter() {
 
 	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
-	lint.AttachResolver(runner, s.resolver)
+	// Indexing may be building the resolver now, so ask for it under its lock.
+	lint.AttachResolver(runner, s.getResolver())
 	lint.AttachUnresolvedChecker(runner, s.unresolvedChecker())
 	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
 		Includes:     s.LintIncludes,
