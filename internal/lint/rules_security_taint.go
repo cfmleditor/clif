@@ -512,7 +512,7 @@ func rhsTaintSource(rhs, fnName string, line int, vars map[string]taintedVar) (s
 			continue
 		}
 
-		if xssSafe && !tv.xssSafe {
+		if (xssSafe && !tv.xssSafe) || (pathSafe && !tv.pathSafe) {
 			src = tv.source
 		}
 

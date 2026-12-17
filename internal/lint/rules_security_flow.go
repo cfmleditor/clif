@@ -29,21 +29,82 @@ func (s conditionalSpans) contains(at int) bool {
 }
 
 func findConditionalSpans(fc *FileContext) conditionalSpans {
-	tree := fc.Tree()
-	if tree == nil {
-		// Without a tree nothing is known to run.
-		return conditionalSpans{{0, len(fc.Content)}}
-	}
+	// Without a tree nothing is known to run.
+	everything := conditionalSpans{{0, len(fc.Content)}}
 
 	var out conditionalSpans
 
-	if strings.EqualFold(filepath.Ext(fc.Path), ".cfs") {
+	if isWholeScript(fc) {
+		tree := language.Parse(language.CFScript, fc.Content, nil)
+		if tree == nil {
+			return everything
+		}
+		defer tree.Close()
+
 		scriptSpans(tree.RootNode(), fc.Content, 0, false, &out)
-	} else {
-		tagSpans(tree.RootNode(), fc.Content, false, &out)
+
+		return out
 	}
 
+	tree := fc.Tree()
+	if tree == nil {
+		return everything
+	}
+
+	tagSpans(tree.RootNode(), fc.Content, false, &out)
+
 	return out
+}
+
+// isWholeScript reports whether the parser reads the whole file as CFScript.
+// The CFML grammar reads such a file as text when anything comes before
+// `component` (an annotation, a `#!` line, an include), so it is parsed with
+// the CFScript grammar instead.
+func isWholeScript(fc *FileContext) bool {
+	if strings.EqualFold(filepath.Ext(fc.Path), ".cfs") {
+		return true
+	}
+
+	regions := fc.Regions()
+
+	return len(regions) > 0 && regions[0].Kind == parser.RegionScript &&
+		regions[0].Offset == 0 && len(regions[0].Text) == len(fc.Content)
+}
+
+// loopsOverRows reports whether the script tag statement at n is an output or
+// mail block with a query or group, which runs once a row.
+func loopsOverRows(n *sitter.Node, name string, src []byte) bool {
+	switch name {
+	case "output", "cfoutput", "mail", "cfmail":
+	default:
+		return false
+	}
+
+	var named func(*sitter.Node) bool
+
+	named = func(c *sitter.Node) bool {
+		switch c.Kind() {
+		case "statement_block":
+			return false
+		case "assignment_expression":
+			if left := c.ChildByFieldName("left"); left != nil {
+				attr := left.Utf8Text(src)
+				if strings.EqualFold(attr, "query") || strings.EqualFold(attr, "group") {
+					return true
+				}
+			}
+		}
+
+		for i := range c.ChildCount() {
+			if named(c.Child(i)) {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	return named(n)
 }
 
 func addSpan(out *conditionalSpans, n *sitter.Node, base int) {
@@ -127,7 +188,7 @@ func hasRowsAttr(n *sitter.Node, content []byte) bool {
 }
 
 func hasBranchTag(text string) bool {
-	for _, tag := range []string{"<cfif", "<cfloop", "<cfswitch", "<cftry"} {
+	for _, tag := range []string{"<cfif", "<cfloop", "<cfwhile", "<cfswitch", "<cftry"} {
 		if parser.IndexFold(text, tag) >= 0 {
 			return true
 		}
@@ -191,7 +252,7 @@ func scriptSpans(n *sitter.Node, src []byte, base int, inFunction bool, out *con
 	case "tag_statement":
 		if tag := n.ChildByFieldName("tag"); tag != nil {
 			name := strings.ToLower(tag.Utf8Text(src))
-			if conditionalTags[name] || conditionalTags["cf"+name] {
+			if conditionalTags[name] || conditionalTags["cf"+name] || loopsOverRows(n, name, src) {
 				addSpan(out, n, base)
 			}
 		}

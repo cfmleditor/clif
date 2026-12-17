@@ -1,6 +1,9 @@
 package lint
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -410,5 +413,72 @@ comment ---><script type="text/javascript">window.open(url, '_blank');</script>
 `
 	if got := runSecurityRule(t, "WINDOW_OPEN_NO_NOOPENER", "after.cfm", src); len(got) != 1 {
 		t.Fatalf("expected 1 finding, got %d: %v", len(got), got)
+	}
+}
+
+func TestReviewFix_ScriptPrefixRowsWhileAndPositions(t *testing.T) {
+	annotated := `@Foo
+component {
+	remote function f(string u) {
+		if (a) { u = 'https://ok.example/x'; }
+		cfhttp(url=u);
+	}
+}
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Annotated.cfc", annotated); len(got) != 1 {
+		t.Fatalf("annotated: expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	rows := `component {
+	remote function f(string u) {
+		cfoutput(query="q") { u = 'https://ok.example/x'; }
+		cfhttp(url=u);
+	}
+	remote function g(string u) {
+		output query="q" { u = 'https://ok.example/x'; }
+		cfhttp(url=u);
+	}
+	remote function h(string u) {
+		savecontent variable="s" { u = 'https://ok.example/x'; }
+		cfhttp(url=u);
+	}
+}
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Rows.cfc", rows); len(got) != 2 {
+		t.Fatalf("rows: expected 2 findings, got %d: %v", len(got), got)
+	}
+
+	while := `<cfcomponent><cffunction name="f" access="remote"><cfargument name="u" type="string">
+<cfquery name="q">select 1 <cfwhile condition="a"><cfset u="https://ok.example/x"></cfwhile></cfquery>
+<cfhttp url="#u#">
+</cffunction></cfcomponent>
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "While.cfc", while); len(got) != 1 {
+		t.Fatalf("cfwhile: expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "at.cfm")
+
+	if err := os.WriteFile(path, []byte("<cfset a = 1>\n<cfscript>\nwriteOutput(url.x);\n</cfscript>\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "test")
+	runner.SetConfigOverrides(ConfigOverrides{Includes: []string{"XSS_UNESCAPED_OUTPUT"}})
+
+	run, err := runner.Lint(context.Background(), []string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(run.Issues) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(run.Issues))
+	}
+
+	for _, issue := range run.Issues {
+		if issue.ID == "XSS_UNESCAPED_OUTPUT" && issue.Locations[0].Line != 3 {
+			t.Errorf("writeOutput reported on line %d, want 3", issue.Locations[0].Line)
+		}
 	}
 }
