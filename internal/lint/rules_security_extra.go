@@ -583,6 +583,13 @@ func checkInsecureCookie(fc *FileContext) []report.Issue {
 				"Insecure cookie: <cfcookie> should set secure=\"true\" so it is only sent over HTTPS.",
 				"cfcookie"))
 		}
+
+		sameSite, hasSameSite := tag.Attr("samesite")
+		if !hasSameSite || strings.TrimSpace(sameSite) == "" {
+			out = append(out, fc.IssueAt(tag.Start,
+				"Insecure cookie: <cfcookie> should set sameSite (e.g. \"Lax\" or \"Strict\") to mitigate CSRF.",
+				"cfcookie"))
+		}
 	}
 
 	return out
@@ -643,6 +650,45 @@ func checkWeakEncryption(fc *FileContext) []report.Issue {
 // 6. INSECURE_APP_SETTINGS
 // ---------------------------------------------------------------------------
 
+type appSessionCookieFlags struct {
+	hasHTTPOnly bool
+	hasSecure   bool
+	hasSameSite bool
+	dynamic     bool
+}
+
+func (f *appSessionCookieFlags) complete() bool {
+	return f.dynamic || (f.hasHTTPOnly && f.hasSecure && f.hasSameSite)
+}
+
+func (f *appSessionCookieFlags) merge(other appSessionCookieFlags) {
+	f.hasHTTPOnly = f.hasHTTPOnly || other.hasHTTPOnly
+	f.hasSecure = f.hasSecure || other.hasSecure
+	f.hasSameSite = f.hasSameSite || other.hasSameSite
+	f.dynamic = f.dynamic || other.dynamic
+}
+
+func (f *appSessionCookieFlags) missing() []string {
+	if f.dynamic {
+		return nil
+	}
+
+	var out []string
+	if !f.hasHTTPOnly {
+		out = append(out, "httpOnly")
+	}
+
+	if !f.hasSecure {
+		out = append(out, "secure")
+	}
+
+	if !f.hasSameSite {
+		out = append(out, "sameSite")
+	}
+
+	return out
+}
+
 func checkInsecureAppSettings(fc *FileContext) []report.Issue {
 	if !strings.EqualFold(filepath.Base(fc.Path), "Application.cfc") {
 		return nil
@@ -653,7 +699,11 @@ func checkInsecureAppSettings(fc *FileContext) []report.Issue {
 		return nil
 	}
 
-	var out []report.Issue
+	var (
+		out               []report.Issue
+		sessionMgmtOffset = -1
+		cookieFlags       appSessionCookieFlags
+	)
 
 	assigns := pr.Assignments()
 	for i := range assigns {
@@ -672,20 +722,38 @@ func checkInsecureAppSettings(fc *FileContext) []report.Issue {
 		}
 
 		switch target {
+		case "this.sessionmanagement":
+			switch valNorm {
+			case "true", "yes", "1":
+				if sessionMgmtOffset < 0 {
+					sessionMgmtOffset = a.At
+				}
+			case "false", "no", "0":
+				sessionMgmtOffset = -1
+			}
 		case "this.sessioncookie":
-			out = append(out, checkSessionCookieStructLiteral(fc, a.At, val)...)
+			issues, flags := checkSessionCookieStructLiteral(fc, a.At, val)
+			out = append(out, issues...)
+
+			cookieFlags.merge(flags)
 		case "this.sessioncookie.httponly":
+			cookieFlags.hasHTTPOnly = true
+
 			if valNorm == "false" || valNorm == "0" {
 				out = append(out, fc.IssueAt(a.At,
 					"Insecure Application.cfc setting: this.sessionCookie.httpOnly should be true.",
 					a.Target))
 			}
 		case "this.sessioncookie.secure":
+			cookieFlags.hasSecure = true
+
 			if valNorm == "false" || valNorm == "0" {
 				out = append(out, fc.IssueAt(a.At,
 					"Insecure Application.cfc setting: this.sessionCookie.secure should be true.",
 					a.Target))
 			}
+		case "this.sessioncookie.samesite":
+			cookieFlags.hasSameSite = true
 		case "this.scriptprotect":
 			if valNorm == "none" || valNorm == "false" {
 				out = append(out, fc.IssueAt(a.At,
@@ -707,16 +775,103 @@ func checkInsecureAppSettings(fc *FileContext) []report.Issue {
 		}
 	}
 
+	if sessionMgmtOffset >= 0 && !cookieFlags.complete() {
+		cookieFlags.merge(inheritedSessionCookieFlags(fc, pr))
+
+		if missing := cookieFlags.missing(); len(missing) > 0 {
+			msg := fmt.Sprintf("Application.cfc enables this.sessionManagement without setting this.sessionCookie (%s); server-level settings may cover this.",
+				strings.Join(missing, ", "))
+			out = append(out, fc.IssueAt(sessionMgmtOffset, msg, "this.sessionCookie"))
+		}
+	}
+
 	return out
 }
 
-func checkSessionCookieStructLiteral(fc *FileContext, at int, val string) []report.Issue {
-	s := strings.TrimSpace(val)
-	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
-		return nil
+// inheritedSessionCookieFlags walks the extends chain of Application.cfc
+// (when a workspace resolver is available) to collect sessionCookie attributes
+// configured in parent components.
+func inheritedSessionCookieFlags(fc *FileContext, pr *parser.ParseResult) appSessionCookieFlags {
+	var flags appSessionCookieFlags
+	if fc.Resolver == nil || fc.Resolver.FS == nil || pr == nil || pr.Extends == "" {
+		return flags
 	}
 
-	var out []report.Issue
+	visited := map[string]bool{strings.ToLower(filepath.Clean(fc.Path)): true}
+	curDir := filepath.Dir(fc.Path)
+	ext := pr.Extends
+
+	for range 5 {
+		if ext == "" || flags.complete() {
+			break
+		}
+
+		parentPath := fc.Resolver.ComponentPath(ext, curDir)
+		if parentPath == "" {
+			break
+		}
+
+		key := strings.ToLower(filepath.Clean(parentPath))
+		if visited[key] {
+			break
+		}
+
+		visited[key] = true
+
+		content, err := fc.Resolver.FS.ReadFile(parentPath)
+		if err != nil {
+			break
+		}
+
+		parentPR := parser.Parse("", string(normalizeLineBreaks(content)), nil)
+		flags.merge(collectSessionCookieFlags(parentPR))
+
+		curDir = filepath.Dir(parentPath)
+		ext = parentPR.Extends
+	}
+
+	return flags
+}
+
+func collectSessionCookieFlags(pr *parser.ParseResult) appSessionCookieFlags {
+	var flags appSessionCookieFlags
+	if pr == nil {
+		return flags
+	}
+
+	assigns := pr.Assignments()
+	for i := range assigns {
+		a := &assigns[i]
+		if a.Op != parser.AssignSet {
+			continue
+		}
+
+		switch strings.ToLower(a.Target) {
+		case "this.sessioncookie":
+			_, f := checkSessionCookieStructLiteral(nil, a.At, strings.TrimSpace(a.ValueText(pr.Content)))
+			flags.merge(f)
+		case "this.sessioncookie.httponly":
+			flags.hasHTTPOnly = true
+		case "this.sessioncookie.secure":
+			flags.hasSecure = true
+		case "this.sessioncookie.samesite":
+			flags.hasSameSite = true
+		}
+	}
+
+	return flags
+}
+
+func checkSessionCookieStructLiteral(fc *FileContext, at int, val string) ([]report.Issue, appSessionCookieFlags) {
+	s := strings.TrimSpace(val)
+	if len(s) < 2 || s[0] != '{' || s[len(s)-1] != '}' {
+		return nil, appSessionCookieFlags{dynamic: s != ""}
+	}
+
+	var (
+		out   []report.Issue
+		flags appSessionCookieFlags
+	)
 
 	for _, entry := range splitArgs(s[1 : len(s)-1]) {
 		k, v, ok := splitStructEntry(entry)
@@ -735,21 +890,27 @@ func checkSessionCookieStructLiteral(fc *FileContext, at int, val string) []repo
 
 		switch keyLower {
 		case "httponly":
-			if valNorm == "false" || valNorm == "0" {
+			flags.hasHTTPOnly = true
+
+			if fc != nil && (valNorm == "false" || valNorm == "0") {
 				out = append(out, fc.IssueAt(at,
 					"Insecure Application.cfc setting: this.sessionCookie.httpOnly should be true.",
 					"this.sessionCookie.httpOnly"))
 			}
 		case "secure":
-			if valNorm == "false" || valNorm == "0" {
+			flags.hasSecure = true
+
+			if fc != nil && (valNorm == "false" || valNorm == "0") {
 				out = append(out, fc.IssueAt(at,
 					"Insecure Application.cfc setting: this.sessionCookie.secure should be true.",
 					"this.sessionCookie.secure"))
 			}
+		case "samesite":
+			flags.hasSameSite = true
 		}
 	}
 
-	return out
+	return out, flags
 }
 
 // splitStructEntry splits a struct literal entry with either a bare or quoted

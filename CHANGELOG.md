@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Missing session cookie & `sameSite` checks in `INSECURE_APP_SETTINGS` and `INSECURE_COOKIE` (opt-in).** `INSECURE_APP_SETTINGS` now reports once per `Application.cfc` when `this.sessionManagement = true` omits `this.sessionCookie` `httpOnly`, `secure`, or `sameSite` (accounting for inherited `extends` settings and noting server-level settings may cover them). `INSECURE_COOKIE` now flags `<cfcookie>` without `sameSite`, skipping `expires="now"` deletions and dynamic attribute values.
+
 ## [0.9.6]
 
 ### Fixed

@@ -633,3 +633,13 @@ tag functions (`span.Params < 0`).
 **Test:** `TestCFTagsSkipsOtherCFTagsAndCFScriptBodies` (`cf_tags_test.go`),
 `TestTagsInsideStringLiteralsAreNotLintedAsTags` and
 `TestRealCFQueryWithoutVarStillFlagsMissingVar` (`rules_tag_in_string_test.go`).
+
+## INSECURE_APP_SETTINGS and INSECURE_COOKIE: missing cookie attributes
+
+**Rules:** `INSECURE_APP_SETTINGS`, `INSECURE_COOKIE` (`OptIn: true`, `rules_security_extra.go`).
+
+**Decision:**
+- `INSECURE_APP_SETTINGS` reports once per `Application.cfc` when `this.sessionManagement = true` omits any of `this.sessionCookie` `httpOnly`, `secure`, or `sameSite`. When a workspace resolver is attached it walks the `extends` chain so inherited `sessionCookie` settings satisfy the check, and dynamic `this.sessionCookie = expr` assignments stay quiet. The message notes that server-level settings may cover it.
+- `INSECURE_COOKIE` flags `<cfcookie>` tags missing `sameSite` (in addition to `httpOnly` and `secure`), skipping cookie deletions (`expires="now"`) and keeping dynamic attribute expressions (`secure="#x#"`, `sameSite="#y#"`) quiet.
+
+**Tests:** `TestSecurityGap_InsecureCookieSameSiteAndDynamic`, `TestSecurityGap_InsecureAppSettingsMissingSessionCookie`, `TestSecurityGap_InsecureAppSettingsInheritedSessionCookie`.

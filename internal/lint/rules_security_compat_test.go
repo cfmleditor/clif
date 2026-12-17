@@ -123,15 +123,15 @@ cfhttp(url = "https://api.example.com/health", method = "GET");
 
 func TestSecurityRule_InsecureCookie(t *testing.T) {
 	src := `<cfcookie name="a" value="1">
-<cfcookie name="b" value="1" httpOnly="true" secure="false">
-<cfcookie name="c" value="1" httpOnly="true" secure="true">
+<cfcookie name="b" value="1" httpOnly="true" secure="false" sameSite="Lax">
+<cfcookie name="c" value="1" httpOnly="true" secure="true" sameSite="Lax">
 <cfcookie name="d" expires="now">
 `
 
 	got := runSecurityRule(t, "INSECURE_COOKIE", "auth.cfm", src)
-	// a: missing httpOnly + missing secure (2); b: secure="false" (1); c: safe (0); d: expires="now" (0).
-	if len(got) != 3 {
-		t.Fatalf("expected 3 INSECURE_COOKIE findings, got %d: %v", len(got), got)
+	// a: missing httpOnly + missing secure + missing sameSite (3); b: secure="false" (1); c: safe (0); d: expires="now" (0).
+	if len(got) != 4 {
+		t.Fatalf("expected 4 INSECURE_COOKIE findings, got %d: %v", len(got), got)
 	}
 }
 
