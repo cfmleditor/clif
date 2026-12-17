@@ -3,6 +3,7 @@ package lint
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -34,6 +35,23 @@ type fileTaintMap struct {
 	// clears the taint.
 	argEvents map[string][]argEvent
 	params    map[string]map[string]bool
+	argOnce   sync.Once
+}
+
+// buildArgs fills argEvents on first use. Only the SSRF rules read it, and
+// only for a file with a dynamic cfhttp URL, so the rest pay nothing for it.
+func (m *fileTaintMap) buildArgs(fc *FileContext) {
+	m.argOnce.Do(func() {
+		pr := fc.ParseResult()
+		if pr == nil {
+			return
+		}
+
+		// The syntax tree is only worth building for a file where an overwrite
+		// would otherwise clear an argument's taint.
+		spans := sync.OnceValue(func() conditionalSpans { return findConditionalSpans(fc) })
+		buildArgEvents(pr, m, pr.Assignments(), spans)
+	})
 }
 
 type argEvent struct {
@@ -151,8 +169,6 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 		}
 	}
 
-	buildArgEvents(pr, m, assigns, findConditionalSpans(fc))
-
 	return m
 }
 
@@ -164,7 +180,7 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 // Taint is cleared only when that is plain to see (see clearsTaint). Anything
 // else leaves the variable as it was, so a form this scan cannot read
 // (`u = u.trim()`) over-reports instead of missing a flow.
-func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment, spans conditionalSpans) {
+func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment, spans func() conditionalSpans) {
 	ordered := slices.Clone(assigns)
 	slices.SortStableFunc(ordered, func(x, y parser.Assignment) int { return x.Line - y.Line })
 
@@ -189,12 +205,25 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 			src = rhsArgSource(unsanitised(rhs), fnName, a.Line, m)
 		}
 
-		if src == "" && (!clearsTaint(m, fnName, a, rhs) || spans.contains(a.At)) {
+		// A clean value only matters where there is taint for it to clear.
+		if src == "" && (!m.mayHoldArg(key, fnName) || !clearsTaint(m, fnName, a, rhs) || spans().contains(a.At)) {
 			continue
 		}
 
 		m.argEvents[key] = append(m.argEvents[key], argEvent{line: a.Line, tainted: src != "", source: src})
 	}
+}
+
+// mayHoldArg reports whether the variable named by key can be carrying a
+// function argument: it was assigned one, or it is a parameter's own name.
+func (m *fileTaintMap) mayHoldArg(key, fnName string) bool {
+	if len(m.argEvents[key]) > 0 {
+		return true
+	}
+
+	_, name, _ := strings.Cut(key, "\x00")
+
+	return m.params[fnName][strings.TrimPrefix(name, "arguments.")]
 }
 
 // clearsTaint reports whether the assignment plainly replaces the variable with
@@ -630,6 +659,8 @@ func findArgTaintedRef(fc *FileContext, offset int, expr string) (ref, access st
 	if tm == nil {
 		return "", ""
 	}
+
+	tm.buildArgs(fc)
 
 	for _, ident := range extractIdentRefs(expr) {
 		src, viaVar := argIdentSource(tm, fnName, ident, useLine)

@@ -280,3 +280,11 @@ func TestReviewFix_ConditionalFromSyntaxTree(t *testing.T) {
 		t.Fatalf("expected 3 findings, got %d: %v", len(got), got)
 	}
 }
+
+func TestReviewFix_ComputedScriptTypeIsJavaScript(t *testing.T) {
+	src := `<cfoutput><script type="<cfoutput>#scriptType#</cfoutput>">var e = '#encodeForJavaScript(url.email)#';</script></cfoutput>
+`
+	if got := runSecurityRule(t, "XSS_WRONG_ENCODING_CONTEXT", "dyn.cfm", src); len(got) != 0 {
+		t.Fatalf("expected 0 findings, got %d: %v", len(got), got)
+	}
+}

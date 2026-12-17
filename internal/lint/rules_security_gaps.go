@@ -733,6 +733,12 @@ func isJSScriptType(t string) bool {
 		s = strings.TrimSpace(s[:semi])
 	}
 
+	// A type the server computes (`type="#scriptType#"`) is read as JavaScript,
+	// which is what it almost always turns out to be.
+	if strings.ContainsAny(s, "#<") {
+		return true
+	}
+
 	switch s {
 	case "", "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript", "module":
 		return true
