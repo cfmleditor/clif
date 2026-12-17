@@ -207,3 +207,50 @@ func TestSecurityGap_HardcodedPermission(t *testing.T) {
 		t.Fatalf("expected 0 findings when suppressed, got %d: %v", len(got), got)
 	}
 }
+
+func TestSecurityGap_SecretInFormValue(t *testing.T) {
+	src := `<cfoutput>
+<input type="password" name="pwd" value="#user.password#">
+<input type="password" name="empty_pwd" value="">
+<input type="password" name="literal_pwd" value="static">
+<input type="hidden" name="k" value="#cfg.api_key#">
+<input type="text" name="t" value="#auth.accessToken#">
+<input type="hidden" name="csrf_token" value="#csrfToken#">
+<input type="hidden" name="x" value="#request.xsrfToken#">
+<input type="text" name="username" value="#user.displayName#">
+<!--- @CFLintIgnore SECRET_IN_FORM_VALUE --->
+<input type="password" name="ignored_pwd" value="#user.password#">
+</cfoutput>
+`
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "form.cfm")
+
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "test")
+	runner.SetConfigOverrides(ConfigOverrides{Includes: []string{"SECRET_IN_FORM_VALUE"}})
+
+	run, err := runner.Lint(context.Background(), []string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(run.Issues) != 3 {
+		t.Fatalf("expected 3 SECRET_IN_FORM_VALUE findings (1 password + 2 hidden/text), got %d: %+v", len(run.Issues), run.Issues)
+	}
+
+	if run.Issues[0].Severity != "WARNING" || run.Issues[0].Locations[0].Line != 2 {
+		t.Errorf("issue 0 = %+v, want WARNING on line 2", run.Issues[0].Issue)
+	}
+
+	if run.Issues[1].Severity != "INFO" || run.Issues[1].Locations[0].Line != 5 {
+		t.Errorf("issue 1 = %+v, want INFO on line 5", run.Issues[1].Issue)
+	}
+
+	if run.Issues[2].Severity != "INFO" || run.Issues[2].Locations[0].Line != 6 {
+		t.Errorf("issue 2 = %+v, want INFO on line 6", run.Issues[2].Issue)
+	}
+}

@@ -6,6 +6,7 @@
 
 - **Missing session cookie & `sameSite` checks in `INSECURE_APP_SETTINGS` and `INSECURE_COOKIE` (opt-in).** `INSECURE_APP_SETTINGS` now reports once per `Application.cfc` when `this.sessionManagement = true` omits `this.sessionCookie` `httpOnly`, `secure`, or `sameSite` (accounting for inherited `extends` settings and noting server-level settings may cover them). `INSECURE_COOKIE` now flags `<cfcookie>` without `sameSite`, skipping `expires="now"` deletions and dynamic attribute values.
 - **New opt-in `HARDCODED_PERMISSION` lint rule.** Config-driven (`HardcodedPermissionChecker.attributes`, e.g. `["ui:page@security"]`; off when unconfigured): flags variables assigned only literal values and passed to a configured permission attribute for review, staying quiet if any assignment is non-literal.
+- **New opt-in `SECRET_IN_FORM_VALUE` lint rule.** Flags `<input type="password">` with a dynamic `value` expression (`WARNING`), and hidden/text inputs whose `value` expression references a secret-like name (`password`, `secret`, `api_key`, `token`, etc., excluding CSRF tokens) at lower severity (`INFO`).
 
 ## [0.9.6]
 

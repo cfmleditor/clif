@@ -20,6 +20,12 @@ func registerSecurityGapRules(reg *Registry) {
 		Check:           checkHardcodedPermission,
 		OptIn:           true,
 	})
+	reg.Register(Rule{
+		Code:            "SECRET_IN_FORM_VALUE",
+		DefaultSeverity: "WARNING",
+		Check:           checkSecretInFormValue,
+		OptIn:           true,
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -483,4 +489,176 @@ func extractSingleInterpolatedVar(val string) string {
 	}
 
 	return inner
+}
+
+// ---------------------------------------------------------------------------
+// 3. SECRET_IN_FORM_VALUE (OptIn)
+// ---------------------------------------------------------------------------
+
+var csrfTokenHints = []string{"csrf", "xsrf", "antiforgery", "forgery", "requestverification", "nonce"}
+
+func checkSecretInFormValue(fc *FileContext) []report.Issue {
+	tags := scanMarkupTags(fc, func(lowerName string) bool {
+		return lowerName == "input" || lowerName == "cfinput"
+	})
+	if len(tags) == 0 {
+		return nil
+	}
+
+	var out []report.Issue
+
+	for i := range tags {
+		t := &tags[i]
+		if t.close {
+			continue
+		}
+
+		val, hasVal := markupTagAttr(t.body, "value")
+		if !hasVal {
+			continue
+		}
+
+		exprs := extractHashExprs(val)
+		if len(exprs) == 0 {
+			continue
+		}
+
+		inputType, _ := markupTagAttr(t.body, "type")
+		inputType = strings.ToLower(strings.TrimSpace(inputType))
+
+		if inputType == "" {
+			inputType = "text"
+		}
+
+		if inputType == "password" {
+			iss := fc.IssueAt(t.start,
+				"Avoid pre-populating <input type=\"password\"> with a dynamic value; password values rendered into HTML expose secrets in page source.",
+				"password")
+			iss.Severity = "WARNING"
+			out = append(out, iss)
+
+			continue
+		}
+
+		if inputType != "hidden" && inputType != "text" {
+			continue
+		}
+
+		nameAttr, _ := markupTagAttr(t.body, "name")
+		idAttr, _ := markupTagAttr(t.body, "id")
+
+		if isCSRFName(nameAttr) || isCSRFName(idAttr) {
+			continue
+		}
+
+		if secretIdent := findSecretFormExprIdent(exprs); secretIdent != "" {
+			msg := fmt.Sprintf("Potential secret rendered in <input type=%q value=\"...\"> (%s); avoid exposing secrets in HTML form values.", inputType, secretIdent)
+			iss := fc.IssueAt(t.start, msg, secretIdent)
+			iss.Severity = "INFO"
+			out = append(out, iss)
+		}
+	}
+
+	return out
+}
+
+// extractHashExprs returns the inner expressions of `#expr#` interpolations in
+// val, skipping escaped `##` pairs.
+func extractHashExprs(val string) []string {
+	var out []string
+
+	n := len(val)
+	for i := 0; i < n; {
+		if val[i] != '#' {
+			i++
+
+			continue
+		}
+
+		if i+1 < n && val[i+1] == '#' {
+			i += 2
+
+			continue
+		}
+
+		j := i + 1
+		depth := 0
+
+	hashLoop:
+		for j < n {
+			c := val[j]
+			if c == '"' || c == '\'' {
+				q := c
+				j++
+
+				for j < n && val[j] != q {
+					j++
+				}
+
+				j++
+
+				continue
+			}
+
+			switch {
+			case c == '(':
+				depth++
+			case c == ')' && depth > 0:
+				depth--
+			case c == '#' && depth == 0:
+				break hashLoop
+			}
+
+			j++
+		}
+
+		if j < n && val[j] == '#' {
+			if expr := strings.TrimSpace(val[i+1 : j]); expr != "" {
+				out = append(out, expr)
+			}
+
+			i = j + 1
+
+			continue
+		}
+
+		break
+	}
+
+	return out
+}
+
+func isCSRFName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, hint := range csrfTokenHints {
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func findSecretFormExprIdent(exprs []string) string {
+	for _, expr := range exprs {
+		for _, ident := range extractIdentRefs(expr) {
+			if isCSRFName(ident) {
+				continue
+			}
+
+			if looksLikeSecretName(ident) || strings.Contains(strings.ToLower(lastDottedSegment(ident)), "token") {
+				return ident
+			}
+		}
+	}
+
+	return ""
+}
+
+func lastDottedSegment(s string) string {
+	if _, after, ok := strings.CutLast(s, "."); ok {
+		return after
+	}
+
+	return s
 }

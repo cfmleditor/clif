@@ -651,3 +651,11 @@ tag functions (`span.Params < 0`).
 **Decision:** Flags a variable assigned only literal values and passed (`#var#`) to a configured tag/attribute pair (`HardcodedPermissionChecker.attributes`, formatted as `tag@attr` with optional `*` suffix wildcard on the tag name). With no attributes configured, the rule is off. Any non-literal assignment or tag output binding to the variable suppresses the finding; permission checks elsewhere on the page do not, and the message is worded as a review prompt.
 
 **Test:** `TestSecurityGap_HardcodedPermission`.
+
+## SECRET_IN_FORM_VALUE: secrets pre-populated in HTML form inputs
+
+**Rule:** `SECRET_IN_FORM_VALUE` (`OptIn: true`, `DefaultSeverity: "WARNING"`, `rules_security_gaps.go`).
+
+**Decision:** Flags `<input type="password">` (and `<cfinput>`) whose `value` attribute contains a dynamic `#...#` expression at `WARNING` severity, and hidden/text inputs whose `value` expression references a secret-like identifier (`looksLikeSecretName` plus `token`) at `INFO` severity. CSRF/XSRF/anti-forgery/nonce tokens (in either the input's `name`/`id` or the value expression) are excluded.
+
+**Test:** `TestSecurityGap_SecretInFormValue`.
