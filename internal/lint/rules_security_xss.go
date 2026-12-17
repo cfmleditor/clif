@@ -286,7 +286,7 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 	// CFML tags inside <script>/<style> are server-side statements, not
 	// JavaScript or CSS text.
 	// Only a real tag counts: `i<cfg.length` is a comparison.
-	if (state.inScript || state.inStyle) && isCFMLTagName(tagName) {
+	if (state.inScript || state.inStyle) && isCFMLTagAt(body, pos, tagName) {
 		return findTagClose(body, pos), nil, true
 	}
 
@@ -353,14 +353,19 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 	return end, out, true
 }
 
-func isCFMLTagName(name string) bool {
-	if strings.HasPrefix(name, "cf_") {
+// isCFMLTagAt reports whether the tag name ending at body[nameEnd] is a CFML
+// tag: a custom tag, or a documented one followed by what may follow a tag
+// name, which `i<cfc.length` is not.
+func isCFMLTagAt(body string, nameEnd int, name string) bool {
+	if strings.HasPrefix(name, "cf_") || strings.HasPrefix(name, "cfx_") {
 		return true
 	}
 
-	_, ok := docs.LookupTag(name)
+	if _, ok := docs.LookupTag(name); !ok || nameEnd >= len(body) {
+		return false
+	}
 
-	return ok
+	return strings.IndexByte(" \t\r\n>/", body[nameEnd]) >= 0
 }
 
 func skipUntilCloseTag(body string, from int, closeTagLower string) int {

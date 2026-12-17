@@ -76,6 +76,11 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 	n := len(chunk)
 	i := 0
 
+	var inString []bool
+	if inBody {
+		inString = jsStringBytes(chunk)
+	}
+
 	for i < n {
 		lt := strings.IndexByte(chunk[i:], '<')
 		if lt < 0 {
@@ -132,7 +137,8 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 			name := strings.ToLower(chunk[nameStart:nameEnd])
 			// `i<n` and `f()<max` are comparisons; a nested "<script>" string
 			// must not disturb the pairing of the real ones.
-			comparison := !closing && i > 0 && (lex.IsIdent(chunk[i-1]) || chunk[i-1] == ')' || chunk[i-1] == ']')
+			comparison := !closing && i > 0 && !inString[i] && !isCFMLTagAt(chunk, nameEnd, name) &&
+				(lex.IsIdent(chunk[i-1]) || chunk[i-1] == ')' || chunk[i-1] == ']')
 			if comparison || name == "script" || name == "style" {
 				i = nameEnd
 
@@ -196,6 +202,40 @@ func scanRawTextBody(chunk string, base int, name, attrs string, from int, want 
 	scanMarkupTagsInChunk(chunk[from:from+closeIdx], base+from, want, out, true)
 
 	return from + closeIdx
+}
+
+// jsStringBytes marks the bytes of a script body that lie in a string or
+// template literal.
+func jsStringBytes(body string) []bool {
+	in := make([]bool, len(body))
+
+	for i := 0; i < len(body); {
+		switch {
+		case strings.HasPrefix(body[i:], "//"):
+			end := strings.IndexByte(body[i:], '\n')
+			if end < 0 {
+				return in
+			}
+
+			i += end
+		case strings.HasPrefix(body[i:], "/*"):
+			end := strings.Index(body[i+2:], "*/")
+			if end < 0 {
+				return in
+			}
+
+			i += end + 4
+		case body[i] == '"' || body[i] == '\'' || body[i] == '`':
+			end := min(skipJSString(body, i), len(body))
+			for ; i < end; i++ {
+				in[i] = true
+			}
+		default:
+			i++
+		}
+	}
+
+	return in
 }
 
 func findMarkupTagEnd(s string, from int) int {
@@ -1030,6 +1070,13 @@ func hasTernary(stmt string) bool {
 		case '"', '\'', '`':
 			i = skipJSString(stmt, i)
 		case '?':
+			// `a?.b` and `a ?? b` are not ternaries.
+			if i+1 < len(stmt) && (stmt[i+1] == '.' || stmt[i+1] == '?') {
+				i += 2
+
+				continue
+			}
+
 			return true
 		default:
 			i++

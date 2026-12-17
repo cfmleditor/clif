@@ -122,7 +122,7 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 			}
 
 			// Only the sanitised calls are safe, not whatever sits beside them.
-			live := maskSafeWrapperCalls(rhs, universalTaintSanitizers)
+			live := unsanitised(rhs)
 
 			if src, xssSafe, pathSafe := rhsTaintSource(live, fnName, a.Line, m.vars); src != "" {
 				if s, safe, _ := rhsTaintSource(maskSafeWrapperCalls(live, xssSafeWrappers), fnName, a.Line, m.vars); s == "" || safe {
@@ -189,7 +189,7 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 
 		src := ""
 		if !urlPrefixLocksHost(rhs, false) {
-			src = rhsArgSource(maskSafeWrapperCalls(rhs, universalTaintSanitizers), fnName, a.Line, m)
+			src = rhsArgSource(unsanitised(rhs), fnName, a.Line, m)
 		}
 
 		if src == "" {
@@ -229,9 +229,157 @@ func clearsTaint(m *fileTaintMap, fnName string, a *parser.Assignment, rhs strin
 		return false
 	}
 
-	return (a.HasLiteral && !strings.Contains(a.Literal, "#")) ||
-		urlPrefixLocksHost(rhs, false) ||
-		strings.TrimSpace(maskSafeWrapperCalls(rhs, universalTaintSanitizers)) == ""
+	return urlPrefixLocksHost(rhs, false) ||
+		onlyLiterals(unsanitised(rhs))
+}
+
+// unsanitised returns what is left of rhs once every part a sanitiser, a
+// numeric cast or a type check makes safe is removed.
+func unsanitised(rhs string) string {
+	return maskSafeWrapperCalls(maskTypedJavaCast(dropValidatedBranch(rhs)), universalTaintSanitizers)
+}
+
+// maskTypedJavaCast blanks `javaCast("int", x)` and the other casts whose
+// result is a number or a boolean.
+func maskTypedJavaCast(expr string) string {
+	trimmed := strings.TrimSpace(expr)
+	if !lex.HasPrefixFold(trimmed, "javacast(") || findMatchingParen(trimmed, len("javacast")) != len(trimmed)-1 {
+		return expr
+	}
+
+	args := splitArgs(trimmed[len("javacast(") : len(trimmed)-1])
+	if len(args) != 2 {
+		return expr
+	}
+
+	kind, ok := unquoteSimpleLiteral(args[0])
+	if !ok {
+		return expr
+	}
+
+	switch strings.ToLower(kind) {
+	case "int", "long", "double", "float", "short", "byte", "boolean", "bigdecimal":
+		return ""
+	}
+
+	return expr
+}
+
+// onlyLiterals reports whether expr is made of nothing but strings without
+// interpolation, numbers, booleans and the operators joining them. The empty
+// expression, what is left of a lone sanitiser call, qualifies.
+func onlyLiterals(expr string) bool {
+	for i := 0; i < len(expr); {
+		c := expr[i]
+
+		switch {
+		case c == '"' || c == '\'':
+			end := strings.IndexByte(expr[i+1:], c)
+			if end < 0 || strings.Contains(expr[i+1:i+1+end], "#") {
+				return false
+			}
+
+			i += end + 2
+		case lex.IsIdent(c):
+			j := i
+			for j < len(expr) && (lex.IsIdent(expr[j]) || expr[j] == '.') {
+				j++
+			}
+
+			if !isLiteralWord(expr[i:j]) {
+				return false
+			}
+
+			i = j
+		case strings.IndexByte(" \t\r\n&+-*/().;", c) >= 0:
+			i++
+		default:
+			return false
+		}
+	}
+
+	return true
+}
+
+func isLiteralWord(word string) bool {
+	if word[0] >= '0' && word[0] <= '9' {
+		return true
+	}
+
+	switch strings.ToLower(word) {
+	case "true", "false", "yes", "no":
+		return true
+	}
+
+	return false
+}
+
+// dropValidatedBranch reduces `isNumeric(x) ? x : y` and
+// `iif(isNumeric(x), x, y)` to `y`: the first branch is x only when x passed
+// the check. The branch must be the very reference that was checked.
+func dropValidatedBranch(rhs string) string {
+	s := strings.TrimSpace(rhs)
+
+	if lex.HasPrefixFold(s, "iif(") && findMatchingParen(s, len("iif")) == len(s)-1 {
+		args := splitArgs(s[len("iif(") : len(s)-1])
+		if len(args) == 3 && validates(args[0], args[1]) {
+			return args[2]
+		}
+
+		return rhs
+	}
+
+	cond, branches, ok := strings.Cut(s, "?")
+	if !ok {
+		return rhs
+	}
+
+	then, otherwise, ok := strings.Cut(branches, ":")
+	if ok && validates(cond, then) {
+		return otherwise
+	}
+
+	return rhs
+}
+
+// validates reports whether cond is a single type check of exactly ref.
+func validates(cond, ref string) bool {
+	cond = strings.TrimSpace(cond)
+
+	name, rest, ok := strings.Cut(cond, "(")
+	if !ok || findMatchingParen(cond, len(name)) != len(cond)-1 {
+		return false
+	}
+
+	args := splitArgs(rest[:len(rest)-1])
+
+	var checked string
+
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "isnumeric", "isboolean":
+		if len(args) != 1 {
+			return false
+		}
+
+		checked = args[0]
+	case "isvalid":
+		if len(args) != 2 {
+			return false
+		}
+
+		kind, _ := unquoteSimpleLiteral(args[0])
+
+		switch strings.ToLower(kind) {
+		case "integer", "numeric", "boolean", "uuid", "guid", "date", "float":
+			checked = args[1]
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+
+	return strings.EqualFold(strings.TrimSpace(checked), strings.TrimSpace(ref))
 }
 
 // argEventKey names the variable an assignment writes, within its function.
@@ -277,15 +425,34 @@ type nestScanner struct {
 	tags    int
 	base    int // brace depth of the function body itself
 	started bool
-	last    byte // last significant byte passed, outside comments
+	last    byte   // last significant byte passed, outside comments
+	newline bool   // a line ended since last
+	word    string // the identifier last ends, lowercased; "" otherwise
+	parens  []bool // for each open paren, whether it follows if, for or while
+	control bool   // the last `)` closed such a paren
 }
 
 // atStatementStart reports whether the text before the current position ends a
-// statement or opens a block.
+// statement or opens a block. A line end ends a statement too, unless the line
+// stops on a braceless if, else or loop header or part way through an
+// expression.
 func (sc *nestScanner) atStatementStart() bool {
 	switch sc.last {
 	case 0, ';', '{', '}', '>':
 		return true
+	}
+
+	if !sc.newline {
+		return false
+	}
+
+	switch c := sc.last; {
+	case c == ')':
+		return !sc.control
+	case c == ']' || c == '"' || c == '\'':
+		return true
+	case lex.IsIdent(c):
+		return sc.word != "else" && sc.word != "do"
 	}
 
 	return false
@@ -325,10 +492,13 @@ func (sc *nestScanner) conditionalAt(at int) bool {
 		case strings.HasPrefix(c[sc.pos:], "//"), strings.HasPrefix(c[sc.pos:], "/*"):
 			sc.skipJSComment()
 		case ch == '"' || ch == '\'':
-			sc.last = ch
-			sc.skipQuoted(ch)
+			// A quote opening an expression may run over several lines; an
+			// apostrophe in tag text may not.
+			multiline := strings.IndexByte("=(,&+[{:?", sc.last) >= 0
+			sc.mark(ch, "")
+			sc.skipQuoted(ch, multiline)
 		case ch == '{':
-			sc.last = ch
+			sc.mark(ch, "")
 			sc.brace++
 			sc.pos++
 
@@ -337,22 +507,51 @@ func (sc *nestScanner) conditionalAt(at int) bool {
 				sc.base = sc.brace
 			}
 		case ch == '}':
-			sc.last = ch
+			sc.mark(ch, "")
 			sc.brace--
 			sc.pos++
 		case ch == '<':
-			sc.last = ch
+			sc.mark(ch, "")
 			sc.tag()
-		default:
-			if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' {
-				sc.last = ch
+		case lex.IsIdent(ch):
+			j := sc.pos
+			for j < len(c) && lex.IsIdent(c[j]) {
+				j++
 			}
 
+			sc.mark(c[j-1], strings.ToLower(c[sc.pos:j]))
+			sc.pos = j
+		case ch == '\n':
+			sc.newline = true
+			sc.pos++
+		case ch == ' ' || ch == '\t' || ch == '\r':
+			sc.pos++
+		default:
+			sc.paren(ch)
+			sc.mark(ch, "")
 			sc.pos++
 		}
 	}
 
 	return sc.brace > sc.base || sc.tags > 0
+}
+
+func (sc *nestScanner) mark(last byte, word string) {
+	sc.last, sc.word, sc.newline = last, word, false
+}
+
+// paren tracks whether each parenthesis belongs to an if, for or while header.
+// It runs before mark, so word is still the one ahead of the parenthesis.
+func (sc *nestScanner) paren(ch byte) {
+	switch ch {
+	case '(':
+		sc.parens = append(sc.parens, sc.word == "if" || sc.word == "for" || sc.word == "while")
+	case ')':
+		sc.control = false
+		if n := len(sc.parens); n > 0 {
+			sc.control, sc.parens = sc.parens[n-1], sc.parens[:n-1]
+		}
+	}
 }
 
 func (sc *nestScanner) skipJSComment() {
@@ -374,13 +573,14 @@ func (sc *nestScanner) skipJSComment() {
 	sc.pos = len(c)
 }
 
-// skipQuoted steps over a string literal, stopping at the line end so an
-// apostrophe in tag-region text cannot swallow the rest of the file.
-func (sc *nestScanner) skipQuoted(q byte) {
+// skipQuoted steps over a string literal. Unless multiline, it stops at the
+// line end so an apostrophe in tag-region text cannot swallow the rest of the
+// file.
+func (sc *nestScanner) skipQuoted(q byte, multiline bool) {
 	c := sc.content
 	sc.pos++
 
-	for sc.pos < len(c) && c[sc.pos] != '\n' {
+	for sc.pos < len(c) && (multiline || c[sc.pos] != '\n') {
 		if c[sc.pos] == q {
 			if sc.pos+1 < len(c) && c[sc.pos+1] == q {
 				sc.pos += 2
@@ -514,13 +714,25 @@ func rhsTaintSource(rhs, fnName string, line int, vars map[string]taintedVar) (s
 		return "", false, false
 	}
 
+	// The first tainted reference names the source; the result is safe for a
+	// sink only if every tainted reference is.
 	for _, ident := range extractIdentRefs(rhs) {
-		if tv, ok := lookupTaintedVar(vars, fnName, ident, line); ok {
-			return tv.source, tv.xssSafe, tv.pathSafe
+		tv, ok := lookupTaintedVar(vars, fnName, ident, line)
+		if !ok {
+			continue
 		}
+
+		if src == "" {
+			src, xssSafe, pathSafe = tv.source, tv.xssSafe, tv.pathSafe
+
+			continue
+		}
+
+		xssSafe = xssSafe && tv.xssSafe
+		pathSafe = pathSafe && tv.pathSafe
 	}
 
-	return "", false, false
+	return src, xssSafe, pathSafe
 }
 
 func lookupTaintedVar(vars map[string]taintedVar, fnName, ident string, useLine int) (taintedVar, bool) {

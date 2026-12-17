@@ -153,3 +153,69 @@ func TestReviewFix_ScriptBodyComparisonsAndStrings(t *testing.T) {
 		t.Fatalf("expected 0 findings for a used handle, got %d: %v", len(got), got)
 	}
 }
+
+func TestReviewFix_PlainOverwritesClearTaint(t *testing.T) {
+	src := `component {
+	remote function noSemicolons(string u) {
+		var a = now()
+		u = "https://api.example.com/x"
+		cfhttp(url=u)
+	}
+	remote function multiline(string u) {
+		var sql = "select 1
+			from dual";
+		u = "https://api.example.com/x";
+		cfhttp(url=u);
+	}
+	remote function number(string u) { u = 8080; cfhttp(url=u); }
+	remote function joined(string u) { u = "a" & "b"; cfhttp(url=u); }
+	remote function cast(string u) { u = javaCast("int", u); cfhttp(url=u); }
+	remote function ternary(string u) { var v = isNumeric(u) ? u : 0; cfhttp(url=v); }
+}
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Clear.cfc", src); len(got) != 0 {
+		t.Fatalf("expected 0 findings, got %d: %v", len(got), got)
+	}
+
+	stillTainted := `component {
+	remote function braceless(string u) {
+		if (len(u) EQ 0)
+			u = "https://default.example/x"
+		cfhttp(url=u)
+	}
+	remote function other(string u, string w) { var v = isNumeric(w) ? u : 0; cfhttp(url=v); }
+}
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Keep.cfc", stillTainted); len(got) != 2 {
+		t.Fatalf("expected 2 findings, got %d: %v", len(got), got)
+	}
+}
+
+func TestReviewFix_MixedSafetyAndScriptText(t *testing.T) {
+	mixed := `<cfset a = encodeForHTML(url.a)>
+<cfset b = url.b>
+<cfset x = a & b>
+<cfoutput>#x#</cfoutput>
+`
+	if got := runSecurityRule(t, "XSS_UNESCAPED_OUTPUT", "mixed.cfm", mixed); len(got) != 1 {
+		t.Fatalf("expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	label := `<script>switch (x) { case cfg?.mode: window.open(u); break; }</script>
+`
+	if got := runSecurityRule(t, "WINDOW_OPEN_NO_NOOPENER", "label.cfm", label); len(got) != 1 {
+		t.Fatalf("expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	glued := `<cfoutput><script>el.innerHTML = 'Password<input type="password" value="#user.password#">';</script></cfoutput>
+`
+	if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "glued.cfm", glued); len(got) != 1 {
+		t.Fatalf("expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	cfc := `<cfoutput><script>for(i=0;i<cfc.length;i++){}</script><p>#encodeForHTML(a)#</p></cfoutput>
+`
+	if got := runSecurityRule(t, "XSS_WRONG_ENCODING_CONTEXT", "cfc.cfm", cfc); len(got) != 0 {
+		t.Fatalf("expected 0 findings, got %d: %v", len(got), got)
+	}
+}
