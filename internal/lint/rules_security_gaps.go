@@ -26,6 +26,12 @@ func registerSecurityGapRules(reg *Registry) {
 		Check:           checkSecretInFormValue,
 		OptIn:           true,
 	})
+	reg.Register(Rule{
+		Code:            "WINDOW_OPEN_NO_NOOPENER",
+		DefaultSeverity: "WARNING",
+		Check:           checkWindowOpenNoNoopener,
+		OptIn:           true,
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -661,4 +667,297 @@ func lastDottedSegment(s string) string {
 	}
 
 	return s
+}
+
+// ---------------------------------------------------------------------------
+// 4. WINDOW_OPEN_NO_NOOPENER (OptIn)
+// ---------------------------------------------------------------------------
+
+func checkWindowOpenNoNoopener(fc *FileContext) []report.Issue {
+	src := fc.Text()
+	if parser.IndexFold(src, "window.open") < 0 {
+		return nil
+	}
+
+	tags := scanMarkupTags(fc, func(lowerName string) bool {
+		return lowerName == "script"
+	})
+	if len(tags) == 0 {
+		return nil
+	}
+
+	var out []report.Issue
+
+	for i := 0; i < len(tags); i++ {
+		openTag := &tags[i]
+		if openTag.close {
+			continue
+		}
+
+		if _, hasSrc := markupTagAttr(openTag.body, "src"); hasSrc {
+			continue
+		}
+
+		if typeAttr, hasType := markupTagAttr(openTag.body, "type"); hasType && !isJSScriptType(typeAttr) {
+			continue
+		}
+
+		// Pair with the next closing </script>.
+		bodyEnd := -1
+
+		for j := i + 1; j < len(tags); j++ {
+			if tags[j].close {
+				bodyEnd = tags[j].start
+				i = j
+
+				break
+			}
+		}
+
+		if bodyEnd <= openTag.end || bodyEnd > len(src) {
+			continue
+		}
+
+		body := src[openTag.end:bodyEnd]
+		if parser.IndexFold(body, "window.open") < 0 {
+			continue
+		}
+
+		out = append(out, scanJSWindowOpen(fc, body, openTag.end)...)
+	}
+
+	return out
+}
+
+func isJSScriptType(t string) bool {
+	s := strings.ToLower(strings.TrimSpace(t))
+	if semi := strings.IndexByte(s, ';'); semi >= 0 {
+		s = strings.TrimSpace(s[:semi])
+	}
+
+	switch s {
+	case "", "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript", "module":
+		return true
+	default:
+		return false
+	}
+}
+
+func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Issue {
+	var out []report.Issue
+
+	n := len(body)
+	i := 0
+
+	for i < n {
+		c := body[i]
+
+		// Skip JS line comments.
+		if c == '/' && i+1 < n && body[i+1] == '/' {
+			for i < n && body[i] != '\n' {
+				i++
+			}
+
+			continue
+		}
+
+		// Skip JS block comments.
+		if c == '/' && i+1 < n && body[i+1] == '*' {
+			if end := strings.Index(body[i+2:], "*/"); end >= 0 {
+				i += 2 + end + 2
+
+				continue
+			}
+
+			return out
+		}
+
+		// Skip JS string & template literals.
+		if c == '"' || c == '\'' || c == '`' {
+			i = skipJSString(body, i)
+
+			continue
+		}
+
+		if !lex.IsWordStart(c) {
+			i++
+
+			continue
+		}
+
+		start := i
+		for i < n && lex.IsIdent(body[i]) {
+			i++
+		}
+
+		if body[start:i] != "window" {
+			continue
+		}
+
+		if start > 0 && body[start-1] == '.' {
+			continue
+		}
+
+		j := lex.SkipSpace(body, i)
+		if j >= n || body[j] != '.' {
+			continue
+		}
+
+		k := lex.SkipSpace(body, j+1)
+		if !strings.HasPrefix(body[k:], "open") {
+			continue
+		}
+
+		afterOpen := k + len("open")
+		if afterOpen < n && lex.IsIdent(body[afterOpen]) {
+			continue
+		}
+
+		parenIdx := lex.SkipSpace(body, afterOpen)
+		if parenIdx >= n || body[parenIdx] != '(' {
+			continue
+		}
+
+		argsText, closeIdx, ok := readJSBalancedParens(body, parenIdx)
+		if !ok {
+			continue
+		}
+
+		if jsReturnValueUsed(body, start, closeIdx) {
+			i = closeIdx + 1
+
+			continue
+		}
+
+		args := splitArgs(argsText)
+		if len(args) == 0 || isSameOriginJSLiteral(args[0]) {
+			i = closeIdx + 1
+
+			continue
+		}
+
+		if len(args) >= 3 && hasNoopenerOrNoreferrer(args[2]) {
+			i = closeIdx + 1
+
+			continue
+		}
+
+		msg := "window.open() without \"noopener\" or \"noreferrer\" in windowFeatures allows reverse tabnabbing; add \"noopener,noreferrer\" when the opened window handle is not needed."
+		out = append(out, fc.IssueAt(baseOffset+start, msg, "window.open"))
+		i = closeIdx + 1
+	}
+
+	return out
+}
+
+func skipJSString(s string, start int) int {
+	q := s[start]
+	i := start + 1
+
+	for i < len(s) {
+		if s[i] == '\\' && i+1 < len(s) {
+			i += 2
+
+			continue
+		}
+
+		if s[i] == q {
+			return i + 1
+		}
+
+		i++
+	}
+
+	return i
+}
+
+func readJSBalancedParens(s string, openParen int) (inner string, closeIdx int, ok bool) {
+	depth := 1
+	i := openParen + 1
+
+	for i < len(s) && depth > 0 {
+		c := s[i]
+		if c == '"' || c == '\'' || c == '`' {
+			i = skipJSString(s, i)
+
+			continue
+		}
+
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return s[openParen+1 : i], i, true
+			}
+		}
+
+		i++
+	}
+
+	return "", -1, false
+}
+
+// jsReturnValueUsed reports whether the expression starting at start and ending
+// at closeIdx has its return value consumed (assigned, returned, passed as an
+// argument, chained with `.`, or tested in a condition).
+func jsReturnValueUsed(body string, start, closeIdx int) bool {
+	// Chained call/member: `window.open(...).focus()`.
+	after := lex.SkipSpace(body, closeIdx+1)
+	if after < len(body) && (body[after] == '.' || body[after] == '?') {
+		return true
+	}
+
+	// Walk backward over whitespace to inspect the immediately preceding token.
+	p := start - 1
+	for p >= 0 && (body[p] == ' ' || body[p] == '\t' || body[p] == '\r' || body[p] == '\n') {
+		p--
+	}
+
+	if p < 0 {
+		return false
+	}
+
+	switch body[p] {
+	case '=', '(', ',', ':', '?', '!', '&', '|':
+		return true
+	}
+
+	// Check for `return window.open(...)`.
+	if lex.IsIdent(body[p]) {
+		end := p + 1
+		for p >= 0 && lex.IsIdent(body[p]) {
+			p--
+		}
+
+		if body[p+1:end] == "return" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isSameOriginJSLiteral reports whether arg is a single quoted JS literal that
+// does not contain `#...#` CFML interpolation and does not target an external
+// origin (`http://`, `https://`, `//`).
+func isSameOriginJSLiteral(arg string) bool {
+	lit, ok := unquoteSimpleLiteral(arg)
+	if !ok || strings.Contains(lit, "#") {
+		return false
+	}
+
+	low := strings.ToLower(strings.TrimSpace(lit))
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "//") {
+		return false
+	}
+
+	return true
+}
+
+func hasNoopenerOrNoreferrer(featuresArg string) bool {
+	low := strings.ToLower(featuresArg)
+
+	return strings.Contains(low, "noopener") || strings.Contains(low, "noreferrer")
 }

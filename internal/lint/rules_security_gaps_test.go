@@ -254,3 +254,25 @@ func TestSecurityGap_SecretInFormValue(t *testing.T) {
 		t.Errorf("issue 2 = %+v, want INFO on line 6", run.Issues[2].Issue)
 	}
 }
+
+func TestSecurityGap_WindowOpenNoNoopener(t *testing.T) {
+	src := `<script>
+window.open(targetUrl, "_blank");
+window.open(targetUrl, "_blank", "width=600,height=400");
+window.open(targetUrl, "_blank", "noopener,noreferrer");
+window.open(targetUrl, "_blank", "noreferrer");
+window.open("/internal/help.cfm", "_blank");
+var w = window.open(targetUrl, "_blank");
+if (w) { w.focus(); }
+window.open(targetUrl, "_blank").focus();
+function openIt(u) { return window.open(u, "_blank"); }
+// window.open(commentedOut, "_blank");
+window.open(ignoredUrl, "_blank"); // cflint ignore:WINDOW_OPEN_NO_NOOPENER
+</script>
+`
+
+	got := runSecurityRule(t, "WINDOW_OPEN_NO_NOOPENER", "popup.cfm", src)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 WINDOW_OPEN_NO_NOOPENER findings, got %d: %v", len(got), got)
+	}
+}

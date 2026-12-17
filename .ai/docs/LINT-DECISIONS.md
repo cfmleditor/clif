@@ -659,3 +659,11 @@ tag functions (`span.Params < 0`).
 **Decision:** Flags `<input type="password">` (and `<cfinput>`) whose `value` attribute contains a dynamic `#...#` expression at `WARNING` severity, and hidden/text inputs whose `value` expression references a secret-like identifier (`looksLikeSecretName` plus `token`) at `INFO` severity. CSRF/XSRF/anti-forgery/nonce tokens (in either the input's `name`/`id` or the value expression) are excluded.
 
 **Test:** `TestSecurityGap_SecretInFormValue`.
+
+## WINDOW_OPEN_NO_NOOPENER: reverse tabnabbing in `<script>` blocks
+
+**Rule:** `WINDOW_OPEN_NO_NOOPENER` (`OptIn: true`, `DefaultSeverity: "WARNING"`, `rules_security_gaps.go`).
+
+**Decision:** Scans inline JavaScript `<script>` blocks (ignoring `<script src="...">` and non-JS script types) for `window.open(...)` calls whose `windowFeatures` argument lacks `noopener` or `noreferrer`. Same-origin string literals (relative paths, `about:blank`, empty strings) and calls whose return value is consumed (assigned, returned, chained with `.focus()`, etc., since `noopener` makes the return value `null`) are skipped.
+
+**Test:** `TestSecurityGap_WindowOpenNoNoopener`.
