@@ -262,6 +262,10 @@ window.open(targetUrl, "_blank", "width=600,height=400");
 window.open(targetUrl, "_blank", "noopener,noreferrer");
 window.open(targetUrl, "_blank", "noreferrer");
 window.open("/internal/help.cfm", "_blank");
+window.open('reports/print.cfm?id=' + encodeURIComponent(id), 'printwin');
+window.open(` + "`/internal/view?id=${id}`" + `, '_blank');
+window.open('https://' + host, '_blank');
+window.open('' + targetUrl, '_blank');
 var w = window.open(targetUrl, "_blank");
 if (w) { w.focus(); }
 window.open(targetUrl, "_blank").focus();
@@ -272,8 +276,8 @@ window.open(ignoredUrl, "_blank"); // cflint ignore:WINDOW_OPEN_NO_NOOPENER
 `
 
 	got := runSecurityRule(t, "WINDOW_OPEN_NO_NOOPENER", "popup.cfm", src)
-	if len(got) != 2 {
-		t.Fatalf("expected 2 WINDOW_OPEN_NO_NOOPENER findings, got %d: %v", len(got), got)
+	if len(got) != 4 {
+		t.Fatalf("expected 4 WINDOW_OPEN_NO_NOOPENER findings, got %d: %v", len(got), got)
 	}
 }
 

@@ -249,6 +249,12 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 		return end, nil, true
 	}
 
+	// CFML tags inside <script>/<style> are server-side statements, not
+	// JavaScript or CSS text.
+	if (state.inScript || state.inStyle) && strings.HasPrefix(tagName, "cf") {
+		return findTagClose(body, pos), nil, true
+	}
+
 	if state.inScript {
 		if closing && tagName == "script" {
 			gt := strings.IndexByte(body[pos:], '>')
@@ -300,7 +306,10 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 	if !selfClosing {
 		switch tagName {
 		case "script":
-			state.inScript = true
+			// Only JavaScript bodies are script context; a template or JSON
+			// block is text.
+			typeAttr, hasType := markupTagAttr(strings.TrimSuffix(strings.TrimSpace(body[pos:end]), ">"), "type")
+			state.inScript = !hasType || isJSScriptType(typeAttr)
 		case "style":
 			state.inStyle = true
 		}
@@ -367,6 +376,17 @@ func scanHTMLTagAttributesForXSS(fc *FileContext, body string, pos, cfoutputDept
 
 		if body[pos] == '/' && pos+1 < n && body[pos+1] == '>' {
 			return pos + 2, true, out
+		}
+
+		// An embedded CFML tag (`<cfif x>checked</cfif>`) is not the end of
+		// the HTML tag; step over it and keep reading attributes.
+		if body[pos] == '<' && pos+1 < n {
+			rest := strings.ToLower(body[pos+1:])
+			if strings.HasPrefix(rest, "cf") || strings.HasPrefix(rest, "/cf") {
+				pos = findTagClose(body, pos+1)
+
+				continue
+			}
 		}
 
 		attrStart := pos

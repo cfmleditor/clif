@@ -146,7 +146,9 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 			abs := pos + idx
 			pos = abs + len(fn)
 
-			if abs > 0 && (lex.IsIdent(expr[abs-1]) || expr[abs-1] == '.') {
+			// Match hasSafeWrapper: only a preceding identifier byte rules out a
+			// wrapper, so `application.encoder.encodeForHTML(x)` still counts.
+			if abs > 0 && lex.IsIdent(expr[abs-1]) {
 				continue
 			}
 

@@ -554,6 +554,10 @@ func scanSSRFCHttp(fc *FileContext, publicArgFallback bool) []report.Issue {
 			}
 
 			exprForTaint = strings.Join(hashExprs, " ")
+		} else if hashExprs := extractHashExprs(urlVal); len(hashExprs) > 0 {
+			// Script arguments hide `"#x#"` interpolations inside string
+			// literals, which identifier extraction skips; add them back.
+			exprForTaint = urlVal + " " + strings.Join(hashExprs, " ")
 		}
 
 		if !publicArgFallback {

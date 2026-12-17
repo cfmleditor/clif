@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -25,9 +26,20 @@ type taintedVar struct {
 // fileTaintMap stores intra-procedural tainted variables keyed by
 // `funcName + "\x00" + lowerVarName`.
 type fileTaintMap struct {
-	vars    map[string]taintedVar // request-scope taint (url/form/cookie/cgi)
-	argVars map[string]taintedVar // function-argument taint (arguments.<name> / param)
-	params  map[string]map[string]bool
+	vars map[string]taintedVar // request-scope taint (url/form/cookie/cgi)
+	// argEvents records, per function-local variable, each assignment in source
+	// order and whether it left the variable derived from a function argument.
+	// The latest event at or before a use decides, so a later literal or
+	// sanitised reassignment (or a local redeclaration of a parameter's name)
+	// clears the taint.
+	argEvents map[string][]argEvent
+	params    map[string]map[string]bool
+}
+
+type argEvent struct {
+	line    int
+	tainted bool
+	source  string
 }
 
 var universalTaintSanitizers = []string{
@@ -68,9 +80,9 @@ func collectFuncParams(pr *parser.ParseResult, params map[string]map[string]bool
 
 func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 	m := &fileTaintMap{
-		vars:    map[string]taintedVar{},
-		argVars: map[string]taintedVar{},
-		params:  map[string]map[string]bool{},
+		vars:      map[string]taintedVar{},
+		argEvents: map[string][]argEvent{},
+		params:    map[string]map[string]bool{},
 	}
 
 	pr := fc.ParseResult()
@@ -129,19 +141,6 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 					changed = true
 				}
 			}
-
-			if fnName != "" {
-				if argSrc := rhsArgSource(rhs, fnName, a.Line, m.params[fnName], m.argVars); argSrc != "" {
-					prev, exists := m.argVars[key]
-					if !exists || prev.source != argSrc {
-						m.argVars[key] = taintedVar{
-							source: argSrc,
-							line:   a.Line,
-						}
-						changed = true
-					}
-				}
-			}
 		}
 
 		if !changed {
@@ -149,26 +148,102 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 		}
 	}
 
+	buildArgEvents(pr, m, assigns)
+
 	return m
 }
 
-func rhsArgSource(rhs, fnName string, line int, fnParams map[string]bool, argVars map[string]taintedVar) string {
+// buildArgEvents walks the assignments in source order and records, for each
+// function-local variable, whether it holds a function argument after the
+// assignment. A single ordered pass is enough: each right-hand side sees only
+// the events before it.
+func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment) {
+	ordered := slices.Clone(assigns)
+	slices.SortStableFunc(ordered, func(x, y parser.Assignment) int { return x.Line - y.Line })
+
+	for i := range ordered {
+		a := &ordered[i]
+		if a.Op != parser.AssignSet {
+			continue
+		}
+
+		varName := normalizeTaintVarName(a.Target)
+		if varName == "" {
+			continue
+		}
+
+		fnName := strings.ToLower(pr.FuncScopeAt(a.Line).Name)
+		if fnName == "" {
+			continue
+		}
+
+		rhs := strings.TrimSpace(a.ValueText(pr.Content))
+		if rhs == "" {
+			continue
+		}
+
+		src := ""
+		if !hasSafeWrapper(rhs, universalTaintSanitizers) {
+			src = rhsArgSource(rhs, fnName, a.Line, m)
+		}
+
+		key := fnName + "\x00" + varName
+		m.argEvents[key] = append(m.argEvents[key], argEvent{line: a.Line, tainted: src != "", source: src})
+	}
+}
+
+func rhsArgSource(rhs, fnName string, line int, m *fileTaintMap) string {
 	for _, ident := range extractIdentRefs(rhs) {
-		lower := strings.ToLower(ident)
-		if rest, ok := strings.CutPrefix(lower, "arguments."); ok && rest != "" {
-			return ident
-		}
-
-		if !strings.Contains(lower, ".") && fnParams[lower] {
-			return "arguments." + ident
-		}
-
-		if tv, ok := lookupTaintedVar(argVars, fnName, ident, line); ok {
-			return tv.source
+		if src, _ := argIdentSource(m, fnName, ident, line); src != "" {
+			return src
 		}
 	}
 
 	return ""
+}
+
+// argIdentSource reports the function argument ident carries at useLine, and
+// whether it got there through a local variable rather than being the argument
+// itself. A parameter name stays tainted until a local assignment to that name
+// overwrites it with something clean.
+func argIdentSource(m *fileTaintMap, fnName, ident string, useLine int) (src string, viaVar bool) {
+	lower := strings.ToLower(ident)
+	if rest, ok := strings.CutPrefix(lower, "arguments."); ok && rest != "" {
+		return ident, false
+	}
+
+	lower = strings.TrimPrefix(lower, "local.")
+	lower = strings.TrimPrefix(lower, "variables.")
+
+	events := m.argEvents[fnName+"\x00"+lower]
+
+	var last *argEvent
+
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].line <= useLine {
+			last = &events[i]
+
+			break
+		}
+	}
+
+	if !strings.Contains(lower, ".") && m.params[fnName][lower] {
+		if last == nil {
+			return "arguments." + ident, false
+		}
+
+		if !last.tainted {
+			return "", false
+		}
+
+		return last.source, false
+	}
+
+	if last != nil && last.tainted {
+		return last.source, true
+	}
+
+	return "", false
 }
 
 func normalizeTaintVarName(target string) string {
@@ -339,21 +414,17 @@ func findArgTaintedRef(fc *FileContext, offset int, expr string) (ref, access st
 		return "", ""
 	}
 
-	fnParams := tm.params[fnName]
-
 	for _, ident := range extractIdentRefs(expr) {
-		lower := strings.ToLower(ident)
-		if rest, ok := strings.CutPrefix(lower, "arguments."); ok && rest != "" {
-			return ident, access
+		src, viaVar := argIdentSource(tm, fnName, ident, useLine)
+		if src == "" {
+			continue
 		}
 
-		if !strings.Contains(lower, ".") && fnParams[lower] {
-			return "arguments." + ident, access
+		if viaVar {
+			return ident + " (from " + src + ")", access
 		}
 
-		if tv, ok := lookupTaintedVar(tm.argVars, fnName, ident, useLine); ok {
-			return ident + " (from " + tv.source + ")", access
-		}
+		return src, access
 	}
 
 	return "", ""

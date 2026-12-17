@@ -50,7 +50,6 @@ type markupTag struct {
 // like `<ui:page ...>`) across non-script regions of fc, skipping CFML comments
 // (`<!--- ... --->`) and HTML comments (`<!-- ... -->`).
 func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupTag {
-	src := fc.Text()
 	lt := fc.LineTable()
 
 	var out []markupTag
@@ -67,8 +66,6 @@ func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupT
 
 		scanMarkupTagsInChunk(reg.Text, base, want, &out)
 	}
-
-	_ = src
 
 	return out
 }
@@ -153,6 +150,17 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 		}
 
 		i = endIdx + 1
+
+		// A <script> or <style> body is not markup: `a<b` in it is not a tag.
+		// Jump to the matching close tag so it is scanned normally.
+		if !closing && (lowerName == "script" || lowerName == "style") && chunk[endIdx-1] != '/' {
+			closeIdx := parser.IndexFold(chunk[i:], "</"+lowerName)
+			if closeIdx < 0 {
+				return
+			}
+
+			i += closeIdx
+		}
 	}
 }
 
@@ -920,8 +928,11 @@ func jsReturnValueUsed(body string, start, closeIdx int) bool {
 	}
 
 	switch body[p] {
-	case '=', '(', ',', ':', '?', '!', '&', '|':
+	case '=', '(', ',', '?', '!', '&', '|':
 		return true
+	case ':':
+		// `case 1:` and `default:` labels end in a colon but consume nothing.
+		return !isSwitchLabel(body, p)
 	}
 
 	// Check for `return window.open(...)`.
@@ -939,21 +950,103 @@ func jsReturnValueUsed(body string, start, closeIdx int) bool {
 	return false
 }
 
-// isSameOriginJSLiteral reports whether arg is a single quoted JS literal that
-// does not contain `#...#` CFML interpolation and does not target an external
-// origin (`http://`, `https://`, `//`).
+// isSwitchLabel reports whether the colon at body[colon] ends a `case X:` or
+// `default:` label, judged from the statement text back to the previous
+// `;`, `{` or `}`.
+func isSwitchLabel(body string, colon int) bool {
+	start := colon
+
+	for start > 0 && body[start-1] != ';' && body[start-1] != '{' && body[start-1] != '}' {
+		start--
+	}
+
+	stmt := strings.TrimSpace(body[start:colon])
+	if strings.EqualFold(stmt, "default") {
+		return true
+	}
+
+	if len(stmt) > 4 && strings.EqualFold(stmt[:4], "case") && !lex.IsIdent(stmt[4]) {
+		return true
+	}
+
+	return false
+}
+
+// isSameOriginJSLiteral reports whether arg is a single quoted JS literal (or
+// a string concatenation / template literal starting with a relative
+// same-origin path prefix like `'reports/print.cfm?id=' + id`) that does not
+// contain `#...#` CFML interpolation and cannot target an external origin.
 func isSameOriginJSLiteral(arg string) bool {
-	lit, ok := unquoteSimpleLiteral(arg)
-	if !ok || strings.Contains(lit, "#") {
+	if lit, ok := unquoteSimpleLiteral(arg); ok {
+		if strings.Contains(lit, "#") {
+			return false
+		}
+
+		return isRelativeSameOriginPrefix(lit, false)
+	}
+
+	prefix, ok := leadingJSStringPrefix(arg)
+	if !ok || prefix == "" || strings.Contains(prefix, "#") {
 		return false
 	}
 
+	return isRelativeSameOriginPrefix(prefix, true)
+}
+
+func isRelativeSameOriginPrefix(lit string, requirePathHint bool) bool {
 	low := strings.ToLower(strings.TrimSpace(lit))
-	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "//") {
+	if strings.HasPrefix(low, "http://") ||
+		strings.HasPrefix(low, "https://") ||
+		strings.HasPrefix(low, "//") ||
+		strings.HasPrefix(low, "javascript:") ||
+		strings.HasPrefix(low, "data:") ||
+		strings.Contains(low, "://") ||
+		strings.HasSuffix(low, ":") {
 		return false
+	}
+
+	if requirePathHint {
+		return strings.ContainsAny(low, "/?.")
 	}
 
 	return true
+}
+
+// leadingJSStringPrefix returns the static leading text of a JS string
+// concatenation ('a/b?x=' + y) or template literal (`/a/b?x=${y}`).
+func leadingJSStringPrefix(arg string) (string, bool) {
+	s := strings.TrimSpace(arg)
+	if len(s) < 2 {
+		return "", false
+	}
+
+	q := s[0]
+	if q != '\'' && q != '"' && q != '`' {
+		return "", false
+	}
+
+	for i := 1; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+
+			continue
+		}
+
+		if q == '`' && s[i] == '$' && i+1 < len(s) && s[i+1] == '{' {
+			return s[1:i], true
+		}
+
+		if s[i] == q {
+			rest := strings.TrimSpace(s[i+1:])
+			if rest == "" || strings.HasPrefix(rest, "+") {
+				return s[1:i], true
+			}
+
+			return "", false
+		}
+	}
+
+	return "", false
 }
 
 func hasNoopenerOrNoreferrer(featuresArg string) bool {
