@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.6]
+
 ### Fixed
 
 - **`clif.exportLint` now infers untyped arguments from callers for the `UNRESOLVED` rule.** Project lint exports from the editor previously ran `UNRESOLVED` without `InferArgs` / `InferArgsFiles`, reporting false unresolved warnings on `type="any"` arguments that `clif lint --write`, `clif unresolved`, and `clif explain` all resolve cleanly.
