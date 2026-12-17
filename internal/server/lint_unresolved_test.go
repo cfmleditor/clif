@@ -94,3 +94,40 @@ func TestExportLintInfersUntypedArgumentsFromCallers(t *testing.T) {
 		t.Fatalf("expected 0 UNRESOLVED entries when caller passes typed PdfTable, got %+v", reports)
 	}
 }
+
+// TestExportLintSeesCFMIncluderVariables: IMPLICIT_SCOPE must see variables set
+// by a `.cfm` template that `<cfinclude>`s a partial, both during workspace
+// indexing and during `clif.exportLint`.
+func TestExportLintSeesCFMIncluderVariables(t *testing.T) {
+	dir := t.TempDir()
+	parentPath := filepath.Join(dir, "parent.cfm")
+	partialPath := filepath.Join(dir, "partial.cfm")
+	reportPath := filepath.Join(dir, ".clif-lint.txt")
+
+	parentSrc := "<cfset canCheckHMRC = false />\n<cfset hmrcAttempts = ArrayNew(1) />\n<cfinclude template=\"partial.cfm\">\n"
+	partialSrc := "<cfoutput><cfif canCheckHMRC>#ArrayLen(hmrcAttempts)#</cfif></cfoutput>\n"
+
+	if err := os.WriteFile(parentPath, []byte(parentSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(partialPath, []byte(partialSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.LintEngine = "native"
+	s.LintIncludes = []string{"IMPLICIT_SCOPE"}
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	reports, _, err := s.cflintReports(context.Background(), []string{parentPath, partialPath}, []string{reportPath})
+	if err != nil {
+		t.Fatalf("cflintReports error: %v", err)
+	}
+
+	if len(reports) != 1 || reports[0].entries != 0 {
+		t.Fatalf("expected 0 IMPLICIT_SCOPE entries for variables set by .cfm includer, got %+v", reports)
+	}
+}

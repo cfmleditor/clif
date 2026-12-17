@@ -309,6 +309,8 @@ func cmdCFLint(args []string) {
 		configPath    string
 	)
 
+	var wsFolders []string
+
 	if cfg, _ := daemon.FindConfig(dir); cfg != nil {
 		configPath = cfg.Path
 		configDir = filepath.Dir(cfg.Path)
@@ -317,7 +319,8 @@ func cmdCFLint(args []string) {
 		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
 		resolved = cfg.Resolved()
 		knownIssues = cfg.KnownIssues()
-		scanRoots = report.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
+		wsFolders = cfg.WorkspaceFolders()
+		scanRoots = report.ScanRoots(roots, configDir, wsFolders)
 
 		logf("Using config: %s\n", cfg.Path)
 	} else if fl.write {
@@ -379,7 +382,7 @@ func cmdCFLint(args []string) {
 		lint.AttachAudit(runner, fl.rules, fl.noSuppress)
 	}
 
-	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, scanRoots))
+	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, lintIncludeRoots(wsFolders, scanRoots)))
 	lint.AttachUnresolvedChecker(runner, lintUnresolved(scanRoots))
 
 	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes, configPath) {
@@ -708,4 +711,30 @@ func cflintTargets(fl *cflintFlags, knownIssues []config.KnownIssues, configDir 
 	default:
 		return []string{filepath.Join(configDir, "stdout")}
 	}
+}
+
+// lintIncludeRoots returns the directories to scan for `<cfinclude>` edges so
+// IMPLICIT_SCOPE sees variables set by templates that include a linted partial,
+// even when `clif lint` is invoked on a single file or `--staged`.
+func lintIncludeRoots(wsFolders, scanRoots []string) []string {
+	if len(wsFolders) > 0 {
+		return wsFolders
+	}
+
+	seen := make(map[string]bool, len(scanRoots))
+	out := make([]string, 0, len(scanRoots))
+
+	for _, r := range scanRoots {
+		dir := r
+		if info, err := os.Stat(r); err == nil && !info.IsDir() {
+			dir = filepath.Dir(r)
+		}
+
+		if !seen[dir] {
+			seen[dir] = true
+			out = append(out, dir)
+		}
+	}
+
+	return out
 }

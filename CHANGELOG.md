@@ -5,6 +5,7 @@
 ### Fixed
 
 - **`clif.exportLint` now infers untyped arguments from callers for the `UNRESOLVED` rule.** Project lint exports from the editor previously ran `UNRESOLVED` without `InferArgs` / `InferArgsFiles`, reporting false unresolved warnings on `type="any"` arguments that `clif lint --write`, `clif unresolved`, and `clif explain` all resolve cleanly.
+- **`IMPLICIT_SCOPE` now sees `.cfm` includers in the LSP and single-file `clif lint`.** `indexWorkspace` and `clif.exportLint` now record `<cfinclude>` edges from `.cfm` templates (not only `.cfc` files), and single-file / `--staged` `clif lint` scans the workspace/directory roots for includers so partials included by a parent `.cfm` no longer report false `IMPLICIT_SCOPE` warnings.
 
 ## [0.9.5]
 

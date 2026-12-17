@@ -231,7 +231,12 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 		return nil, 0, err
 	}
 
-	lint.AttachResolver(runner, s.getResolver())
+	res := s.getResolver()
+	if !s.workspaceIndexed.Load() && len(s.WorkspaceFolders) > 0 {
+		lint.IndexIncludes(res, s.WorkspaceFolders)
+	}
+
+	lint.AttachResolver(runner, res)
 	lint.AttachUnresolvedChecker(runner, s.batchUnresolvedChecker(files))
 	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
 		Includes:     s.LintIncludes,

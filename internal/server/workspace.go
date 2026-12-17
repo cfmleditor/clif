@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cfmleditor/clif/internal/index"
+	"github.com/cfmleditor/clif/internal/lint"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -150,6 +151,11 @@ func (s *Server) indexWorkspace() {
 	wg.Wait()
 	close(results)
 	indexWg.Wait()
+
+	// Record `.cfm`/`.cfc` include edges so IMPLICIT_SCOPE sees variables set
+	// by templates that <cfinclude> a partial (workspaceCFCFiles only indexes
+	// .cfc files).
+	lint.IndexIncludes(s.getResolver(), s.searchRoots())
 	close(progressDone)
 	<-progressStopped
 

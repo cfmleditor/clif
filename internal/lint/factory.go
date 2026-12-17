@@ -151,17 +151,16 @@ func WorkspaceResolver(r *config.Resolved, folders []string) *resolve.Resolver {
 		res = resolve.NewBatchResolver(vfs.OS{}, index.New(), &s)
 	}
 
-	indexIncludes(res, folders)
+	IndexIncludes(res, folders)
 
 	return res
 }
 
-// indexIncludes records each CFML file's includes under folders in the
+// IndexIncludes records each CFML file's includes under folders in the
 // resolver's index, so a rule can ask which templates include a file
-// (IMPLICIT_SCOPE reads the names they set). The editor's resolver has them
-// from indexing the workspace; the command line's starts empty. Only the
-// include lists are recorded: a scan, not a parse, of each file.
-func indexIncludes(res *resolve.Resolver, folders []string) {
+// (IMPLICIT_SCOPE reads the names they set). Only the include lists are
+// recorded: a byte scan, not a parse, of each file.
+func IndexIncludes(res *resolve.Resolver, folders []string) {
 	files := cfpath.CollectCFML(res.FS, folders)
 
 	var (
