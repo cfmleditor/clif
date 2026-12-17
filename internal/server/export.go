@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cfmleditor/clif/internal/config"
@@ -219,32 +220,26 @@ func (s *Server) unresolvedReports(files, targets []string) ([]report, int, erro
 	return out, len(rest), nil
 }
 
-// cflintReports runs CFLint over files and splits its findings across
-// targets. It uses the session's runner, or starts one when linting on save
-// is off: a project report is still wanted where per-save linting is not.
+// cflintReports runs the configured lint engine over files and splits its
+// findings across targets. It builds a dedicated engine with a batch
+// InferArgs-enabled unresolved checker (matching `clif lint --write` and
+// `clif.exportUnresolved`), built lazily on first UNRESOLVED check so projects
+// that do not enable UNRESOLVED pay no extra indexing cost.
 func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]report, int, error) {
-	s.mu.RLock()
-	runner := s.linter
-	s.mu.RUnlock()
-
-	if runner == nil {
-		r, err := lint.NewEngine(ctx, s.LintEngine, s.LintMinSeverity, s.Version)
-		if err != nil {
-			return nil, 0, err
-		}
-
-		lint.AttachResolver(r, s.resolver)
-		lint.AttachUnresolvedChecker(r, s.unresolvedChecker())
-		lint.AttachConfigOverrides(r, lint.ConfigOverrides{
-			Includes:     s.LintIncludes,
-			Rules:        s.LintRules,
-			Parameters:   s.LintParameters,
-			ExcludeFiles: s.LintExcludeFiles,
-		})
-		lint.AttachCFMLEngine(r, s.CFMLEngine)
-
-		runner = r
+	runner, err := lint.NewEngine(ctx, s.LintEngine, s.LintMinSeverity, s.Version)
+	if err != nil {
+		return nil, 0, err
 	}
+
+	lint.AttachResolver(runner, s.getResolver())
+	lint.AttachUnresolvedChecker(runner, s.batchUnresolvedChecker(files))
+	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
+		Includes:     s.LintIncludes,
+		Rules:        s.LintRules,
+		Parameters:   s.LintParameters,
+		ExcludeFiles: s.LintExcludeFiles,
+	})
+	lint.AttachCFMLEngine(runner, s.CFMLEngine)
 
 	found, err := runner.ScanFiles(ctx, files)
 	if err != nil {
@@ -260,6 +255,21 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 	}
 
 	return out, left, nil
+}
+
+// batchUnresolvedChecker builds a batch resolver with InferArgs enabled once
+// on first use, so `clif.exportLint` matches `clif lint --write` and
+// `clif.exportUnresolved` on untyped arguments inferred from their callers.
+func (s *Server) batchUnresolvedChecker(files []string) lint.UnresolvedChecker {
+	return unresolved.LintChecker(sync.OnceValues(func() (*resolve.Resolver, *unresolved.Options) {
+		opt := &unresolved.Options{
+			InferArgs: true,
+			Settings:  *s.getResolver().Settings(),
+		}
+		opt.WorkspaceFolders = s.WorkspaceFolders
+
+		return unresolved.NewResolver(s.FS, files, opt), opt
+	}))
 }
 
 // unresolvedChecker is the lint rule UNRESOLVED's check in the editor: the

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,5 +46,51 @@ func TestUnresolvedCheckerWaitsForTheWorkspaceIndex(t *testing.T) {
 	got := check(page, src)
 	if len(got) != 1 || !strings.HasPrefix(got[0].Message, "svc.missing (") || got[0].Line != 5 {
 		t.Errorf("after indexing: got %+v, want svc.missing on line 5", got)
+	}
+}
+
+// TestExportLintInfersUntypedArgumentsFromCallers: clif.exportLint (cflintReports)
+// must enable caller-argument inference for the UNRESOLVED rule just like
+// `clif lint --write` and `clif.exportUnresolved`, so untyped `type="any"`
+// parameters whose callers pass a typed component are not reported as unresolved.
+func TestExportLintInfersUntypedArgumentsFromCallers(t *testing.T) {
+	dir := t.TempDir()
+	tablePath := filepath.Join(dir, "PdfTable.cfc")
+	helperPath := filepath.Join(dir, "PlanPdf.cfc")
+	reportPath := filepath.Join(dir, ".clif-lint.txt")
+
+	tableSrc := "component {\n\tfunction addTableRow() {}\n}\n"
+	helperSrc := `component {
+	function render() {
+		var tbl = new PdfTable();
+		addRows(table=tbl);
+	}
+	private function addRows(any table) {
+		arguments.table.addTableRow();
+	}
+}
+`
+
+	if err := os.WriteFile(tablePath, []byte(tableSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(helperPath, []byte(helperSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.LintEngine = "native"
+	s.LintIncludes = []string{"UNRESOLVED"}
+	s.configureSession(nil)
+
+	reports, _, err := s.cflintReports(context.Background(), []string{tablePath, helperPath}, []string{reportPath})
+	if err != nil {
+		t.Fatalf("cflintReports error: %v", err)
+	}
+
+	if len(reports) != 1 || reports[0].entries != 0 {
+		t.Fatalf("expected 0 UNRESOLVED entries when caller passes typed PdfTable, got %+v", reports)
 	}
 }
