@@ -123,3 +123,87 @@ func TestSecurityGap_InsecureAppSettingsInheritedSessionCookie(t *testing.T) {
 		t.Fatalf("expected 0 findings when parent BaseApp.cfc sets sessionCookie, got %+v", run.Issues)
 	}
 }
+
+func runHardcodedPermRule(t *testing.T, filename, src string, params map[string]any) []string {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, filename)
+
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "test")
+	runner.SetConfigOverrides(ConfigOverrides{
+		Includes:   []string{"HARDCODED_PERMISSION"},
+		Parameters: params,
+	})
+
+	run, err := runner.Lint(context.Background(), []string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var msgs []string
+
+	for i := range run.Issues {
+		if run.Issues[i].ID == "HARDCODED_PERMISSION" {
+			msgs = append(msgs, run.Issues[i].Message)
+		}
+	}
+
+	return msgs
+}
+
+func TestSecurityGap_HardcodedPermission(t *testing.T) {
+	params := map[string]any{
+		"HardcodedPermissionChecker.attributes": []any{"ui:page@security", "ui:panel@perms"},
+	}
+
+	// 1. Positive: variable assigned only literal(s) and passed to configured tag attribute.
+	pos := `<cfset perms = "V,E">
+<ui:page security="#perms#">
+</ui:page>
+`
+
+	got := runHardcodedPermRule(t, "view.cfm", pos, params)
+	if len(got) != 1 || !strings.Contains(strings.ToLower(got[0]), "review") {
+		t.Fatalf("expected 1 HARDCODED_PERMISSION finding worded as review, got %d: %v", len(got), got)
+	}
+
+	// 2. Positive even when another permission check appears on the page.
+	withOtherCheck := `<cfif user.hasAccess("ADMIN")>
+	<cfset perms = "V">
+	<ui:page security="#perms#">
+</cfif>
+`
+	if got := runHardcodedPermRule(t, "view2.cfm", withOtherCheck, params); len(got) != 1 {
+		t.Fatalf("expected 1 finding even with permission check elsewhere, got %d: %v", len(got), got)
+	}
+
+	// 3. Negative: off when no config attributes are provided.
+	if got := runHardcodedPermRule(t, "view.cfm", pos, nil); len(got) != 0 {
+		t.Fatalf("expected 0 findings with no configured attributes, got %d: %v", len(got), got)
+	}
+
+	// 4. Negative: any non-literal assignment keeps the rule quiet.
+	nonLit := `<cfset perms = "V">
+<cfif isAdmin>
+	<cfset perms = authService.getPerms(userId)>
+</cfif>
+<ui:page security="#perms#">
+`
+	if got := runHardcodedPermRule(t, "view3.cfm", nonLit, params); len(got) != 0 {
+		t.Fatalf("expected 0 findings when variable has a non-literal assignment, got %d: %v", len(got), got)
+	}
+
+	// 5. Suppression: @CFLintIgnore HARDCODED_PERMISSION suppresses it.
+	suppressed := `<cfset perms = "V,E">
+<!--- @CFLintIgnore HARDCODED_PERMISSION --->
+<ui:page security="#perms#">
+`
+	if got := runHardcodedPermRule(t, "view4.cfm", suppressed, params); len(got) != 0 {
+		t.Fatalf("expected 0 findings when suppressed, got %d: %v", len(got), got)
+	}
+}

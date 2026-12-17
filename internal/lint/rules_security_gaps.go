@@ -1,0 +1,486 @@
+package lint
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/parser"
+)
+
+func init() {
+	registerSecurityGapRules(DefaultRegistry)
+}
+
+func registerSecurityGapRules(reg *Registry) {
+	reg.Register(Rule{
+		Code:            "HARDCODED_PERMISSION",
+		DefaultSeverity: "WARNING",
+		Check:           checkHardcodedPermission,
+		OptIn:           true,
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Shared non-CFML / custom tag scanner (HTML & custom `<prefix:tag ...>`)
+// ---------------------------------------------------------------------------
+
+type markupTag struct {
+	name  string // lowercased tag name (e.g. "input", "ui:page", "script")
+	start int    // byte offset of '<' in full source
+	end   int    // byte offset after '>' in full source
+	close bool
+	body  string // attribute slice between tag name and '>' / '/>'
+}
+
+// scanMarkupTags scans opening and closing markup tags (HTML or custom tags
+// like `<ui:page ...>`) across non-script regions of fc, skipping CFML comments
+// (`<!--- ... --->`) and HTML comments (`<!-- ... -->`).
+func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupTag {
+	src := fc.Text()
+	lt := fc.LineTable()
+
+	var out []markupTag
+
+	for _, reg := range fc.Regions() {
+		if reg.Kind == parser.RegionScript {
+			continue
+		}
+
+		base, ok := lt.Start(reg.StartLine)
+		if !ok {
+			continue
+		}
+
+		scanMarkupTagsInChunk(reg.Text, base, want, &out)
+	}
+
+	_ = src
+
+	return out
+}
+
+func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag) {
+	n := len(chunk)
+	i := 0
+
+	for i < n {
+		lt := strings.IndexByte(chunk[i:], '<')
+		if lt < 0 {
+			return
+		}
+
+		i += lt
+
+		// Skip CFML comments `<!--- ... --->`.
+		if strings.HasPrefix(chunk[i:], "<!---") {
+			if end := strings.Index(chunk[i+5:], "--->"); end >= 0 {
+				i += 5 + end + 4
+
+				continue
+			}
+
+			return
+		}
+
+		// Skip HTML comments `<!-- ... -->`.
+		if strings.HasPrefix(chunk[i:], "<!--") {
+			if end := strings.Index(chunk[i+4:], "-->"); end >= 0 {
+				i += 4 + end + 3
+
+				continue
+			}
+
+			return
+		}
+
+		if i+1 >= n {
+			return
+		}
+
+		closing := chunk[i+1] == '/'
+		nameStart := i + 1
+
+		if closing {
+			nameStart++
+		}
+
+		if nameStart >= n || !lex.IsWordStart(chunk[nameStart]) {
+			i++
+
+			continue
+		}
+
+		nameEnd := nameStart + 1
+		for nameEnd < n && (lex.IsIdent(chunk[nameEnd]) || chunk[nameEnd] == ':' || chunk[nameEnd] == '-') {
+			nameEnd++
+		}
+
+		endIdx := findMarkupTagEnd(chunk, nameEnd)
+		if endIdx < 0 {
+			i = nameEnd
+
+			continue
+		}
+
+		lowerName := strings.ToLower(chunk[nameStart:nameEnd])
+		if want == nil || want(lowerName) {
+			attrEnd := endIdx
+			if attrEnd > nameEnd && chunk[attrEnd-1] == '/' {
+				attrEnd--
+			}
+
+			*out = append(*out, markupTag{
+				name:  lowerName,
+				start: base + i,
+				end:   base + endIdx + 1,
+				close: closing,
+				body:  chunk[nameEnd:attrEnd],
+			})
+		}
+
+		i = endIdx + 1
+	}
+}
+
+func findMarkupTagEnd(s string, from int) int {
+	var quote byte
+
+	for i := from; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+
+			continue
+		}
+
+		if c == '"' || c == '\'' {
+			quote = c
+
+			continue
+		}
+
+		if c == '>' {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// markupTagAttr extracts the value of attribute attrName (case-insensitive)
+// from a markupTag's attribute body.
+func markupTagAttr(body, attrName string) (string, bool) {
+	n := len(body)
+	i := 0
+
+	for i < n {
+		i = lex.SkipSpace(body, i)
+		if i >= n {
+			return "", false
+		}
+
+		if !lex.IsWordStart(body[i]) {
+			i++
+
+			continue
+		}
+
+		start := i
+		for i < n && (lex.IsIdent(body[i]) || body[i] == '-' || body[i] == ':') {
+			i++
+		}
+
+		name := body[start:i]
+		i = lex.SkipSpace(body, i)
+
+		if i >= n || body[i] != '=' {
+			continue
+		}
+
+		i = lex.SkipSpace(body, i+1)
+		if i >= n {
+			return "", false
+		}
+
+		var val string
+
+		if body[i] == '"' || body[i] == '\'' {
+			q := body[i]
+			i++
+			vStart := i
+
+			for i < n && body[i] != q {
+				i++
+			}
+
+			val = body[vStart:i]
+			if i < n {
+				i++
+			}
+		} else {
+			vStart := i
+			for i < n && body[i] != ' ' && body[i] != '\t' && body[i] != '\n' && body[i] != '\r' {
+				i++
+			}
+
+			val = body[vStart:i]
+		}
+
+		if strings.EqualFold(name, attrName) {
+			return val, true
+		}
+	}
+
+	return "", false
+}
+
+// ---------------------------------------------------------------------------
+// 5. HARDCODED_PERMISSION (config-driven, OptIn)
+// ---------------------------------------------------------------------------
+
+type permAttrSpec struct {
+	tagPattern string // lowercased exact tag name, "prefix:*", or "*"
+	attrName   string // lowercased attribute name
+}
+
+func (p permAttrSpec) matchesTag(lowerTag string) bool {
+	if p.tagPattern == "*" {
+		return true
+	}
+
+	if prefix, ok := strings.CutSuffix(p.tagPattern, "*"); ok {
+		return strings.HasPrefix(lowerTag, prefix)
+	}
+
+	return lowerTag == p.tagPattern
+}
+
+func configuredPermissionAttrs(fc *FileContext) []permAttrSpec {
+	if fc.RC == nil {
+		return nil
+	}
+
+	raw := fc.RC.ParamList("HardcodedPermissionChecker.attributes")
+	if len(raw) == 0 {
+		raw = fc.RC.ParamList("HARDCODED_PERMISSION.attributes")
+	}
+
+	if len(raw) == 0 {
+		return nil
+	}
+
+	out := make([]permAttrSpec, 0, len(raw))
+
+	for _, entry := range raw {
+		tagPart, attrPart, ok := strings.Cut(strings.TrimSpace(entry), "@")
+		if !ok {
+			continue
+		}
+
+		tagPart = strings.ToLower(strings.TrimSpace(tagPart))
+		attrPart = strings.ToLower(strings.TrimSpace(attrPart))
+
+		if tagPart == "" || attrPart == "" {
+			continue
+		}
+
+		out = append(out, permAttrSpec{tagPattern: tagPart, attrName: attrPart})
+	}
+
+	return out
+}
+
+type literalAssignState struct {
+	hasLiteral    bool
+	hasNonLiteral bool
+}
+
+func checkHardcodedPermission(fc *FileContext) []report.Issue {
+	specs := configuredPermissionAttrs(fc)
+	if len(specs) == 0 {
+		return nil
+	}
+
+	pr := fc.ParseResult()
+	if pr == nil {
+		return nil
+	}
+
+	// Track whether each variable (keyed by funcScope + lowerVarName) is ever
+	// assigned a non-literal value.
+	states := collectLiteralOnlyVars(fc, pr)
+	if len(states) == 0 {
+		return nil
+	}
+
+	tags := scanMarkupTags(fc, func(lowerName string) bool {
+		for _, sp := range specs {
+			if sp.matchesTag(lowerName) {
+				return true
+			}
+		}
+
+		return false
+	})
+
+	var out []report.Issue
+
+	for i := range tags {
+		t := &tags[i]
+		if t.close {
+			continue
+		}
+
+		for _, sp := range specs {
+			if !sp.matchesTag(t.name) {
+				continue
+			}
+
+			val, ok := markupTagAttr(t.body, sp.attrName)
+			if !ok {
+				continue
+			}
+
+			varName := extractSingleInterpolatedVar(val)
+			if varName == "" {
+				continue
+			}
+
+			useLine := fc.LineTable().LineOf(t.start)
+			fnName := strings.ToLower(pr.FuncScopeAt(useLine).Name)
+
+			if isLiteralOnlyVar(states, fnName, varName) {
+				msg := fmt.Sprintf("Review hardcoded permission: variable %q is assigned only literal values and passed to <%s %s=\"...\">.", varName, t.name, sp.attrName)
+				out = append(out, fc.IssueAt(t.start, msg, varName))
+			}
+		}
+	}
+
+	return out
+}
+
+func collectLiteralOnlyVars(fc *FileContext, pr *parser.ParseResult) map[string]literalAssignState {
+	states := map[string]literalAssignState{}
+
+	assigns := pr.Assignments()
+	for i := range assigns {
+		a := &assigns[i]
+
+		varName := normalizeTaintVarName(a.Target)
+		if varName == "" {
+			continue
+		}
+
+		fnName := strings.ToLower(pr.FuncScopeAt(a.Line).Name)
+		key := fnName + "\x00" + varName
+		st := states[key]
+
+		if a.Op == parser.AssignSet && isSimpleLiteralRHS(a.ValueText(pr.Content)) {
+			st.hasLiteral = true
+		} else {
+			st.hasNonLiteral = true
+		}
+
+		states[key] = st
+	}
+
+	// Tag output bindings (<cfquery name>, <cfinvoke returnvariable>, etc.) are non-literal writes.
+	for _, tag := range fc.Tags() {
+		if tag.Close {
+			continue
+		}
+
+		attrs := scriptTagOutputAttrs[tag.Name]
+		if len(attrs) == 0 {
+			continue
+		}
+
+		fnName := strings.ToLower(pr.FuncScopeAt(fc.LineTable().LineOf(tag.Start)).Name)
+
+		for attr := range attrs {
+			if val, ok := tag.Attr(attr); ok {
+				if varName := normalizeTaintVarName(val); varName != "" {
+					key := fnName + "\x00" + varName
+					st := states[key]
+					st.hasNonLiteral = true
+					states[key] = st
+				}
+			}
+		}
+	}
+
+	return states
+}
+
+func isLiteralOnlyVar(states map[string]literalAssignState, fnName, rawVar string) bool {
+	varName := normalizeTaintVarName(rawVar)
+	if varName == "" {
+		return false
+	}
+
+	if st, ok := states[fnName+"\x00"+varName]; ok {
+		return st.hasLiteral && !st.hasNonLiteral
+	}
+
+	if fnName != "" {
+		if st, ok := states["\x00"+varName]; ok {
+			return st.hasLiteral && !st.hasNonLiteral
+		}
+	}
+
+	return false
+}
+
+func isSimpleLiteralRHS(rhs string) bool {
+	s := strings.TrimSpace(rhs)
+	if s == "" {
+		return false
+	}
+
+	if lit, ok := unquoteSimpleLiteral(s); ok {
+		return !strings.Contains(lit, "#")
+	}
+
+	lower := strings.ToLower(s)
+	if lower == "true" || lower == "false" {
+		return true
+	}
+
+	// Numeric literal.
+	hasDigit := false
+
+	for i := range len(s) {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			hasDigit = true
+		} else if c != '.' && (i != 0 || (c != '-' && c != '+')) {
+			return false
+		}
+	}
+
+	return hasDigit
+}
+
+// extractSingleInterpolatedVar extracts `perms` from `#perms#` or `#variables.perms#`,
+// returning "" if val is not a single `#ident#` interpolation.
+func extractSingleInterpolatedVar(val string) string {
+	s := strings.TrimSpace(val)
+	if len(s) < 3 || s[0] != '#' || s[len(s)-1] != '#' {
+		return ""
+	}
+
+	inner := strings.TrimSpace(s[1 : len(s)-1])
+	if inner == "" || strings.Contains(inner, "#") {
+		return ""
+	}
+
+	if normalizeTaintVarName(inner) == "" {
+		return ""
+	}
+
+	return inner
+}

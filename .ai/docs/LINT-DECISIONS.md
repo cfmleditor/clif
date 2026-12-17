@@ -643,3 +643,11 @@ tag functions (`span.Params < 0`).
 - `INSECURE_COOKIE` flags `<cfcookie>` tags missing `sameSite` (in addition to `httpOnly` and `secure`), skipping cookie deletions (`expires="now"`) and keeping dynamic attribute expressions (`secure="#x#"`, `sameSite="#y#"`) quiet.
 
 **Tests:** `TestSecurityGap_InsecureCookieSameSiteAndDynamic`, `TestSecurityGap_InsecureAppSettingsMissingSessionCookie`, `TestSecurityGap_InsecureAppSettingsInheritedSessionCookie`.
+
+## HARDCODED_PERMISSION: config-driven literal permission review
+
+**Rule:** `HARDCODED_PERMISSION` (`OptIn: true`, `DefaultSeverity: "WARNING"`, `rules_security_gaps.go`).
+
+**Decision:** Flags a variable assigned only literal values and passed (`#var#`) to a configured tag/attribute pair (`HardcodedPermissionChecker.attributes`, formatted as `tag@attr` with optional `*` suffix wildcard on the tag name). With no attributes configured, the rule is off. Any non-literal assignment or tag output binding to the variable suppresses the finding; permission checks elsewhere on the page do not, and the message is worded as a review prompt.
+
+**Test:** `TestSecurityGap_HardcodedPermission`.
