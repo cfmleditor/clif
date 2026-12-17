@@ -8,6 +8,7 @@
 - **New opt-in `HARDCODED_PERMISSION` lint rule.** Config-driven (`HardcodedPermissionChecker.attributes`, e.g. `["ui:page@security"]`; off when unconfigured): flags variables assigned only literal values and passed to a configured permission attribute for review, staying quiet if any assignment is non-literal.
 - **New opt-in `SECRET_IN_FORM_VALUE` lint rule.** Flags `<input type="password">` with a dynamic `value` expression (`WARNING`), and hidden/text inputs whose `value` expression references a secret-like name (`password`, `secret`, `api_key`, `token`, etc., excluding CSRF tokens) at lower severity (`INFO`).
 - **New opt-in `WINDOW_OPEN_NO_NOOPENER` lint rule.** Flags `window.open(...)` calls in client-side `<script>` blocks that lack `noopener`/`noreferrer` in `windowFeatures`, skipping same-origin string literals and calls whose return value is used.
+- **Function-argument SSRF tracking in `SSRF_CFHTTP` and new opt-in `SSRF_CFHTTP_ARG`.** `SSRF_CFHTTP` now follows function arguments (including local variable chains like `var target = trim(arguments.api_url) & "/"`) when they control `<cfhttp>` scheme/host in `remote` functions or components matching `SSRFChecker.requestReachableComponents` (for dynamic dispatch), while skipping fixed `https://host/...` prefixes. Added opt-in `SSRF_CFHTTP_ARG` (`WARNING`) for reviewing public function arguments in unconfigured components.
 
 ## [0.9.6]
 

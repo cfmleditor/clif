@@ -276,3 +276,86 @@ window.open(ignoredUrl, "_blank"); // cflint ignore:WINDOW_OPEN_NO_NOOPENER
 		t.Fatalf("expected 2 WINDOW_OPEN_NO_NOOPENER findings, got %d: %v", len(got), got)
 	}
 }
+
+func TestSecurityGap_SSRFArgumentFlow(t *testing.T) {
+	remoteSrc := `<cfcomponent>
+<cffunction name="fetch" access="remote">
+	<cfargument name="api_url" type="string" required="true">
+	<cfset var target = trim(arguments.api_url) & "/">
+	<cfhttp url="#target#latest" method="get" result="r">
+</cffunction>
+<cffunction name="fetchSafePath" access="remote">
+	<cfargument name="slug" type="string" required="true">
+	<cfhttp url="https://api.example.com/v1/#arguments.slug#" method="get" result="r">
+</cffunction>
+<cffunction name="fetchIgnored" access="remote">
+	<cfargument name="api_url" type="string" required="true">
+	<!--- @CFLintIgnore SSRF_CFHTTP --->
+	<cfhttp url="#arguments.api_url#/latest" method="get" result="r">
+</cffunction>
+</cfcomponent>
+`
+
+	got := runSecurityRule(t, "SSRF_CFHTTP", "RemoteClient.cfc", remoteSrc)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 SSRF_CFHTTP finding for remote function arg, got %d: %v", len(got), got)
+	}
+
+	publicSrc := `<cfcomponent>
+<cffunction name="fetch" access="public">
+	<cfargument name="api_url" type="string" required="true">
+	<cfset var target = trim(arguments.api_url) & "/">
+	<cfhttp url="#target#latest" method="get" result="r">
+</cffunction>
+<cffunction name="fetchInternal" access="private">
+	<cfargument name="api_url" type="string" required="true">
+	<cfhttp url="#arguments.api_url#/latest" method="get" result="r">
+</cffunction>
+<cffunction name="fetchSuppressed" access="public">
+	<cfargument name="api_url" type="string" required="true">
+	<!--- @CFLintIgnore SSRF_CFHTTP,SSRF_CFHTTP_ARG --->
+	<cfhttp url="#arguments.api_url#/latest" method="get" result="r">
+</cffunction>
+</cfcomponent>
+`
+
+	// Public function without requestReachableComponents stays quiet under SSRF_CFHTTP.
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "PaymentClient.cfc", publicSrc); len(got) != 0 {
+		t.Fatalf("expected 0 SSRF_CFHTTP findings for unconfigured public client, got %d: %v", len(got), got)
+	}
+
+	// Same public function fires under SSRF_CFHTTP when listed in requestReachableComponents.
+	dir := t.TempDir()
+	apiDir := filepath.Join(dir, "api")
+
+	if err := os.MkdirAll(apiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	apiPath := filepath.Join(apiDir, "DispatchEndpoint.cfc")
+	if err := os.WriteFile(apiPath, []byte(publicSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "test")
+	runner.SetConfigOverrides(ConfigOverrides{
+		Includes: []string{"SSRF_CFHTTP"},
+		Parameters: map[string]any{
+			"SSRFChecker.requestReachableComponents": []any{"*/api/*.cfc"},
+		},
+	})
+
+	run, err := runner.Lint(context.Background(), []string{apiPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(run.Issues) != 1 || run.Issues[0].ID != "SSRF_CFHTTP" {
+		t.Fatalf("expected 1 SSRF_CFHTTP finding for request-reachable component, got %+v", run.Issues)
+	}
+
+	// Lower-severity opt-in SSRF_CFHTTP_ARG flags public (not private) functions without config.
+	if got := runSecurityRule(t, "SSRF_CFHTTP_ARG", "PaymentClient.cfc", publicSrc); len(got) != 1 {
+		t.Fatalf("expected 1 SSRF_CFHTTP_ARG finding for public function, got %d: %v", len(got), got)
+	}
+}

@@ -25,7 +25,9 @@ type taintedVar struct {
 // fileTaintMap stores intra-procedural tainted variables keyed by
 // `funcName + "\x00" + lowerVarName`.
 type fileTaintMap struct {
-	vars map[string]taintedVar
+	vars    map[string]taintedVar // request-scope taint (url/form/cookie/cgi)
+	argVars map[string]taintedVar // function-argument taint (arguments.<name> / param)
+	params  map[string]map[string]bool
 }
 
 var universalTaintSanitizers = []string{
@@ -41,13 +43,42 @@ func (fc *FileContext) taintMap() *fileTaintMap {
 	return fc.taint
 }
 
+func collectFuncParams(pr *parser.ParseResult, params map[string]map[string]bool) {
+	for i := range pr.Funcs {
+		fn := &pr.Funcs[i]
+
+		fnKey := strings.ToLower(fn.Name)
+		if fnKey == "" || len(fn.Arguments) == 0 {
+			continue
+		}
+
+		pSet := params[fnKey]
+		if pSet == nil {
+			pSet = make(map[string]bool, len(fn.Arguments))
+			params[fnKey] = pSet
+		}
+
+		for j := range fn.Arguments {
+			if fn.Arguments[j].Name != "" {
+				pSet[strings.ToLower(fn.Arguments[j].Name)] = true
+			}
+		}
+	}
+}
+
 func buildFileTaintMap(fc *FileContext) *fileTaintMap {
-	m := &fileTaintMap{vars: map[string]taintedVar{}}
+	m := &fileTaintMap{
+		vars:    map[string]taintedVar{},
+		argVars: map[string]taintedVar{},
+		params:  map[string]map[string]bool{},
+	}
 
 	pr := fc.ParseResult()
 	if pr == nil {
 		return m
 	}
+
+	collectFuncParams(pr, m.params)
 
 	assigns := pr.Assignments()
 	if len(assigns) == 0 {
@@ -78,28 +109,38 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 				continue
 			}
 
-			src, xssSafe, pathSafe := rhsTaintSource(rhs, fnName, a.Line, m.vars)
-			if src == "" {
-				continue
-			}
-
-			if hasSafeWrapper(rhs, xssSafeWrappers) {
-				xssSafe = true
-			}
-
-			if hasSafeWrapper(rhs, pathSafeWrappers) {
-				pathSafe = true
-			}
-
-			prev, exists := m.vars[key]
-			if !exists || prev.source != src || prev.xssSafe != xssSafe || prev.pathSafe != pathSafe {
-				m.vars[key] = taintedVar{
-					source:   src,
-					line:     a.Line,
-					xssSafe:  xssSafe,
-					pathSafe: pathSafe,
+			if src, xssSafe, pathSafe := rhsTaintSource(rhs, fnName, a.Line, m.vars); src != "" {
+				if hasSafeWrapper(rhs, xssSafeWrappers) {
+					xssSafe = true
 				}
-				changed = true
+
+				if hasSafeWrapper(rhs, pathSafeWrappers) {
+					pathSafe = true
+				}
+
+				prev, exists := m.vars[key]
+				if !exists || prev.source != src || prev.xssSafe != xssSafe || prev.pathSafe != pathSafe {
+					m.vars[key] = taintedVar{
+						source:   src,
+						line:     a.Line,
+						xssSafe:  xssSafe,
+						pathSafe: pathSafe,
+					}
+					changed = true
+				}
+			}
+
+			if fnName != "" {
+				if argSrc := rhsArgSource(rhs, fnName, a.Line, m.params[fnName], m.argVars); argSrc != "" {
+					prev, exists := m.argVars[key]
+					if !exists || prev.source != argSrc {
+						m.argVars[key] = taintedVar{
+							source: argSrc,
+							line:   a.Line,
+						}
+						changed = true
+					}
+				}
 			}
 		}
 
@@ -109,6 +150,25 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 	}
 
 	return m
+}
+
+func rhsArgSource(rhs, fnName string, line int, fnParams map[string]bool, argVars map[string]taintedVar) string {
+	for _, ident := range extractIdentRefs(rhs) {
+		lower := strings.ToLower(ident)
+		if rest, ok := strings.CutPrefix(lower, "arguments."); ok && rest != "" {
+			return ident
+		}
+
+		if !strings.Contains(lower, ".") && fnParams[lower] {
+			return "arguments." + ident
+		}
+
+		if tv, ok := lookupTaintedVar(argVars, fnName, ident, line); ok {
+			return tv.source
+		}
+	}
+
+	return ""
 }
 
 func normalizeTaintVarName(target string) string {
@@ -248,4 +308,53 @@ func findTaintedRef(fc *FileContext, offset int, expr string, kind taintSinkKind
 	}
 
 	return ""
+}
+
+// findArgTaintedRef returns an argument-derived reference in expr (direct
+// `arguments.x`, bare declared parameter `x`, or a local variable derived from
+// one) and the enclosing function's normalized access ("remote", "public",
+// "private", "package"). Returns ("", "") outside a function or when expr is
+// clean.
+func findArgTaintedRef(fc *FileContext, offset int, expr string) (ref, access string) {
+	pr := fc.ParseResult()
+	if pr == nil {
+		return "", ""
+	}
+
+	useLine := fc.LineTable().LineOf(offset)
+	span := pr.FuncScopeAt(useLine)
+
+	fnName := strings.ToLower(span.Name)
+	if fnName == "" {
+		return "", ""
+	}
+
+	access = strings.ToLower(strings.TrimSpace(span.Access))
+	if access == "" {
+		access = "public"
+	}
+
+	tm := fc.taintMap()
+	if tm == nil {
+		return "", ""
+	}
+
+	fnParams := tm.params[fnName]
+
+	for _, ident := range extractIdentRefs(expr) {
+		lower := strings.ToLower(ident)
+		if rest, ok := strings.CutPrefix(lower, "arguments."); ok && rest != "" {
+			return ident, access
+		}
+
+		if !strings.Contains(lower, ".") && fnParams[lower] {
+			return "arguments." + ident, access
+		}
+
+		if tv, ok := lookupTaintedVar(tm.argVars, fnName, ident, useLine); ok {
+			return ident + " (from " + tv.source + ")", access
+		}
+	}
+
+	return "", ""
 }

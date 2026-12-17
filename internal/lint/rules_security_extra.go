@@ -35,6 +35,12 @@ func registerExtraSecurityRules(reg *Registry) {
 		OptIn:           true,
 	})
 	reg.Register(Rule{
+		Code:            "SSRF_CFHTTP_ARG",
+		DefaultSeverity: "WARNING",
+		Check:           checkSSRFCHttpArg,
+		OptIn:           true,
+	})
+	reg.Register(Rule{
 		Code:            "INSECURE_COOKIE",
 		DefaultSeverity: "WARNING",
 		Check:           checkInsecureCookie,
@@ -521,7 +527,58 @@ func scanScriptIncludes(fc *FileContext, code string, baseOffset int) []report.I
 // ---------------------------------------------------------------------------
 
 func checkSSRFCHttp(fc *FileContext) []report.Issue {
+	return scanSSRFCHttp(fc, false)
+}
+
+func checkSSRFCHttpArg(fc *FileContext) []report.Issue {
+	return scanSSRFCHttp(fc, true)
+}
+
+func scanSSRFCHttp(fc *FileContext, publicArgFallback bool) []report.Issue {
+	reachable := isRequestReachableComponent(fc)
+
 	var out []report.Issue
+
+	inspectURL := func(offset int, urlVal string, isTagAttr bool, sinkLabel string) {
+		if urlPrefixLocksHost(urlVal, isTagAttr) {
+			return
+		}
+
+		// For tag attributes, inspect only the `#...#` expressions so literal
+		// URL path text is not mistaken for an identifier.
+		exprForTaint := urlVal
+		if isTagAttr {
+			hashExprs := extractHashExprs(urlVal)
+			if len(hashExprs) == 0 {
+				return
+			}
+
+			exprForTaint = strings.Join(hashExprs, " ")
+		}
+
+		if !publicArgFallback {
+			if ref := findTaintedRef(fc, offset, exprForTaint, taintGeneric); ref != "" {
+				msg := fmt.Sprintf("Potential SSRF: %s references untrusted input %s. Validate against an allowlist of hosts/schemes.", sinkLabel, ref)
+				out = append(out, fc.IssueAt(offset, msg, ref))
+
+				return
+			}
+		}
+
+		argRef, access := findArgTaintedRef(fc, offset, exprForTaint)
+		if argRef == "" {
+			return
+		}
+
+		switch {
+		case !publicArgFallback && (access == "remote" || (access == "public" && reachable)):
+			msg := fmt.Sprintf("Potential SSRF: %s scheme/host is controlled by request-reachable argument %s. Validate against an allowlist of hosts/schemes.", sinkLabel, argRef)
+			out = append(out, fc.IssueAt(offset, msg, argRef))
+		case publicArgFallback && access == "public" && !reachable:
+			msg := fmt.Sprintf("Review potential SSRF: %s scheme/host is controlled by public function argument %s; confirm callers cannot pass untrusted input.", sinkLabel, argRef)
+			out = append(out, fc.IssueAt(offset, msg, argRef))
+		}
+	}
 
 	for _, tag := range fc.Tags() {
 		if tag.Close || tag.Name != "cfhttp" {
@@ -529,10 +586,7 @@ func checkSSRFCHttp(fc *FileContext) []report.Issue {
 		}
 
 		if urlVal, ok := tag.Attr("url"); ok {
-			if ref := findTaintedRef(fc, tag.Start, urlVal, taintGeneric); ref != "" {
-				msg := fmt.Sprintf("Potential SSRF: <cfhttp url> references untrusted input %s. Validate against an allowlist of hosts/schemes.", ref)
-				out = append(out, fc.IssueAt(tag.Start, msg, ref))
-			}
+			inspectURL(tag.Start, urlVal, true, "<cfhttp url>")
 		}
 	}
 
@@ -543,14 +597,130 @@ func checkSSRFCHttp(fc *FileContext) []report.Issue {
 
 		args := splitArgs(argsText)
 		if urlVal, ok := namedOrPositionalArg(args, "url", 0); ok {
-			if ref := findTaintedRef(fc, offset, urlVal, taintGeneric); ref != "" {
-				msg := fmt.Sprintf("Potential SSRF: cfhttp() url references untrusted input %s. Validate against an allowlist of hosts/schemes.", ref)
-				out = append(out, fc.IssueAt(offset, msg, ref))
-			}
+			inspectURL(offset, urlVal, false, "cfhttp() url")
 		}
 	})
 
 	return out
+}
+
+// urlPrefixLocksHost reports whether urlVal starts with a fixed literal
+// `http://<host>/` or `https://<host>/` prefix before any interpolation or
+// concatenation, meaning dynamic values only affect the path/query and cannot
+// hijack the scheme or host.
+func urlPrefixLocksHost(urlVal string, isTagAttr bool) bool {
+	var prefix string
+
+	if isTagAttr {
+		prefix = leadingUninterpolatedText(urlVal)
+	} else {
+		s := strings.TrimSpace(urlVal)
+		if len(s) < 2 || (s[0] != '"' && s[0] != '\'') {
+			return false
+		}
+
+		q := s[0]
+		end := 1
+
+		for end < len(s) && s[end] != q {
+			end++
+		}
+
+		prefix = leadingUninterpolatedText(s[1:end])
+	}
+
+	low := strings.ToLower(strings.TrimSpace(prefix))
+	rest, ok := strings.CutPrefix(low, "https://")
+
+	if !ok {
+		rest, ok = strings.CutPrefix(low, "http://")
+	}
+
+	if !ok {
+		return false
+	}
+
+	slash := strings.IndexByte(rest, '/')
+
+	return slash > 0
+}
+
+func leadingUninterpolatedText(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '#' {
+			if i+1 < len(s) && s[i+1] == '#' {
+				i++
+
+				continue
+			}
+
+			return s[:i]
+		}
+	}
+
+	return s
+}
+
+func isRequestReachableComponent(fc *FileContext) bool {
+	if fc.RC == nil {
+		return false
+	}
+
+	patterns := fc.RC.ParamList("SSRFChecker.requestReachableComponents")
+	if len(patterns) == 0 {
+		patterns = fc.RC.ParamList("SSRF_CFHTTP.requestReachableComponents")
+	}
+
+	if len(patterns) == 0 {
+		return false
+	}
+
+	slashPath := strings.ToLower(filepath.ToSlash(fc.Path))
+	baseName := strings.ToLower(filepath.Base(fc.Path))
+
+	for _, pat := range patterns {
+		p := strings.ToLower(strings.TrimSpace(filepath.ToSlash(pat)))
+		if p == "" {
+			continue
+		}
+
+		if matchPathWild(p, slashPath) || matchPathWild(p, baseName) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// matchPathWild matches s against a wildcard pattern where '*' matches zero or
+// more characters (including '/') and '?' matches any single character.
+func matchPathWild(pattern, s string) bool {
+	pi, si := 0, 0
+	starIdx, matchIdx := -1, 0
+
+	for si < len(s) {
+		switch {
+		case pi < len(pattern) && (pattern[pi] == '?' || pattern[pi] == s[si]):
+			pi++
+			si++
+		case pi < len(pattern) && pattern[pi] == '*':
+			starIdx = pi
+			matchIdx = si
+			pi++
+		case starIdx != -1:
+			pi = starIdx + 1
+			matchIdx++
+			si = matchIdx
+		default:
+			return false
+		}
+	}
+
+	for pi < len(pattern) && pattern[pi] == '*' {
+		pi++
+	}
+
+	return pi == len(pattern)
 }
 
 // ---------------------------------------------------------------------------

@@ -667,3 +667,15 @@ tag functions (`span.Params < 0`).
 **Decision:** Scans inline JavaScript `<script>` blocks (ignoring `<script src="...">` and non-JS script types) for `window.open(...)` calls whose `windowFeatures` argument lacks `noopener` or `noreferrer`. Same-origin string literals (relative paths, `about:blank`, empty strings) and calls whose return value is consumed (assigned, returned, chained with `.focus()`, etc., since `noopener` makes the return value `null`) are skipped.
 
 **Test:** `TestSecurityGap_WindowOpenNoNoopener`.
+
+## SSRF_CFHTTP and SSRF_CFHTTP_ARG: function arguments and dynamic dispatch
+
+**Rules:** `SSRF_CFHTTP` (`OptIn: true`, `ERROR`), `SSRF_CFHTTP_ARG` (`OptIn: true`, `WARNING`, `rules_security_extra.go`, `rules_security_taint.go`).
+
+**Decision:**
+- Only flags `<cfhttp url>` / `cfhttp(url=...)` when the tainted or argument-derived value can control the URL's scheme or host. A fixed literal `http://<host>/` or `https://<host>/` prefix before the first interpolation/concatenation is not flagged.
+- Intra-procedural taint tracking (`rules_security_taint.go`) propagates `arguments.<name>` and declared parameter names through local variables (up to 3 hops).
+- `SSRF_CFHTTP` flags direct request taint (`url.`/`form.`/`cookie.`/`cgi.`), `access="remote"` function arguments, and `public` function arguments in components matching `SSRFChecker.requestReachableComponents` (glob patterns for dynamic-dispatch endpoints).
+- `SSRF_CFHTTP_ARG` (`OptIn: true`, `WARNING`) flags `public` function arguments controlling `<cfhttp>` scheme/host in components not listed in `requestReachableComponents` (excluding `private` functions), keeping `SSRF_CFHTTP` quiet on internal payment/API clients while allowing security audits to review them. Cross-file `argumentCollection` forwarding is not traced automatically; list dynamic-dispatch components in `SSRFChecker.requestReachableComponents` instead.
+
+**Test:** `TestSecurityGap_SSRFArgumentFlow`.
