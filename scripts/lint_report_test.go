@@ -28,3 +28,15 @@ func TestCompareSeparatesMovedFromAddedAndRemoved(t *testing.T) {
 		t.Errorf("removed = %v", c.removed)
 	}
 }
+
+func TestARuleThatVariesBetweenRunsIsNamed(t *testing.T) {
+	same, flaky := finding{Rule: "SAME", Line: 1}, finding{Rule: "FLAKY", Line: 2}
+
+	if got := unstable([][]finding{{same, flaky}, {same}}); len(got) != 1 || got[0] != "FLAKY" {
+		t.Errorf("unstable = %v", got)
+	}
+
+	if got := without([]finding{same, flaky}, []string{"FLAKY"}); len(got) != 1 || got[0] != same {
+		t.Errorf("without = %v", got)
+	}
+}

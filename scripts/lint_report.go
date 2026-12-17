@@ -11,7 +11,9 @@
 // and named. Builds run one at a time, so their timings do not share the
 // machine. A finding is moved when its rule, file and message are unchanged and
 // only its line or column differs. The changed findings are listed in
-// <out>/<name>.diff. It exits 1 when any finding differs and 2 when it cannot
+// <out>/<name>.diff. A rule whose findings differ between two runs of one build
+// is named and left out, as its differences say nothing about the change; that
+// takes -reps 2 or more. It exits 1 when any finding differs and 2 when it cannot
 // run.
 package main
 
@@ -49,6 +51,30 @@ func (f finding) String() string {
 type cost struct {
 	wall, cpu time.Duration
 	peakMB    int64
+}
+
+// unstable is the rules whose findings differ between runs of one build.
+func unstable(runs [][]finding) []string {
+	var rules []string
+
+	for _, other := range runs[1:] {
+		c := compare(runs[0], other)
+		for _, f := range append(c.added, c.removed...) {
+			rules = append(rules, f.Rule)
+		}
+
+		for _, m := range c.moved {
+			rules = append(rules, m[0].Rule)
+		}
+	}
+
+	slices.Sort(rules)
+
+	return slices.Compact(rules)
+}
+
+func without(found []finding, rules []string) []finding {
+	return slices.DeleteFunc(slices.Clone(found), func(f finding) bool { return slices.Contains(rules, f.Rule) })
 }
 
 type change struct {
@@ -363,7 +389,7 @@ func compareSets(old, list, out string, reps int, sets []string) (bool, error) {
 
 		var (
 			costs [2][]cost
-			found [2][]finding
+			found [2][][]finding
 		)
 
 		// Alternate, so that a warming file cache favours neither.
@@ -374,18 +400,28 @@ func compareSets(old, list, out string, reps int, sets []string) (bool, error) {
 					return false, err
 				}
 
-				found[i] = f
+				found[i] = append(found[i], f)
 				costs[i] = append(costs[i], c)
 			}
 		}
 
-		c := compare(found[0], found[1])
+		noisy := append(unstable(found[0]), unstable(found[1])...)
+		slices.Sort(noisy)
+		noisy = slices.Compact(noisy)
+
+		before, after := without(found[0][0], noisy), without(found[1][0], noisy)
+
+		c := compare(before, after)
 		if err := writeDiff(filepath.Join(out, name+".diff"), c); err != nil {
 			return false, err
 		}
 
 		o, n := median(costs[0]), median(costs[1])
-		fmt.Printf("%s: %d findings old, %d new: %d added, %d removed, %d moved\n", name, len(found[0]), len(found[1]), len(c.added), len(c.removed), len(c.moved))
+		fmt.Printf("%s: %d findings old, %d new: %d added, %d removed, %d moved\n", name, len(before), len(after), len(c.added), len(c.removed), len(c.moved))
+		for _, r := range noisy {
+			fmt.Printf("    left out %s: it varies between runs of one build\n", r)
+		}
+
 		fmt.Print(byRule(c))
 		fmt.Printf("    wall %.2fs -> %.2fs, cpu %.2fs -> %.2fs, peak %dMB -> %dMB\n",
 			o.wall.Seconds(), n.wall.Seconds(), o.cpu.Seconds(), n.cpu.Seconds(), o.peakMB, n.peakMB)
