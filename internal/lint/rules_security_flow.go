@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/language"
+	"github.com/cfmleditor/clif/internal/parser"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -67,7 +68,19 @@ func tagSpans(n *sitter.Node, content []byte, inFunction bool, out *conditionalS
 	case "cf_if_tag", "ERROR":
 		addSpan(out, n, 0)
 	case "cf_tag":
-		if conditionalTags[cfTagName(n, content)] {
+		name := cfTagName(n, content)
+		if conditionalTags[name] || (name == "cfmail" && hasRowsAttr(n, content)) {
+			addSpan(out, n, 0)
+		}
+	case "cf_output_tag":
+		// Over a query the body runs once a row, which may be never.
+		if hasRowsAttr(n, content) {
+			addSpan(out, n, 0)
+		}
+	case "cf_query_content", "cf_xml_content":
+		// The grammar keeps these bodies as text, so any branch inside makes
+		// the whole of one uncertain.
+		if hasBranchTag(n.Utf8Text(content)) {
 			addSpan(out, n, 0)
 		}
 	case "cf_script_content", "cf_component_content":
@@ -90,6 +103,37 @@ func tagSpans(n *sitter.Node, content []byte, inFunction bool, out *conditionalS
 	for i := range n.ChildCount() {
 		tagSpans(n.Child(i), content, inFunction, out)
 	}
+}
+
+// hasRowsAttr reports whether the tag at n has a query or group attribute.
+func hasRowsAttr(n *sitter.Node, content []byte) bool {
+	for i := range n.ChildCount() {
+		child := n.Child(i)
+
+		switch child.Kind() {
+		case "cf_attribute_name":
+			name := child.Utf8Text(content)
+			if strings.EqualFold(name, "query") || strings.EqualFold(name, "group") {
+				return true
+			}
+		case "cf_attribute", "cf_start_tag", "cf_tag_attributes":
+			if hasRowsAttr(child, content) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func hasBranchTag(text string) bool {
+	for _, tag := range []string{"<cfif", "<cfloop", "<cfswitch", "<cftry"} {
+		if parser.IndexFold(text, tag) >= 0 {
+			return true
+		}
+	}
+
+	return false
 }
 
 func cfTagName(n *sitter.Node, content []byte) string {

@@ -1,6 +1,10 @@
 package lint
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestReviewFix_ScopedWrapperRules(t *testing.T) {
 	safe := `<cfoutput>#application.encoder.encodeForHTML(url.a)#</cfoutput>
@@ -340,5 +344,71 @@ func TestReviewFix_NestedFunctionsThreadsAndUndeclaredArguments(t *testing.T) {
 `
 	if got := runSecurityRule(t, "SSRF_CFHTTP", "Nest.cfc", src); len(got) != 2 {
 		t.Fatalf("expected 2 findings, got %d: %v", len(got), got)
+	}
+}
+
+func TestReviewFix_TwoReadingsOfAScriptBody(t *testing.T) {
+	const input = `<input type="hidden" name="apiToken" value="#session.apiToken#">`
+
+	for name, body := range map[string]string{
+		"nested template": "var h = `<ul>${items.map(i => `" + input + "`)}</ul>`;",
+		"comment between": "var h = \"<input type='hidden' name='apiToken' \" + // the token\n\"value='#session.apiToken#'>\";",
+		"parenthesised":   `var h = "<div>" + (x ? "<input type='hidden' name='apiToken' value='Bearer #session.apiToken#'>" : "") + "</div>";`,
+		"crlf continued":  "var h = '<p> \\\r\n" + input + "';",
+		"after bogus tag": `var m = 'a<b'; el.innerHTML = '` + input + `';`,
+	} {
+		src := "<cfoutput><script>" + body + "</script></cfoutput>\n"
+		if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "two.cfm", src); len(got) != 1 {
+			t.Errorf("%s: expected 1 finding, got %d: %v", name, len(got), got)
+		}
+	}
+
+	handlebars := `<cfoutput><script type="text/x-handlebars-#engine#">` + input + `</script></cfoutput>`
+	if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "hb.cfm", handlebars); len(got) != 1 {
+		t.Errorf("handlebars: expected 1 finding, got %d: %v", len(got), got)
+	}
+
+	// Took 25s when the lexer recursed into unclosed expressions.
+	hang := "<script>var x = \"" + strings.Repeat(`#a('#a("`, 2000) + ";</script>\n"
+	start := time.Now()
+
+	runSecurityRule(t, "SECRET_IN_FORM_VALUE", "hang.cfm", hang)
+
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("scan took %s", took)
+	}
+}
+
+func TestReviewFix_RawBodiesRowsAndPositions(t *testing.T) {
+	src := `<cfcomponent>
+<cffunction name="q" access="remote">
+	<cfargument name="u" type="string">
+	<cfquery name="x"><cfif y><cfset u="https://a.example/x"></cfif> select 1</cfquery>
+	<cfhttp url="#u#">
+</cffunction>
+<cffunction name="o" access="remote">
+	<cfargument name="u" type="string">
+	<cfoutput query="rows"><cfset u="https://a.example/x"></cfoutput>
+	<cfhttp url="#u#">
+</cffunction>
+<cffunction name="p" access="remote">
+	<cfargument name="u" type="string">
+	<cfoutput><cfset u="https://a.example/x"></cfoutput>
+	<cfhttp url="#u#">
+</cffunction>
+</cfcomponent>
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Raw.cfc", src); len(got) != 2 {
+		t.Fatalf("expected 2 findings, got %d: %v", len(got), got)
+	}
+}
+
+func TestReviewFix_PositionsAfterAComment(t *testing.T) {
+	// The region after a comment starts mid-line; offsets must follow it.
+	src := `<!--- a header
+comment ---><script type="text/javascript">window.open(url, '_blank');</script>
+`
+	if got := runSecurityRule(t, "WINDOW_OPEN_NO_NOOPENER", "after.cfm", src); len(got) != 1 {
+		t.Fatalf("expected 1 finding, got %d: %v", len(got), got)
 	}
 }

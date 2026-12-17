@@ -50,8 +50,6 @@ type markupTag struct {
 // like `<ui:page ...>`) across non-script regions of fc, skipping CFML comments
 // (`<!--- ... --->`) and HTML comments (`<!-- ... -->`).
 func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupTag {
-	lt := fc.LineTable()
-
 	var out []markupTag
 
 	for _, reg := range fc.Regions() {
@@ -59,21 +57,29 @@ func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupT
 			continue
 		}
 
-		base, ok := lt.Start(reg.StartLine)
-		if !ok {
-			continue
-		}
-
-		scanMarkupTagsInChunk(reg.Text, base, want, &out, false)
+		scanMarkupTagsInChunk(reg.Text, reg.Offset, want, &out, markupChunk)
 	}
 
 	return out
 }
 
-// fragment says chunk is the text of a string literal in a script or style
-// body: a `<script>` or `<style>` written there is data, and reporting it would
-// disturb the pairing of the real ones.
-func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag, fragment bool) {
+// chunkKind says what a chunk handed to scanMarkupTagsInChunk is.
+type chunkKind uint8
+
+const (
+	// markupChunk is a page's own markup.
+	markupChunk chunkKind = iota
+	// scriptBodyChunk is a whole <script> or <style> body, where a `<` glued to
+	// a name or `)` is a comparison.
+	scriptBodyChunk
+	// scriptStringChunk is the text of one string literal in such a body.
+	scriptStringChunk
+)
+
+// scanMarkupTagsInChunk appends the tags in chunk. A `<script>` or `<style>`
+// written in a script body is data, and reporting it would disturb the pairing
+// of the real ones.
+func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag, kind chunkKind) {
 	n := len(chunk)
 	i := 0
 
@@ -116,8 +122,15 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 
 		rawText := name == "script" || name == "style"
 
+		if kind == scriptBodyChunk && !closing && i > 0 && !isCFMLTagAt(chunk, nameEnd, name) &&
+			(lex.IsIdent(chunk[i-1]) || chunk[i-1] == ')' || chunk[i-1] == ']') {
+			i = nameEnd
+
+			continue
+		}
+
 		endIdx := findMarkupTagEnd(chunk, nameEnd)
-		if endIdx < 0 || (fragment && rawText) {
+		if endIdx < 0 || (kind != markupChunk && rawText) {
 			i = nameEnd
 
 			continue
@@ -735,11 +748,9 @@ func isJSScriptType(t string) bool {
 
 	// A type the server computes (`type="#scriptType#"`) is read as JavaScript,
 	// which is what it almost always turns out to be, unless the part written
-	// out says it is a template or data (`text/x-#engine#-template`).
+	// out cannot be part of one (`text/x-handlebars-#engine#`).
 	if strings.ContainsAny(s, "#<") {
-		written := writtenPart(s)
-
-		return !strings.Contains(written, "template") && !strings.Contains(written, "html") && !strings.Contains(written, "json")
+		return couldBeJSType(writtenPart(s))
 	}
 
 	switch s {
@@ -748,6 +759,23 @@ func isJSScriptType(t string) bool {
 	default:
 		return false
 	}
+}
+
+// couldBeJSType reports whether written, the literal part of a computed script
+// type, is compatible with a JavaScript one.
+func couldBeJSType(written string) bool {
+	written = strings.TrimSpace(written)
+	if strings.Contains(written, "javascript") || strings.Contains(written, "ecmascript") {
+		return true
+	}
+
+	for _, t := range []string{"text/javascript", "application/javascript", "module"} {
+		if strings.HasPrefix(t, written) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // writtenPart drops the tags and `#...#` expressions from an attribute value.
