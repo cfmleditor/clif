@@ -288,3 +288,57 @@ func TestReviewFix_ComputedScriptTypeIsJavaScript(t *testing.T) {
 		t.Fatalf("expected 0 findings, got %d: %v", len(got), got)
 	}
 }
+
+func TestReviewFix_ScriptStringsAsCFMLWritesThem(t *testing.T) {
+	const input = `'<input type="password" value="#u.password#">'`
+
+	for name, body := range map[string]string{
+		"joined literals":    `e.innerHTML = '<input type="password" value="' + '#u.password#' + '">';`,
+		"split attributes":   `e.innerHTML = '<input type="password" ' + 'value="#u.password#">';`,
+		"variable between":   `e.innerHTML = '<input type="password" id="' + row.id + '" value="#u.password#">';`,
+		"quote in hash":      `e.innerHTML = '<input type="password" value="#encodeForHTMLAttribute(u['password'])#">';`,
+		"divide after hash":  `x = #w# / 2; e.innerHTML = '</b>' + ` + input + `;`,
+		"divide after ++":    `i++ / 2; e.innerHTML = '</b><input type="password" value="#u.password#">';`,
+		"divide after tag":   `<cfoutput>#w#</cfoutput> / 2; e.innerHTML = '</b><input type="password" value="#u.password#">';`,
+		"selectors are not":  `$('#a').html(''); $('#b').html(` + input + `);`,
+		"template by engine": "",
+	} {
+		src := "<cfoutput><script>" + body + "</script></cfoutput>\n"
+		if body == "" {
+			src = `<cfoutput><script type="text/x-#engine#-template"><input type="password" value="#u.password#"></script></cfoutput>`
+		}
+
+		if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "lex2.cfm", src); len(got) != 1 {
+			t.Errorf("%s: expected 1 finding, got %d: %v", name, len(got), got)
+		}
+	}
+}
+
+func TestReviewFix_NestedFunctionsThreadsAndUndeclaredArguments(t *testing.T) {
+	src := `component {
+	remote function nested(string u) {
+		function g() {
+			u = "https://a.example/x";
+		}
+		cfhttp(url=u);
+	}
+	remote function threaded(string u) {
+		thread name="t" {
+			u = "https://a.example/x";
+		}
+		cfhttp(url=u);
+	}
+	remote function undeclared() {
+		arguments.u = "https://a.example/x";
+		cfhttp(url=arguments.u);
+	}
+	remote function plain(string u) {
+		u = "https://a.example/x";
+		cfhttp(url=u);
+	}
+}
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Nest.cfc", src); len(got) != 2 {
+		t.Fatalf("expected 2 findings, got %d: %v", len(got), got)
+	}
+}

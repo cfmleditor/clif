@@ -37,9 +37,9 @@ func findConditionalSpans(fc *FileContext) conditionalSpans {
 	var out conditionalSpans
 
 	if strings.EqualFold(filepath.Ext(fc.Path), ".cfs") {
-		scriptSpans(tree.RootNode(), fc.Content, 0, &out)
+		scriptSpans(tree.RootNode(), fc.Content, 0, false, &out)
 	} else {
-		tagSpans(tree.RootNode(), fc.Content, &out)
+		tagSpans(tree.RootNode(), fc.Content, false, &out)
 	}
 
 	return out
@@ -54,12 +54,16 @@ func addSpan(out *conditionalSpans, n *sitter.Node, base int) {
 var conditionalTags = map[string]bool{
 	"cfif": true, "cfloop": true, "cfwhile": true, "cfswitch": true,
 	"cfcase": true, "cfdefaultcase": true, "cftry": true, "cfcatch": true,
+	"cfthread": true,
 }
 
 // tagSpans walks a CFML tree. Script blocks are raw text there, so each is
-// parsed again with the CFScript grammar.
-func tagSpans(n *sitter.Node, content []byte, out *conditionalSpans) {
+// parsed again with the CFScript grammar. inFunction says n is inside a
+// function, where a declared function is one that may never be called.
+func tagSpans(n *sitter.Node, content []byte, inFunction bool, out *conditionalSpans) {
 	switch n.Kind() {
+	case "cf_function_tag":
+		inFunction = true
 	case "cf_if_tag", "ERROR":
 		addSpan(out, n, 0)
 	case "cf_tag":
@@ -78,13 +82,13 @@ func tagSpans(n *sitter.Node, content []byte, out *conditionalSpans) {
 		}
 		defer tree.Close()
 
-		scriptSpans(tree.RootNode(), script, from, out)
+		scriptSpans(tree.RootNode(), script, from, inFunction, out)
 
 		return
 	}
 
 	for i := range n.ChildCount() {
-		tagSpans(n.Child(i), content, out)
+		tagSpans(n.Child(i), content, inFunction, out)
 	}
 }
 
@@ -110,16 +114,25 @@ func cfTagName(n *sitter.Node, content []byte) string {
 	return ""
 }
 
-func scriptSpans(n *sitter.Node, src []byte, base int, out *conditionalSpans) {
+func scriptSpans(n *sitter.Node, src []byte, base int, inFunction bool, out *conditionalSpans) {
 	switch n.Kind() {
 	case "ERROR":
 		addSpan(out, n, base)
 	case "if_statement", "ternary_expression":
 		addSpan(out, n.ChildByFieldName("consequence"), base)
 		addSpan(out, n.ChildByFieldName("alternative"), base)
-	case "for_statement", "for_in_statement", "while_statement", "do_statement",
-		"function_expression", "arrow_function":
+	case "for_statement", "for_in_statement", "while_statement", "do_statement":
 		addSpan(out, n.ChildByFieldName("body"), base)
+	case "function_expression", "arrow_function":
+		addSpan(out, n.ChildByFieldName("body"), base)
+
+		inFunction = true
+	case "function_declaration":
+		if inFunction {
+			addSpan(out, n.ChildByFieldName("body"), base)
+		}
+
+		inFunction = true
 	case "switch_statement", "catch_clause":
 		addSpan(out, n.ChildByFieldName("body"), base)
 	case "try_statement":
@@ -141,6 +154,6 @@ func scriptSpans(n *sitter.Node, src []byte, base int, out *conditionalSpans) {
 	}
 
 	for i := range n.ChildCount() {
-		scriptSpans(n.Child(i), src, base, out)
+		scriptSpans(n.Child(i), src, base, inFunction, out)
 	}
 }

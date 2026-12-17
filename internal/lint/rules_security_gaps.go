@@ -734,9 +734,12 @@ func isJSScriptType(t string) bool {
 	}
 
 	// A type the server computes (`type="#scriptType#"`) is read as JavaScript,
-	// which is what it almost always turns out to be.
+	// which is what it almost always turns out to be, unless the part written
+	// out says it is a template or data (`text/x-#engine#-template`).
 	if strings.ContainsAny(s, "#<") {
-		return true
+		written := writtenPart(s)
+
+		return !strings.Contains(written, "template") && !strings.Contains(written, "html") && !strings.Contains(written, "json")
 	}
 
 	switch s {
@@ -745,6 +748,30 @@ func isJSScriptType(t string) bool {
 	default:
 		return false
 	}
+}
+
+// writtenPart drops the tags and `#...#` expressions from an attribute value.
+func writtenPart(s string) string {
+	var b strings.Builder
+
+	var until byte
+
+	for i := range len(s) {
+		switch c := s[i]; {
+		case until != 0:
+			if c == until {
+				until = 0
+			}
+		case c == '<':
+			until = '>'
+		case c == '#':
+			until = '#'
+		default:
+			b.WriteByte(c)
+		}
+	}
+
+	return b.String()
 }
 
 func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Issue {

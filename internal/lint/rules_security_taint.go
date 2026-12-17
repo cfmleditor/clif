@@ -223,7 +223,8 @@ func (m *fileTaintMap) mayHoldArg(key, fnName string) bool {
 
 	_, name, _ := strings.Cut(key, "\x00")
 
-	return m.params[fnName][strings.TrimPrefix(name, "arguments.")]
+	// `arguments.x` is an argument whether or not x is declared.
+	return strings.HasPrefix(name, "arguments.") || m.params[fnName][name]
 }
 
 // clearsTaint reports whether the assignment plainly replaces the variable with
