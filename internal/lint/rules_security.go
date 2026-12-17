@@ -346,7 +346,7 @@ func checkXSSUnescapedOutput(fc *FileContext) []report.Issue {
 				continue
 			}
 
-			base := regionByteOffset(src, reg)
+			base := reg.Offset
 			out = append(out, scanScriptCallUntrusted(fc, reg.Text, base, "writeoutput", xssSafeWrappers, func(ref string) string {
 				return fmt.Sprintf("Potential XSS: unescaped %s passed to writeOutput(). Wrap with encodeForHTML() or an appropriate ESAPI encoder.", ref)
 			})...)
@@ -446,7 +446,7 @@ func checkOpenRedirectCFLocation(fc *FileContext) []report.Issue {
 				continue
 			}
 
-			base := regionByteOffset(src, reg)
+			base := reg.Offset
 			out = append(out, scanScriptCallUntrusted(fc, reg.Text, base, "location", nil, func(ref string) string {
 				return fmt.Sprintf("Potential open redirect: location() references untrusted input %s. Validate against an allowlist of destinations.", ref)
 			})...)
@@ -529,7 +529,7 @@ func checkPathTraversalFileOp(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		base := regionByteOffset(src, reg)
+		base := reg.Offset
 		for _, fn := range fileOpFuncs {
 			if parser.IndexFold(reg.Text, fn) < 0 {
 				continue
@@ -565,7 +565,7 @@ func checkWeakCryptoHash(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		base := regionByteOffset(src, reg)
+		base := reg.Offset
 		out = append(out, scanWeakCryptoInScript(fc, reg.Text, base)...)
 	}
 
@@ -745,23 +745,4 @@ func readBalancedParenText(s string, from int) (string, bool) {
 	}
 
 	return "", false
-}
-
-func regionByteOffset(full string, reg parser.Region) int {
-	if reg.StartLine == 0 {
-		return 0
-	}
-
-	line := 0
-	for i := range len(full) {
-		if line == reg.StartLine {
-			return i
-		}
-
-		if full[i] == '\n' {
-			line++
-		}
-	}
-
-	return 0
 }

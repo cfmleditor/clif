@@ -50,8 +50,6 @@ type markupTag struct {
 // like `<ui:page ...>`) across non-script regions of fc, skipping CFML comments
 // (`<!--- ... --->`) and HTML comments (`<!-- ... -->`).
 func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupTag {
-	lt := fc.LineTable()
-
 	var out []markupTag
 
 	for _, reg := range fc.Regions() {
@@ -59,25 +57,34 @@ func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupT
 			continue
 		}
 
-		base, ok := lt.Start(reg.StartLine)
-		if !ok {
-			continue
-		}
-
-		scanMarkupTagsInChunk(reg.Text, base, want, &out, false)
+		scanMarkupTagsInChunk(reg.Text, reg.Offset, want, &out, markupChunk)
 	}
 
 	return out
 }
 
-// inBody says chunk is the body of a script or style element, where `<` is
-// often an operator and only markup written in strings or CFML is of interest.
-func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag, inBody bool) {
+// chunkKind says what a chunk handed to scanMarkupTagsInChunk is.
+type chunkKind uint8
+
+const (
+	// markupChunk is a page's own markup.
+	markupChunk chunkKind = iota
+	// scriptBodyChunk is a whole <script> or <style> body, where a `<` glued to
+	// a name or `)` is a comparison.
+	scriptBodyChunk
+	// scriptStringChunk is the text of one string literal in such a body.
+	scriptStringChunk
+)
+
+// scanMarkupTagsInChunk appends the tags in chunk. A `<script>` or `<style>`
+// written in a script body is data, and reporting it would disturb the pairing
+// of the real ones.
+func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag, kind chunkKind) {
 	n := len(chunk)
 	i := 0
 
 	var inString []bool
-	if inBody {
+	if kind == scriptBodyChunk {
 		inString = jsStringBytes(chunk)
 	}
 
@@ -111,87 +118,48 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 			return
 		}
 
-		if i+1 >= n {
-			return
-		}
-
-		closing := chunk[i+1] == '/'
-		nameStart := i + 1
-
-		if closing {
-			nameStart++
-		}
-
-		if nameStart >= n || !lex.IsWordStart(chunk[nameStart]) {
+		name, nameEnd, closing, ok := markupTagName(chunk, i)
+		if !ok {
 			i++
 
 			continue
 		}
 
-		nameEnd := nameStart + 1
-		for nameEnd < n && (lex.IsIdent(chunk[nameEnd]) || chunk[nameEnd] == ':' || chunk[nameEnd] == '-') {
-			nameEnd++
-		}
+		rawText := name == "script" || name == "style"
 
-		if inBody {
-			name := strings.ToLower(chunk[nameStart:nameEnd])
-			// `i<n` and `f()<max` are comparisons; a nested "<script>" string
-			// must not disturb the pairing of the real ones.
-			comparison := !closing && i > 0 && !inString[i] && !isCFMLTagAt(chunk, nameEnd, name) &&
-				(lex.IsIdent(chunk[i-1]) || chunk[i-1] == ')' || chunk[i-1] == ']')
-			if comparison || name == "script" || name == "style" {
-				i = nameEnd
-
-				continue
-			}
-		}
-
-		endIdx := findMarkupTagEnd(chunk, nameEnd)
-		if endIdx < 0 {
+		if kind == scriptBodyChunk && !closing && i > 0 && !inString[i] && !isCFMLTagAt(chunk, nameEnd, name) &&
+			(lex.IsIdent(chunk[i-1]) || chunk[i-1] == ')' || chunk[i-1] == ']') {
 			i = nameEnd
 
 			continue
 		}
 
-		lowerName := strings.ToLower(chunk[nameStart:nameEnd])
-		if want == nil || want(lowerName) {
-			attrEnd := endIdx
-			if attrEnd > nameEnd && chunk[attrEnd-1] == '/' {
-				attrEnd--
-			}
+		endIdx := findMarkupTagEnd(chunk, nameEnd)
+		if endIdx < 0 || (kind != markupChunk && rawText) {
+			i = nameEnd
 
-			*out = append(*out, markupTag{
-				name:  lowerName,
-				start: base + i,
-				end:   base + endIdx + 1,
-				close: closing,
-				body:  chunk[nameEnd:attrEnd],
-			})
+			continue
 		}
+
+		appendMarkupTag(out, want, name, chunk, base, i, nameEnd, endIdx, closing)
 
 		i = endIdx + 1
 
-		// A <script> or <style> body is not markup: `a<b` in it is not a tag.
-		// Jump to the matching close tag so it is scanned normally.
-		if !closing && chunk[endIdx-1] != '/' {
-			i = scanRawTextBody(chunk, base, lowerName, chunk[nameEnd:endIdx], i, want, out)
+		if rawText && !closing && chunk[endIdx-1] != '/' {
+			i = scanRawTextBody(chunk, base, name, chunk[nameEnd:endIdx], i, want, out)
 		}
 	}
 }
 
 // scanRawTextBody handles the body of the element just opened, starting at
 // chunk[from:], and returns where to carry on. A JavaScript or CSS body is
-// scanned on its own, so nothing in it can run past the close tag. A template
-// or JSON script is ordinary markup, as is what follows a missing close tag.
+// lexed on its own, so nothing in it can run past the close tag. A template or
+// JSON script is ordinary markup, as is what follows a missing close tag.
 func scanRawTextBody(chunk string, base int, name, attrs string, from int, want func(string) bool, out *[]markupTag) int {
-	switch name {
-	case "style":
-	case "script":
+	if name == "script" {
 		if typeAttr, ok := markupTagAttr(attrs, "type"); ok && !isJSScriptType(typeAttr) {
 			return from
 		}
-	default:
-		return from
 	}
 
 	closeIdx := parser.IndexFold(chunk[from:], "</"+name)
@@ -199,35 +167,25 @@ func scanRawTextBody(chunk string, base int, name, attrs string, from int, want 
 		return from
 	}
 
-	scanMarkupTagsInChunk(chunk[from:from+closeIdx], base+from, want, out, true)
+	scanScriptBody(chunk[from:from+closeIdx], base+from, name == "script", want, out)
 
 	return from + closeIdx
 }
 
 // jsStringBytes marks the bytes of a script body that lie in a string or
-// template literal.
+// template literal. A misreading only changes which `<` the plain reading
+// takes for comparisons; the string reading still sees those in strings.
 func jsStringBytes(body string) []bool {
 	in := make([]bool, len(body))
 
 	for i := 0; i < len(body); {
 		switch {
 		case strings.HasPrefix(body[i:], "//"):
-			end := strings.IndexByte(body[i:], '\n')
-			if end < 0 {
-				return in
-			}
-
-			i += end
-		case strings.HasPrefix(body[i:], "/*"):
-			end := strings.Index(body[i+2:], "*/")
-			if end < 0 {
-				return in
-			}
-
-			i += end + 4
+			i = skipPast(body, i+2, "\n")
+		case opensBlockComment(body, i):
+			i = skipPast(body, i+2, "*/")
 		case body[i] == '"' || body[i] == '\'' || body[i] == '`':
-			end := min(skipJSString(body, i), len(body))
-			for ; i < end; i++ {
+			for end := min(skipJSString(body, i), len(body)); i < end; i++ {
 				in[i] = true
 			}
 		default:
@@ -817,12 +775,60 @@ func isJSScriptType(t string) bool {
 		s = strings.TrimSpace(s[:semi])
 	}
 
+	// A type the server computes (`type="#scriptType#"`) is read as JavaScript,
+	// which is what it almost always turns out to be, unless the part written
+	// out cannot be part of one (`text/x-handlebars-#engine#`).
+	if strings.ContainsAny(s, "#<") {
+		return couldBeJSType(writtenPart(s))
+	}
+
 	switch s {
 	case "", "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript", "module":
 		return true
 	default:
 		return false
 	}
+}
+
+// couldBeJSType reports whether written, the literal part of a computed script
+// type, is compatible with a JavaScript one.
+func couldBeJSType(written string) bool {
+	written = strings.TrimSpace(written)
+	if strings.Contains(written, "javascript") || strings.Contains(written, "ecmascript") {
+		return true
+	}
+
+	for _, t := range []string{"text/javascript", "application/javascript", "module"} {
+		if strings.HasPrefix(t, written) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// writtenPart drops the tags and `#...#` expressions from an attribute value.
+func writtenPart(s string) string {
+	var b strings.Builder
+
+	var until byte
+
+	for i := range len(s) {
+		switch c := s[i]; {
+		case until != 0:
+			if c == until {
+				until = 0
+			}
+		case c == '<':
+			until = '>'
+		case c == '#':
+			until = '#'
+		default:
+			b.WriteByte(c)
+		}
+	}
+
+	return b.String()
 }
 
 func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Issue {
@@ -1071,7 +1077,9 @@ func hasTernary(stmt string) bool {
 			i = skipJSString(stmt, i)
 		case '?':
 			// `a?.b` and `a ?? b` are not ternaries.
-			if i+1 < len(stmt) && (stmt[i+1] == '.' || stmt[i+1] == '?') {
+			// `a?.5:b` is a ternary: `?.` chains only before a non-digit.
+			chain := i+1 < len(stmt) && stmt[i+1] == '.' && (i+2 >= len(stmt) || stmt[i+2] < '0' || stmt[i+2] > '9')
+			if chain || (i+1 < len(stmt) && stmt[i+1] == '?') {
 				i += 2
 
 				continue

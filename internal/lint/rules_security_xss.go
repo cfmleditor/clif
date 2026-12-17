@@ -354,14 +354,11 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 }
 
 // isCFMLTagAt reports whether the tag name ending at body[nameEnd] is a CFML
-// tag: a custom tag, or a documented one followed by what may follow a tag
+// tag: a custom tag or a documented one, followed by what may follow a tag
 // name, which `i<cfc.length` is not.
 func isCFMLTagAt(body string, nameEnd int, name string) bool {
-	if strings.HasPrefix(name, "cf_") || strings.HasPrefix(name, "cfx_") {
-		return true
-	}
-
-	if _, ok := docs.LookupTag(name); !ok || nameEnd >= len(body) {
+	custom := strings.HasPrefix(name, "cf_") || strings.HasPrefix(name, "cfx_")
+	if _, ok := docs.LookupTag(name); (!ok && !custom) || nameEnd >= len(body) {
 		return false
 	}
 

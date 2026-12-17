@@ -122,15 +122,12 @@ func collectCodeCalls(fc *FileContext) []CodeCall {
 		}
 	}
 
-	lt := fc.LineTable()
-
 	for _, reg := range fc.Regions() {
 		if reg.Kind != parser.RegionScript {
 			continue
 		}
 
-		base, _ := lt.Start(reg.StartLine)
-		scanChunk(reg.Text, base)
+		scanChunk(reg.Text, reg.Offset)
 	}
 
 	cfoutputDepth := 0
@@ -467,15 +464,12 @@ func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
 	}
 
 	// C. CFScript `include <expr>;` with untrusted input
-	lt := fc.LineTable()
-
 	for _, reg := range fc.Regions() {
 		if reg.Kind != parser.RegionScript {
 			continue
 		}
 
-		base, _ := lt.Start(reg.StartLine)
-		out = append(out, scanScriptIncludes(fc, reg.Text, base)...)
+		out = append(out, scanScriptIncludes(fc, reg.Text, reg.Offset)...)
 	}
 
 	return out

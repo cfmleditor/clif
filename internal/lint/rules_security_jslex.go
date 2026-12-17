@@ -1,0 +1,173 @@
+package lint
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
+)
+
+// scanScriptBody finds the markup in a <script> or <style> body, by reading it
+// twice and merging what each reading finds.
+//
+// The plain reading takes the body as markup, stepping over the comparisons
+// (`i<n`) it can tell from tags. It sees a tag however its strings are written,
+// but one bogus tag (`'a<b'`) can swallow a real one after it. The string
+// reading scans each string literal on its own, and the server's tags in code,
+// which recovers those. Neither has to understand JavaScript for the other's
+// findings to stand: a misreading can only lose what the string reading adds.
+// js is false for CSS, which has no `//` comments.
+func scanScriptBody(body string, base int, js bool, want func(string) bool, out *[]markupTag) {
+	var found []markupTag
+
+	scanMarkupTagsInChunk(body, base, want, &found, scriptBodyChunk)
+
+	seen := make(map[int]bool, len(found))
+	for i := range found {
+		seen[found[i].start] = true
+	}
+
+	var extra []markupTag
+
+	scanScriptStrings(body, base, js, want, &extra)
+
+	for i := range extra {
+		if !seen[extra[i].start] {
+			seen[extra[i].start] = true
+			found = append(found, extra[i])
+		}
+	}
+
+	slices.SortFunc(found, func(x, y markupTag) int { return x.start - y.start })
+
+	*out = append(*out, found...)
+}
+
+// scanScriptStrings is the string reading: a single pass with no recursion.
+// A string ends at its quote or, unless it is a template literal, its line, so
+// a quote misread (in a regular expression, say) costs no more than that.
+func scanScriptStrings(body string, base int, js bool, want func(string) bool, out *[]markupTag) {
+	for i := 0; i < len(body); {
+		c := body[i]
+		rest := body[i:]
+
+		switch {
+		case strings.HasPrefix(rest, "<!---"):
+			i = skipPast(body, i+5, "--->")
+		case opensBlockComment(body, i):
+			i = skipPast(body, i+2, "*/")
+		case js && strings.HasPrefix(rest, "//"):
+			i = skipPast(body, i+2, "\n")
+		case c == '"' || c == '\'' || c == '`':
+			from, to, next := jsLiteral(body, i)
+			scanMarkupTagsInChunk(body[from:to], base+from, want, out, scriptStringChunk)
+
+			i = next
+		case c == '<':
+			if next, ok := scanServerTag(body, base, i, want, out); ok {
+				i = next
+
+				continue
+			}
+
+			i++
+		default:
+			i++
+		}
+	}
+}
+
+func skipPast(s string, from int, end string) int {
+	if idx := strings.Index(s[from:], end); idx >= 0 {
+		return from + idx + len(end)
+	}
+
+	return len(s)
+}
+
+// opensBlockComment reports whether a comment opens at body[i]. One after a
+// backslash, or never closed, is taken for part of a regular expression.
+func opensBlockComment(body string, i int) bool {
+	return strings.HasPrefix(body[i:], "/*") && (i == 0 || body[i-1] != '\\') &&
+		strings.Contains(body[i+2:], "*/")
+}
+
+// jsLiteral returns the bounds of the text of the string literal opening at
+// body[start], and where to carry on.
+func jsLiteral(body string, start int) (from, to, next int) {
+	q := body[start]
+
+	for i := start + 1; i < len(body); i++ {
+		switch {
+		case body[i] == '\\':
+			// A continuation's line break is `\n` or `\r\n`.
+			if strings.HasPrefix(body[i+1:], "\r\n") {
+				i++
+			}
+
+			i++
+		case body[i] == q:
+			return start + 1, i, i + 1
+		case body[i] == '\n' && q != '`':
+			return start + 1, i, i
+		}
+	}
+
+	return start + 1, len(body), len(body)
+}
+
+// scanServerTag records the tag at body[lt] if it is one the server runs.
+func scanServerTag(body string, base, lt int, want func(string) bool, out *[]markupTag) (int, bool) {
+	name, nameEnd, closing, ok := markupTagName(body, lt)
+	if !ok || (!isCFMLTagAt(body, nameEnd, name) && !strings.Contains(name, ":")) {
+		return 0, false
+	}
+
+	end := findMarkupTagEnd(body, nameEnd)
+	if end < 0 {
+		return 0, false
+	}
+
+	appendMarkupTag(out, want, name, body, base, lt, nameEnd, end, closing)
+
+	return end + 1, true
+}
+
+// markupTagName reads the name of the tag opening at s[lt], lowercased.
+func markupTagName(s string, lt int) (name string, nameEnd int, closing, ok bool) {
+	start := lt + 1
+	if start < len(s) && s[start] == '/' {
+		closing = true
+		start++
+	}
+
+	if start >= len(s) || !lex.IsWordStart(s[start]) {
+		return "", 0, false, false
+	}
+
+	nameEnd = start + 1
+	for nameEnd < len(s) && (lex.IsIdent(s[nameEnd]) || s[nameEnd] == ':' || s[nameEnd] == '-') {
+		nameEnd++
+	}
+
+	return strings.ToLower(s[start:nameEnd]), nameEnd, closing, true
+}
+
+func appendMarkupTag(out *[]markupTag, want func(string) bool, name, chunk string, base, lt, nameEnd, end int, closing bool) {
+	if want != nil && !want(name) {
+		return
+	}
+
+	attrEnd := end
+	if attrEnd > nameEnd && chunk[attrEnd-1] == '/' {
+		attrEnd--
+	}
+
+	*out = append(*out, markupTag{
+		name:  name,
+		start: base + lt,
+		end:   base + end + 1,
+		close: closing,
+		body:  chunk[nameEnd:attrEnd],
+	})
+}
