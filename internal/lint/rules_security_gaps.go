@@ -64,13 +64,15 @@ func scanMarkupTags(fc *FileContext, want func(lowerName string) bool) []markupT
 			continue
 		}
 
-		scanMarkupTagsInChunk(reg.Text, base, want, &out)
+		scanMarkupTagsInChunk(reg.Text, base, want, &out, false)
 	}
 
 	return out
 }
 
-func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag) {
+// inBody says chunk is the body of a script or style element, where `<` is
+// often an operator and only markup written in strings or CFML is of interest.
+func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag, inBody bool) {
 	n := len(chunk)
 	i := 0
 
@@ -126,6 +128,18 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 			nameEnd++
 		}
 
+		if inBody {
+			name := strings.ToLower(chunk[nameStart:nameEnd])
+			// `i<n` and `f()<max` are comparisons; a nested "<script>" string
+			// must not disturb the pairing of the real ones.
+			comparison := !closing && i > 0 && (lex.IsIdent(chunk[i-1]) || chunk[i-1] == ')' || chunk[i-1] == ']')
+			if comparison || name == "script" || name == "style" {
+				i = nameEnd
+
+				continue
+			}
+		}
+
 		endIdx := findMarkupTagEnd(chunk, nameEnd)
 		if endIdx < 0 {
 			i = nameEnd
@@ -153,20 +167,35 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 
 		// A <script> or <style> body is not markup: `a<b` in it is not a tag.
 		// Jump to the matching close tag so it is scanned normally.
-		// Only a JavaScript body is skipped: a template or JSON script holds
-		// real markup, and a missing close tag leaves the rest to be scanned.
-		if !closing && (lowerName == "script" || lowerName == "style") && chunk[endIdx-1] != '/' {
-			if lowerName == "script" {
-				if typeAttr, ok := markupTagAttr(chunk[nameEnd:endIdx], "type"); ok && !isJSScriptType(typeAttr) {
-					continue
-				}
-			}
-
-			if closeIdx := parser.IndexFold(chunk[i:], "</"+lowerName); closeIdx >= 0 {
-				i += closeIdx
-			}
+		if !closing && chunk[endIdx-1] != '/' {
+			i = scanRawTextBody(chunk, base, lowerName, chunk[nameEnd:endIdx], i, want, out)
 		}
 	}
+}
+
+// scanRawTextBody handles the body of the element just opened, starting at
+// chunk[from:], and returns where to carry on. A JavaScript or CSS body is
+// scanned on its own, so nothing in it can run past the close tag. A template
+// or JSON script is ordinary markup, as is what follows a missing close tag.
+func scanRawTextBody(chunk string, base int, name, attrs string, from int, want func(string) bool, out *[]markupTag) int {
+	switch name {
+	case "style":
+	case "script":
+		if typeAttr, ok := markupTagAttr(attrs, "type"); ok && !isJSScriptType(typeAttr) {
+			return from
+		}
+	default:
+		return from
+	}
+
+	closeIdx := parser.IndexFold(chunk[from:], "</"+name)
+	if closeIdx < 0 {
+		return from
+	}
+
+	scanMarkupTagsInChunk(chunk[from:from+closeIdx], base+from, want, out, true)
+
+	return from + closeIdx
 }
 
 func findMarkupTagEnd(s string, from int) int {
@@ -969,7 +998,8 @@ func isSwitchLabel(body string, colon int) bool {
 
 	isLabel := strings.EqualFold(stmt, "default") ||
 		(len(stmt) > 4 && strings.EqualFold(stmt[:4], "case") && !lex.IsIdent(stmt[4]))
-	if !isLabel {
+	// `case 1: w = ok ? null : x` ends in a ternary's colon.
+	if !isLabel || hasTernary(stmt) {
 		return false
 	}
 
@@ -987,6 +1017,22 @@ func isSwitchLabel(body string, colon int) bool {
 			}
 
 			depth--
+		}
+	}
+
+	return false
+}
+
+// hasTernary reports whether stmt holds a `?` outside string literals.
+func hasTernary(stmt string) bool {
+	for i := 0; i < len(stmt); {
+		switch stmt[i] {
+		case '"', '\'', '`':
+			i = skipJSString(stmt, i)
+		case '?':
+			return true
+		default:
+			i++
 		}
 	}
 

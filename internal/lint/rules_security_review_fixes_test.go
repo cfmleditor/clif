@@ -102,3 +102,54 @@ func TestReviewFix_MarkupInTemplateScript(t *testing.T) {
 		t.Fatalf("expected 2 findings (template script and after an unclosed script), got %d: %v", len(got), got)
 	}
 }
+
+func TestReviewFix_ArgumentTaintClearsOnlyWhenPlain(t *testing.T) {
+	src := `component {
+	remote function method(string u) { u = u.trim(); cfhttp(url=u); }
+	remote function interpolated(string u) { u = "http://#u#"; cfhttp(url=u); }
+	remote function braceless(string u) { if (!len(u)) u = "https://default.example/x"; cfhttp(url=u); }
+	remote function elseBranch(string u) { if (len(u)) { } else u = "https://default.example/x"; cfhttp(url=u); }
+	remote function otherScope(string u) { variables.u = "https://api.example.com/x"; cfhttp(url=u); }
+	remote function commented(string u) {
+		// a fixed endpoint
+		u = "https://api.example.com/x";
+		cfhttp(url=u);
+	}
+}
+`
+	got := runSecurityRule(t, "SSRF_CFHTTP", "Plain.cfc", src)
+
+	// Every function but commented stays tainted.
+	if len(got) != 5 {
+		t.Fatalf("expected 5 findings, got %d: %v", len(got), got)
+	}
+}
+
+func TestReviewFix_RequestTaintBesideSanitiser(t *testing.T) {
+	src := `<cfset x = val(url.n) & url.host>
+<cfhttp url="#x#">
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "beside.cfm", src); len(got) != 1 {
+		t.Fatalf("expected 1 finding, got %d: %v", len(got), got)
+	}
+}
+
+func TestReviewFix_ScriptBodyComparisonsAndStrings(t *testing.T) {
+	xss := `<cfoutput><script>for(i=0;i<cfg.length;i++){}</script><p>#encodeForHTML(a)#</p></cfoutput>
+`
+	if got := runSecurityRule(t, "XSS_WRONG_ENCODING_CONTEXT", "cmp.cfm", xss); len(got) != 0 {
+		t.Fatalf("expected 0 findings, got %d: %v", len(got), got)
+	}
+
+	secret := `<cfoutput><script>if (a<b) {} el.innerHTML = '<input type="password" value="#user.password#">';</script></cfoutput>
+`
+	if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "js.cfm", secret); len(got) != 1 {
+		t.Fatalf("expected 1 finding for markup in a JS string, got %d: %v", len(got), got)
+	}
+
+	open := `<script>switch (x) { case 1: w = ok ? null : window.open(u); break; }</script>
+`
+	if got := runSecurityRule(t, "WINDOW_OPEN_NO_NOOPENER", "tern.cfm", open); len(got) != 0 {
+		t.Fatalf("expected 0 findings for a used handle, got %d: %v", len(got), got)
+	}
+}

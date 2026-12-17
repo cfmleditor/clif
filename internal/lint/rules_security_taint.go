@@ -117,16 +117,19 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 			key := fnName + "\x00" + varName
 
 			rhs := strings.TrimSpace(a.ValueText(pr.Content))
-			if rhs == "" || hasSafeWrapper(rhs, universalTaintSanitizers) {
+			if rhs == "" {
 				continue
 			}
 
-			if src, xssSafe, pathSafe := rhsTaintSource(rhs, fnName, a.Line, m.vars); src != "" {
-				if hasSafeWrapper(rhs, xssSafeWrappers) {
+			// Only the sanitised calls are safe, not whatever sits beside them.
+			live := maskSafeWrapperCalls(rhs, universalTaintSanitizers)
+
+			if src, xssSafe, pathSafe := rhsTaintSource(live, fnName, a.Line, m.vars); src != "" {
+				if s, safe, _ := rhsTaintSource(maskSafeWrapperCalls(live, xssSafeWrappers), fnName, a.Line, m.vars); s == "" || safe {
 					xssSafe = true
 				}
 
-				if hasSafeWrapper(rhs, pathSafeWrappers) {
+				if s, _, safe := rhsTaintSource(maskSafeWrapperCalls(live, pathSafeWrappers), fnName, a.Line, m.vars); s == "" || safe {
 					pathSafe = true
 				}
 
@@ -156,8 +159,11 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 // buildArgEvents walks the assignments in source order and records, for each
 // function-local variable, whether it holds a function argument after the
 // assignment. A single ordered pass is enough: each right-hand side sees only
-// the events before it. An assignment nested in a branch, loop or try block
-// may not run, so it can add taint but never clears it.
+// the events before it.
+//
+// Taint is cleared only when that is plain to see (see clearsTaint). Anything
+// else leaves the variable as it was, so a form this scan cannot read
+// (`u = u.trim()`) over-reports instead of missing a flow.
 func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment) {
 	ordered := slices.Clone(assigns)
 	slices.SortStableFunc(ordered, func(x, y parser.Assignment) int { return x.Line - y.Line })
@@ -187,6 +193,10 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 		}
 
 		if src == "" {
+			if !clearsTaint(m, fnName, a, rhs) {
+				continue
+			}
+
 			sc := nests[fnName]
 			if sc == nil {
 				fn := pr.FuncScopeAt(a.Line)
@@ -194,13 +204,34 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 				nests[fnName] = sc
 			}
 
-			if sc.conditionalAt(a.At) {
+			// A tag write is its own statement; a script one must not be the
+			// body of a braceless if, else or loop.
+			if sc.conditionalAt(a.Statement) || (a.Tag == "" && !sc.atStatementStart()) {
 				continue
 			}
 		}
 
 		m.argEvents[key] = append(m.argEvents[key], argEvent{line: a.Line, tainted: src != "", source: src})
 	}
+}
+
+// clearsTaint reports whether the assignment plainly replaces the variable with
+// a safe value: a plain `=` of a string with no interpolation, of a URL whose
+// host is fixed, or of a single sanitiser call. A `variables.x` write never
+// clears a parameter named x, which bare `x` still reads.
+func clearsTaint(m *fileTaintMap, fnName string, a *parser.Assignment, rhs string) bool {
+	if a.Operator != "=" && a.Operator != "" {
+		return false
+	}
+
+	target := strings.ToLower(strings.TrimSpace(a.Target))
+	if name, ok := strings.CutPrefix(target, "variables."); ok && m.params[fnName][name] {
+		return false
+	}
+
+	return (a.HasLiteral && !strings.Contains(a.Literal, "#")) ||
+		urlPrefixLocksHost(rhs, false) ||
+		strings.TrimSpace(maskSafeWrapperCalls(rhs, universalTaintSanitizers)) == ""
 }
 
 // argEventKey names the variable an assignment writes, within its function.
@@ -246,6 +277,18 @@ type nestScanner struct {
 	tags    int
 	base    int // brace depth of the function body itself
 	started bool
+	last    byte // last significant byte passed, outside comments
+}
+
+// atStatementStart reports whether the text before the current position ends a
+// statement or opens a block.
+func (sc *nestScanner) atStatementStart() bool {
+	switch sc.last {
+	case 0, ';', '{', '}', '>':
+		return true
+	}
+
+	return false
 }
 
 func newNestScanner(content string, lineStarts []int, startLine int) *nestScanner {
@@ -282,8 +325,10 @@ func (sc *nestScanner) conditionalAt(at int) bool {
 		case strings.HasPrefix(c[sc.pos:], "//"), strings.HasPrefix(c[sc.pos:], "/*"):
 			sc.skipJSComment()
 		case ch == '"' || ch == '\'':
+			sc.last = ch
 			sc.skipQuoted(ch)
 		case ch == '{':
+			sc.last = ch
 			sc.brace++
 			sc.pos++
 
@@ -292,11 +337,17 @@ func (sc *nestScanner) conditionalAt(at int) bool {
 				sc.base = sc.brace
 			}
 		case ch == '}':
+			sc.last = ch
 			sc.brace--
 			sc.pos++
 		case ch == '<':
+			sc.last = ch
 			sc.tag()
 		default:
+			if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' {
+				sc.last = ch
+			}
+
 			sc.pos++
 		}
 	}
