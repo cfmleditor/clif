@@ -182,7 +182,7 @@ func jsStringBytes(body string) []bool {
 		switch {
 		case strings.HasPrefix(body[i:], "//"):
 			i = skipPast(body, i+2, "\n")
-		case strings.HasPrefix(body[i:], "/*"):
+		case opensBlockComment(body, i):
 			i = skipPast(body, i+2, "*/")
 		case body[i] == '"' || body[i] == '\'' || body[i] == '`':
 			for end := min(skipJSString(body, i), len(body)); i < end; i++ {

@@ -49,7 +49,7 @@ func (m *fileTaintMap) buildArgs(fc *FileContext) {
 
 		// The syntax tree is only worth building for a file where an overwrite
 		// would otherwise clear an argument's taint.
-		spans := sync.OnceValue(func() conditionalSpans { return findConditionalSpans(fc) })
+		spans := sync.OnceValue(func() certainSpans { return findCertainSpans(fc) })
 		buildArgEvents(pr, m, pr.Assignments(), spans)
 	})
 }
@@ -156,8 +156,13 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 				// An append keeps what was there: taint starts where it did,
 				// and is safe for a sink only if both parts are.
 				if exists && a.Op == parser.AssignCompound {
+					// The source named is an unsafe one where there is one.
+					if (!prev.xssSafe || xssSafe) && (!prev.pathSafe || pathSafe) {
+						src = prev.source
+					}
+
 					xssSafe, pathSafe = xssSafe && prev.xssSafe, pathSafe && prev.pathSafe
-					src, a = prev.source, &parser.Assignment{Line: prev.line, Op: a.Op}
+					a = &parser.Assignment{Line: prev.line, Op: a.Op}
 				}
 
 				if !exists || prev.source != src || prev.xssSafe != xssSafe || prev.pathSafe != pathSafe {
@@ -188,13 +193,14 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 // Taint is cleared only when that is plain to see (see clearsTaint). Anything
 // else leaves the variable as it was, so a form this scan cannot read
 // (`u = u.trim()`) over-reports instead of missing a flow.
-func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment, spans func() conditionalSpans) {
+func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment, spans func() certainSpans) {
 	ordered := slices.Clone(assigns)
 	slices.SortStableFunc(ordered, func(x, y parser.Assignment) int { return x.Line - y.Line })
 
 	// hostFixed marks a variable last set to a URL whose host is written out:
 	// what is appended to it cannot change where it points.
 	hostFixed := map[string]bool{}
+	appends := slices.ContainsFunc(ordered, func(a parser.Assignment) bool { return a.Operator == "&=" })
 
 	for i := range ordered {
 		a := &ordered[i]
@@ -213,7 +219,12 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 		}
 
 		if a.Op == parser.AssignSet {
-			hostFixed[key] = urlPrefixLocksHost(rhs, false)
+			// A fixed host written on only some paths fixes nothing.
+			if !urlPrefixLocksHost(rhs, false) {
+				hostFixed[key] = false
+			} else if appends && spans().contains(a.At) {
+				hostFixed[key] = true
+			}
 		} else if hostFixed[key] {
 			continue
 		}
@@ -224,7 +235,7 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 		}
 
 		// A clean value only matters where there is taint for it to clear.
-		if src == "" && (!m.mayHoldArg(key, fnName) || !clearsTaint(m, fnName, a, rhs) || spans().contains(a.At)) {
+		if src == "" && (!m.mayHoldArg(key, fnName) || !clearsTaint(m, fnName, a, rhs) || !spans().contains(a.At)) {
 			continue
 		}
 

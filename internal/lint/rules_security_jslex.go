@@ -54,7 +54,7 @@ func scanScriptStrings(body string, base int, js bool, want func(string) bool, o
 		switch {
 		case strings.HasPrefix(rest, "<!---"):
 			i = skipPast(body, i+5, "--->")
-		case strings.HasPrefix(rest, "/*"):
+		case opensBlockComment(body, i):
 			i = skipPast(body, i+2, "*/")
 		case js && strings.HasPrefix(rest, "//"):
 			i = skipPast(body, i+2, "\n")
@@ -83,6 +83,13 @@ func skipPast(s string, from int, end string) int {
 	}
 
 	return len(s)
+}
+
+// opensBlockComment reports whether a comment opens at body[i]. One after a
+// backslash, or never closed, is taken for part of a regular expression.
+func opensBlockComment(body string, i int) bool {
+	return strings.HasPrefix(body[i:], "/*") && (i == 0 || body[i-1] != '\\') &&
+		strings.Contains(body[i+2:], "*/")
 }
 
 // jsLiteral returns the bounds of the text of the string literal opening at

@@ -12,13 +12,14 @@ import (
 // byteSpan is a half-open range of offsets into a file.
 type byteSpan struct{ from, to int }
 
-// conditionalSpans are the parts of a file that may not run when execution
-// passes them: branch, loop, try and closure bodies, and whatever the grammar
-// could not parse. They come from the syntax tree, so braceless bodies and
-// code written without semicolons are read as the language reads them.
-type conditionalSpans []byteSpan
+// certainSpans are the assignment targets that are sure to be written when
+// their function reaches them: at its top level, or inside blocks that always
+// run. Everything else (a branch, loop, try, closure, comment, raw text, or
+// anything the grammar could not parse) is left out, so a construct nobody
+// thought of keeps taint rather than clearing it.
+type certainSpans []byteSpan
 
-func (s conditionalSpans) contains(at int) bool {
+func (s certainSpans) contains(at int) bool {
 	for _, span := range s {
 		if at >= span.from && at < span.to {
 			return true
@@ -28,30 +29,24 @@ func (s conditionalSpans) contains(at int) bool {
 	return false
 }
 
-func findConditionalSpans(fc *FileContext) conditionalSpans {
-	// Without a tree nothing is known to run.
-	everything := conditionalSpans{{0, len(fc.Content)}}
-
-	var out conditionalSpans
+func findCertainSpans(fc *FileContext) certainSpans {
+	var out certainSpans
 
 	if isWholeScript(fc) {
 		tree := language.Parse(language.CFScript, fc.Content, nil)
 		if tree == nil {
-			return everything
+			return nil
 		}
 		defer tree.Close()
 
-		scriptSpans(tree.RootNode(), fc.Content, 0, false, &out)
+		walkCertain(tree.RootNode(), fc.Content, 0, false, &out)
 
 		return out
 	}
 
-	tree := fc.Tree()
-	if tree == nil {
-		return everything
+	if tree := fc.Tree(); tree != nil {
+		walkCertain(tree.RootNode(), fc.Content, 0, false, &out)
 	}
-
-	tagSpans(tree.RootNode(), fc.Content, false, &out)
 
 	return out
 }
@@ -71,15 +66,9 @@ func isWholeScript(fc *FileContext) bool {
 		regions[0].Offset == 0 && len(regions[0].Text) == len(fc.Content)
 }
 
-// loopsOverRows reports whether the script tag statement at n is an output or
-// mail block with a query or group, which runs once a row.
-func loopsOverRows(n *sitter.Node, name string, src []byte) bool {
-	switch name {
-	case "output", "cfoutput", "mail", "cfmail":
-	default:
-		return false
-	}
-
+// loopsOverRows reports whether the script tag statement at n has a query or
+// group attribute.
+func loopsOverRows(n *sitter.Node, src []byte) bool {
 	var named func(*sitter.Node) bool
 
 	named = func(c *sitter.Node) bool {
@@ -107,63 +96,96 @@ func loopsOverRows(n *sitter.Node, name string, src []byte) bool {
 	return named(n)
 }
 
-func addSpan(out *conditionalSpans, n *sitter.Node, base int) {
-	if n != nil {
-		*out = append(*out, byteSpan{base + int(n.StartByte()), base + int(n.EndByte())})
-	}
+// alwaysRuns are the tags whose bodies run exactly once when reached.
+var alwaysRuns = map[string]bool{
+	"cfcomponent": true, "cffunction": true, "cflock": true, "cftransaction": true,
+	"cfsilent": true, "cfprocessingdirective": true, "cfsavecontent": true,
 }
 
-var conditionalTags = map[string]bool{
-	"cfif": true, "cfloop": true, "cfwhile": true, "cfswitch": true,
-	"cfcase": true, "cfdefaultcase": true, "cftry": true, "cfcatch": true,
-	"cfthread": true,
-}
-
-// tagSpans walks a CFML tree. Script blocks are raw text there, so each is
-// parsed again with the CFScript grammar. inFunction says n is inside a
-// function, where a declared function is one that may never be called.
-func tagSpans(n *sitter.Node, content []byte, inFunction bool, out *conditionalSpans) {
+// walkCertain walks a CFML or CFScript tree, following only what is certain to
+// run. src is what n was parsed from and base its offset in the file.
+// inFunction says n is inside a function the tree recognised.
+func walkCertain(n *sitter.Node, src []byte, base int, inFunction bool, out *certainSpans) {
 	switch n.Kind() {
-	case "cf_function_tag":
+	case "assignment_expression", "variable_declarator":
+		// Only the target: the value may hold a closure.
+		target := n.ChildByFieldName("left")
+		if target == nil {
+			target = n.ChildByFieldName("name")
+		}
+
+		if inFunction && target != nil {
+			*out = append(*out, byteSpan{base + int(target.StartByte()), base + int(target.EndByte())})
+		}
+
+		return
+	case "cf_function_tag", "function_declaration":
+		// A function declared in another may never be called, and one that
+		// did not parse cleanly may hide a branch.
+		if inFunction || n.HasError() {
+			return
+		}
+
 		inFunction = true
-	case "cf_if_tag", "ERROR":
-		addSpan(out, n, 0)
+	case "tag_statement":
+		tag := n.ChildByFieldName("tag")
+		if tag == nil || !runsOnce(strings.ToLower(tag.Utf8Text(src)), loopsOverRows(n, src)) {
+			return
+		}
 	case "cf_tag":
-		name := cfTagName(n, content)
-		if conditionalTags[name] || (name == "cfmail" && hasRowsAttr(n, content)) {
-			addSpan(out, n, 0)
+		if !runsOnce(cfTagName(n, src), hasRowsAttr(n, src)) {
+			return
 		}
 	case "cf_output_tag":
-		// Over a query the body runs once a row, which may be never.
-		if hasRowsAttr(n, content) {
-			addSpan(out, n, 0)
+		if hasRowsAttr(n, src) {
+			return
 		}
-	case "cf_query_content", "cf_xml_content", "cf_savecontent_content":
-		// The grammar keeps these bodies as text, so any branch inside makes
-		// the whole of one uncertain.
-		if hasBranchTag(n.Utf8Text(content)) {
-			addSpan(out, n, 0)
+	case "try_statement":
+		// Only the finally block is sure to run.
+		if finalizer := n.ChildByFieldName("finalizer"); finalizer != nil {
+			walkCertain(finalizer, src, base, inFunction, out)
 		}
+
+		return
 	case "cf_script_content", "cf_component_content":
+		// The CFML grammar keeps script as text, so it is parsed again.
 		from, to := int(n.StartByte()), int(n.EndByte())
-		script := content[from:to]
+		script := src[from:to]
 
 		tree := language.Parse(language.CFScript, script, nil)
 		if tree == nil {
-			addSpan(out, n, 0)
-
 			return
 		}
 		defer tree.Close()
 
-		scriptSpans(tree.RootNode(), script, from, inFunction, out)
+		walkCertain(tree.RootNode(), script, base+from, inFunction, out)
 
+		return
+	case "program", "component", "component_body", "statement_block", "expression_statement",
+		"variable_declaration", "element", "cf_component_tag", "cf_script_tag", "cf_set_tag",
+		"cf_savecontent_tag", "cf_savecontent_body", "finally_clause":
+	default:
 		return
 	}
 
 	for i := range n.ChildCount() {
-		tagSpans(n.Child(i), content, inFunction, out)
+		walkCertain(n.Child(i), src, base, inFunction, out)
 	}
+}
+
+// runsOnce reports whether the body of the tag named (with or without "cf")
+// runs exactly once. An output or mail block does unless it has rows to loop
+// over.
+func runsOnce(name string, overRows bool) bool {
+	if !strings.HasPrefix(name, "cf") {
+		name = "cf" + name
+	}
+
+	if name == "cfoutput" || name == "cfmail" {
+		return !overRows
+	}
+
+	return alwaysRuns[name]
 }
 
 // hasRowsAttr reports whether the tag at n has a query or group attribute.
@@ -179,35 +201,6 @@ func hasRowsAttr(n *sitter.Node, content []byte) bool {
 			}
 		case "cf_attribute", "cf_start_tag", "cf_tag_attributes":
 			if hasRowsAttr(child, content) {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-// hasBranchTag reports whether unparsed text holds a tag whose body may not
-// run.
-func hasBranchTag(text string) bool {
-	for _, tag := range []string{"<cfif", "<cfloop", "<cfwhile", "<cfswitch", "<cftry", "<cfthread"} {
-		if parser.IndexFold(text, tag) >= 0 {
-			return true
-		}
-	}
-
-	// cfoutput and cfmail loop only when given rows to loop over.
-	for _, tag := range []string{"<cfoutput", "<cfmail"} {
-		for rest := text; ; {
-			at := parser.IndexFold(rest, tag)
-			if at < 0 {
-				break
-			}
-
-			rest = rest[at+len(tag):]
-			attrs, _, _ := strings.Cut(rest, ">")
-
-			if parser.IndexFold(attrs, "query") >= 0 || parser.IndexFold(attrs, "group") >= 0 {
 				return true
 			}
 		}
@@ -236,53 +229,4 @@ func cfTagName(n *sitter.Node, content []byte) string {
 	}
 
 	return ""
-}
-
-func scriptSpans(n *sitter.Node, src []byte, base int, inFunction bool, out *conditionalSpans) {
-	switch n.Kind() {
-	case "ERROR":
-		addSpan(out, n, base)
-	case "cfml_template_content":
-		// A Lucee tag island is text to the grammar, like a query body.
-		if hasBranchTag(n.Utf8Text(src)) {
-			addSpan(out, n, base)
-		}
-	case "if_statement", "ternary_expression":
-		addSpan(out, n.ChildByFieldName("consequence"), base)
-		addSpan(out, n.ChildByFieldName("alternative"), base)
-	case "for_statement", "for_in_statement", "while_statement", "do_statement":
-		addSpan(out, n.ChildByFieldName("body"), base)
-	case "function_expression", "arrow_function":
-		addSpan(out, n.ChildByFieldName("body"), base)
-
-		inFunction = true
-	case "function_declaration":
-		if inFunction {
-			addSpan(out, n.ChildByFieldName("body"), base)
-		}
-
-		inFunction = true
-	case "switch_statement", "catch_clause":
-		addSpan(out, n.ChildByFieldName("body"), base)
-	case "try_statement":
-		addSpan(out, n.ChildByFieldName("body"), base)
-	case "binary_expression":
-		if op := n.ChildByFieldName("operator"); op != nil {
-			switch strings.ToLower(op.Utf8Text(src)) {
-			case "&&", "||", "and", "or", "?:", "??":
-				addSpan(out, n.ChildByFieldName("right"), base)
-			}
-		}
-	case "tag_statement":
-		if tag := n.ChildByFieldName("tag"); tag != nil {
-			name := strings.ToLower(tag.Utf8Text(src))
-			if conditionalTags[name] || conditionalTags["cf"+name] || loopsOverRows(n, name, src) {
-				addSpan(out, n, base)
-			}
-		}
-	}
-
-	for i := range n.ChildCount() {
-		scriptSpans(n.Child(i), src, base, inFunction, out)
-	}
 }

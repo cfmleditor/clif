@@ -536,3 +536,83 @@ func TestReviewFix_GluedSplitInputIslandsAndAppends(t *testing.T) {
 		t.Fatalf("xss append: expected 1 finding, got %d: %v", len(got), got)
 	}
 }
+
+func TestReviewFix_ClearingNeedsACertainAssignment(t *testing.T) {
+	cases := map[string]struct {
+		file, src string
+		want      int
+	}{
+		"conditional host then append": {"A.cfc", `component {
+	remote function f(string h, boolean x) {
+		var u = "https://";
+		if (x) u = "https://api.example.com/";
+		u &= arguments.h;
+		cfhttp(url=u);
+	}
+}
+`, 1},
+		"closure in cfset": {"closure.cfm", `<cffunction name="f" access="remote">
+<cfargument name="u">
+<cfset arrayEach(items, function(i) { u = "https://api.example.com/x"; })>
+<cfhttp url="#u#">
+</cffunction>
+`, 1},
+		"HTML comment": {"comment.cfm", `<cffunction name="f" access="remote">
+<cfargument name="u">
+<!-- <cfif form.x><cfset u="https://a.example/x"></cfif> -->
+<cfhttp url="#u#">
+</cffunction>
+`, 1},
+		"custom tag body": {"custom.cfm", `<cffunction name="f" access="remote">
+<cfargument name="u">
+<cf_maybe><cfset u="https://a.example/x"></cf_maybe>
+<cfhttp url="#u#">
+</cffunction>
+`, 1},
+		"certain blocks still clear": {"certain.cfm", `<cffunction name="f" access="remote">
+<cfargument name="u">
+<cflock name="a"><cfoutput><div><cfset u="https://a.example/x"></div></cfoutput></cflock>
+<cfhttp url="#u#">
+</cffunction>
+`, 0},
+		"certain script still clears": {"B.cfc", `component {
+	remote function f(string u) {
+		lock name="a" {
+			var v = arguments.u;
+			v = "https://a.example/x";
+		}
+		cfhttp(url=v);
+	}
+}
+`, 0},
+		"cfscript in cffunction": {"script.cfm", `<cffunction name="f" access="remote">
+<cfargument name="u">
+<cfscript>
+u = "https://a.example/x";
+</cfscript>
+<cfhttp url="#u#">
+</cffunction>
+`, 0},
+		"comment opener in a regex": {"regex.cfm", `<cfoutput><script>p.replace(/\/*$/, ''); var m = 'a<b'; el.innerHTML = '<input type="password" value="#u.password#">';</script></cfoutput>
+`, 1},
+	}
+
+	for name, c := range cases {
+		rule := "SSRF_CFHTTP"
+		if name == "comment opener in a regex" {
+			rule = "SECRET_IN_FORM_VALUE"
+		}
+
+		if got := runSecurityRule(t, rule, c.file, c.src); len(got) != c.want {
+			t.Errorf("%s: expected %d findings, got %v", name, c.want, got)
+		}
+	}
+
+	got := runSecurityRule(t, "XSS_UNESCAPED_OUTPUT", "named.cfm", `<cfset s = encodeForHTML(url.a)>
+<cfset s &= url.b>
+<cfoutput>#s#</cfoutput>
+`)
+	if len(got) != 1 || !strings.Contains(got[0], "url.b") {
+		t.Errorf("append source: expected the unsafe url.b, got %v", got)
+	}
+}
