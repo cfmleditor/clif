@@ -181,7 +181,10 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 			continue
 		}
 
-		src := rhsArgSource(maskSafeWrapperCalls(rhs, universalTaintSanitizers), fnName, a.Line, m)
+		src := ""
+		if !urlPrefixLocksHost(rhs, false) {
+			src = rhsArgSource(maskSafeWrapperCalls(rhs, universalTaintSanitizers), fnName, a.Line, m)
+		}
 
 		if src == "" {
 			sc := nests[fnName]

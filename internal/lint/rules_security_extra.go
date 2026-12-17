@@ -895,7 +895,7 @@ func checkInsecureAppSettings(fc *FileContext) []report.Issue {
 			valNorm = strings.ToLower(val)
 		}
 
-		switch target {
+		switch normalizeSessionCookieTarget(target) {
 		case "this.sessionmanagement":
 			switch valNorm {
 			case "true", "yes", "1":
@@ -1020,7 +1020,7 @@ func collectSessionCookieFlags(pr *parser.ParseResult) appSessionCookieFlags {
 			continue
 		}
 
-		switch strings.ToLower(a.Target) {
+		switch normalizeSessionCookieTarget(strings.ToLower(a.Target)) {
 		case "this.sessioncookie":
 			_, f := checkSessionCookieStructLiteral(nil, a.At, strings.TrimSpace(a.ValueText(pr.Content)))
 			flags.merge(f)
@@ -1034,6 +1034,27 @@ func collectSessionCookieFlags(pr *parser.ParseResult) appSessionCookieFlags {
 	}
 
 	return flags
+}
+
+// normalizeSessionCookieTarget maps bracket-notation keys like
+// `this.sessioncookie["httponly"]` to `this.sessioncookie.httponly`.
+func normalizeSessionCookieTarget(lowerTarget string) string {
+	rest, ok := strings.CutPrefix(lowerTarget, "this.sessioncookie[")
+	if !ok {
+		return lowerTarget
+	}
+
+	inner, ok := strings.CutSuffix(strings.TrimSpace(rest), "]")
+	if !ok {
+		return lowerTarget
+	}
+
+	key, ok := unquoteSimpleLiteral(inner)
+	if !ok {
+		return lowerTarget
+	}
+
+	return "this.sessioncookie." + strings.ToLower(strings.TrimSpace(key))
 }
 
 func checkSessionCookieStructLiteral(fc *FileContext, at int, val string) ([]report.Issue, appSessionCookieFlags) {

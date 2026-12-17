@@ -173,7 +173,7 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 			abs := pos + idx
 			pos = abs + len(fn)
 
-			if !wrapperPrefixOK(expr, abs, fn) {
+			if !wrapperPrefixOK(expr, abs, fn) || isInsideStringLiteral(expr, abs) {
 				continue
 			}
 
@@ -204,6 +204,33 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 	}
 
 	return string(buf)
+}
+
+func isInsideStringLiteral(s string, target int) bool {
+	var quote byte
+
+	for i := 0; i < target && i < len(s); i++ {
+		c := s[i]
+		if quote == 0 {
+			if c == '"' || c == '\'' {
+				quote = c
+			}
+
+			continue
+		}
+
+		if c == quote {
+			if i+1 < len(s) && s[i+1] == quote {
+				i++
+
+				continue
+			}
+
+			quote = 0
+		}
+	}
+
+	return quote != 0
 }
 
 func findMatchingParen(s string, lparen int) int {
@@ -265,7 +292,7 @@ func hasSafeWrapper(expr string, wrappers []string) bool {
 			abs := pos + idx
 
 			pos = abs + len(fn)
-			if !wrapperPrefixOK(expr, abs, fn) {
+			if !wrapperPrefixOK(expr, abs, fn) || isInsideStringLiteral(expr, abs) {
 				continue
 			}
 

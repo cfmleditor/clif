@@ -6,6 +6,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/parser"
 )
 
 func init() {
@@ -81,7 +82,7 @@ type xssContextInfo struct {
 
 func checkXSSWrongEncodingContext(fc *FileContext) []report.Issue {
 	src := fc.Text()
-	if !hasAnyXSSEncoderName(src) || !strings.Contains(strings.ToLower(src), "<cfoutput") {
+	if parser.IndexFold(src, "<cfoutput") < 0 || !hasAnyXSSEncoderName(src) {
 		return nil
 	}
 
@@ -89,12 +90,10 @@ func checkXSSWrongEncodingContext(fc *FileContext) []report.Issue {
 }
 
 func hasAnyXSSEncoderName(src string) bool {
-	lower := strings.ToLower(src)
-
-	return strings.Contains(lower, "encodefor") ||
-		strings.Contains(lower, "htmleditformat") ||
-		strings.Contains(lower, "htmlcodeformat") ||
-		strings.Contains(lower, "jsstringformat")
+	return parser.IndexFold(src, "encodefor") >= 0 ||
+		parser.IndexFold(src, "htmleditformat") >= 0 ||
+		parser.IndexFold(src, "htmlcodeformat") >= 0 ||
+		parser.IndexFold(src, "jsstringformat") >= 0
 }
 
 // scanXSSOutputContexts walks the file tracking <cfoutput> nesting as well as
@@ -199,13 +198,47 @@ func skipCFMLComment(body string, start int) int {
 func readHashInterp(body string, start int) (string, int, bool) {
 	n := len(body)
 	j := start + 1
+	depth := 0
 
-	for j < n && body[j] != '#' && body[j] != '\n' {
+	for j < n {
+		c := body[j]
+		if c == '\n' {
+			return "", start + 1, false
+		}
+
+		if c == '"' || c == '\'' {
+			q := c
+			j++
+
+			for j < n && body[j] != '\n' {
+				if body[j] == q {
+					if j+1 < n && body[j+1] == q {
+						j += 2
+
+						continue
+					}
+
+					j++
+
+					break
+				}
+
+				j++
+			}
+
+			continue
+		}
+
+		switch {
+		case c == '(':
+			depth++
+		case c == ')' && depth > 0:
+			depth--
+		case c == '#' && depth == 0:
+			return body[start+1 : j], j + 1, true
+		}
+
 		j++
-	}
-
-	if j < n && body[j] == '#' {
-		return body[start+1 : j], j + 1, true
 	}
 
 	return "", start + 1, false

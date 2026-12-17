@@ -443,3 +443,48 @@ y = encodeForHTML(b);
 		t.Fatalf("expected 5 LEGACY_XSS_ENCODER findings, got %d: %v", len(got), got)
 	}
 }
+
+func TestSecurityGap_AuditCleanupEdgeCases(t *testing.T) {
+	// 1. Host-locked local URL variable should not trigger SSRF_CFHTTP or SSRF_CFHTTP_ARG.
+	ssrfSafeVar := `<cfcomponent>
+<cffunction name="fetchBySlug" access="remote">
+	<cfargument name="slug" type="string" required="true">
+	<cfset var target = "https://api.example.com/v1/" & arguments.slug>
+	<cfhttp url="#target#" method="get" result="r">
+</cffunction>
+</cfcomponent>
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "SafeVar.cfc", ssrfSafeVar); len(got) != 0 {
+		t.Fatalf("expected 0 SSRF_CFHTTP findings for host-locked local var, got %d: %v", len(got), got)
+	}
+
+	// 2. Quoted '#' inside #...# should not truncate XSS_WRONG_ENCODING_CONTEXT.
+	xssQuotedHash := `<cfoutput>
+<button onclick="go('#encodeForHTMLAttribute("##" & encodeForJavaScript(id))#')">ok</button>
+</cfoutput>
+`
+	if got := runSecurityRule(t, "XSS_WRONG_ENCODING_CONTEXT", "quoted.cfm", xssQuotedHash); len(got) != 0 {
+		t.Fatalf("expected 0 XSS_WRONG_ENCODING_CONTEXT findings for quoted # inside encoder, got %d: %v", len(got), got)
+	}
+
+	// 3. Wrapper name inside a CFML string literal must not mask an unescaped sibling.
+	xssStringWrapper := `<cfscript>
+writeOutput("encodeForHTML(" & url.raw & ")");
+</cfscript>
+`
+	if got := runSecurityRule(t, "XSS_UNESCAPED_OUTPUT", "strwrap.cfm", xssStringWrapper); len(got) != 1 {
+		t.Fatalf("expected 1 XSS_UNESCAPED_OUTPUT finding when wrapper name is inside a string literal, got %d: %v", len(got), got)
+	}
+
+	// 4. Bracket notation this.sessionCookie["httpOnly"] counts for INSECURE_APP_SETTINGS.
+	bracketApp := `component {
+	this.sessionManagement = true;
+	this.sessionCookie["httpOnly"] = true;
+	this.sessionCookie["secure"] = true;
+	this.sessionCookie["sameSite"] = "Strict";
+}
+`
+	if got := runSecurityRule(t, "INSECURE_APP_SETTINGS", "Application.cfc", bracketApp); len(got) != 0 {
+		t.Fatalf("expected 0 INSECURE_APP_SETTINGS findings for bracket-notation sessionCookie, got %d: %v", len(got), got)
+	}
+}

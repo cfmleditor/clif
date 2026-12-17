@@ -49,11 +49,35 @@ h = hash(pwd, "MD5");
 
 	optInCodes := map[string]bool{
 		"XSS_UNESCAPED_OUTPUT":        true,
+		"XSS_WRONG_ENCODING_CONTEXT":  true,
+		"LEGACY_XSS_ENCODER":          true,
 		"OPEN_REDIRECT_CFLOCATION":    true,
 		"COMMAND_INJECTION_CFEXECUTE": true,
 		"PATH_TRAVERSAL_FILE_OP":      true,
 		"WEAK_CRYPTO_HASH":            true,
+		"SSRF_CFHTTP":                 true,
+		"SSRF_CFHTTP_ARG":             true,
+		"INSECURE_APP_SETTINGS":       true,
+		"INSECURE_COOKIE":             true,
+		"HARDCODED_PERMISSION":        true,
+		"SECRET_IN_FORM_VALUE":        true,
+		"WINDOW_OPEN_NO_NOOPENER":     true,
 	}
+
+	registered := make(map[string]Rule)
+	for _, r := range DefaultRegistry.Rules() {
+		registered[r.Code] = r
+	}
+
+	for code := range optInCodes {
+		r, ok := registered[code]
+		if !ok {
+			t.Errorf("security rule %s not registered in DefaultRegistry", code)
+		} else if !r.OptIn {
+			t.Errorf("security rule %s must be OptIn: true", code)
+		}
+	}
+
 	for i := range run.Issues {
 		if optInCodes[run.Issues[i].ID] {
 			t.Errorf("opt-in security rule %s should not fire by default", run.Issues[i].ID)
