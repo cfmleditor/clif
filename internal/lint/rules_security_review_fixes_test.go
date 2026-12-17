@@ -219,3 +219,64 @@ func TestReviewFix_MixedSafetyAndScriptText(t *testing.T) {
 		t.Fatalf("expected 0 findings, got %d: %v", len(got), got)
 	}
 }
+
+func TestReviewFix_ScriptBodyLexer(t *testing.T) {
+	const input = `'<input type="password" value="#user.password#">'`
+
+	for name, body := range map[string]string{
+		"less-than in a string": `var msg = 'a<b'; el.innerHTML = ` + input + `;`,
+		"quote in CFML comment": "<!--- don't cache --->\nel.innerHTML = " + input + ";",
+		"quote in regex":        `s = s.replace(/'/g, ''); el.innerHTML = ` + input + `;`,
+		"custom-looking name":   `for(i=0;i<cf_total.length;i++){} el.innerHTML = ` + input + `;`,
+		"inside a CFML branch":  `<cfif x>el.innerHTML = ` + input + `;</cfif>`,
+	} {
+		src := "<cfoutput><script>" + body + "</script></cfoutput>\n"
+		if got := runSecurityRule(t, "SECRET_IN_FORM_VALUE", "lex.cfm", src); len(got) != 1 {
+			t.Errorf("%s: expected 1 finding, got %d: %v", name, len(got), got)
+		}
+	}
+
+	open := `<script>case_(); switch (x) { case 1: w=ok?.5:window.open(u); }</script>
+`
+	if got := runSecurityRule(t, "WINDOW_OPEN_NO_NOOPENER", "half.cfm", open); len(got) != 0 {
+		t.Fatalf("expected 0 findings for a used handle, got %d: %v", len(got), got)
+	}
+}
+
+func TestReviewFix_ConditionalFromSyntaxTree(t *testing.T) {
+	// The apostrophe in page text must not hide the branch that follows it.
+	tagged := `<cfcomponent>
+<cffunction name="f" access="remote">
+	<cfargument name="u" type="string">
+	<p>Class of: '99</p>
+	<cfif len(form.x)><cfset u="https://api.example.com/x"></cfif>
+	<cfhttp url="#u#">
+</cffunction>
+<cffunction name="g" access="remote">
+	<cfargument name="u" type="string">
+	<cfswitch expression="#form.x#"><cfcase value="1"><cfset u="https://api.example.com/x"></cfcase></cfswitch>
+	<cfhttp url="#u#">
+</cffunction>
+<cffunction name="h" access="remote">
+	<cfargument name="u" type="string">
+	<cfset u="https://api.example.com/x">
+	<cfhttp url="#u#">
+</cffunction>
+</cfcomponent>
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Tags.cfc", tagged); len(got) != 2 {
+		t.Fatalf("expected 2 findings, got %d: %v", len(got), got)
+	}
+
+	script := `component {
+	remote function loop(string u) { for (i = 1; i < 2; i++) u = "https://a.example/x"; cfhttp(url=u); }
+	remote function shortCircuit(string u) { x && (u = "https://a.example/x"); cfhttp(url=u); }
+	remote function caught(string u) { try { } catch (any e) { u = "https://a.example/x"; } cfhttp(url=u); }
+	remote function finished(string u) { try { } finally { u = "https://a.example/x"; } cfhttp(url=u); }
+	remote function locked(string u) { lock name="a" { u = "https://a.example/x"; } cfhttp(url=u); }
+}
+`
+	if got := runSecurityRule(t, "SSRF_CFHTTP", "Script.cfc", script); len(got) != 3 {
+		t.Fatalf("expected 3 findings, got %d: %v", len(got), got)
+	}
+}

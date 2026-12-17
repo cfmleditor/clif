@@ -151,7 +151,7 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 		}
 	}
 
-	buildArgEvents(pr, m, assigns)
+	buildArgEvents(pr, m, assigns, findConditionalSpans(fc))
 
 	return m
 }
@@ -164,12 +164,9 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 // Taint is cleared only when that is plain to see (see clearsTaint). Anything
 // else leaves the variable as it was, so a form this scan cannot read
 // (`u = u.trim()`) over-reports instead of missing a flow.
-func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment) {
+func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment, spans conditionalSpans) {
 	ordered := slices.Clone(assigns)
 	slices.SortStableFunc(ordered, func(x, y parser.Assignment) int { return x.Line - y.Line })
-
-	lineStarts := lineStartOffsets(pr.Content)
-	nests := map[string]*nestScanner{}
 
 	for i := range ordered {
 		a := &ordered[i]
@@ -192,23 +189,8 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 			src = rhsArgSource(unsanitised(rhs), fnName, a.Line, m)
 		}
 
-		if src == "" {
-			if !clearsTaint(m, fnName, a, rhs) {
-				continue
-			}
-
-			sc := nests[fnName]
-			if sc == nil {
-				fn := pr.FuncScopeAt(a.Line)
-				sc = newNestScanner(pr.Content, lineStarts, fn.Start)
-				nests[fnName] = sc
-			}
-
-			// A tag write is its own statement; a script one must not be the
-			// body of a braceless if, else or loop.
-			if sc.conditionalAt(a.Statement) || (a.Tag == "" && !sc.atStatementStart()) {
-				continue
-			}
+		if src == "" && (!clearsTaint(m, fnName, a, rhs) || spans.contains(a.At)) {
+			continue
 		}
 
 		m.argEvents[key] = append(m.argEvents[key], argEvent{line: a.Line, tainted: src != "", source: src})
@@ -403,234 +385,6 @@ func argEventKey(pr *parser.ParseResult, a *parser.Assignment) (key, fnName stri
 	return fnName + "\x00" + varName, fnName
 }
 
-func lineStartOffsets(content string) []int {
-	starts := []int{0}
-
-	for i := range len(content) {
-		if content[i] == '\n' {
-			starts = append(starts, i+1)
-		}
-	}
-
-	return starts
-}
-
-// nestScanner walks a function's text once, in order, tracking how deeply the
-// position is inside script braces and conditional or looping CFML tags, so an
-// assignment can be told apart from one that always runs.
-type nestScanner struct {
-	content string
-	pos     int
-	brace   int
-	tags    int
-	base    int // brace depth of the function body itself
-	started bool
-	last    byte   // last significant byte passed, outside comments
-	newline bool   // a line ended since last
-	word    string // the identifier last ends, lowercased; "" otherwise
-	parens  []bool // for each open paren, whether it follows if, for or while
-	control bool   // the last `)` closed such a paren
-}
-
-// atStatementStart reports whether the text before the current position ends a
-// statement or opens a block. A line end ends a statement too, unless the line
-// stops on a braceless if, else or loop header or part way through an
-// expression.
-func (sc *nestScanner) atStatementStart() bool {
-	switch sc.last {
-	case 0, ';', '{', '}', '>':
-		return true
-	}
-
-	if !sc.newline {
-		return false
-	}
-
-	switch c := sc.last; {
-	case c == ')':
-		return !sc.control
-	case c == ']' || c == '"' || c == '\'':
-		return true
-	case lex.IsIdent(c):
-		return sc.word != "else" && sc.word != "do"
-	}
-
-	return false
-}
-
-func newNestScanner(content string, lineStarts []int, startLine int) *nestScanner {
-	pos := 0
-	if startLine >= 0 && startLine < len(lineStarts) {
-		pos = lineStarts[startLine]
-	}
-
-	return &nestScanner{content: content, pos: pos}
-}
-
-var nestingTags = map[string]bool{
-	"cfif": true, "cfloop": true, "cfswitch": true, "cftry": true,
-	"cfcatch": true, "cffinally": true, "cfwhile": true, "cfcase": true,
-	"cfdefaultcase": true,
-}
-
-// conditionalAt advances to offset at (never backwards) and reports whether
-// that point sits inside a block that might not run.
-func (sc *nestScanner) conditionalAt(at int) bool {
-	c := sc.content
-	end := min(at, len(c))
-
-	for sc.pos < end {
-		ch := c[sc.pos]
-
-		switch {
-		case strings.HasPrefix(c[sc.pos:], "<!---"):
-			if idx := strings.Index(c[sc.pos+5:], "--->"); idx >= 0 {
-				sc.pos += 5 + idx + 4
-			} else {
-				sc.pos = len(c)
-			}
-		case strings.HasPrefix(c[sc.pos:], "//"), strings.HasPrefix(c[sc.pos:], "/*"):
-			sc.skipJSComment()
-		case ch == '"' || ch == '\'':
-			// A quote opening an expression may run over several lines; an
-			// apostrophe in tag text may not.
-			multiline := strings.IndexByte("=(,&+[{:?", sc.last) >= 0
-			sc.mark(ch, "")
-			sc.skipQuoted(ch, multiline)
-		case ch == '{':
-			sc.mark(ch, "")
-			sc.brace++
-			sc.pos++
-
-			if !sc.started {
-				sc.started = true
-				sc.base = sc.brace
-			}
-		case ch == '}':
-			sc.mark(ch, "")
-			sc.brace--
-			sc.pos++
-		case ch == '<':
-			sc.mark(ch, "")
-			sc.tag()
-		case lex.IsIdent(ch):
-			j := sc.pos
-			for j < len(c) && lex.IsIdent(c[j]) {
-				j++
-			}
-
-			sc.mark(c[j-1], strings.ToLower(c[sc.pos:j]))
-			sc.pos = j
-		case ch == '\n':
-			sc.newline = true
-			sc.pos++
-		case ch == ' ' || ch == '\t' || ch == '\r':
-			sc.pos++
-		default:
-			sc.paren(ch)
-			sc.mark(ch, "")
-			sc.pos++
-		}
-	}
-
-	return sc.brace > sc.base || sc.tags > 0
-}
-
-func (sc *nestScanner) mark(last byte, word string) {
-	sc.last, sc.word, sc.newline = last, word, false
-}
-
-// paren tracks whether each parenthesis belongs to an if, for or while header.
-// It runs before mark, so word is still the one ahead of the parenthesis.
-func (sc *nestScanner) paren(ch byte) {
-	switch ch {
-	case '(':
-		sc.parens = append(sc.parens, sc.word == "if" || sc.word == "for" || sc.word == "while")
-	case ')':
-		sc.control = false
-		if n := len(sc.parens); n > 0 {
-			sc.control, sc.parens = sc.parens[n-1], sc.parens[:n-1]
-		}
-	}
-}
-
-func (sc *nestScanner) skipJSComment() {
-	c := sc.content
-	if c[sc.pos+1] == '/' {
-		for sc.pos < len(c) && c[sc.pos] != '\n' {
-			sc.pos++
-		}
-
-		return
-	}
-
-	if idx := strings.Index(c[sc.pos+2:], "*/"); idx >= 0 {
-		sc.pos += 2 + idx + 2
-
-		return
-	}
-
-	sc.pos = len(c)
-}
-
-// skipQuoted steps over a string literal. Unless multiline, it stops at the
-// line end so an apostrophe in tag-region text cannot swallow the rest of the
-// file.
-func (sc *nestScanner) skipQuoted(q byte, multiline bool) {
-	c := sc.content
-	sc.pos++
-
-	for sc.pos < len(c) && (multiline || c[sc.pos] != '\n') {
-		if c[sc.pos] == q {
-			if sc.pos+1 < len(c) && c[sc.pos+1] == q {
-				sc.pos += 2
-
-				continue
-			}
-
-			sc.pos++
-
-			return
-		}
-
-		sc.pos++
-	}
-}
-
-func (sc *nestScanner) tag() {
-	c := sc.content
-	i := sc.pos + 1
-	closing := i < len(c) && c[i] == '/'
-
-	if closing {
-		i++
-	}
-
-	start := i
-	for i < len(c) && lex.IsIdent(c[i]) {
-		i++
-	}
-
-	sc.pos++
-
-	name := strings.ToLower(c[start:i])
-	if name == "cffunction" && !closing {
-		// A tag function's body is not wrapped in braces.
-		sc.started = true
-		sc.base = sc.brace
-	}
-
-	if !nestingTags[name] {
-		return
-	}
-
-	if closing {
-		sc.tags = max(sc.tags-1, 0)
-	} else {
-		sc.tags++
-	}
-}
-
 func rhsArgSource(rhs, fnName string, line int, m *fileTaintMap) string {
 	for _, ident := range extractIdentRefs(rhs) {
 		if src, _ := argIdentSource(m, fnName, ident, line); src != "" {
@@ -714,8 +468,8 @@ func rhsTaintSource(rhs, fnName string, line int, vars map[string]taintedVar) (s
 		return "", false, false
 	}
 
-	// The first tainted reference names the source; the result is safe for a
-	// sink only if every tainted reference is.
+	// The result is safe for a sink only if every tainted reference is. The
+	// source named is an unsafe one where there is one.
 	for _, ident := range extractIdentRefs(rhs) {
 		tv, ok := lookupTaintedVar(vars, fnName, ident, line)
 		if !ok {
@@ -726,6 +480,10 @@ func rhsTaintSource(rhs, fnName string, line int, vars map[string]taintedVar) (s
 			src, xssSafe, pathSafe = tv.source, tv.xssSafe, tv.pathSafe
 
 			continue
+		}
+
+		if xssSafe && !tv.xssSafe {
+			src = tv.source
 		}
 
 		xssSafe = xssSafe && tv.xssSafe

@@ -1,0 +1,146 @@
+package lint
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/language"
+	sitter "github.com/tree-sitter/go-tree-sitter"
+)
+
+// byteSpan is a half-open range of offsets into a file.
+type byteSpan struct{ from, to int }
+
+// conditionalSpans are the parts of a file that may not run when execution
+// passes them: branch, loop, try and closure bodies, and whatever the grammar
+// could not parse. They come from the syntax tree, so braceless bodies and
+// code written without semicolons are read as the language reads them.
+type conditionalSpans []byteSpan
+
+func (s conditionalSpans) contains(at int) bool {
+	for _, span := range s {
+		if at >= span.from && at < span.to {
+			return true
+		}
+	}
+
+	return false
+}
+
+func findConditionalSpans(fc *FileContext) conditionalSpans {
+	tree := fc.Tree()
+	if tree == nil {
+		// Without a tree nothing is known to run.
+		return conditionalSpans{{0, len(fc.Content)}}
+	}
+
+	var out conditionalSpans
+
+	if strings.EqualFold(filepath.Ext(fc.Path), ".cfs") {
+		scriptSpans(tree.RootNode(), fc.Content, 0, &out)
+	} else {
+		tagSpans(tree.RootNode(), fc.Content, &out)
+	}
+
+	return out
+}
+
+func addSpan(out *conditionalSpans, n *sitter.Node, base int) {
+	if n != nil {
+		*out = append(*out, byteSpan{base + int(n.StartByte()), base + int(n.EndByte())})
+	}
+}
+
+var conditionalTags = map[string]bool{
+	"cfif": true, "cfloop": true, "cfwhile": true, "cfswitch": true,
+	"cfcase": true, "cfdefaultcase": true, "cftry": true, "cfcatch": true,
+}
+
+// tagSpans walks a CFML tree. Script blocks are raw text there, so each is
+// parsed again with the CFScript grammar.
+func tagSpans(n *sitter.Node, content []byte, out *conditionalSpans) {
+	switch n.Kind() {
+	case "cf_if_tag", "ERROR":
+		addSpan(out, n, 0)
+	case "cf_tag":
+		if conditionalTags[cfTagName(n, content)] {
+			addSpan(out, n, 0)
+		}
+	case "cf_script_content", "cf_component_content":
+		from, to := int(n.StartByte()), int(n.EndByte())
+		script := content[from:to]
+
+		tree := language.Parse(language.CFScript, script, nil)
+		if tree == nil {
+			addSpan(out, n, 0)
+
+			return
+		}
+		defer tree.Close()
+
+		scriptSpans(tree.RootNode(), script, from, out)
+
+		return
+	}
+
+	for i := range n.ChildCount() {
+		tagSpans(n.Child(i), content, out)
+	}
+}
+
+func cfTagName(n *sitter.Node, content []byte) string {
+	for i := range n.ChildCount() {
+		start := n.Child(i)
+		if start.Kind() != "cf_start_tag" {
+			continue
+		}
+
+		for j := range start.ChildCount() {
+			if name := start.Child(j); name.Kind() == "cf_tag_name" {
+				text := strings.ToLower(strings.TrimPrefix(name.Utf8Text(content), "<"))
+				if !strings.HasPrefix(text, "cf") {
+					text = "cf" + text
+				}
+
+				return text
+			}
+		}
+	}
+
+	return ""
+}
+
+func scriptSpans(n *sitter.Node, src []byte, base int, out *conditionalSpans) {
+	switch n.Kind() {
+	case "ERROR":
+		addSpan(out, n, base)
+	case "if_statement", "ternary_expression":
+		addSpan(out, n.ChildByFieldName("consequence"), base)
+		addSpan(out, n.ChildByFieldName("alternative"), base)
+	case "for_statement", "for_in_statement", "while_statement", "do_statement",
+		"function_expression", "arrow_function":
+		addSpan(out, n.ChildByFieldName("body"), base)
+	case "switch_statement", "catch_clause":
+		addSpan(out, n.ChildByFieldName("body"), base)
+	case "try_statement":
+		addSpan(out, n.ChildByFieldName("body"), base)
+	case "binary_expression":
+		if op := n.ChildByFieldName("operator"); op != nil {
+			switch strings.ToLower(op.Utf8Text(src)) {
+			case "&&", "||", "and", "or", "?:", "??":
+				addSpan(out, n.ChildByFieldName("right"), base)
+			}
+		}
+	case "tag_statement":
+		if tag := n.ChildByFieldName("tag"); tag != nil {
+			name := strings.ToLower(tag.Utf8Text(src))
+			if conditionalTags[name] || conditionalTags["cf"+name] {
+				addSpan(out, n, base)
+			}
+		}
+	}
+
+	for i := range n.ChildCount() {
+		scriptSpans(n.Child(i), src, base, out)
+	}
+}
