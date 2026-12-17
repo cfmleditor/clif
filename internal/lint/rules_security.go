@@ -122,6 +122,108 @@ func findUntrustedScopeRef(expr string) string {
 	return ""
 }
 
+// maskSafeWrapperCalls replaces every balanced `wrapper(...)` call span in expr
+// with spaces so that references inside a safe wrapper are ignored while
+// unescaped sibling references (e.g. `encodeForHTML(url.a) & url.b`) remain
+// visible to taint detection.
+func maskSafeWrapperCalls(expr string, wrappers []string) string {
+	if len(wrappers) == 0 {
+		return expr
+	}
+
+	lower := strings.ToLower(expr)
+
+	var buf []byte
+
+	for _, fn := range wrappers {
+		pos := 0
+		for pos < len(lower) {
+			idx := strings.Index(lower[pos:], fn)
+			if idx < 0 {
+				break
+			}
+
+			abs := pos + idx
+			pos = abs + len(fn)
+
+			if abs > 0 && (lex.IsIdent(expr[abs-1]) || expr[abs-1] == '.') {
+				continue
+			}
+
+			lparen := lex.SkipSpace(expr, pos)
+			if lparen >= len(expr) || expr[lparen] != '(' {
+				continue
+			}
+
+			endIdx := findMatchingParen(expr, lparen)
+			if endIdx < 0 {
+				continue
+			}
+
+			if buf == nil {
+				buf = []byte(expr)
+			}
+
+			for k := abs; k <= endIdx; k++ {
+				buf[k] = ' '
+			}
+
+			pos = endIdx + 1
+		}
+	}
+
+	if buf == nil {
+		return expr
+	}
+
+	return string(buf)
+}
+
+func findMatchingParen(s string, lparen int) int {
+	n := len(s)
+	depth := 1
+
+	for i := lparen + 1; i < n; {
+		c := s[i]
+		if c == '"' || c == '\'' {
+			q := c
+
+			i++
+			for i < n {
+				if s[i] == q {
+					if i+1 < n && s[i+1] == q {
+						i += 2
+
+						continue
+					}
+
+					i++
+
+					break
+				}
+
+				i++
+			}
+
+			continue
+		}
+
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+
+		i++
+	}
+
+	return -1
+}
+
 func hasSafeWrapper(expr string, wrappers []string) bool {
 	lower := strings.ToLower(expr)
 
@@ -241,7 +343,9 @@ func scanHashXSS(fc *FileContext, body string, baseOffset int) []report.Issue {
 
 			if j < n && body[j] == '#' {
 				expr := body[i+1 : j]
-				if ref := findTaintedRef(fc, baseOffset+i, expr, taintXSS); ref != "" && !hasSafeWrapper(expr, xssSafeWrappers) {
+
+				masked := maskSafeWrapperCalls(expr, xssSafeWrappers)
+				if ref := findTaintedRef(fc, baseOffset+i, masked, taintXSS); ref != "" {
 					msg := fmt.Sprintf("Potential XSS: unescaped %s inside <cfoutput>. Wrap with encodeForHTML() or an appropriate ESAPI encoder.", ref)
 					out = append(out, fc.IssueAt(baseOffset+i, msg, ref))
 				}
@@ -525,7 +629,8 @@ func scanScriptCallUntrusted(
 		if tok.Kind == parser.TokIdent && prev.Kind != parser.TokDot &&
 			strings.EqualFold(tok.Value, fnLower) && peekCode(sc).Kind == parser.TokLParen {
 			if argsText, ok := readBalancedParenText(code, tok.Offset+len(tok.Value)); ok {
-				if ref := findTaintedRef(fc, baseOffset+tok.Offset, argsText, kind); ref != "" && !hasSafeWrapper(argsText, safeWrappers) {
+				masked := maskSafeWrapperCalls(argsText, safeWrappers)
+				if ref := findTaintedRef(fc, baseOffset+tok.Offset, masked, kind); ref != "" {
 					out = append(out, fc.IssueAt(baseOffset+tok.Offset, msgFn(ref), ref))
 				}
 			}

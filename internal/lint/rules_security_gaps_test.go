@@ -359,3 +359,83 @@ func TestSecurityGap_SSRFArgumentFlow(t *testing.T) {
 		t.Fatalf("expected 1 SSRF_CFHTTP_ARG finding for public function, got %d: %v", len(got), got)
 	}
 }
+
+func TestSecurityGap_XSSPartialExpressionMasking(t *testing.T) {
+	src := `<cfoutput>
+#encodeForHTML(url.a) & url.b#
+#encodeForHTML(url.a & form.b)#
+#val(url.id) & form.raw#
+</cfoutput>
+<cfscript>
+writeOutput(encodeForHTML(url.a) & form.b);
+writeOutput(encodeForHTML(url.a & form.b));
+</cfscript>
+`
+
+	got := runSecurityRule(t, "XSS_UNESCAPED_OUTPUT", "partial.cfm", src)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 XSS_UNESCAPED_OUTPUT findings for partially-encoded expressions, got %d: %v", len(got), got)
+	}
+}
+
+func TestSecurityGap_XSSWrongEncodingContext(t *testing.T) {
+	src := `<cfoutput>
+<script>
+var a = '#encodeForHTML(url.x)#';
+var b = '#encodeForHTMLAttribute(name)#';
+var c = '#encodeForJavaScript(url.x)#';
+var d = "page.cfm?q=#encodeForURL(q)#";
+</script>
+<button onclick="go('#encodeForHTML(id)#')">bad</button>
+<button onclick="go('#encodeForHTMLAttribute(encodeForJavaScript(id))#')">ok1</button>
+<button onclick="go('#encodeForJavaScript(id)#')">ok2</button>
+<a href="view.cfm?q=#encodeForHTML(q)#">bad url</a>
+<a href="view.cfm?q=#encodeForURL(q)#">ok url</a>
+<a href="#encodeForHTMLAttribute(fullUrl)#">ok full url</a>
+<input value=#encodeForHTML(v)#>
+<input value='#htmlEditFormat(v)#'>
+<input value="#encodeForHTML(v)#">
+<input value="#encodeForHTMLAttribute(v)#">
+<div style="color:#encodeForHTML(c)#">bad style</div>
+<div style="color:#encodeForCSS(c)#">ok style</div>
+<p>#encodeForJavaScript(name)#</p>
+<p>#encodeForHTML(name)#</p>
+<!--- @CFLintIgnore XSS_WRONG_ENCODING_CONTEXT --->
+<p>#encodeForJavaScript(suppressed)#</p>
+</cfoutput>
+<script>
+var okWrapped = '<cfoutput>#encodeForJavaScript(name)#</cfoutput>';
+var badWrapped = '<cfoutput>#encodeForHTML(name)#</cfoutput>';
+</script>
+`
+
+	got := runSecurityRule(t, "XSS_WRONG_ENCODING_CONTEXT", "context.cfm", src)
+	if len(got) != 9 {
+		t.Fatalf("expected 9 XSS_WRONG_ENCODING_CONTEXT findings, got %d: %v", len(got), got)
+	}
+}
+
+func TestSecurityGap_LegacyXSSEncoder(t *testing.T) {
+	src := `<cfoutput>
+#htmlEditFormat(name)#
+#htmlCodeFormat(body)#
+#urlEncodedFormat(q)#
+#jsStringFormat(jsVal)#
+#encodeForHTML(safe1)#
+#encodeForHTMLAttribute(safe2)#
+#encodeForURL(safe3)#
+#encodeForJavaScript(safe4)#
+<!--- @CFLintIgnore LEGACY_XSS_ENCODER --->
+#htmlEditFormat(ignored)#
+</cfoutput>
+<cfscript>
+x = htmlEditFormat(a);
+y = encodeForHTML(b);
+</cfscript>
+`
+
+	got := runSecurityRule(t, "LEGACY_XSS_ENCODER", "legacy.cfm", src)
+	if len(got) != 5 {
+		t.Fatalf("expected 5 LEGACY_XSS_ENCODER findings, got %d: %v", len(got), got)
+	}
+}

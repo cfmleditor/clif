@@ -679,3 +679,14 @@ tag functions (`span.Params < 0`).
 - `SSRF_CFHTTP_ARG` (`OptIn: true`, `WARNING`) flags `public` function arguments controlling `<cfhttp>` scheme/host in components not listed in `requestReachableComponents` (excluding `private` functions), keeping `SSRF_CFHTTP` quiet on internal payment/API clients while allowing security audits to review them. Cross-file `argumentCollection` forwarding is not traced automatically; list dynamic-dispatch components in `SSRFChecker.requestReachableComponents` instead.
 
 **Test:** `TestSecurityGap_SSRFArgumentFlow`.
+
+## XSS_UNESCAPED_OUTPUT partial masking, XSS_WRONG_ENCODING_CONTEXT, and LEGACY_XSS_ENCODER
+
+**Rules:** `XSS_UNESCAPED_OUTPUT` (`OptIn: true`, `ERROR`), `XSS_WRONG_ENCODING_CONTEXT` (`OptIn: true`, `WARNING`), `LEGACY_XSS_ENCODER` (`OptIn: true`, `INFO`) (`rules_security.go`, `rules_security_xss.go`).
+
+**Decision:**
+- `XSS_UNESCAPED_OUTPUT` (and other safe-wrapper sinks) now masks balanced safe-wrapper call spans (`maskSafeWrapperCalls`) instead of suppressing the whole expression whenever any wrapper appears, so `#encodeForHTML(url.a) & url.b#` still flags `url.b`.
+- `XSS_WRONG_ENCODING_CONTEXT` walks `<cfoutput>` bodies tracking `<script>`, `<style>`, `on*` event handler attributes, `style` attributes, URL query parameters (`href`/`src`/`action`/`formaction` after `?`), unquoted/single-quoted HTML attributes, and HTML body, flagging mismatched ESAPI/legacy encoders (e.g. `encodeForHTML` inside `<script>`, `onclick`, URL query parameters, or unquoted attributes; `htmlEditFormat` in single-quoted attributes; `encodeForJavaScript` in HTML body/URL/CSS). Double-quoted HTML attributes using `encodeForHTML` and `<script>` URL literals using `encodeForURL` remain quiet.
+- `LEGACY_XSS_ENCODER` (`INFO`) flags `htmlEditFormat`, `htmlCodeFormat`, `jsStringFormat`, and `urlEncodedFormat` in favor of ESAPI `encodeFor*` equivalents as a separate opt-in migration rule.
+
+**Tests:** `TestSecurityGap_XSSPartialExpressionMasking`, `TestSecurityGap_XSSWrongEncodingContext`, `TestSecurityGap_LegacyXSSEncoder`.
