@@ -153,13 +153,18 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 
 		// A <script> or <style> body is not markup: `a<b` in it is not a tag.
 		// Jump to the matching close tag so it is scanned normally.
+		// Only a JavaScript body is skipped: a template or JSON script holds
+		// real markup, and a missing close tag leaves the rest to be scanned.
 		if !closing && (lowerName == "script" || lowerName == "style") && chunk[endIdx-1] != '/' {
-			closeIdx := parser.IndexFold(chunk[i:], "</"+lowerName)
-			if closeIdx < 0 {
-				return
+			if lowerName == "script" {
+				if typeAttr, ok := markupTagAttr(chunk[nameEnd:endIdx], "type"); ok && !isJSScriptType(typeAttr) {
+					continue
+				}
 			}
 
-			i += closeIdx
+			if closeIdx := parser.IndexFold(chunk[i:], "</"+lowerName); closeIdx >= 0 {
+				i += closeIdx
+			}
 		}
 	}
 }
@@ -961,15 +966,67 @@ func isSwitchLabel(body string, colon int) bool {
 	}
 
 	stmt := strings.TrimSpace(body[start:colon])
-	if strings.EqualFold(stmt, "default") {
-		return true
+
+	isLabel := strings.EqualFold(stmt, "default") ||
+		(len(stmt) > 4 && strings.EqualFold(stmt[:4], "case") && !lex.IsIdent(stmt[4]))
+	if !isLabel {
+		return false
 	}
 
-	if len(stmt) > 4 && strings.EqualFold(stmt[:4], "case") && !lex.IsIdent(stmt[4]) {
-		return true
+	// An object-literal key named `default` looks the same; only a label sits
+	// directly in a `switch (...) {` body.
+	depth := 0
+
+	for i := start - 1; i >= 0; i-- {
+		switch body[i] {
+		case '}':
+			depth++
+		case '{':
+			if depth == 0 {
+				return braceOpensSwitch(body, i)
+			}
+
+			depth--
+		}
 	}
 
 	return false
+}
+
+// braceOpensSwitch reports whether the `{` at body[brace] follows `switch (...)`.
+func braceOpensSwitch(body string, brace int) bool {
+	j := brace - 1
+	for j >= 0 && (body[j] == ' ' || body[j] == '\t' || body[j] == '\r' || body[j] == '\n') {
+		j--
+	}
+
+	if j < 0 || body[j] != ')' {
+		return false
+	}
+
+	depth := 0
+
+	for ; j >= 0; j-- {
+		switch body[j] {
+		case ')':
+			depth++
+		case '(':
+			depth--
+		}
+
+		if depth == 0 {
+			break
+		}
+	}
+
+	if j < 0 {
+		return false
+	}
+
+	head := strings.TrimRight(body[:j], " \t\r\n")
+
+	return len(head) >= 6 && strings.EqualFold(head[len(head)-6:], "switch") &&
+		(len(head) == 6 || !lex.IsIdent(head[len(head)-7]))
 }
 
 // isSameOriginJSLiteral reports whether arg is a single quoted JS literal (or
@@ -1005,7 +1062,19 @@ func isRelativeSameOriginPrefix(lit string, requirePathHint bool) bool {
 		return false
 	}
 
+	// A backslash at the start is read as a slash by browsers (`/\evil.com`).
+	if strings.HasPrefix(low, "\\") {
+		return false
+	}
+
 	if requirePathHint {
+		// The dynamic part follows the prefix, so a prefix that is only `/`
+		// lets it start `/evil.com` and turn the URL protocol-relative: the
+		// prefix must already name a path segment.
+		if strings.HasPrefix(low, "/") && (len(low) < 2 || low[1] == '/' || low[1] == '\\') {
+			return false
+		}
+
 		return strings.ContainsAny(low, "/?.")
 	}
 

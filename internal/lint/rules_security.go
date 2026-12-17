@@ -122,6 +122,33 @@ func findUntrustedScopeRef(expr string) string {
 	return ""
 }
 
+// wrapperPrefixOK reports whether a wrapper name found at expr[abs:] may count
+// as the wrapper. An identifier byte before it means a longer name. A dot
+// before it means a method on some object: that counts only for the real
+// encoders (`application.encoder.encodeForHTML(x)`), never for the coercions
+// and validators (`util.val(x)`, `obj.len(x)`), which a user method of the
+// same name need not honour.
+func wrapperPrefixOK(expr string, abs int, fn string) bool {
+	if abs == 0 {
+		return true
+	}
+
+	switch prev := expr[abs-1]; {
+	case lex.IsIdent(prev):
+		return false
+	case prev == '.':
+		return strings.HasPrefix(fn, "encodefor") || dottedEncoders[fn]
+	}
+
+	return true
+}
+
+var dottedEncoders = map[string]bool{
+	"esapiencode": true, "htmleditformat": true, "htmlcodeformat": true,
+	"xmlformat": true, "urlencodedformat": true, "jsstringformat": true,
+	"canonicalize": true,
+}
+
 // maskSafeWrapperCalls replaces every balanced `wrapper(...)` call span in expr
 // with spaces so that references inside a safe wrapper are ignored while
 // unescaped sibling references (e.g. `encodeForHTML(url.a) & url.b`) remain
@@ -146,9 +173,7 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 			abs := pos + idx
 			pos = abs + len(fn)
 
-			// Match hasSafeWrapper: only a preceding identifier byte rules out a
-			// wrapper, so `application.encoder.encodeForHTML(x)` still counts.
-			if abs > 0 && lex.IsIdent(expr[abs-1]) {
+			if !wrapperPrefixOK(expr, abs, fn) {
 				continue
 			}
 
@@ -240,7 +265,7 @@ func hasSafeWrapper(expr string, wrappers []string) bool {
 			abs := pos + idx
 
 			pos = abs + len(fn)
-			if abs > 0 && lex.IsIdent(expr[abs-1]) {
+			if !wrapperPrefixOK(expr, abs, fn) {
 				continue
 			}
 

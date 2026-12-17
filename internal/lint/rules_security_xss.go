@@ -381,8 +381,8 @@ func scanHTMLTagAttributesForXSS(fc *FileContext, body string, pos, cfoutputDept
 		// An embedded CFML tag (`<cfif x>checked</cfif>`) is not the end of
 		// the HTML tag; step over it and keep reading attributes.
 		if body[pos] == '<' && pos+1 < n {
-			rest := strings.ToLower(body[pos+1:])
-			if strings.HasPrefix(rest, "cf") || strings.HasPrefix(rest, "/cf") {
+			rest := body[pos+1:]
+			if lex.HasPrefixFold(rest, "cf") || lex.HasPrefixFold(rest, "/cf") {
 				pos = findTagClose(body, pos+1)
 
 				continue

@@ -156,10 +156,14 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 // buildArgEvents walks the assignments in source order and records, for each
 // function-local variable, whether it holds a function argument after the
 // assignment. A single ordered pass is enough: each right-hand side sees only
-// the events before it.
+// the events before it. An assignment nested in a branch, loop or try block
+// may not run, so it can add taint but never clears it.
 func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.Assignment) {
 	ordered := slices.Clone(assigns)
 	slices.SortStableFunc(ordered, func(x, y parser.Assignment) int { return x.Line - y.Line })
+
+	lineStarts := lineStartOffsets(pr.Content)
+	nests := map[string]*nestScanner{}
 
 	for i := range ordered {
 		a := &ordered[i]
@@ -167,13 +171,8 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 			continue
 		}
 
-		varName := normalizeTaintVarName(a.Target)
-		if varName == "" {
-			continue
-		}
-
-		fnName := strings.ToLower(pr.FuncScopeAt(a.Line).Name)
-		if fnName == "" {
+		key, fnName := argEventKey(pr, a)
+		if key == "" {
 			continue
 		}
 
@@ -182,13 +181,199 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 			continue
 		}
 
-		src := ""
-		if !hasSafeWrapper(rhs, universalTaintSanitizers) {
-			src = rhsArgSource(rhs, fnName, a.Line, m)
+		src := rhsArgSource(maskSafeWrapperCalls(rhs, universalTaintSanitizers), fnName, a.Line, m)
+
+		if src == "" {
+			sc := nests[fnName]
+			if sc == nil {
+				fn := pr.FuncScopeAt(a.Line)
+				sc = newNestScanner(pr.Content, lineStarts, fn.Start)
+				nests[fnName] = sc
+			}
+
+			if sc.conditionalAt(a.At) {
+				continue
+			}
 		}
 
-		key := fnName + "\x00" + varName
 		m.argEvents[key] = append(m.argEvents[key], argEvent{line: a.Line, tainted: src != "", source: src})
+	}
+}
+
+// argEventKey names the variable an assignment writes, within its function.
+// `arguments.x` is kept apart from the bare `x` and `local.x`.
+func argEventKey(pr *parser.ParseResult, a *parser.Assignment) (key, fnName string) {
+	fnName = strings.ToLower(pr.FuncScopeAt(a.Line).Name)
+	if fnName == "" {
+		return "", ""
+	}
+
+	target := strings.ToLower(strings.TrimSpace(a.Target))
+	if rest, ok := strings.CutPrefix(target, "arguments."); ok && rest != "" && !strings.ContainsAny(rest, ".[]() \t\r\n") {
+		return fnName + "\x00arguments." + rest, fnName
+	}
+
+	varName := normalizeTaintVarName(a.Target)
+	if varName == "" {
+		return "", ""
+	}
+
+	return fnName + "\x00" + varName, fnName
+}
+
+func lineStartOffsets(content string) []int {
+	starts := []int{0}
+
+	for i := range len(content) {
+		if content[i] == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+
+	return starts
+}
+
+// nestScanner walks a function's text once, in order, tracking how deeply the
+// position is inside script braces and conditional or looping CFML tags, so an
+// assignment can be told apart from one that always runs.
+type nestScanner struct {
+	content string
+	pos     int
+	brace   int
+	tags    int
+	base    int // brace depth of the function body itself
+	started bool
+}
+
+func newNestScanner(content string, lineStarts []int, startLine int) *nestScanner {
+	pos := 0
+	if startLine >= 0 && startLine < len(lineStarts) {
+		pos = lineStarts[startLine]
+	}
+
+	return &nestScanner{content: content, pos: pos}
+}
+
+var nestingTags = map[string]bool{
+	"cfif": true, "cfloop": true, "cfswitch": true, "cftry": true,
+	"cfcatch": true, "cffinally": true, "cfwhile": true, "cfcase": true,
+	"cfdefaultcase": true,
+}
+
+// conditionalAt advances to offset at (never backwards) and reports whether
+// that point sits inside a block that might not run.
+func (sc *nestScanner) conditionalAt(at int) bool {
+	c := sc.content
+	end := min(at, len(c))
+
+	for sc.pos < end {
+		ch := c[sc.pos]
+
+		switch {
+		case strings.HasPrefix(c[sc.pos:], "<!---"):
+			if idx := strings.Index(c[sc.pos+5:], "--->"); idx >= 0 {
+				sc.pos += 5 + idx + 4
+			} else {
+				sc.pos = len(c)
+			}
+		case strings.HasPrefix(c[sc.pos:], "//"), strings.HasPrefix(c[sc.pos:], "/*"):
+			sc.skipJSComment()
+		case ch == '"' || ch == '\'':
+			sc.skipQuoted(ch)
+		case ch == '{':
+			sc.brace++
+			sc.pos++
+
+			if !sc.started {
+				sc.started = true
+				sc.base = sc.brace
+			}
+		case ch == '}':
+			sc.brace--
+			sc.pos++
+		case ch == '<':
+			sc.tag()
+		default:
+			sc.pos++
+		}
+	}
+
+	return sc.brace > sc.base || sc.tags > 0
+}
+
+func (sc *nestScanner) skipJSComment() {
+	c := sc.content
+	if c[sc.pos+1] == '/' {
+		for sc.pos < len(c) && c[sc.pos] != '\n' {
+			sc.pos++
+		}
+
+		return
+	}
+
+	if idx := strings.Index(c[sc.pos+2:], "*/"); idx >= 0 {
+		sc.pos += 2 + idx + 2
+
+		return
+	}
+
+	sc.pos = len(c)
+}
+
+// skipQuoted steps over a string literal, stopping at the line end so an
+// apostrophe in tag-region text cannot swallow the rest of the file.
+func (sc *nestScanner) skipQuoted(q byte) {
+	c := sc.content
+	sc.pos++
+
+	for sc.pos < len(c) && c[sc.pos] != '\n' {
+		if c[sc.pos] == q {
+			if sc.pos+1 < len(c) && c[sc.pos+1] == q {
+				sc.pos += 2
+
+				continue
+			}
+
+			sc.pos++
+
+			return
+		}
+
+		sc.pos++
+	}
+}
+
+func (sc *nestScanner) tag() {
+	c := sc.content
+	i := sc.pos + 1
+	closing := i < len(c) && c[i] == '/'
+
+	if closing {
+		i++
+	}
+
+	start := i
+	for i < len(c) && lex.IsIdent(c[i]) {
+		i++
+	}
+
+	sc.pos++
+
+	name := strings.ToLower(c[start:i])
+	if name == "cffunction" && !closing {
+		// A tag function's body is not wrapped in braces.
+		sc.started = true
+		sc.base = sc.brace
+	}
+
+	if !nestingTags[name] {
+		return
+	}
+
+	if closing {
+		sc.tags = max(sc.tags-1, 0)
+	} else {
+		sc.tags++
 	}
 }
 
@@ -202,32 +387,40 @@ func rhsArgSource(rhs, fnName string, line int, m *fileTaintMap) string {
 	return ""
 }
 
-// argIdentSource reports the function argument ident carries at useLine, and
-// whether it got there through a local variable rather than being the argument
-// itself. A parameter name stays tainted until a local assignment to that name
-// overwrites it with something clean.
-func argIdentSource(m *fileTaintMap, fnName, ident string, useLine int) (src string, viaVar bool) {
-	lower := strings.ToLower(ident)
-	if rest, ok := strings.CutPrefix(lower, "arguments."); ok && rest != "" {
-		return ident, false
-	}
-
-	lower = strings.TrimPrefix(lower, "local.")
-	lower = strings.TrimPrefix(lower, "variables.")
-
-	events := m.argEvents[fnName+"\x00"+lower]
-
-	var last *argEvent
+// lastArgEvent returns the latest event for key at or before useLine.
+func (m *fileTaintMap) lastArgEvent(key string, useLine int) *argEvent {
+	events := m.argEvents[key]
 
 	for i := len(events) - 1; i >= 0; i-- {
 		if events[i].line <= useLine {
-			last = &events[i]
-
-			break
+			return &events[i]
 		}
 	}
 
-	if !strings.Contains(lower, ".") && m.params[fnName][lower] {
+	return nil
+}
+
+// argIdentSource reports the function argument ident carries at useLine, and
+// whether it got there through a local variable rather than being the argument
+// itself. A bare parameter name stays tainted until a local assignment to that
+// name overwrites it with something clean; `local.x` and `variables.x` are
+// never the parameter, only a variable that may have been assigned from one.
+func argIdentSource(m *fileTaintMap, fnName, ident string, useLine int) (src string, viaVar bool) {
+	lower := strings.ToLower(ident)
+	if rest, ok := strings.CutPrefix(lower, "arguments."); ok && rest != "" {
+		if last := m.lastArgEvent(fnName+"\x00arguments."+rest, useLine); last != nil && !last.tainted {
+			return "", false
+		}
+
+		return ident, false
+	}
+
+	bare := lower
+	lower = strings.TrimPrefix(lower, "local.")
+	lower = strings.TrimPrefix(lower, "variables.")
+	last := m.lastArgEvent(fnName+"\x00"+lower, useLine)
+
+	if bare == lower && !strings.Contains(lower, ".") && m.params[fnName][lower] {
 		if last == nil {
 			return "arguments." + ident, false
 		}
