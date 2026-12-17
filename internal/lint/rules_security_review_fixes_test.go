@@ -380,11 +380,16 @@ func TestScriptScanScalesLinearly(t *testing.T) {
 		best := time.Duration(math.MaxInt64)
 
 		for range 3 {
-			start := time.Now()
+			start, runs := time.Now(), 0
 
-			runSecurityRule(t, "SECRET_IN_FORM_VALUE", "hang.cfm", src)
+			// Windows' clock is too coarse to time one small run.
+			for runs == 0 || time.Since(start) < 50*time.Millisecond {
+				runSecurityRule(t, "SECRET_IN_FORM_VALUE", "hang.cfm", src)
 
-			best = min(best, time.Since(start))
+				runs++
+			}
+
+			best = min(best, time.Since(start)/time.Duration(runs))
 		}
 
 		return best
