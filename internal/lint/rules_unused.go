@@ -398,27 +398,7 @@ func scanScriptTagCallForUnused(toks []parser.Token, startIdx, baseOffset int, a
 }
 
 func scanHashInterpolationsForUnused(text string, a *unusedFuncAnalysis) {
-	for i := 0; i < len(text); {
-		open := strings.IndexByte(text[i:], '#')
-		if open < 0 {
-			return
-		}
-
-		open += i
-		if open+1 < len(text) && text[open+1] == '#' {
-			i = open + 2
-
-			continue
-		}
-
-		closeRel := strings.IndexByte(text[open+1:], '#')
-		if closeRel < 0 {
-			return
-		}
-
-		expr := text[open+1 : open+1+closeRel]
-		i = open + 1 + closeRel + 1
-
+	forEachHashExpr(text, func(expr string, _ int) {
 		sc := parser.NewSourceScanner(expr)
 
 		var prev2, prev parser.Token
@@ -453,7 +433,7 @@ func scanHashInterpolationsForUnused(text string, a *unusedFuncAnalysis) {
 			prev2 = prev
 			prev = tok
 		}
-	}
+	})
 }
 
 func consumeHashArgumentsUse(argTok parser.Token, sc *parser.Scanner, a *unusedFuncAnalysis) (prev2, prev parser.Token) {

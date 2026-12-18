@@ -313,32 +313,12 @@ func collectPrivateMethodRefs[T interface {
 }
 
 func scanHashForTargets(text string, targets, used map[string]bool) {
-	for i := 0; i < len(text); {
-		open := strings.IndexByte(text[i:], '#')
-		if open < 0 {
-			return
-		}
-
-		open += i
-		if open+1 < len(text) && text[open+1] == '#' {
-			i = open + 2
-
-			continue
-		}
-
-		closeRel := strings.IndexByte(text[open+1:], '#')
-		if closeRel < 0 {
-			return
-		}
-
-		expr := text[open+1 : open+1+closeRel]
-		i = open + 1 + closeRel + 1
-
+	forEachHashExpr(text, func(expr string, _ int) {
 		sc := parser.NewSourceScanner(expr)
 		for {
 			tok := sc.NextSkipComments()
 			if tok.Kind == parser.TokEOF {
-				break
+				return
 			}
 
 			if tok.Kind == parser.TokIdent {
@@ -348,7 +328,7 @@ func scanHashForTargets(text string, targets, used map[string]bool) {
 				}
 			}
 		}
-	}
+	})
 }
 
 func isBuiltinBaseComponent(target string) bool {

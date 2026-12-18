@@ -31,9 +31,8 @@ func upTo(s string, end int) string {
 }
 
 var stringReaders = []reader{
+	{"parser.CFMLStringEnd", func(s string) string { return upTo(s, parser.CFMLStringEnd(s, 0)) }},
 	{"skipQuoted", func(s string) string { return upTo(s, skipQuoted(s, 0)) }},
-	{"readCFMLStringEnd", func(s string) string { return upTo(s, readCFMLStringEnd(s, 0)) }},
-	{"scanHashString", func(s string) string { return upTo(s, scanHashString(s, 1, s[0], 0)) }},
 	{"jsLiteral", func(s string) string {
 		_, _, next := jsLiteral(s, 0)
 
@@ -81,14 +80,14 @@ var parenReaders = []reader{
 }
 
 var hashReaders = []reader{
-	{"forEachHashExpression", func(s string) string {
+	{"extractHashExprs", func(s string) string { return strings.Join(extractHashExprs(s), " | ") }},
+	{"forEachHashExpr", func(s string) string {
 		var out []string
 
-		forEachHashExpression(s, func(e string, _ int) { out = append(out, e) })
+		forEachHashExpr(s, func(e string, _ int) { out = append(out, e) })
 
 		return strings.Join(out, " | ")
 	}},
-	{"extractHashExprs", func(s string) string { return strings.Join(extractHashExprs(s), " | ") }},
 	{"forEachStringHashExpr", func(s string) string {
 		var out []string
 
@@ -153,7 +152,6 @@ var attrReaders = []reader{
 }
 
 var commentReaders = []reader{
-	{"skipCFMLComment", func(s string) string { return upTo(s, skipCFMLComment(s, 0)) }},
 	{"parser.SkipCFMLComment", func(s string) string { return upTo(s, parser.SkipCFMLComment(s, 0)) }},
 }
 
@@ -181,14 +179,14 @@ func pin(t *testing.T, readers []reader, cases []pinned) {
 
 func TestScannersWhereAStringEnds(t *testing.T) {
 	pin(t, stringReaders, []pinned{
-		{"\"a\" x", []string{"\"a\"", "\"a\"", "\"a\"", "\"a\"", "\"a\"", "\"a\""}},
-		{"'a''b' x", []string{"'a''b'", "'a''b'", "'a''b'", "'a'", "'a'", "'a''b'"}},
-		{"\"a##b\" x", []string{"\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\""}},
-		{"\"#f(\"x\")#\" x", []string{"\"#f(\"", "\"#f(\"x\")#\"", "\"#f(\"x\")#\"", "\"#f(\"", "\"#f(\"", "\"#f(\"x\")#\""}},
-		{"\"a\\\"b\" x", []string{"\"a\\\"", "\"a\\\"", "\"a\\\"", "\"a\\\"b\"", "\"a\\\"b\"", "\"a\\\""}},
-		{"\"two\nlines\" x", []string{"\"two\nlines\"", "\"two\nlines\"", "-", "\"two", "\"two\nlines\"", "\"two\nlines\""}},
-		{"\"a#b\" x", []string{"\"a#b\"", "\"a#b\" x", "-", "\"a#b\"", "\"a#b\"", "\"a#b\""}},
-		{"\"open", []string{"-", "\"open", "-", "\"open", "\"open", "\"open"}},
+		{"\"a\" x", []string{"\"a\"", "\"a\"", "\"a\"", "\"a\"", "\"a\""}},
+		{"'a''b' x", []string{"'a''b'", "'a''b'", "'a'", "'a'", "'a''b'"}},
+		{"\"a##b\" x", []string{"\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\""}},
+		{"\"#f(\"x\")#\" x", []string{"\"#f(\"x\")#\"", "\"#f(\"", "\"#f(\"", "\"#f(\"", "\"#f(\"x\")#\""}},
+		{"\"a\\\"b\" x", []string{"\"a\\\"", "\"a\\\"", "\"a\\\"b\"", "\"a\\\"b\"", "\"a\\\""}},
+		{"\"two\nlines\" x", []string{"\"two\nlines\"", "\"two\nlines\"", "\"two", "\"two\nlines\"", "\"two\nlines\""}},
+		{"\"a#b\" x", []string{"\"a#b\"", "\"a#b\"", "\"a#b\"", "\"a#b\"", "\"a#b\""}},
+		{"\"open", []string{"-", "-", "\"open", "\"open", "\"open"}},
 	})
 }
 
@@ -209,9 +207,9 @@ func TestScannersWhatIsInterpolated(t *testing.T) {
 	pin(t, hashReaders, []pinned{
 		{"#a# and #b#", []string{"a | b", "a | b", "a | b", "a | b"}},
 		{"##a## #b#", []string{"b", "b", "b", "b"}},
-		{"#f(\"#\")#", []string{"f(\"", "f(\"#\")", "f(\"#\")", "f(\"#\")"}},
-		{"#a[\"#i#\"]#", []string{"a[\" | \"]", "a[\"#i#\"]", "a[\"#i#\"]", "a[\"#i#\"]"}},
-		{"#f(x, '##')#", []string{"f(x, ' | ')", "f(x, '##')", "f(x, '##')", "f(x, '##')"}},
+		{"#f(\"#\")#", []string{"f(\"#\")", "f(\"#\")", "f(\"#\")", "f(\"#\")"}},
+		{"#a[\"#i#\"]#", []string{"a[\"#i#\"]", "a[\"#i#\"] | i", "a[\"#i#\"]", "a[\"#i#\"]"}},
+		{"#f(x, '##')#", []string{"f(x, '##')", "f(x, '##')", "f(x, '##')", "f(x, '##')"}},
 		{"#a# #b", []string{"a", "a", "a", "a"}},
 		{"# #", []string{"", "", "", ""}},
 		{"#f(\")\")# #c#", []string{"f(\")\") | c", "f(\")\") | c", "f(\")\") | c", "f(\")\") | c"}},
@@ -246,11 +244,11 @@ func TestScannersWhatAnAttributeHolds(t *testing.T) {
 
 func TestScannersWhereACommentEnds(t *testing.T) {
 	pin(t, commentReaders, []pinned{
-		{"<!--- a ---> x", []string{"<!--- a --->", "<!--- a --->"}},
-		{"<!--- <!--- b ---> ---> x", []string{"<!--- <!--- b ---> --->", "<!--- <!--- b ---> --->"}},
-		{"<!----> x", []string{"<!----> x", "<!----> x"}},
-		{"<!---- a ----> x", []string{"<!---- a ---->", "<!---- a ---->"}},
-		{"<!--- a <!----> ---> x", []string{"<!--- a <!----> ---> x", "<!--- a <!----> ---> x"}},
-		{"<!--- open", []string{"<!--- open", "<!--- open"}},
+		{"<!--- a ---> x", []string{"<!--- a --->"}},
+		{"<!--- <!--- b ---> ---> x", []string{"<!--- <!--- b ---> --->"}},
+		{"<!----> x", []string{"<!----> x"}},
+		{"<!---- a ----> x", []string{"<!---- a ---->"}},
+		{"<!--- a <!----> ---> x", []string{"<!--- a <!----> ---> x"}},
+		{"<!--- open", []string{"<!--- open"}},
 	})
 }

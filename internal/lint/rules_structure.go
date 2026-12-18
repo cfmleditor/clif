@@ -1033,16 +1033,16 @@ func appendHashExprs(pieces []codePiece, text string, base int) []codePiece {
 			continue
 		}
 
-		end := skipHashExprInString(text, i+1)
-		if end <= i+1 || text[end-1] != '#' {
+		end, _ := parser.HashExprEnd(text, i)
+		if end < 0 {
 			break
 		}
 
-		if expr := text[i+1 : end-1]; strings.TrimSpace(expr) != "" {
+		if expr := text[i+1 : end]; strings.TrimSpace(expr) != "" {
 			pieces = append(pieces, codePiece{expr, base + i + 1})
 		}
 
-		i = end
+		i = end + 1
 	}
 
 	return pieces

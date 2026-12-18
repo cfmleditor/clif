@@ -838,7 +838,11 @@ func scanCFMLScriptTokens(text string) []parser.Token {
 			continue
 		}
 
-		end := readCFMLStringEnd(text, qIdx)
+		end := parser.CFMLStringEnd(text, qIdx)
+		if end < 0 {
+			end = len(text)
+		}
+
 		toks = append(toks, parser.Token{
 			Kind:   parser.TokString,
 			Value:  text[qIdx:end],
@@ -879,63 +883,6 @@ func findNextQuoteOrComment(s string, start int) int {
 	return -1
 }
 
-// readCFMLStringEnd returns the byte offset just past the closing quote of the
-// CFML string literal starting at start, handling doubled-quote escapes and
-// nested hash expressions that may contain inner quotes.
-func readCFMLStringEnd(s string, start int) int {
-	quote := s[start]
-	i := start + 1
-
-	for i < len(s) {
-		c := s[i]
-		if c == quote {
-			if i+1 < len(s) && s[i+1] == quote {
-				i += 2
-
-				continue
-			}
-
-			return i + 1
-		}
-
-		if c == '#' {
-			if i+1 < len(s) && s[i+1] == '#' {
-				i += 2
-
-				continue
-			}
-
-			i = skipHashExprInString(s, i+1)
-
-			continue
-		}
-
-		i++
-	}
-
-	return len(s)
-}
-
-func skipHashExprInString(s string, start int) int {
-	i := start
-	for i < len(s) {
-		c := s[i]
-		if c == '#' {
-			return i + 1
-		}
-
-		if c == '"' || c == '\'' {
-			i = readCFMLStringEnd(s, i)
-
-			continue
-		}
-
-		i++
-	}
-
-	return len(s)
-}
-
 // forEachStringHashExpr invokes fn for each unescaped `#expr#` interpolation
 // inside a CFML string literal token, passing the expression text and its byte
 // offset relative to tok.Offset while respecting nested quotes inside `#...#`.
@@ -962,17 +909,17 @@ func forEachStringHashExpr(tok parser.Token, fn func(expr string, relOff int)) {
 			continue
 		}
 
-		end := skipHashExprInString(inner, i+1)
-		if end <= i+1 || inner[end-1] != '#' {
+		end, _ := parser.HashExprEnd(inner, i)
+		if end < 0 {
 			return
 		}
 
-		expr := inner[i+1 : end-1]
+		expr := inner[i+1 : end]
 		if strings.TrimSpace(expr) != "" {
 			fn(expr, 1+i+1)
 		}
 
-		i = end
+		i = end + 1
 	}
 }
 
@@ -1883,17 +1830,17 @@ func scanTagHashesForScope(text string, baseOffset int, cfoutputDepth *int, a *f
 			continue
 		}
 
-		end := skipHashExprInString(text, i+1)
-		if end <= i+1 || text[end-1] != '#' {
+		end, _ := parser.HashExprEnd(text, i)
+		if end < 0 {
 			return
 		}
 
-		expr := text[i+1 : end-1]
+		expr := text[i+1 : end]
 		if strings.TrimSpace(expr) != "" {
 			scanScriptBodyScope(expr, baseOffset+i+1, a)
 		}
 
-		i = end
+		i = end + 1
 	}
 }
 
@@ -2026,17 +1973,17 @@ func scanHashExprsInRange(text string, baseOffset int, a *funcScopeAnalysis) {
 			continue
 		}
 
-		end := skipHashExprInString(text, i+1)
-		if end <= i+1 || text[end-1] != '#' {
+		end, _ := parser.HashExprEnd(text, i)
+		if end < 0 {
 			return
 		}
 
-		expr := text[i+1 : end-1]
+		expr := text[i+1 : end]
 		if strings.TrimSpace(expr) != "" {
 			scanScriptBodyScope(expr, baseOffset+i+1, a)
 		}
 
-		i = end
+		i = end + 1
 	}
 }
 
