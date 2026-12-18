@@ -290,30 +290,9 @@ func findMatchingCloseTagLine(lines []string, startLine, startCol int, tagName s
 }
 
 func isSelfClosingTagOnLine(line string, from int) bool {
-	var quote byte
+	at := findMarkupTagEnd(line, from)
 
-	for i := from; i < len(line); i++ {
-		c := line[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-
-			continue
-		}
-
-		if c == '"' || c == '\'' {
-			quote = c
-
-			continue
-		}
-
-		if c == '>' {
-			return i > from && line[i-1] == '/'
-		}
-	}
-
-	return false
+	return at > from && line[at-1] == '/'
 }
 
 func isScriptComponentHeader(low string) bool {
