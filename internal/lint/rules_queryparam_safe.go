@@ -840,16 +840,15 @@ func rhsAt(s string, inTag bool) string {
 	depth := 0
 
 	for i := 0; i < len(s); i++ {
-		c := s[i]
+		if next := parser.SkipOpaque(s, i); next < 0 {
+			return s // unbalanced: let the caller reject it
+		} else if next > i {
+			i = next - 1
 
-		switch c {
-		case '"', '\'':
-			j := skipQuoted(s, i)
-			if j < 0 {
-				return s // unbalanced: let the caller reject it
-			}
+			continue
+		}
 
-			i = j - 1
+		switch s[i] {
 		case '(', '[', '{':
 			depth++
 		case ')', ']', '}':
@@ -1028,14 +1027,15 @@ func splitOperands(expr string) ([]string, bool) {
 	)
 
 	for i := 0; i < len(expr); i++ {
-		switch c := expr[i]; c {
-		case '"', '\'':
-			j := skipQuoted(expr, i)
-			if j < 0 {
-				return nil, false
-			}
+		if next := parser.SkipOpaque(expr, i); next < 0 {
+			return nil, false
+		} else if next > i {
+			i = next - 1
 
-			i = j - 1
+			continue
+		}
+
+		switch expr[i] {
 		case '(', '[':
 			depth++
 		case ')', ']':
@@ -1158,12 +1158,14 @@ func splitArgs(s string) []string {
 		last  int
 	)
 
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
+		if next := parser.SkipOpaque(s, i); next > i {
+			i = next
+
+			continue
+		}
+
 		switch s[i] {
-		case '"', '\'':
-			if j := skipQuoted(s, i); j > 0 {
-				i = j - 1
-			}
 		case '(', '[', '{':
 			depth++
 		case ')', ']', '}':
@@ -1174,6 +1176,8 @@ func splitArgs(s string) []string {
 				last = i + 1
 			}
 		}
+
+		i++
 	}
 
 	if strings.TrimSpace(s[last:]) != "" || len(out) > 0 {

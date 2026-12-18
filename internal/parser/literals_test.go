@@ -54,3 +54,26 @@ func TestHashExprEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestClosingParen(t *testing.T) {
+	for in, want := range map[string]string{
+		`(a(b)) x`:             `(a(b))`,
+		`(f(")")) x`:           `(f(")"))`,
+		`("#g(")")#") x`:       `("#g(")")#")`,
+		`(a /* ) */ b) x`:      `(a /* ) */ b)`,
+		"(a // )\n b) x":       "(a // )\n b)",
+		`(a <!--- ) ---> b) x`: `(a <!--- ) ---> b)`,
+		`("http://x") y`:       `("http://x")`,
+		`(a`:                   "",
+		`("open)`:              "",
+	} {
+		got := ""
+		if end := ClosingParen(in, 0); end >= 0 {
+			got = in[:end+1]
+		}
+
+		if got != want {
+			t.Errorf("ClosingParen(%q) read %q, want %q", in, got, want)
+		}
+	}
+}
