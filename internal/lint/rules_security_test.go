@@ -62,6 +62,8 @@ h = hash(pwd, "MD5");
 		"HARDCODED_PERMISSION":        true,
 		"SECRET_IN_FORM_VALUE":        true,
 		"WINDOW_OPEN_NO_NOOPENER":     true,
+		"CSRF_MISSING_TOKEN":          true,
+		"CSRF_MISSING_FORM_TOKEN":     true,
 	}
 
 	registered := make(map[string]Rule)

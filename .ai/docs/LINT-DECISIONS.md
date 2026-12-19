@@ -690,3 +690,15 @@ tag functions (`span.Params < 0`).
 - `LEGACY_XSS_ENCODER` (`INFO`) flags `htmlEditFormat`, `htmlCodeFormat`, `jsStringFormat`, and `urlEncodedFormat` in favor of ESAPI `encodeFor*` equivalents as a separate opt-in migration rule.
 
 **Tests:** `TestSecurityGap_XSSPartialExpressionMasking`, `TestSecurityGap_XSSWrongEncodingContext`, `TestSecurityGap_LegacyXSSEncoder`.
+
+## CSRF_MISSING_TOKEN and CSRF_MISSING_FORM_TOKEN: opt-in CSRF verification heuristics
+
+**Rules:** `CSRF_MISSING_TOKEN` (`OptIn: true`, `DefaultSeverity: "WARNING"`), `CSRF_MISSING_FORM_TOKEN` (`OptIn: true`, `DefaultSeverity: "INFO"`) (`rules_security_csrf.go`, marked `SECURITY` in `report/sonar.go`).
+
+**Decision:**
+- Off by default because many applications enforce CSRF protection centrally (interceptors, web-application firewalls, or base controllers).
+- `CSRF_MISSING_TOKEN` flags state-changing entry points without a CSRF token check in reach: ColdBox handler actions restricted to POST/PUT/PATCH/DELETE via `this.allowedMethods`, Wheels controller actions verified for POST/PUT/PATCH/DELETE via `verifies()`, `remote` functions that perform a state-changing write or lack a read-only name prefix (`get`/`list`/`find`/etc.), and `.cfm` templates that process `form.` or mutating `cgi.request_method` alongside a state-changing write (`<cfquery>`/`queryExecute` DML, mutating `<cffile>`/`file*`, `entitySave`/`entityDelete`, `ormFlush`).
+- Recognizes built-in `csrfVerifyToken()`, `cbcsrf` (`verifycsrf` component/function annotations, `csrfVerify()`, `cbcsrf.verify()`, and `enableAutoVerifier: true` in `config/ColdBox.cfc`), ColdBox `preHandler` verifiers, Wheels `protectFromForgery()` (in `config()` or parent `controllers/Controller.cfc`), and configurable `CSRFChecker.verifiers` / `CSRFChecker.globalProtection`.
+- `CSRF_MISSING_FORM_TOKEN` flags HTML `<form>` and `<cfform>` tags with an explicit mutating `method` (`POST`/`PUT`/`PATCH`/`DELETE`) whose body contains no CSRF token helper (`csrfGenerateToken()`, `csrf()`, `csrfField()`, `csrfToken()`, `authenticityTokenField()`, or `CSRFChecker.formHelpers`) and no CSRF-named `<input>`.
+
+**Tests:** `TestCSRFMissingToken_ColdBoxAllowedMethods`, `TestCSRFMissingToken_WheelsController`, `TestCSRFMissingToken_RemoteFunctionsAndCustomVerifier`, `TestCSRFMissingToken_MutatingCFM`, `TestCSRFMissingFormToken`.
