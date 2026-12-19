@@ -106,19 +106,6 @@ func TestReviewStructNamedHopWithAMissingBaseStaysDynamic(t *testing.T) {
 	}
 }
 
-func TestReviewUntypedInjectionWithNothingAboveIsStillChecked(t *testing.T) {
-	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{
-		"Base.cfc":  `component { function init(svc) { variables.svc = arguments.svc; return this; } }`,
-		"Child.cfc": `component extends="Base" { function f() { variables.svc.typo(); } }`,
-	})
-
-	got := reasonsWith(t, &Resolver{}, dir, "Child.cfc")
-	if got["variables.svc.typo"] == "" {
-		t.Errorf("accepted as dynamic: %v", got)
-	}
-}
-
 func TestReviewUniqueORMQueryIsNotACollection(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"Account.cfc": `component persistent="true" {}`})

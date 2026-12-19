@@ -471,6 +471,10 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 		pos = closeEnd
 		lineNum = endLine
 
+		if openTok == "<!---" {
+			body = outsideNested(body, openTok)
+		}
+
 		if !strings.Contains(body, "@CFLintIgnore") {
 			continue
 		}
@@ -486,6 +490,25 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 
 		tag, fw, targetEnd := s.addNextNonBlank(lines, endLine, codes)
 		s.updateBlockDirectives(startLine, endLine, codes, tag, fw, max(endLine, targetEnd))
+	}
+}
+
+// outsideNested is a CFML comment's own text, without the comments nested in
+// it. A directive in one of those is that comment's: a block of commented-out
+// code holding one directs nothing at the code after the block.
+func outsideNested(body, open string) string {
+	var out strings.Builder
+
+	for {
+		at := strings.Index(body, open)
+		if at < 0 {
+			out.WriteString(body)
+
+			return out.String()
+		}
+
+		out.WriteString(body[:at])
+		body = body[parser.SkipCFMLComment(body, at):]
 	}
 }
 
