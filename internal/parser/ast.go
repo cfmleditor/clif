@@ -750,7 +750,14 @@ func (r *Resolver) IsSoft() bool {
 		return true
 	}
 
-	return strings.EqualFold(r.Prefix, "createObject") && strings.Contains(strings.ToLower(r.Match), "java")
+	if !strings.EqualFold(r.Prefix, "createObject") {
+		return false
+	}
+
+	// The type argument, not any mention: "javaloader.$1" is a component.
+	match := strings.ToLower(r.Match)
+
+	return strings.Contains(match, `"java"`) || strings.Contains(match, `'java'`)
 }
 
 // noteSoft records comp as produced by r, when r is soft.

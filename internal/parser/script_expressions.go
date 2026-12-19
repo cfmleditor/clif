@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // readNewComponent reads the component path after "new" keyword, and
@@ -152,7 +153,9 @@ func (p *scriptParser) skipInlineComponentAttrs() bool {
 // can use one only when the workspace confirms the qualified component.
 func (p *scriptParser) parseImport() {
 	tok := p.sc.NextSkipComments()
-	if tok.Kind == TokIdent && strings.EqualFold(tok.Value, "java") && p.sc.PeekSkipComments().Kind == TokColon {
+	java := tok.Kind == TokIdent && strings.EqualFold(tok.Value, "java") && p.sc.PeekSkipComments().Kind == TokColon
+
+	if java {
 		p.sc.NextSkipComments() // consume ':'
 		tok = p.sc.NextSkipComments()
 	}
@@ -191,6 +194,12 @@ func (p *scriptParser) parseImport() {
 
 	if p.imports == nil {
 		p.imports = make(map[string]string, 4)
+	}
+
+	// A JDK class is accepted by its path; any other Java class has no CFC
+	// to find, as with a quoted import.
+	if java && !lex.HasPrefixFold(path, "java.") && !lex.HasPrefixFold(path, "javax.") {
+		path = "$any"
 	}
 
 	p.imports[strings.ToLower(last)] = path
