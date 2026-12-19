@@ -151,3 +151,30 @@ func TestReviewQueryTextAssignedTwiceIsNotOneLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewSuperReturnReadsTheWholeBody(t *testing.T) {
+	for src, want := range map[string]bool{
+		`return super.get();`:                                             true,
+		`if (c) return super.get(); return "";`:                           false,
+		`if (c) return super.get(); return x`:                             false,
+		`var f = function() { return 1; }; return super.get();`:           true,
+		`var f = (x) => { return x; }; return super.get();`:               true,
+		`var o = x.return; return super.get();`:                           true,
+		`var f = function(a) { return a; }; var y = 1; return this.get()`: false,
+	} {
+		if got := bodyReturnsSuperSameMethod(allTokens(src), "get"); got != want {
+			t.Errorf("%s: %v", src, got)
+		}
+	}
+}
+
+func TestReviewReturnedMapNameSkipsNestedReturns(t *testing.T) {
+	for _, src := range []string{
+		`variables.all.each((k) => { return k; }); return variables.all;`,
+		`var x = obj.return; return variables.all;`,
+	} {
+		if name, field := returnedSimpleMapName(allTokens(src)); name != "all" || !field {
+			t.Errorf("%s: %q %v", src, name, field)
+		}
+	}
+}

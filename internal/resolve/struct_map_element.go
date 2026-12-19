@@ -179,22 +179,13 @@ func matchesStructMapKeyWrite(target, name string, isField bool) bool {
 // `this.<name>`.
 func returnedSimpleMapName(body []parser.Token) (name string, isField bool) {
 	for i := 0; i+1 < len(body); i++ {
-		if body[i].Kind == parser.TokIdent && strings.EqualFold(body[i].Value, "function") {
-			j := i + 1
-			for j < len(body) && body[j].Kind != parser.TokLBrace {
-				j++
-			}
+		if end, ok := closureEnd(body, i); ok {
+			i = end
 
-			if j < len(body) {
-				if end := producerGroupEnd(body, j, parser.TokLBrace, parser.TokRBrace); end >= 0 {
-					i = end
-
-					continue
-				}
-			}
+			continue
 		}
 
-		if body[i].Kind != parser.TokIdent || !strings.EqualFold(body[i].Value, "return") {
+		if !isReturnKeyword(body, i) {
 			continue
 		}
 
