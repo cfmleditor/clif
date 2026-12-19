@@ -253,29 +253,27 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		docItems, inDocBlock = s.docBlockItems(content, params)
 	}
 
-	compCtx, routeCtx := s.completionStringContexts(content, params, cc, hasDoc, inDocBlock)
+	strCtx := s.completionStringContexts(content, params, cc, hasDoc, inDocBlock)
 
 	switch {
 	case inDocBlock:
 		items = docItems
-	case routeCtx.mode != routeCompNone:
-		items = s.routeCompletionItems(params.Position, content, routeCtx)
+	case strCtx.route.mode != routeCompNone:
+		items = s.routeCompletionItems(params.Position, content, strCtx.route)
+	case strCtx.setting.mode != settingCompNone:
+		items = s.settingCompletionItems(params.Position, content, strCtx.setting)
 	case cc.inHashExpr:
-		// `#users.` after a query the page declares offers its columns.
-		if cc.triggeredByDot && hasDoc {
-			line := int(params.Position.Line)
-			if cols := s.queryColumnItems(params.TextDocument.URI, content, parser.WordBeforeDot(content, line, char), line, char); len(cols) > 0 {
-				items = cols
+		if cols := s.hashExprDotItems(params, cc, content, hasDoc); len(cols) > 0 {
+			items = cols
 
-				break
-			}
+			break
 		}
 
 		items = s.completionFromCache(params.TextDocument.URI, int(params.Position.Line))
 		useSnippetDefault = true
-	case compCtx.kind != componentPathNone:
-		if compCtx.kind == componentPathCFC {
-			items = s.componentPathItems(params.Position, content, compCtx)
+	case strCtx.comp.kind != componentPathNone:
+		if strCtx.comp.kind == componentPathCFC {
+			items = s.componentPathItems(params.Position, content, strCtx.comp)
 		}
 	case cc.inAttrValue:
 		if CompletionAttributes {
@@ -324,7 +322,9 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 			items = tagNameItems()
 		}
 	case cc.triggeredByDot && hasDoc:
-		if CompletionDotMethods {
+		if modItems := s.moduleSettingDotCompletion(content, int(params.Position.Line), char); len(modItems) > 0 {
+			items = modItems
+		} else if CompletionDotMethods {
 			t1 := time.Now()
 
 			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), char); len(methods) > 0 {
@@ -362,6 +362,19 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	}
 
 	return items, useSnippetDefault
+}
+
+func (s *Server) hashExprDotItems(params *protocol.CompletionParams, cc *completionContext, content string, hasDoc bool) []protocol.CompletionItem {
+	if !cc.triggeredByDot || !hasDoc {
+		return nil
+	}
+
+	line := int(params.Position.Line)
+	if modItems := s.moduleSettingDotCompletion(content, line, cc.char); len(modItems) > 0 {
+		return modItems
+	}
+
+	return s.queryColumnItems(params.TextDocument.URI, content, parser.WordBeforeDot(content, line, cc.char), line, cc.char)
 }
 
 // scopeArgumentsCompletion returns the declared arguments for the enclosing function.

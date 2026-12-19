@@ -122,18 +122,20 @@ type Server struct {
 	// diag holds every diagnostic this session has published, per file and
 	// source; see diagnostics.go.
 	diag                  diagnosticStore
-	exporting             sync.Map              // report kinds with an export running (see handleExport)
-	resolverMu            sync.Mutex            // guards resolver, cachedResolvers, cachedResolverSet
-	routeMu               sync.Mutex            // guards cachedRoutes
-	cachedRoutes          *route.Resolver       // memoised; dropped by invalidateRoutes
-	routeScanKey          string                // content hash the scan below was taken from
-	routeScanRefs         []route.Ref           // memoised whole-document scan; see routeLinks
-	cachedResolvers       []parser.Resolver     // cached parser.Resolver slice
-	cachedResolverSet     *parser.ResolverSet   // pre-grouped for fast matching
-	resolversBuilt        bool                  // buildResolvers has run since the last invalidation, even if it found no rules
-	ConfigPath            string                // the .clif.json the daemon configured this session from, if any
-	changeCount           map[uri.URI]int       // rapid change counter per file
-	changeWindowStart     map[uri.URI]time.Time // start of current rapid-change window
+	exporting             sync.Map                // report kinds with an export running (see handleExport)
+	resolverMu            sync.Mutex              // guards resolver, cachedResolvers, cachedResolverSet
+	routeMu               sync.Mutex              // guards cachedRoutes
+	cachedRoutes          *route.Resolver         // memoised; dropped by invalidateRoutes
+	settingsMu            sync.Mutex              // guards cachedSettings
+	cachedSettings        *frameworkSettingsIndex // memoised; dropped by invalidateFrameworkSettings
+	routeScanKey          string                  // content hash the scan below was taken from
+	routeScanRefs         []route.Ref             // memoised whole-document scan; see routeLinks
+	cachedResolvers       []parser.Resolver       // cached parser.Resolver slice
+	cachedResolverSet     *parser.ResolverSet     // pre-grouped for fast matching
+	resolversBuilt        bool                    // buildResolvers has run since the last invalidation, even if it found no rules
+	ConfigPath            string                  // the .clif.json the daemon configured this session from, if any
+	changeCount           map[uri.URI]int         // rapid change counter per file
+	changeWindowStart     map[uri.URI]time.Time   // start of current rapid-change window
 	mappingJSONFiles      map[string]bool
 	mappingJSONDirs       map[string]bool
 	discoveryDependencies *resolve.DiscoveryDependencies
@@ -783,11 +785,14 @@ func (s *Server) getDocument(docURI uri.URI) (string, bool) {
 
 func (s *Server) setDocument(docURI uri.URI, content string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	s.documents[docURI] = content
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
+	s.mu.Unlock()
+
+	if isFrameworkSettingsFile(cfpath.FromURI(string(docURI))) {
+		s.invalidateFrameworkSettings()
+	}
 }
 
 // setCROnly records whether the document as opened ended its lines with a
@@ -833,9 +838,12 @@ func (s *Server) removeDocument(docURI uri.URI) {
 	s.setCROnly(docURI, false)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	delete(s.documents, docURI)
+	s.mu.Unlock()
+
+	if isFrameworkSettingsFile(cfpath.FromURI(string(docURI))) {
+		s.invalidateFrameworkSettings()
+	}
 }
 
 // editorRoots is a snapshot of the roots the client reported.
