@@ -853,8 +853,6 @@ func (x *requestParamIndex) forPage(base string) map[string]bool {
 	return x.params[strings.ToLower(base)]
 }
 
-var requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
-
 // findFormAttr is the value of a form control's attribute when it is a plain
 // word, and "" otherwise.
 func findFormAttr(attrs, name string) string {
@@ -943,6 +941,9 @@ func pageLinks(s string) iter.Seq2[string, string] {
 func pageNameByte(b byte) bool {
 	return b == '_' || b == '-' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
+
+// requestIndexKey is what a resolver keeps the index under.
+type requestIndexKey struct{}
 
 type requestIndexEntry struct {
 	once sync.Once
@@ -1037,7 +1038,7 @@ func formFields(body string, idFields map[string]bool) []string {
 // the index it built first; a page linked anew is seen when the server
 // restarts.
 func requestParamIndexFor(res *resolve.Resolver, file string) *requestParamIndex {
-	v, _ := requestIndexes.LoadOrStore(res, &requestIndexEntry{})
+	v := res.Attached(requestIndexKey{}, func() any { return &requestIndexEntry{} })
 	e, _ := v.(*requestIndexEntry)
 
 	e.once.Do(func() {
@@ -1056,11 +1057,18 @@ func buildRequestParamIndex(res *resolve.Resolver, roots []string) *requestParam
 	idx := &requestParamIndex{params: map[string]map[string]bool{}}
 	add := func(page, name string) {
 		page = strings.ToLower(page)
-		if idx.params[page] == nil {
-			idx.params[page] = map[string]bool{}
+
+		names := idx.params[page]
+		if names == nil {
+			// Cloned, as name is below: both are slices of a whole file's
+			// text, which keeping one of them would keep.
+			names = map[string]bool{}
+			idx.params[strings.Clone(page)] = names
 		}
 
-		idx.params[page][strings.ToLower(name)] = true
+		if name = strings.ToLower(name); !names[name] {
+			names[strings.Clone(name)] = true
+		}
 	}
 
 	keep := func(p string) bool {
@@ -1701,7 +1709,7 @@ func forEachParallel(n int, fn func(i int)) {
 	for range min(max(runtime.GOMAXPROCS(0), 1), n) {
 		wg.Go(func() {
 			for i := int(next.Add(1) - 1); i < n; i = int(next.Add(1) - 1) {
-				fn(i)
+				recovering("lint workspace scan panic", "", func() { fn(i) })
 			}
 		})
 	}

@@ -25,7 +25,7 @@ type NativeRunner struct {
 	minSeverity     string
 	minRank         int
 	version         string
-	resolver        *resolve.Resolver
+	resolver        func() *resolve.Resolver
 	configOverrides ConfigOverrides
 	// cfmlEngine is .clif.json's cfmlEngine, normalized; see SetCFMLEngine.
 	cfmlEngine string
@@ -73,7 +73,13 @@ func (n *NativeRunner) SetAudit(codes []string, noSuppress bool) {
 // lint rules (INVALID_EXTENDS_TARGET, INVALID_IMPLEMENTS_TARGET,
 // MISSING_INTERFACE_METHOD) can resolve component and interface targets.
 func (n *NativeRunner) SetResolver(r *resolve.Resolver) {
-	n.resolver = r
+	n.resolver = func() *resolve.Resolver { return r }
+}
+
+// SetResolverSource is SetResolver for a caller whose resolver is replaced as
+// it runs: source is asked as each lint starts.
+func (n *NativeRunner) SetResolverSource(source func() *resolve.Resolver) {
+	n.resolver = source
 }
 
 // SetRuleOverrides configures per-rule overrides (from .clif.json linting.rules)
@@ -167,6 +173,14 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 	}
 	rules := n.registry.Rules()
 
+	// One resolver for the whole run, the current one: an editor's session
+	// replaces its resolver when the configuration or an Application.cfc
+	// changes.
+	var res *resolve.Resolver
+	if n.resolver != nil {
+		res = n.resolver()
+	}
+
 	workers := min(max(runtime.GOMAXPROCS(0), 1), count)
 	jobs := make(chan int, count)
 
@@ -227,9 +241,7 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 					return
 				}
 
-				content := normalizeLineBreaks(raw)
-				issues, pf := n.lintOne(file, content, rc, rules)
-				lines := countLines(content)
+				issues, pf, lines := n.lintFile(file, raw, rc, rules, res)
 
 				mu.Lock()
 				run.TotalFiles++
@@ -251,7 +263,13 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 	}
 
 	for _, pf := range pendingFiles {
-		run.Issues = append(run.Issues, n.settlePendingFile(pf)...)
+		var settled []report.RunIssue
+
+		if p := recovering("lint panic", pf.filePath, func() { settled = n.settlePendingFile(pf) }); p != nil {
+			settled = []report.RunIssue{pluginError(pf.filePath, "rule "+UnresolvedCode, p)}
+		}
+
+		run.Issues = append(run.Issues, settled...)
 	}
 
 	sortRunIssues(run.Issues)
@@ -339,12 +357,28 @@ type pendingLintFile struct {
 	postPass      []Rule
 }
 
-func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) ([]report.RunIssue, *pendingLintFile) {
+// lintFile is lintOne and the file's line count. What a rule raises is
+// recovered rule by rule; this recovers what the file's reading does around
+// them.
+func (n *NativeRunner) lintFile(file string, raw []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver) (issues []report.RunIssue, pf *pendingLintFile, lines int) {
+	p := recovering("lint panic", file, func() {
+		content := normalizeLineBreaks(raw)
+		issues, pf = n.lintOne(file, content, rc, rules, res)
+		lines = countLines(content)
+	})
+	if p != nil {
+		return []report.RunIssue{pluginError(file, "lint", p)}, nil, 0
+	}
+
+	return issues, pf, lines
+}
+
+func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver) ([]report.RunIssue, *pendingLintFile) {
 	fc := &FileContext{
 		Path:         filePath,
 		Content:      content,
 		RC:           rc,
-		Resolver:     n.resolver,
+		Resolver:     res,
 		CFMLEngine:   n.cfmlEngine,
 		Unresolved:   n.unresolved,
 		deferPending: true,
@@ -376,7 +410,17 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 			unresolvedSev = sev
 		}
 
-		issues := rule.Check(fc)
+		var issues []report.Issue
+
+		if p := recovering("lint rule panic: "+rule.Code, filePath, func() { issues = rule.Check(fc) }); p != nil {
+			// It did not run, so a suppression of it is not an unused one.
+			delete(fc.ranRules, rule.Code)
+
+			out = append(out, pluginError(filePath, "rule "+rule.Code, p))
+
+			return
+		}
+
 		for i := range issues {
 			out = append(out, n.collectIssue(filePath, rc, suppressions, rule.Code, sev, &issues[i])...)
 		}
@@ -442,7 +486,14 @@ func (n *NativeRunner) settlePendingFile(pf *pendingLintFile) []report.RunIssue 
 			continue
 		}
 
-		issues := rule.Check(fc)
+		var issues []report.Issue
+
+		if p := recovering("lint rule panic: "+rule.Code, pf.filePath, func() { issues = rule.Check(fc) }); p != nil {
+			out = append(out, pluginError(pf.filePath, "rule "+rule.Code, p))
+
+			continue
+		}
+
 		for i := range issues {
 			out = append(out, n.collectIssue(pf.filePath, pf.rc, pf.suppressions, rule.Code, sev, &issues[i])...)
 		}

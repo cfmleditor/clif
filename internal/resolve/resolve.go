@@ -91,6 +91,7 @@ type Resolver struct {
 	tagSitesBuild   sync.Mutex        // one customTagSites build at a time
 	exprKeys        []string          // ExpressionMappings' keys in the order they apply
 	resolverSets    sync.Map          // resolverSetKey → *parser.ResolverSet, every parse with that slice sharing it (parseResolverSet)
+	attached        sync.Map          // what other packages keep with the resolver (Attached)
 	mappingsKey     string            // a view's callerMappings as a key; see leafSubclasses
 	beanPathsCache  map[string]string // merged application/configured bean roots
 	diOnce          sync.Once

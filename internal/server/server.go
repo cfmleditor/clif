@@ -378,8 +378,10 @@ func (s *Server) initLinter() {
 
 	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
-	// Indexing may be building the resolver now, so ask for it under its lock.
-	lint.AttachResolver(runner, s.getResolver())
+	// Asked for at each lint, not once: the session's resolver is dropped and
+	// rebuilt as its configuration changes, and a linter holding the first
+	// went on answering from it.
+	lint.AttachResolverSource(runner, s.getResolver)
 	lint.AttachUnresolvedChecker(runner, s.unresolvedChecker())
 	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
 		Includes:     s.LintIncludes,
