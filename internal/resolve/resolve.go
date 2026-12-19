@@ -105,6 +105,17 @@ type Resolver struct {
 	fw1SetViewCache spanCache[fw1SetView]        // file URI → every setView call its current text holds (fw1SetViews)
 	registryCache   spanCache[[]registryFact]    // file URI → every registry recipe its current text holds (registriesOf)
 	pathCaches                                   // what InvalidatePaths clears
+
+	// What follows InvalidatePaths must not replace, as it does pathCaches:
+	// each is used without mu, or by a lookup that is part way through. A lock
+	// replaced while held stops the process at its Unlock, and a map emptied
+	// under a lookup panicked it while it held mu.
+	resolveCache sync.Map                 // component+"\t"+baseDir → file path; read on every call, so lock-free
+	funcCache    funcCache                // lookupFunc answers, for one index generation
+	funcMu       sync.RWMutex             // guards funcCache alone; see lookupFunc
+	funcLookups  sync.Map                 // funcLookupKey → FuncLookup's answer, in a batch scan
+	indexing     map[string]chan struct{} // path → done, while a lookup indexes it (ensureFileIndexed)
+	indexingBy   map[uint64]int           // goroutine → index parses it is in (indexOnce)
 }
 
 // pathCaches are the answers a Resolver keeps that depend on files, paths and
@@ -114,7 +125,6 @@ type pathCaches struct {
 	appRootCache   map[string]string // dir → Application.cfc root
 	appNameCache   map[string]bool   // dir → an Application file there names an application
 	slugCache      map[string]string // dir → its box.json slug, "" for none
-	resolveCache   sync.Map          // component+"\t"+baseDir → file path; read on every call, so lock-free
 	includeCache   map[string]string // include path+"\t"+including directory → template
 	interfaceCache map[string]bool   // component file → whether it declares an interface
 	dirCache       *cfpath.DirCache  // directory listings behind those resolutions
@@ -132,9 +142,6 @@ type pathCaches struct {
 	ctlPathCache        map[string]controllerPaths            // dir → its files' writes of Wheels' controllerPath
 	includerCache       map[string]string                     // template, name, depth and include generation → includerHeld's answer
 	returnCache         returnCache                           // ReturnComponentOf answers, for one index generation
-	funcCache           funcCache                             // lookupFunc answers, for one index generation
-	funcMu              sync.RWMutex                          // guards funcCache alone; see lookupFunc
-	funcLookups         sync.Map                              // funcLookupKey → FuncLookup's answer, in a batch scan
 	computedIncludes    map[string]computedIncludeFile        // file → its computed includes (computedIncludesOf)
 	callerIdx           *callerIndex                          // name → files calling it, built once for argumentFromCallers
 	argCache            map[string]string                     // an argument → what its callers pass (argumentFromCallers)
@@ -148,8 +155,6 @@ type pathCaches struct {
 	fw1IncluderCache    map[string]map[string][]string        // application dir → view → the views rendering it (fw1Includers)
 	boundEntityCache    map[string]string                     // service path → the entity it binds (boundEntity)
 	wrapperHosts        map[string][]string                   // template path → Wheels wrapper hosts (wheelsTemplateHosts)
-	indexing            map[string]chan struct{}              // path → done, while a lookup indexes it (ensureFileIndexed)
-	indexingBy          map[uint64]int                        // goroutine → index parses it is in (indexOnce)
 	wrapperCalls        map[string][]wrapperCall              // caller path + wrapper → its wrapper calls (wheelsWrapperCalls)
 	extraIncludeHosts   map[string][]includeHost              // template path → includes the graph cannot see (frameworkIncludeHosts)
 	muraEventFiles      map[string]bool                       // file → Mura calls it with an event (handsMuraEvent)
