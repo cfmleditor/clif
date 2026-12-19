@@ -47,8 +47,8 @@ var stringReaders = []reader{
 }
 
 var parenReaders = []reader{
-	{"findMatchingParen", func(s string) string {
-		if at := findMatchingParen(s, 0); at >= 0 {
+	{"parser.ClosingParen", func(s string) string {
+		if at := parser.ClosingParen(s, 0); at >= 0 {
 			return s[:at+1]
 		}
 
@@ -194,10 +194,10 @@ func TestScannersWhereAParenCloses(t *testing.T) {
 	pin(t, parenReaders, []pinned{
 		{"(a(b)) x", []string{"(a(b))", "(a(b))", "(a(b))", "(a(b))"}},
 		{"(f(\")\")) x", []string{"(f(\")\"))", "(f(\")\"))", "(f(\")\"))", "(f(\")\"))"}},
-		{"(\"#g(\")\")#\") x", []string{"(\"#g(\")", "(\"#g(\")", "(\"#g(\")", "(\"#g(\")"}},
-		{"(a /* ) */ b) x", []string{"(a /* )", "(a /* )", "(a /* )", "(a /* )"}},
-		{"(a // )\n b) x", []string{"(a // )", "(a // )", "(a // )", "(a // )"}},
-		{"(a <!--- ) ---> b) x", []string{"(a <!--- )", "(a <!--- )", "(a <!--- )", "(a <!--- )"}},
+		{"(\"#g(\")\")#\") x", []string{"(\"#g(\")\")#\")", "(\"#g(\")\")#\")", "(\"#g(\")", "(\"#g(\")"}},
+		{"(a /* ) */ b) x", []string{"(a /* ) */ b)", "(a /* ) */ b)", "(a /* ) */ b)", "(a /* )"}},
+		{"(a // )\n b) x", []string{"(a // )\n b)", "(a // )\n b)", "(a // )\n b)", "(a // )"}},
+		{"(a <!--- ) ---> b) x", []string{"(a <!--- ) ---> b)", "(a <!--- ) ---> b)", "(a <!--- ) ---> b)", "(a <!--- )"}},
 		{"(`)`) x", []string{"(`)", "(`)", "(`)", "(`)`)"}},
 		{"('a\\')') x", []string{"('a\\')", "('a\\')", "('a\\')", "('a\\')')"}},
 	})

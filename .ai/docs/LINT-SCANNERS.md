@@ -12,8 +12,6 @@ right. "How it reads" comes from reading the code; only the jobs marked "Pinned"
 | Input | Answers | Which is right |
 |---|---|---|
 | `"#f("x")#"` | three readers take the whole string, three stop at the inner quote | the whole string, in CFML |
-| `("#g(")")#")` | all four paren readers close at the inner `)` | none is right |
-| `(a /* ) */ b)`, `// )`, `<!--- ) --->` | all four close inside the comment | none is right |
 | `<cfset k="#f("a>b")#">` | only `parser.CFTagEnd` reaches the real `>` | the parser |
 | `<a <!--- > ---> b>` | the lint readers end inside the comment, `parser.CFTagEnd` gives up | none is right |
 | `name="#f("x")#"`, `name="a""b"` | lint cuts both short | the parser |
@@ -22,7 +20,8 @@ right. "How it reads" comes from reading the code; only the jobs marked "Pinned"
 | `a.name="c" name="d"` | lint reads `c`, the parser `d` | `d` |
 
 Step 3 moved the CFML string, `#...#` and comment readers onto `parser.CFMLStringEnd`,
-`parser.HashExprEnd` and `parser.SkipCFMLComment`; the function count above is step 1's.
+`parser.HashExprEnd` and `parser.SkipCFMLComment`,
+and step 4 the bracket and argument readers onto `parser.ClosingParen` and `parser.SkipOpaque`; the function count above is step 1's.
 
 ## What this means for the later steps
 
@@ -62,17 +61,16 @@ Pinned: `TestScannersWhereACommentEnds`. `parser.CFMLCommentEnd` is the grammar'
 
 ## 3. Brackets, arguments and operators
 
-Pinned: `TestScannersWhereAParenCloses`. None of the four reads comments or `#...#` inside a string.
+Pinned: `TestScannersWhereAParenCloses`. `parser.ClosingParen` and `parser.SkipOpaque` read CFML strings and comments; `readJSBalancedParens` is JavaScript. `extractIdentRefs` (job 8) deliberately skips strings only, since it also reads attribute values.
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
-| `findMatchingParen` | `rules_security.go` | Offset of the `)`. Doubled quote escapes. | `dropValidatedBranch`, `maskSafeWrapperCalls`, `maskTypedJavaCast`, `validates` |
-| `readBalancedParenText` | `rules_security.go` | The same walk, returning the text. | `appendWeakCryptoCall`, `collectCodeCalls`, `scanScriptCallUntrusted` |
-| `closesAtEnd` | `rules_queryparam_trusted.go` | The same walk, asking whether the `)` is last. | `safeBuiltinValue`, `trusted` |
+| `readBalancedParenText` | `rules_security.go` | Uses `parser.ClosingParen`. | `appendWeakCryptoCall`, `collectCodeCalls`, `scanScriptCallUntrusted` |
+| `closesAtEnd` | `rules_queryparam_trusted.go` | Uses `parser.ClosingParen`. | `safeBuiltinValue`, `trusted` |
 | `readJSBalancedParens` | `rules_security_gaps.go` | JavaScript strings. | `scanJSWindowOpen` |
-| `splitArgs` | `rules_queryparam_safe.go` | Top-level commas. All three bracket kinds. | `checkDateFormatUppercaseD`, `checkImplicitCryptoAlgorithm`, `checkInsecureFileUpload`, `checkSessionCookieStructLiteral` and 8 more |
-| `splitOperands` | `rules_queryparam_safe.go` | Top-level operators. `(` and `[` only; reports imbalance. | `safeExpr` |
-| `rhsAt` | `rules_queryparam_safe.go` | Where an assigned expression ends. | `classifyOccurrence` |
+| `splitArgs` | `rules_queryparam_safe.go` | Top-level commas, all three bracket kinds; `parser.SkipOpaque`. | `checkDateFormatUppercaseD`, `checkImplicitCryptoAlgorithm`, `checkInsecureFileUpload`, `checkSessionCookieStructLiteral` and 8 more |
+| `splitOperands` | `rules_queryparam_safe.go` | Top-level operators, `(` and `[` only; reports imbalance; `parser.SkipOpaque`. | `safeExpr` |
+| `rhsAt` | `rules_queryparam_safe.go` | Where an assigned expression ends; `parser.SkipOpaque`. | `classifyOccurrence` |
 | `splitStructEntry` | `rules_security_extra.go` | `key: value` or `key = value`. | `checkSessionCookieStructLiteral` |
 
 ## 4. `#...#` in text

@@ -654,3 +654,10 @@ func TestReviewFix_NestedInterpolationCountsAsUse(t *testing.T) {
 		}
 	}
 }
+
+// A `//` in an attribute value is not a comment.
+func TestReviewFix_SlashesInAnAttributeAreText(t *testing.T) {
+	if got := extractIdentRefs("#scheme#://#host#"); !slices.Contains(got, "host") {
+		t.Errorf("refs = %q, want host among them", got)
+	}
+}

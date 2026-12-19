@@ -162,28 +162,7 @@ func (t *trustedCalls) componentOf(receiver string, line int) string {
 }
 
 // closesAtEnd reports whether the parenthesis at s[open] is closed by the
-// last character of s, skipping string literals.
+// last character of s.
 func closesAtEnd(s string, open int) bool {
-	depth := 0
-
-	for i := open; i < len(s); i++ {
-		switch s[i] {
-		case '"', '\'':
-			j := skipQuoted(s, i)
-			if j < 0 {
-				return false
-			}
-
-			i = j - 1
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i == len(s)-1
-			}
-		}
-	}
-
-	return false
+	return parser.ClosingParen(s, open) == len(s)-1
 }

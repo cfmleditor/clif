@@ -67,3 +67,64 @@ func HashExprEnd(s string, open int) (end int, multiline bool) {
 
 	return -1, false
 }
+
+// SkipOpaque is the offset just past the string or comment opening at s[i], i
+// when neither opens there, or -1 for a string that does not close. A comment
+// left open runs to the end of s; a // comment stops at its line end.
+func SkipOpaque(s string, i int) int {
+	switch s[i] {
+	case '"', '\'':
+		return CFMLStringEnd(s, i)
+	case '<':
+		if strings.HasPrefix(s[i:], "<!---") {
+			return SkipCFMLComment(s, i)
+		}
+	case '/':
+		switch {
+		case strings.HasPrefix(s[i:], "//"):
+			if end := strings.IndexAny(s[i:], "\r\n"); end >= 0 {
+				return i + end
+			}
+
+			return len(s)
+		case strings.HasPrefix(s[i:], "/*"):
+			if end := strings.Index(s[i+2:], "*/"); end >= 0 {
+				return i + 2 + end + 2
+			}
+
+			return len(s)
+		}
+	}
+
+	return i
+}
+
+// ClosingParen is the offset of the ')' matching the '(' at s[open], or -1.
+// Parentheses in strings and comments do not count.
+func ClosingParen(s string, open int) int {
+	depth := 0
+
+	for i := open; i < len(s); {
+		next := SkipOpaque(s, i)
+
+		switch {
+		case next < 0:
+			return -1
+		case next > i:
+			i = next
+
+			continue
+		case s[i] == '(':
+			depth++
+		case s[i] == ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+
+		i++
+	}
+
+	return -1
+}

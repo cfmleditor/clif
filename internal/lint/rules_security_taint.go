@@ -290,7 +290,7 @@ func unsanitised(rhs string) string {
 // result is a number or a boolean.
 func maskTypedJavaCast(expr string) string {
 	trimmed := strings.TrimSpace(expr)
-	if !lex.HasPrefixFold(trimmed, "javacast(") || findMatchingParen(trimmed, len("javacast")) != len(trimmed)-1 {
+	if !lex.HasPrefixFold(trimmed, "javacast(") || parser.ClosingParen(trimmed, len("javacast")) != len(trimmed)-1 {
 		return expr
 	}
 
@@ -367,7 +367,7 @@ func isLiteralWord(word string) bool {
 func dropValidatedBranch(rhs string) string {
 	s := strings.TrimSpace(rhs)
 
-	if lex.HasPrefixFold(s, "iif(") && findMatchingParen(s, len("iif")) == len(s)-1 {
+	if lex.HasPrefixFold(s, "iif(") && parser.ClosingParen(s, len("iif")) == len(s)-1 {
 		args := splitArgs(s[len("iif(") : len(s)-1])
 		if len(args) == 3 && validates(args[0], args[1]) {
 			return args[2]
@@ -394,7 +394,7 @@ func validates(cond, ref string) bool {
 	cond = strings.TrimSpace(cond)
 
 	name, rest, ok := strings.Cut(cond, "(")
-	if !ok || findMatchingParen(cond, len(name)) != len(cond)-1 {
+	if !ok || parser.ClosingParen(cond, len(name)) != len(cond)-1 {
 		return false
 	}
 
@@ -578,7 +578,8 @@ func lookupTaintedVar(vars map[string]taintedVar, fnName, ident string, useLine 
 
 // extractIdentRefs returns simple variable references (`x`, `local.x`,
 // `variables.x`) appearing in expr outside string literals and excluding
-// function names followed by `(`.
+// function names followed by `(`. It reads tag attribute values too, where a
+// `//` is text, so it steps over strings only, not comments.
 func extractIdentRefs(expr string) []string {
 	var out []string
 

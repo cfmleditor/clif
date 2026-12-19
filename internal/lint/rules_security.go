@@ -182,7 +182,7 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 				continue
 			}
 
-			endIdx := findMatchingParen(expr, lparen)
+			endIdx := parser.ClosingParen(expr, lparen)
 			if endIdx < 0 {
 				continue
 			}
@@ -231,51 +231,6 @@ func isInsideStringLiteral(s string, target int) bool {
 	}
 
 	return quote != 0
-}
-
-func findMatchingParen(s string, lparen int) int {
-	n := len(s)
-	depth := 1
-
-	for i := lparen + 1; i < n; {
-		c := s[i]
-		if c == '"' || c == '\'' {
-			q := c
-
-			i++
-			for i < n {
-				if s[i] == q {
-					if i+1 < n && s[i+1] == q {
-						i += 2
-
-						continue
-					}
-
-					i++
-
-					break
-				}
-
-				i++
-			}
-
-			continue
-		}
-
-		switch c {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-
-		i++
-	}
-
-	return -1
 }
 
 func hasSafeWrapper(expr string, wrappers []string) bool {
@@ -674,55 +629,18 @@ func scanScriptCallUntrusted(
 	}
 }
 
+// readBalancedParenText is the text between the parentheses opening at or after
+// the spaces from s[from].
 func readBalancedParenText(s string, from int) (string, bool) {
-	n := len(s)
-
 	i := lex.SkipSpace(s, from)
-	if i >= n || s[i] != '(' {
+	if i >= len(s) || s[i] != '(' {
 		return "", false
 	}
 
-	start := i + 1
-	depth := 1
-
-	i++
-	for i < n && depth > 0 {
-		c := s[i]
-		if c == '"' || c == '\'' {
-			q := c
-
-			i++
-			for i < n {
-				if s[i] == q {
-					if i+1 < n && s[i+1] == q {
-						i += 2
-
-						continue
-					}
-
-					i++
-
-					break
-				}
-
-				i++
-			}
-
-			continue
-		}
-
-		switch c {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return s[start:i], true
-			}
-		}
-
-		i++
+	end := parser.ClosingParen(s, i)
+	if end < 0 {
+		return "", false
 	}
 
-	return "", false
+	return s[i+1 : end], true
 }
