@@ -17,6 +17,10 @@
 - **Framework settings index for ColdBox and Wheels (#627).** Indexes `variables.coldbox`, `variables.settings`, `variables.moduleSettings`, and environment override methods in `config/ColdBox.cfc`, per-module `ModuleConfig.cfc` settings, and Wheels `set(...)` calls in `config/settings.cfm` (and `config/<env>/settings.cfm`), providing key completion, go-to-definition, and hover for `getSetting()`, `getModuleSettings()`, `getModuleSettings("...").`, `inject="coldbox:setting:..."` / `inject="coldbox:moduleSettings:..."` (including dot completion on injected module settings properties), and Wheels `get()`.
 - **Framework document symbols in the LSP outline and breadcrumbs (#631).** When matching framework presets are configured, `textDocument/documentSymbol` now nests framework constructs with distinct `SymbolKind`s: ColdBox `Router.cfc` routes and nested `group()` blocks; ColdBox `ColdBox.cfc`/`ModuleConfig.cfc` settings keys, interceptors, and WireBox mappings; WireBox `Binder` and FW/1 DI/1 bean mappings; Wheels model/controller `config()` associations, validations, callbacks, property mappings, filters, `provides()`, and `verifies()`; and TestBox `describe`/`feature`/`story`/`given`/`when`/`it`/`then` spec trees. Plain CFML files without presets remain unchanged.
 
+### Changed
+
+- **`new X().getClass().getName()` on an imported Java class is an inferred call, not an unresolved one** (`--confidence`). The Java-import evidence knew only a short list of class members; any Java object answers `getClass()`, and `java.lang.Class` its `getName`, `getSimpleName`, `getCanonicalName`, `getTypeName` and `getPackageName`. The class must be imported in an enclosing block, inline components included, so a missing CFC of the same name stays a finding. Lucee's `LDEV6250`/`LDEV6251` tests read a class name this way.
+
 ### Fixed
 
 - **A code map built to be opened is opened.** `clif.generateCodeMap` with `open` sent `window/showDocument` as a notification, which clients drop since it is a request, so the map was written and never shown; VS Code's Generate Code Map always asks for it.

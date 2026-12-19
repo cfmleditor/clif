@@ -27,8 +27,12 @@ var javaMembers = map[string]string{ //nolint:gosec // Java method names only.
 
 func (a *annotator) javaImport(c *Call, site *parser.CallSite) *Inference {
 	name, ok := missingComponent(c.Reason)
-	if !ok || len(site.Chain) != 0 || int(site.StartByte) > len(a.pr.Content) {
+	if !ok || int(site.StartByte) > len(a.pr.Content) {
 		return nil
+	}
+
+	if len(site.Chain) != 0 {
+		return a.importedClassObject(name, site)
 	}
 
 	prefix := a.pr.Content[:site.StartByte]
@@ -57,6 +61,37 @@ func (a *annotator) javaImport(c *Call, site *parser.CallSite) *Inference {
 	}
 
 	return inferred(ConfidenceMedium, "java-class", class, basis, "Java API "+class+member, "Runtime classpath unverified")
+}
+
+// classMembers are java.lang.Class methods every class answers, reached
+// through getClass(), which every Java object has.
+var classMembers = map[string]bool{
+	"getName": true, "getSimpleName": true, "getCanonicalName": true,
+	"getTypeName": true, "getPackageName": true,
+}
+
+// importedClassObject is new X().getClass().getName() where X is a Java
+// class the enclosing blocks import: Lucee's tests read a class's name that
+// way. Only an import counts, explicit or by package; a bare name could as
+// well be a CFC that is missing, and an implicit java.lang class has no
+// reason to be constructed only to be named.
+func (a *annotator) importedClassObject(name string, site *parser.CallSite) *Inference {
+	if !classMembers[site.FuncName] {
+		return nil
+	}
+
+	// The receiver is the class's own object: new X().getClass().
+	prefix := a.pr.Content[:site.StartByte]
+	if !strings.HasSuffix(strings.TrimRight(prefix, " \t."), name+"().getClass()") {
+		return nil
+	}
+
+	class, basis := importedClass(prefix, name)
+	if !strings.HasPrefix(basis, "import ") {
+		return nil
+	}
+
+	return inferred(ConfidenceMedium, "java-class", class, basis, "Java object "+class+": getClass()."+site.FuncName+"()", "Runtime classpath unverified")
 }
 
 // Track imports only in enclosing blocks. In particular, inline components
