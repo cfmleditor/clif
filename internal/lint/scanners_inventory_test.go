@@ -107,8 +107,7 @@ var hashReaders = []reader{
 }
 
 var tagEndReaders = []reader{
-	{"findTagClose", func(s string) string { return upTo(s, findTagClose(s, 1)) }},
-	{"findTagCloseOffset", func(s string) string { return upTo(s, findTagCloseOffset(s, 1)) }},
+	{"tagCloseOffset", func(s string) string { return upTo(s, tagCloseOffset(s, 1)) }},
 	{"findMarkupTagEnd", func(s string) string {
 		if at := findMarkupTagEnd(s, 1); at >= 0 {
 			return s[:at+1]
@@ -134,13 +133,6 @@ var tagEndReaders = []reader{
 }
 
 var attrReaders = []reader{
-	{"extractTagAttr", func(s string) string {
-		if v, ok := extractTagAttr(s, "name"); ok {
-			return v
-		}
-
-		return unclosed
-	}},
 	{"markupTagAttr", func(s string) string {
 		if v, ok := markupTagAttr(s, "name"); ok {
 			return v
@@ -218,27 +210,27 @@ func TestScannersWhatIsInterpolated(t *testing.T) {
 
 func TestScannersWhereATagEnds(t *testing.T) {
 	pin(t, tagEndReaders, []pinned{
-		{"<a b=\">\">x", []string{"<a b=\">\">", "<a b=\">\">", "<a b=\">\">", "<a b=\">\">", "<a b=\">\">"}},
-		{"<cfset k=\"#f(\"a>b\")#\">x", []string{"<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>b\")#\">"}},
-		{"<cfif a GT 1>x", []string{"<cfif a GT 1>", "<cfif a GT 1>", "<cfif a GT 1>", "<cfif a GT 1>", "<cfif a GT 1>"}},
-		{"<a <!--- > ---> b>x", []string{"<a <!--- >", "<a <!--- >", "<a <!--- >", "<a <!--- >", "-"}},
-		{"<a b=\"open>x", []string{"<a b=\"open>x", "<a b=\"open>x", "-", "-", "-"}},
-		{"<a b='it''s>'>x", []string{"<a b='it''s>'>", "<a b='it''s>'>", "<a b='it''s>'>", "<a b='it''s>'>", "<a b='it''s>'>"}},
+		{"<a b=\">\">x", []string{"<a b=\">\">", "<a b=\">\">", "<a b=\">\">", "<a b=\">\">"}},
+		{"<cfset k=\"#f(\"a>b\")#\">x", []string{"<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>b\")#\">"}},
+		{"<cfif a GT 1>x", []string{"<cfif a GT 1>", "<cfif a GT 1>", "<cfif a GT 1>", "<cfif a GT 1>"}},
+		{"<a <!--- > ---> b>x", []string{"<a <!--- >", "<a <!--- >", "<a <!--- >", "-"}},
+		{"<a b=\"open>x", []string{"<a b=\"open>x", "-", "-", "-"}},
+		{"<a b='it''s>'>x", []string{"<a b='it''s>'>", "<a b='it''s>'>", "<a b='it''s>'>", "<a b='it''s>'>"}},
 	})
 }
 
 func TestScannersWhatAnAttributeHolds(t *testing.T) {
 	pin(t, attrReaders, []pinned{
-		{"name=\"v\"", []string{"v", "v", "v"}},
-		{"NAME='v'", []string{"v", "v", "v"}},
-		{"name=v>", []string{"v>", "v>", "v"}},
-		{"data-name=\"a\" name=\"b\"", []string{"b", "b", "b"}},
-		{"name=\"#f(\"x\")#\"", []string{"#f(", "#f(", "#f(\"x\")#"}},
-		{"name = \"a\"\"b\"", []string{"a", "a", "a\"\"b"}},
-		{"name", []string{"-", "-", ""}},
-		{"other=\"name=x\" name=\"y\"", []string{"y", "y", "y"}},
-		{"a.name=\"c\" name=\"d\"", []string{"c", "c", "d"}},
-		{"name=v/", []string{"v/", "v/", "v"}},
+		{"name=\"v\"", []string{"v", "v"}},
+		{"NAME='v'", []string{"v", "v"}},
+		{"name=v>", []string{"v>", "v"}},
+		{"data-name=\"a\" name=\"b\"", []string{"b", "b"}},
+		{"name=\"#f(\"x\")#\"", []string{"#f(", "#f(\"x\")#"}},
+		{"name = \"a\"\"b\"", []string{"a", "a\"\"b"}},
+		{"name", []string{"-", ""}},
+		{"other=\"name=x\" name=\"y\"", []string{"y", "y"}},
+		{"a.name=\"c\" name=\"d\"", []string{"c", "d"}},
+		{"name=v/", []string{"v/", "v"}},
 	})
 }
 

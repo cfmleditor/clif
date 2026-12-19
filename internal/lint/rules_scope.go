@@ -1867,7 +1867,7 @@ func scanCFTagForScope(text string, pos, baseOffset int, cfoutputDepth *int, a *
 	}
 
 	tagName := strings.ToLower(text[nameStart:j])
-	end := findTagCloseOffset(text, j)
+	end := tagCloseOffset(text, j)
 
 	if closing {
 		if tagName == "cfoutput" && *cfoutputDepth > 0 {
@@ -1914,7 +1914,7 @@ func scanCustomTagForScope(text string, pos, j int, closing bool, baseOffset int
 		return pos, false
 	}
 
-	end := findTagCloseOffset(text, k)
+	end := tagCloseOffset(text, k)
 	if closing || end <= k {
 		return end, true
 	}
@@ -1932,28 +1932,11 @@ func scanCustomTagForScope(text string, pos, j int, closing bool, baseOffset int
 	return end, true
 }
 
-func findTagCloseOffset(text string, start int) int {
-	var quote byte
-
-	for i := start; i < len(text); i++ {
-		c := text[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-
-			continue
-		}
-
-		if c == '"' || c == '\'' {
-			quote = c
-
-			continue
-		}
-
-		if c == '>' {
-			return i + 1
-		}
+// tagCloseOffset is the offset just past the '>' ending the tag text holds from
+// start, or the end of text when it is never closed.
+func tagCloseOffset(text string, start int) int {
+	if at := findMarkupTagEnd(text, start); at >= 0 {
+		return at + 1
 	}
 
 	return len(text)
@@ -2242,96 +2225,18 @@ func collectCustomTagReturnVars(text string, baseOffset int, onVar func(val stri
 			strings.EqualFold(tagName, "cfmodule") ||
 			(len(tagName) > 3 && strings.EqualFold(tagName[:3], "cf_"))
 
-		end := findTagCloseOffset(text, j)
+		end := tagCloseOffset(text, j)
 		if isCustomOrModule && end > j {
 			attrEnd := end
 			if text[end-1] == '>' {
 				attrEnd--
 			}
 
-			if val, ok := extractTagAttr(text[j:attrEnd], "returnvariable"); ok && val != "" {
+			if val, ok := markupTagAttr(text[j:attrEnd], "returnvariable"); ok && val != "" {
 				onVar(val, baseOffset+i)
 			}
 		}
 
 		i = end
 	}
-}
-
-// extractTagAttr extracts the unquoted value of a named attribute from a tag's
-// attribute slice, matching attrName case-insensitively.
-func extractTagAttr(attrs, attrName string) (string, bool) {
-	n := len(attrs)
-	i := 0
-
-	for i < n {
-		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n' || attrs[i] == '/') {
-			i++
-		}
-
-		if i >= n {
-			return "", false
-		}
-
-		nameStart := i
-		for i < n && (isIdentChar(attrs[i]) || (attrs[i] >= 'A' && attrs[i] <= 'Z') || attrs[i] == '-' || attrs[i] == ':') {
-			i++
-		}
-
-		if i == nameStart {
-			i++
-
-			continue
-		}
-
-		name := attrs[nameStart:i]
-
-		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
-			i++
-		}
-
-		if i >= n || attrs[i] != '=' {
-			continue
-		}
-
-		i++ // skip '='
-
-		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
-			i++
-		}
-
-		if i >= n {
-			return "", false
-		}
-
-		var val string
-
-		if attrs[i] == '"' || attrs[i] == '\'' {
-			q := attrs[i]
-			i++
-			valStart := i
-
-			for i < n && attrs[i] != q {
-				i++
-			}
-
-			val = attrs[valStart:i]
-			if i < n {
-				i++
-			}
-		} else {
-			valStart := i
-			for i < n && attrs[i] != ' ' && attrs[i] != '\t' && attrs[i] != '\r' && attrs[i] != '\n' {
-				i++
-			}
-
-			val = attrs[valStart:i]
-		}
-
-		if strings.EqualFold(name, attrName) {
-			return val, true
-		}
-	}
-
-	return "", false
 }

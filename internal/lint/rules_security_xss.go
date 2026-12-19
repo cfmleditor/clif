@@ -210,7 +210,7 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 
 	// Track <cfoutput> / </cfoutput> even inside <script> or <style>.
 	if tagName == "cfoutput" {
-		end := findTagClose(body, pos)
+		end := tagCloseOffset(body, pos)
 
 		if closing {
 			if state.cfoutputDepth > 0 {
@@ -227,7 +227,7 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 	// JavaScript or CSS text.
 	// Only a real tag counts: `i<cfg.length` is a comparison.
 	if (state.inScript || state.inStyle) && isCFMLTagAt(body, pos, tagName) {
-		return findTagClose(body, pos), nil, true
+		return tagCloseOffset(body, pos), nil, true
 	}
 
 	if state.inScript {
@@ -262,18 +262,18 @@ func scanXSSMarkupTag(fc *FileContext, body string, start int, state *xssScanSta
 
 	// Skip <cfscript>...</cfscript> blocks so `<` comparisons are not parsed as tags.
 	if !closing && tagName == "cfscript" {
-		end := skipUntilCloseTag(body, findTagClose(body, pos), "</cfscript>")
+		end := skipUntilCloseTag(body, tagCloseOffset(body, pos), "</cfscript>")
 
 		return end, nil, true
 	}
 
 	// Skip other CFML tags (<cfset>, <cfif>, etc.) without treating their attributes as HTML.
 	if strings.HasPrefix(tagName, "cf") {
-		return findTagClose(body, pos), nil, true
+		return tagCloseOffset(body, pos), nil, true
 	}
 
 	if closing {
-		return findTagClose(body, pos), nil, true
+		return tagCloseOffset(body, pos), nil, true
 	}
 
 	end, selfClosing, out := scanHTMLTagAttributesForXSS(fc, body, pos, state.cfoutputDepth)
@@ -316,35 +316,6 @@ func skipUntilCloseTag(body string, from int, closeTagLower string) int {
 	return from + idx + len(closeTagLower)
 }
 
-func findTagClose(body string, pos int) int {
-	n := len(body)
-	for pos < n {
-		c := body[pos]
-		if c == '"' || c == '\'' {
-			q := c
-
-			pos++
-			for pos < n && body[pos] != q {
-				pos++
-			}
-
-			if pos < n {
-				pos++
-			}
-
-			continue
-		}
-
-		if c == '>' {
-			return pos + 1
-		}
-
-		pos++
-	}
-
-	return n
-}
-
 func scanHTMLTagAttributesForXSS(fc *FileContext, body string, pos, cfoutputDepth int) (int, bool, []report.Issue) {
 	var out []report.Issue
 
@@ -370,7 +341,7 @@ func scanHTMLTagAttributesForXSS(fc *FileContext, body string, pos, cfoutputDept
 		if body[pos] == '<' && pos+1 < n {
 			rest := body[pos+1:]
 			if lex.HasPrefixFold(rest, "cf") || lex.HasPrefixFold(rest, "/cf") {
-				pos = findTagClose(body, pos+1)
+				pos = tagCloseOffset(body, pos+1)
 
 				continue
 			}
@@ -456,7 +427,7 @@ func scanAttrValueForXSS(
 			restLower := strings.ToLower(val[i:])
 			if strings.HasPrefix(restLower, "<cfoutput") {
 				depth++
-				i = findTagClose(val, i+9)
+				i = tagCloseOffset(val, i+9)
 
 				continue
 			}
@@ -466,7 +437,7 @@ func scanAttrValueForXSS(
 					depth--
 				}
 
-				i = findTagClose(val, i+10)
+				i = tagCloseOffset(val, i+10)
 
 				continue
 			}

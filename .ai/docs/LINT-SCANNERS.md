@@ -100,14 +100,12 @@ Pinned: `TestScannersWhereATagEnds`, `TestScannersWhatAnAttributeHolds`. `parser
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
-| `findTagClose` | `rules_security_xss.go` | Quote to quote, then `>`. | `scanAttrValueForXSS`, `scanHTMLTagAttributesForXSS`, `scanXSSMarkupTag` |
-| `findTagCloseOffset` | `rules_scope.go` | The same; an unclosed tag runs to the end. | `collectCustomTagReturnVars`, `scanCFTagForScope`, `scanCustomTagForScope` |
+| `tagCloseOffset` | `rules_scope.go` | `findMarkupTagEnd`; an unclosed tag runs to the end. | `collectCustomTagReturnVars`, `scanCFTagForScope`, `scanCustomTagForScope` |
 | `findMarkupTagEnd` | `rules_security_gaps.go` | The same; returns -1 when unclosed. | `scanMarkupTagsInChunk`, `scanServerTag` |
 | `findTagClosePos` | `suppress.go` | The same, over lines. | `extendOverTarget` |
 | `isSelfClosingTagOnLine` | `suppress.go` | The same, on one line. | `findMatchingCloseTagLine` |
 | `skipTag` | `rules_queryparam.go` | `parser.CFTagEnd` for CF tags, else quote to quote. | `advanceSQLMarkup`, `enclosingCFLoopTag`, `scanQueryBodyHashes`, `skipSQLQuoted` |
 | `markupTagAttr` | `rules_security_gaps.go` | An attribute value ends at the next matching quote; an unquoted one keeps `/` and `>`. | `checkHardcodedPermission`, `checkSecretInFormValue`, `checkWindowOpenNoNoopener`, `scanRawTextBody` and 1 more |
-| `extractTagAttr` | `rules_scope.go` | The same rules as `markupTagAttr`, written again. | `collectCustomTagReturnVars` |
 | `markupTagName` | `rules_security_jslex.go` | A tag name and whether it closes. | `scanMarkupTagsInChunk`, `scanServerTag` |
 | `scanMarkupTagsInChunk` | `rules_security_gaps.go` | Walks markup, or the markup in a script body. | `scanMarkupTags`, `scanScriptBody`, `scanScriptStrings` |
 | `scanScriptStrings` | `rules_security_jslex.go` | The string-by-string reading of a script body. | `scanScriptBody` |
