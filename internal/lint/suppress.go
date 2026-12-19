@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
 )
 
 // SuppressionDirective records one inline suppression comment parsed from a
@@ -36,6 +37,10 @@ type LineSuppressions struct {
 	// directives tracks each parsed directive in source order for unused and
 	// misplaced suppression diagnostics.
 	directives []SuppressionDirective
+	// src is the text being read, and code its lines with CFML comments
+	// blanked, made when a directive first needs a closing tag.
+	src  string
+	code []string
 }
 
 // Directives returns the parsed suppression directives in source order.
@@ -61,7 +66,9 @@ func ParseSuppressions(content string) *LineSuppressions {
 		fileWide: make(map[string]bool),
 	}
 
+	s.src = content
 	lines := strings.Split(content, "\n")
+
 	for i, raw := range lines {
 		lineNum := i + 1
 		line := strings.TrimSuffix(raw, "\r")
@@ -128,7 +135,7 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 
 	// Script `[access] [returntype] function name(...) {` covers the function body.
 	if isScriptFunctionHeader(low) {
-		endIdx := findBraceBlockEndLine(lines, startIdx)
+		endIdx := findBraceBlockEndLine(s.src, lineStart(lines, startIdx), startIdx)
 		for l := startIdx; l <= endIdx; l++ {
 			s.addLine(l+1, codes)
 		}
@@ -141,7 +148,7 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 	}
 
 	// 1. Cover all lines of a multi-line opening tag `<tag \n ... >`.
-	endTagIdx, closeCol, selfClosing := findTagClosePos(lines, startIdx)
+	endTagIdx, closeCol, selfClosing := findTagClosePos(s.src, lineStart(lines, startIdx), startIdx)
 	for l := startIdx + 1; l <= endTagIdx; l++ {
 		s.addLine(l+1, codes)
 	}
@@ -165,7 +172,7 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 		return tagName, false, endTagIdx + 1
 	}
 
-	if closeLine := findMatchingCloseTagLine(lines, endTagIdx, closeCol+1, tagName); closeLine >= startIdx {
+	if closeLine := findMatchingCloseTagLine(s.codeLines(), endTagIdx, closeCol+1, tagName); closeLine >= startIdx {
 		for l := endTagIdx + 1; l <= closeLine; l++ {
 			s.addLine(l+1, codes)
 		}
@@ -211,7 +218,6 @@ func isVoidTagForSuppress(tagName string) bool {
 // Returns -1 if no matching closing tag exists before EOF.
 func findMatchingCloseTagLine(lines []string, startLine, startCol int, tagName string) int {
 	depth := 1
-	inCFComment := false
 
 	for l := startLine; l < len(lines); l++ {
 		line := lines[l]
@@ -222,24 +228,6 @@ func findMatchingCloseTagLine(lines []string, startLine, startCol int, tagName s
 		}
 
 		for col < len(line) {
-			if inCFComment {
-				if end := strings.Index(line[col:], "--->"); end >= 0 {
-					col += end + 4
-					inCFComment = false
-
-					continue
-				}
-
-				break
-			}
-
-			if strings.HasPrefix(line[col:], "<!---") {
-				inCFComment = true
-				col += 5
-
-				continue
-			}
-
 			if line[col] != '<' {
 				col++
 
@@ -321,27 +309,57 @@ func isScriptFunctionHeader(low string) bool {
 	return strings.Contains(low[after:], "(")
 }
 
-func findBraceBlockEndLine(lines []string, startIdx int) int {
-	depth := 0
+// findBraceBlockEndLine is the line closing the first brace block opened from
+// content[from], the start of line startIdx. Braces in strings and comments
+// are text.
+func findBraceBlockEndLine(content string, from, startIdx int) int {
+	depth, line := 0, startIdx
 	opened := false
 
-	for l := startIdx; l < len(lines); l++ {
-		line := lines[l]
-		for i := range len(line) {
-			switch line[i] {
-			case '{':
-				depth++
-				opened = true
-			case '}':
-				depth--
-				if opened && depth == 0 {
-					return l
-				}
+	for i := from; i < len(content); {
+		if next := parser.SkipOpaque(content, i); next > i {
+			line += strings.Count(content[i:next], "\n")
+			i = next
+
+			continue
+		}
+
+		switch content[i] {
+		case '\n':
+			line++
+		case '{':
+			depth++
+			opened = true
+		case '}':
+			depth--
+			if opened && depth == 0 {
+				return line
 			}
 		}
+
+		i++
 	}
 
 	return startIdx
+}
+
+// lineStart is the offset of line n in the text lines were split from.
+func lineStart(lines []string, n int) int {
+	at := 0
+	for _, l := range lines[:n] {
+		at += len(l) + 1
+	}
+
+	return at
+}
+
+// codeLines is the lines of src with its CFML comments blanked.
+func (s *LineSuppressions) codeLines() []string {
+	if s.code == nil {
+		s.code = strings.Split(parser.BlankCFMLComments(s.src), "\n")
+	}
+
+	return s.code
 }
 
 func (s *LineSuppressions) addFileWide(codes []string) {
@@ -355,45 +373,20 @@ func isTagNameChar(b byte) bool {
 }
 
 // findTagClosePos returns the 0-based line index, column of the closing `>`,
-// and whether the opening tag starting on lines[startIdx] is self-closing (`/>`).
-func findTagClosePos(lines []string, startIdx int) (endLine, closeCol int, selfClosing bool) {
-	var quote byte
+// and whether it self-closes, of the tag opening on line startIdx, which
+// starts at content[from].
+func findTagClosePos(content string, from, startIdx int) (endLine, closeCol int, selfClosing bool) {
+	first, _, _ := strings.Cut(content[from:], "\n")
+	lt := strings.IndexByte(first, '<')
 
-	for l := startIdx; l < len(lines); l++ {
-		line := lines[l]
-		startCol := 0
-
-		if l == startIdx {
-			if lt := strings.IndexByte(line, '<'); lt >= 0 {
-				startCol = lt + 1
-			}
-		}
-
-		for i := startCol; i < len(line); i++ {
-			c := line[i]
-			if quote != 0 {
-				if c == quote {
-					quote = 0
-				}
-
-				continue
-			}
-
-			if c == '"' || c == '\'' {
-				quote = c
-
-				continue
-			}
-
-			if c == '>' {
-				selfClosing = i > startCol && line[i-1] == '/'
-
-				return l, i, selfClosing
-			}
-		}
+	gt := findMarkupTagEnd(content, from+max(lt, -1)+1)
+	if gt < 0 {
+		return startIdx, len(first), false
 	}
 
-	return startIdx, len(lines[startIdx]), false
+	before := content[from:gt]
+
+	return startIdx + strings.Count(before, "\n"), len(before) - strings.LastIndexByte(before, '\n') - 1, gt > from && content[gt-1] == '/'
 }
 
 func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []string, openTok, closeTok string) {
