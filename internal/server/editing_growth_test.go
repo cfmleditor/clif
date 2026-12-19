@@ -25,8 +25,10 @@ import (
 // goroutine that is never stopped.
 //
 // Allocated bytes stand for the work done, since they barely move with the
-// load on the machine; CPU time catches a loop that allocates nothing, with a
-// wide margin because it does move.
+// load on the machine. CPU time catches a loop that allocates nothing, and does
+// move: it is compared between the quietest round at each end, with a wide
+// margin, and not at all under the race detector, where identical rounds on a
+// shared CI runner took from 3.6s to 9.2s.
 func TestEditingAndSavingDoNotGrow(t *testing.T) {
 	const (
 		warmUp   = 3
@@ -36,7 +38,7 @@ func TestEditingAndSavingDoNotGrow(t *testing.T) {
 		heapSlack      = 3 << 20
 		goroutineSlack = 3
 		allocFactor    = 1.3
-		cpuFactor      = 1.7
+		cpuFactor      = 2.5
 		cpuSlack       = 0.2 // seconds
 	)
 
@@ -66,6 +68,11 @@ func TestEditingAndSavingDoNotGrow(t *testing.T) {
 		cpu = append(cpu, after.cpu-before.cpu)
 	}
 
+	// quietest is for CPU time, which other work on the machine only adds to.
+	quietest := func(values []float64) (first, last float64) {
+		return slices.Min(values[:compared]), slices.Min(values[len(values)-compared:])
+	}
+
 	ends := func(values []float64) (first, last float64) {
 		median := func(v []float64) float64 {
 			v = slices.Sorted(slices.Values(v))
@@ -90,7 +97,7 @@ func TestEditingAndSavingDoNotGrow(t *testing.T) {
 			first/(1<<20), last/(1<<20))
 	}
 
-	if first, last := ends(cpu); last > first*cpuFactor+cpuSlack {
+	if first, last := quietest(cpu); !raceDetector && last > first*cpuFactor+cpuSlack {
 		t.Errorf("the same typing and saving takes more CPU as the session goes on: %.2fs a round, then %.2fs",
 			first, last)
 	}
