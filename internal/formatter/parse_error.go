@@ -34,10 +34,11 @@ func SourceError(src []byte) error {
 // — the LSP's textDocument/formatting handler and the `format` subcommand —
 // gate on this first, so a file the editor refuses is a file the CLI refuses.
 func ParseError(tree *sitter.Tree, src []byte) error {
-	// No tree is a parse that did not finish (language.MaxParseTime): there
-	// is nothing to format from, and reading one panicked the request.
+	// No tree is a parse that did not finish (language.MaxParseTime), or was
+	// not tried: there is nothing to format from, and reading one panicked
+	// the request.
 	if tree == nil {
-		return errors.New("the document took too long to parse, cannot format")
+		return errors.New("the document took too long to parse, or has too many unclosed comments, cannot format")
 	}
 
 	root := tree.RootNode()
@@ -45,7 +46,7 @@ func ParseError(tree *sitter.Tree, src []byte) error {
 		return nil
 	}
 
-	errNode := findErrorNode(root)
+	errNode := findFirstError(root)
 	if errNode == nil {
 		return errors.New("parse error in document, cannot format")
 	}
@@ -58,19 +59,4 @@ func ParseError(tree *sitter.Tree, src []byte) error {
 	}
 
 	return fmt.Errorf("parse error at line %d, col %d near %q", pos.Row+1, pos.Column+1, snippet)
-}
-
-// findErrorNode returns the first ERROR or MISSING node in the subtree at n.
-func findErrorNode(n *sitter.Node) *sitter.Node {
-	if n.IsError() || n.IsMissing() {
-		return n
-	}
-
-	for i := range n.ChildCount() {
-		if found := findErrorNode(n.Child(i)); found != nil {
-			return found
-		}
-	}
-
-	return nil
 }

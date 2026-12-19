@@ -1166,6 +1166,10 @@ func (f *Formatter) formatQueryContent(c *sitter.Node, querySrc []byte) {
 
 	if tree.RootNode().HasError() {
 		f.recordParseError("cfquery", tree.RootNode(), querySrc, c.StartPosition().Row)
+
+		// The result is refused whatever follows, and walking a tree of
+		// errors can take seconds: it is one node with every token under it.
+		return
 	}
 
 	if f.treeTooDeep("cfquery", tree.RootNode()) {

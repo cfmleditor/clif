@@ -1407,6 +1407,10 @@ func (f *Formatter) formatScriptRegion(c *sitter.Node) {
 
 	if tree.RootNode().HasError() {
 		f.recordParseError("cfscript", tree.RootNode(), scriptSrc, c.StartPosition().Row)
+
+		// The result is refused whatever follows, and walking a tree of
+		// errors can take seconds: it is one node with every token under it.
+		return
 	}
 
 	if f.treeTooDeep("cfscript", tree.RootNode()) {
@@ -1484,10 +1488,15 @@ func (f *Formatter) formatComponentContent(n *sitter.Node) {
 
 		tree := f.opts.ParseScript(scriptSrc)
 		if tree != nil {
+			defer tree.Close()
+
 			if tree.RootNode().HasError() {
 				f.recordParseError("cfscript", tree.RootNode(), scriptSrc, n.StartPosition().Row)
+
+				// The result is refused whatever follows, and walking a tree of
+				// errors can take seconds: it is one node with every token under it.
+				return
 			}
-			defer tree.Close()
 
 			if f.treeTooDeep("cfscript", tree.RootNode()) {
 				return
