@@ -875,6 +875,14 @@ func (p *tagParser) parseCFArguments(block string, blockStart int) []Argument {
 			idx += pos
 		}
 
+		// A comment ahead of the tag may hold it: `<!--- <cfargument ...> --->`
+		// is an argument taken out, which a caller must not be told to pass.
+		if c := strings.Index(block[pos:idx], "<!---"); c >= 0 {
+			pos = SkipCFMLComment(block, pos+c)
+
+			continue
+		}
+
 		end := ends.at(idx)
 		if end < 0 {
 			break

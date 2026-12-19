@@ -18,6 +18,13 @@
 ### Fixed
 
 - **The LSP `exit` notification ends the session.** A server run without the supervisor (`CLIF_NO_SUPERVISOR`), and a daemon's first editor, kept running after `exit` until the editor closed the pipe, so an editor that waited for the process hung, and a daemon outlived the editors that used it. The server now ends on `exit` with the protocol's code (0 after `shutdown`, 1 without); a socket client's `exit` closes its own session, and an editor attached through the proxy ends with 0 at once rather than reporting the daemon gone.
+- **A `<cfargument>` inside a `<!--- --->` comment is no longer an argument.** An argument commented out of a tag function still counted, so signature help, hover and inline completion put it first and moved every real argument one place along. Masa CMS's `s3.putFileOnS3` is one such function.
+- **Inline completion suggests less, and is wrong less often.** Run over seven framework and CMS codebases (about 25,000 calls), it was contradicted by the code it completed about 1 time in 150; now it is about 1 in 3,000:
+  - An argument that is `required` and has a default is no longer filled in, as CFML uses the default and code leaves the argument out (Masa CMS has nearly a thousand).
+  - A Java method gets no arguments, since a class's stub holds one of its overloads (`md.digest()`).
+  - A bare call gets them only from this file or the component's extends chain, not from the one other file that declares the name (a mailer's `deliver()` was given a CLI service's arguments).
+  - A call named inside a string (`it("init()…")`) gets nothing.
+  - `x = new ` now offers only the type of a property called `x`. Offering the one component whose file is called `x` was wrong a third of the time: `auth` held an `Authenticator`, not the `Auth.cfc` it found.
 - **Saving a file while the server is busy no longer hangs or crashes it.** A save drops the resolver's path caches, and it did so by replacing a structure that held a lock and two concurrent maps others were using, and the record of which files were being indexed. A save that landed during indexing panicked with the resolver's lock held, after which nothing that resolved answered again; one during a lookup could stop the process.
 - **`unresolved` and `graph` no longer slow down with the square of a function's length.** Each call searched the whole function, or the file, again for the assignments that type its receiver. A 6,000-line function full of calls took 5.9 seconds; it takes under 0.1.
 - **A badly broken file is refused at once by `format`.** The formatter recorded the parse error and then formatted the broken tree anyway: thousands of unclosed parentheses took 21 seconds to report.

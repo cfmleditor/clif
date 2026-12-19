@@ -94,3 +94,32 @@ func TestScriptArgumentDefaultsLeaveOutComments(t *testing.T) {
 		}
 	}
 }
+
+// An argument commented out is gone: Masa CMS's s3.putFileOnS3 comments out
+// its first <cfargument>, and every caller passes the four that remain. Read
+// as an argument, it shifted each positional argument one place and made a
+// required argument of one nothing may pass.
+func TestTagArgumentsInACommentAreNotArguments(t *testing.T) {
+	got := defaultsOf(t, `<cfcomponent>
+<cffunction name="put">
+	<!---<cfargument name="gone" required="true" />--->
+	<cfargument name="data" required="true">
+	<!--- the key:
+	<cfargument name="alsoGone">
+	--->
+	<cfargument name="key" default="k">
+	<!--- <!--- nested ---> <cfargument name="nestedGone"> --->
+	<cfargument name="last">
+</cffunction>
+</cfcomponent>`)
+
+	if len(got) != 3 || got["key"] != `"k"` {
+		t.Errorf("arguments = %v, want data, key and last", got)
+	}
+
+	for _, name := range []string{"data", "key", "last"} {
+		if _, ok := got[name]; !ok {
+			t.Errorf("argument %s is missing from %v", name, got)
+		}
+	}
+}
