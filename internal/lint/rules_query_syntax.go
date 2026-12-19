@@ -3,6 +3,7 @@ package lint
 import (
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -542,42 +543,8 @@ func startsSQLArray(body string, bracket int) bool {
 	return start >= 0 && lex.AtWordBoundary(body, start) && strings.EqualFold(body[start:end], keyword)
 }
 
-var cfQueryEmbeddedTags = map[string]bool{
-	"cfabort":               true,
-	"cfassociate":           true,
-	"cfbreak":               true,
-	"cfcase":                true,
-	"cfcatch":               true,
-	"cfcontinue":            true,
-	"cfdefaultcase":         true,
-	"cfdump":                true,
-	"cfelse":                true,
-	"cfelseif":              true,
-	"cfexit":                true,
-	"cffinally":             true,
-	"cfif":                  true,
-	"cfinclude":             true,
-	"cflog":                 true,
-	"cfloop":                true,
-	"cfmodule":              true,
-	"cfoutput":              true,
-	"cfparam":               true,
-	"cfprocessingdirective": true,
-	"cfprocparam":           true,
-	"cfqueryparam":          true,
-	"cfrethrow":             true,
-	"cfreturn":              true,
-	"cfsavecontent":         true,
-	"cfscript":              true,
-	"cfset":                 true,
-	"cfsetting":             true,
-	"cfswitch":              true,
-	"cfthrow":               true,
-	"cftry":                 true,
-}
-
-// isCFQueryEmbeddedTag reports whether s[i:] starts a `<cf...>` or `</cf...>`
-// tag (not a SQL comparison operator like `a<b` or `x<cfid`).
+// isCFQueryEmbeddedTag reports whether s[i:] starts a CF tag, a custom one
+// (<cf_x>) or a closing tag: not a SQL comparison like `a<b` or `x<cfid`.
 func isCFQueryEmbeddedTag(s string, i int) bool {
 	nameStart := i + 1
 	if nameStart < len(s) && s[nameStart] == '/' {
@@ -605,7 +572,9 @@ func isCFQueryEmbeddedTag(s string, i int) bool {
 
 	lower := strings.ToLower(s[nameStart:nameEnd])
 
-	return cfQueryEmbeddedTags[lower] || strings.HasPrefix(lower, "cf_")
+	_, known := docs.LookupTag(lower)
+
+	return known || strings.HasPrefix(lower, "cf_")
 }
 
 func isASCIIAlpha(c byte) bool {

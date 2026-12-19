@@ -949,18 +949,6 @@ type requestIndexEntry struct {
 	idx  *requestParamIndex
 }
 
-// holdsFormControl reports whether a form or one of its controls opens or
-// closes in s.
-func holdsFormControl(s string) bool {
-	for _, tag := range []string{"<input", "<select", "<textarea", "<button", "<form", "</form"} {
-		if parser.IndexFold(s, tag) >= 0 {
-			return true
-		}
-	}
-
-	return false
-}
-
 // formFields are the names a form body submits: an HTML control's name, a
 // custom tag's fieldname, or its id when its template makes the id the
 // field's name.
@@ -1016,13 +1004,9 @@ func formFields(body string, idFields map[string]bool) []string {
 
 		tag := strings.ToLower(body[i+1 : j])
 		attrs := body[j:gt]
-		pos = gt + 1
-
-		// A stray quote can carry a tag over the controls after it: read on
-		// from its first '>' then, so that none is hidden.
-		if holdsFormControl(attrs) {
-			pos = first + 1
-		}
+		// Read on from the first '>', wherever the tag ends: a stray quote can
+		// carry it over the controls after it, and none may be hidden.
+		pos = first + 1
 
 		prefix, local, custom := strings.Cut(tag, ":")
 		if !custom {
