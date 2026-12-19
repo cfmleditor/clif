@@ -126,7 +126,7 @@ func (r *Resolver) collectionCallbackElement(provider *parser.CallSite, closure 
 			}
 		} else if value := r.structCollectionValue(expression, int(provider.Line), start, provider.Caller, pr, baseDir, 0, ""); value != "" {
 			return value
-		} else if value := r.localStructMapElement(expression, provider.Caller, pr, baseDir); value != "" {
+		} else if value := r.localStructMapElement(expression, provider.Caller, pr, baseDir, 0); value != "" {
 			return value
 		}
 	}

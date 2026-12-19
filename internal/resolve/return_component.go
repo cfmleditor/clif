@@ -288,7 +288,7 @@ func bodyReturnsSuperSameMethod(body []parser.Token, methodName string) bool {
 		if body[i+1].Kind == parser.TokIdent && strings.EqualFold(body[i+1].Value, "super") &&
 			body[i+2].Kind == parser.TokDot &&
 			body[i+3].Kind == parser.TokIdent && strings.EqualFold(body[i+3].Value, methodName) &&
-			body[i+4].Kind == parser.TokLParen {
+			body[i+4].Kind == parser.TokLParen && endsReturn(body, producerGroupEnd(body, i+4, parser.TokLParen, parser.TokRParen)) {
 			found = true
 
 			continue
@@ -299,6 +299,23 @@ func bodyReturnsSuperSameMethod(body []parser.Token, methodName string) bool {
 	}
 
 	return found
+}
+
+// endsReturn reports whether the ')' at end is the last of its return
+// statement: nothing after it takes the value further.
+func endsReturn(body []parser.Token, end int) bool {
+	if end < 0 {
+		return false
+	}
+
+	if end+1 >= len(body) {
+		return true
+	}
+
+	next := body[end+1]
+
+	return next.Kind == parser.TokSemicolon || next.Kind == parser.TokRBrace ||
+		next.Kind == parser.TokIdent && next.Line > body[end].Line
 }
 
 // producerReturn is the component a function that declares none returns, as

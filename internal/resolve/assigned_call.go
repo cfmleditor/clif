@@ -938,6 +938,7 @@ func getterReturnsField(pr *parser.ParseResult, funcName, wantVar, wantBare stri
 	return false
 }
 
+// textDeclaresLocal reports whether text declares name as a local or an argument:
 // `var name`, `local.name` or a <cfargument …name="name">, case-insensitively,
 // as the expression
 //

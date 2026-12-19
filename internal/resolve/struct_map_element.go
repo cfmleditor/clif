@@ -14,7 +14,7 @@ import (
 // user; ... return variables.users`) or a local struct (`users[k] = new User();
 // return users`). Returns "" unless at least one keyed write proves a concrete
 // component and every keyed write agrees on it.
-func (r *Resolver) builtStructMapElement(fd *parser.FunctionDef) string {
+func (r *Resolver) builtStructMapElement(fd *parser.FunctionDef, depth int) string {
 	if fd == nil || !fd.URI.IsFile() {
 		return ""
 	}
@@ -43,13 +43,13 @@ func (r *Resolver) builtStructMapElement(fd *parser.FunctionDef) string {
 
 	baseDir := filepath.Dir(file)
 
-	return r.structMapValueComponent(retName, isField, fd.Name, pr, baseDir)
+	return r.structMapValueComponent(retName, isField, fd.Name, pr, baseDir, depth)
 }
 
 // localStructMapElement resolves the common component type stored into a struct
 // variable `mapExpr` in pr (either `variables.users` across the component or a
 // local struct `users` in caller).
-func (r *Resolver) localStructMapElement(mapExpr, caller string, pr *parser.ParseResult, baseDir string) string {
+func (r *Resolver) localStructMapElement(mapExpr, caller string, pr *parser.ParseResult, baseDir string, depth int) string {
 	if pr == nil || mapExpr == "" {
 		return ""
 	}
@@ -75,10 +75,13 @@ func (r *Resolver) localStructMapElement(mapExpr, caller string, pr *parser.Pars
 		return ""
 	}
 
-	return r.structMapValueComponent(name, isField, caller, pr, baseDir)
+	return r.structMapValueComponent(name, isField, caller, pr, baseDir, depth)
 }
 
-func (r *Resolver) structMapValueComponent(name string, isField bool, caller string, pr *parser.ParseResult, baseDir string) string {
+// structMapValueComponent types the values written into a struct map. depth is
+// the element lookup's: a value read back from the map it is written to would
+// otherwise be asked about for ever.
+func (r *Resolver) structMapValueComponent(name string, isField bool, caller string, pr *parser.ParseResult, baseDir string, depth int) string {
 	assigns := pr.Assignments()
 	if len(assigns) == 0 {
 		return ""
@@ -109,7 +112,7 @@ func (r *Resolver) structMapValueComponent(name string, isField bool, caller str
 			continue
 		}
 
-		comp := r.resolveStructMapRHS(rhs, conv.Uint32(a.Line), writeCaller, pr, baseDir)
+		comp := r.resolveStructMapRHS(rhs, conv.Uint32(a.Line), writeCaller, pr, baseDir, depth)
 		if comp == "" || comp == "$any" || strings.HasPrefix(comp, "$") || isPrimitiveRecordType(comp) {
 			return ""
 		}
@@ -138,8 +141,8 @@ func (r *Resolver) structMapValueComponent(name string, isField bool, caller str
 	return r.withSubclasses(resolvedPath)
 }
 
-func (r *Resolver) resolveStructMapRHS(rhs string, line uint32, caller string, pr *parser.ParseResult, baseDir string) string {
-	if comp := r.resolveRecordValueExpr(rhs, line, caller, pr, baseDir, lookupCtx{depth: 1}); comp != "" {
+func (r *Resolver) resolveStructMapRHS(rhs string, line uint32, caller string, pr *parser.ParseResult, baseDir string, depth int) string {
+	if comp := r.resolveRecordValueExpr(rhs, line, caller, pr, baseDir, lookupCtx{depth: depth + 1}); comp != "" {
 		return comp
 	}
 

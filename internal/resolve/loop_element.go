@@ -515,7 +515,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 				return comp
 			}
 
-			if comp := r.localStructMapElement(k[1], caller, pr, baseDir); comp != "" {
+			if comp := r.localStructMapElement(k[1], caller, pr, baseDir, depth); comp != "" {
 				return comp
 			}
 
@@ -568,7 +568,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 	}
 
 	// The component's own property, read through the variable it fills.
-	return r.methodElement(self, "get"+name, "", baseDir)
+	return r.methodElement(self, "get"+name, "", baseDir, depth)
 }
 
 // memberCopyElement is the element the member's own getter proves for a
@@ -592,7 +592,7 @@ func (r *Resolver) memberCopyElement(pr *parser.ParseResult, rhs, name string, h
 }
 
 // methodElement is the element type of what method returns on comp.
-func (r *Resolver) methodElement(comp, method, arguments, baseDir string) string {
+func (r *Resolver) methodElement(comp, method, arguments, baseDir string, depth int) string {
 	// A registry family's getter: the element its files' array literals
 	// prove, or untyped. A multi-family receiver's element is the union of
 	// its families' elements — the receiver holds exactly one family — and
@@ -658,7 +658,7 @@ func (r *Resolver) methodElement(comp, method, arguments, baseDir string) string
 		return elem
 	}
 
-	if elem := r.builtStructMapElement(fd); elem != "" {
+	if elem := r.builtStructMapElement(fd, depth); elem != "" {
 		return elem
 	}
 

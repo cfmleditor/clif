@@ -940,6 +940,7 @@ func argumentOf(pr *parser.ParseResult, caller, name string) *parser.Argument {
 // first ref for name in each ancestor that has one, until visit returns true.
 func (r *Resolver) walkExtendsRefs(extends, baseDir, name string, visit func(ref *parser.ComponentRef, parent string) bool) {
 	seen := make(map[string]bool)
+	reassigned := false
 
 	for extends != "" && !seen[extends] {
 		seen[extends] = true
@@ -957,6 +958,12 @@ func (r *Resolver) walkExtendsRefs(extends, baseDir, name string, visit func(ref
 
 		for _, ref := range r.Index.RefsForFile(parentURI) {
 			if strings.EqualFold(ref.Variable, name) {
+				// A class nearer than this one takes the field from an
+				// untyped argument, so this type is not to be borrowed.
+				if reassigned {
+					ref = &parser.ComponentRef{Variable: name, Component: "$any"}
+				}
+
 				if visit(ref, extends) {
 					return
 				}
@@ -965,15 +972,10 @@ func (r *Resolver) walkExtendsRefs(extends, baseDir, name string, visit func(ref
 			}
 		}
 
-		// If this intermediate ancestor has no concrete ComponentRef for name
-		// but explicitly reassigns variables.<name> / this.<name> from an
-		// untyped (any) parameter (e.g. a test subclass injecting a fake),
-		// do not borrow a grandparent's concrete type.
-		if r.parentReassignsFieldAsAny(cfcPath, name) {
-			if visit(&parser.ComponentRef{Variable: name, Component: "$any"}, extends) {
-				return
-			}
-		}
+		// An ancestor that reassigns variables.<name> / this.<name> from an
+		// untyped parameter (a test subclass injecting a fake) stops a
+		// grandparent's concrete type from being borrowed.
+		reassigned = reassigned || r.parentReassignsFieldAsAny(cfcPath, name)
 
 		// Walk up the extends chain. The parent was just indexed, so its
 		// extends is read from the index: a full parse of each parent on
