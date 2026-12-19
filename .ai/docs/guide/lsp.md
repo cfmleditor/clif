@@ -399,10 +399,10 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   missing required arguments, the component after `x = new ` (a property's type that resolves).
   An argument with a default is not required (`needsPassing`), whatever its `required` says.
   Any ambiguity is no answer, as is an open completion list (`selectedCompletionInfo`), whose
-  item Tab would accept instead. Measured over the pinned corpus (`scripts/corpus/projects.json`)
-  by driving the server at every call site and comparing each suggestion with the call as
-  written: a global single match and a component named like the variable were each wrong too
-  often to keep (the CHANGELOG has the numbers). Advertised only to a client that
+  item Tab would accept instead. `scripts/corpus/lsp_check.py` measures it over the pinned
+  corpus, comparing each suggestion with the call as written: a global single match and a
+  component named like the variable were each wrong too often to keep. Rerun it after
+  changing what a rule accepts. Advertised only to a client that
   declares `textDocument.inlineCompletion`. `TestInlineCompletionOffersOnlyWhatItIsSureOf`,
   `TestInlineCompletionFillsACfinvoke`.
 - **Completion hands its cached items over, it does not copy them.** The
