@@ -18,6 +18,10 @@ const (
 	cfAttrs attrMode = iota
 	// htmlAttrs is markup's: a value ends at its closing quote.
 	htmlAttrs
+	// markupAttrs is markup in a CFML page: a value ends at its closing
+	// quote unless a #...# holds it, a '#' may be a stray (href="#"), and a
+	// CF tag may stand among the attributes (<input <cfif a>checked</cfif>>).
+	markupAttrs
 )
 
 // tagAttr is one attribute an attrScanner read: where its name and its value
@@ -36,6 +40,9 @@ type attrScanner struct {
 	s    string
 	i    int
 	mode attrMode
+	// embedded counts the CF tags open among a markup tag's attributes, and
+	// gt is one past the '>' that ended the tag, 0 when none has.
+	embedded, gt int
 }
 
 func newAttrScanner(s string, mode attrMode) attrScanner {
@@ -54,6 +61,26 @@ func newAttrScanner(s string, mode attrMode) attrScanner {
 	return attrScanner{s: s, i: i, mode: mode}
 }
 
+// skipNonAttr steps over what may stand among a markup tag's attributes and
+// is none of them: a nested CF tag's '<' or '>', or a bare #...#. It reports
+// false, and stays put, at anything else.
+func (a *attrScanner) skipNonAttr() bool {
+	switch s := a.s; {
+	case opensCFTag(s[a.i:]):
+		a.embedded++
+		a.i++
+	case s[a.i] == '>' && a.embedded > 0:
+		a.embedded--
+		a.i++
+	case s[a.i] == '#':
+		a.i = skipMarkupExpr(s, a.i)
+	default:
+		return false
+	}
+
+	return true
+}
+
 // next is the next attribute with a value, false at the tag's end. An
 // attribute with no value (`<input checked>`) is passed over.
 func (a *attrScanner) next() (tagAttr, bool) {
@@ -63,11 +90,14 @@ func (a *attrScanner) next() (tagAttr, bool) {
 		c := s[a.i]
 
 		switch {
-		case c == '<' && a.mode == cfAttrs && strings.HasPrefix(s[a.i:], "<!---"):
+		case c == '<' && a.mode != htmlAttrs && strings.HasPrefix(s[a.i:], "<!---"):
 			a.i = SkipCFMLComment(s, a.i)
 
 			continue
+		case a.mode == markupAttrs && a.skipNonAttr():
+			continue
 		case c == '>':
+			a.gt = a.i + 1
 			a.i = len(s)
 
 			return tagAttr{}, false
@@ -116,26 +146,33 @@ func (a *attrScanner) next() (tagAttr, bool) {
 		if lex.IsQuote(s[j]) {
 			end := quotedValueEnd(s, j, a.mode)
 			if end < 0 {
-				// A value whose quote never closes ends the reading.
+				// A value whose quote never closes ends the reading. In
+				// markup the rest is still read as the value: what it
+				// prints is printed all the same.
 				a.i = len(s)
 
-				return tagAttr{}, false
+				if a.mode != markupAttrs || a.embedded > 0 {
+					return tagAttr{}, false
+				}
+
+				end = len(s)
 			}
 
 			attr.valStart, attr.valEnd = j+1, end
-			a.i = end + 1
+			a.i = min(len(s), end+1)
+
+			if a.embedded > 0 {
+				continue
+			}
 
 			return attr, true
 		}
 
-		k := j
-		for k < len(s) && !endsUnquotedValue(s, k) {
-			k++
-		}
+		k := unquotedValueEnd(s, j, a.mode)
 
 		a.i = k
 
-		if k > j {
+		if k > j && a.embedded == 0 {
 			attr.valStart, attr.valEnd = j, k
 
 			return attr, true
@@ -143,6 +180,34 @@ func (a *attrScanner) next() (tagAttr, bool) {
 	}
 
 	return tagAttr{}, false
+}
+
+// unquotedValueEnd is the offset past the unquoted value starting at k. In
+// markup a #...# and a quoted string in it are read whole, so a CF tag's
+// expression (<cfset x=f(a," ")>) does not leave a quote unpaired, and a CF
+// tag ends the value.
+func unquotedValueEnd(s string, k int, mode attrMode) int {
+	for k < len(s) && !endsUnquotedValue(s, k) {
+		switch {
+		case mode != markupAttrs:
+			k++
+		case opensCFTag(s[k:]):
+			return k
+		case s[k] == '#':
+			k = skipMarkupExpr(s, k)
+		case lex.IsQuote(s[k]):
+			end := quotedValueEnd(s, k, mode)
+			if end < 0 {
+				return len(s)
+			}
+
+			k = end + 1
+		default:
+			k++
+		}
+	}
+
+	return k
 }
 
 // endsUnquotedValue reports whether s[k] ends an unquoted value: a space, the
@@ -173,6 +238,16 @@ func quotedValueEnd(s string, open int, mode attrMode) int {
 			}
 
 			return i
+		case c == '#' && mode == markupAttrs:
+			if i+1 < len(s) && s[i+1] == '#' {
+				i++
+
+				continue
+			}
+
+			if end := markupExprEnd(s, i, q); end > i {
+				i = end
+			}
 		case c == '#' && mode == cfAttrs:
 			if i+1 < len(s) && s[i+1] == '#' {
 				i++ // ## is a literal #
@@ -270,5 +345,94 @@ func tagAttrMap(s string, mode attrMode) map[string]string {
 		if _, seen := out[name]; !seen {
 			out[name] = s[a.valStart:a.valEnd]
 		}
+	}
+}
+
+// opensCFTag reports whether a CF tag, opening or closing, starts s.
+func opensCFTag(s string) bool {
+	return lex.HasPrefixFold(s, "<cf") || lex.HasPrefixFold(s, "</cf")
+}
+
+// skipMarkupExpr is the offset past what the '#' at s[i] opens outside a
+// quoted value: "##", an expression, or the '#' alone when it is a stray.
+func skipMarkupExpr(s string, i int) int {
+	if i+1 < len(s) && s[i+1] == '#' {
+		return i + 2
+	}
+
+	if end := markupExprEnd(s, i, 0); end > i {
+		return end + 1
+	}
+
+	return i + 1
+}
+
+// markupExprEnd is the offset of the '#' closing the expression opening at
+// s[open] in markup, inside a value quoted with q (0 for none), or -1 when
+// that '#' is a stray.
+func markupExprEnd(s string, open int, q byte) int {
+	if q != 0 && open+1 < len(s) && s[open+1] == q {
+		return -1 // href="#"
+	}
+
+	end := TextHashExprEnd(s, open)
+
+	switch {
+	case end < 0:
+		return -1
+	case q == 0:
+		// Not over an element: <a href=#>text</a> #x#
+		if strings.Contains(s[open:end], "</") || crossesMarkup(s[open:end]) {
+			return -1
+		}
+	}
+
+	// A q between the two is a string's only where a string may open;
+	// anywhere else it closed the value, and the '#' was a stray.
+	if at := strings.IndexByte(s[open+1:end], q); q != 0 && at >= 0 && !opensString(s[open+1:open+1+at]) {
+		return -1
+	}
+
+	return end
+}
+
+// opensString reports whether a string may open after expr: it ends at an
+// operator, a comma or an opening bracket.
+func opensString(expr string) bool {
+	expr = strings.TrimRight(expr, " \t\r\n\f\v")
+
+	return expr != "" && strings.IndexByte("([{,=&?:+", expr[len(expr)-1]) >= 0
+}
+
+// MarkupAttr is one attribute of a markup tag: its name, and where its value
+// stands in the text, without its quotes. Quote is 0 for an unquoted value.
+type MarkupAttr struct {
+	Name             string
+	ValStart, ValEnd int
+	Quote            byte
+}
+
+// ReadMarkupTag reads a tag of a CFML page's markup from s[from], the end of
+// its name, passing attr (which may be nil) each attribute that has a value.
+// It returns the offset of the '>' ending the tag, or -1 when none does.
+func ReadMarkupTag(s string, from int, attr func(MarkupAttr)) int {
+	a := attrScanner{s: s, i: from, mode: markupAttrs}
+
+	for {
+		t, ok := a.next()
+		if !ok {
+			return a.gt - 1
+		}
+
+		if attr == nil {
+			continue
+		}
+
+		m := MarkupAttr{Name: s[t.nameStart:t.nameEnd], ValStart: t.valStart, ValEnd: t.valEnd}
+		if before := s[t.valStart-1]; lex.IsQuote(before) {
+			m.Quote = before
+		}
+
+		attr(m)
 	}
 }

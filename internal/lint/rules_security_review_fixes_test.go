@@ -661,3 +661,22 @@ func TestReviewFix_SlashesInAnAttributeAreText(t *testing.T) {
 		t.Errorf("refs = %q, want host among them", got)
 	}
 }
+
+// A CF tag among an HTML tag's attributes does not end it, and a lone '#' in
+// an href does not swallow what follows.
+func TestReviewFix_MarkupTagReading(t *testing.T) {
+	body := `<input <cfif a>checked</cfif> type="password" name="p">`
+
+	end := findMarkupTagEnd(body, len("<input"))
+	if end != len(body)-1 {
+		t.Fatalf("tag ends at %d, want %d", end, len(body)-1)
+	}
+
+	if got, _ := markupTagAttr(body[len("<input"):end], "type"); got != "password" {
+		t.Errorf("type = %q, want password", got)
+	}
+
+	if got, _ := markupTagAttr(` href="#" data-x="#y#"`, "data-x"); got != "#y#" {
+		t.Errorf("data-x = %q, want #y#", got)
+	}
+}

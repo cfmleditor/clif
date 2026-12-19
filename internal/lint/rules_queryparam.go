@@ -215,56 +215,9 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 }
 
 // hashExprEnd returns the index of the '#' closing the `#expr#` whose
-// expression starts at start, or -1 when there is none.
-//
-// That is the next '#', unless it lies in a string the expression opens, as in
-// `#helper(value="#arguments.x#")#`; then the whole expression is read. A
-// quote that does not follow an operator or an opening bracket is taken for
-// the page's own (`$('#a')`), so a stray '#' in markup pairs as it always did.
+// expression starts at start, or -1 when there is none (parser.TextHashExprEnd).
 func hashExprEnd(s string, start int) int {
-	next := strings.IndexByte(s[start:], '#')
-	if next < 0 {
-		return -1
-	}
-
-	next += start
-
-	if splitsString(s[start:next]) {
-		if end, multiline := parser.HashExprEnd(s, start-1); end >= 0 && !multiline && !crossesMarkup(s[start:end]) {
-			return end
-		}
-	}
-
-	return next
-}
-
-// crossesMarkup reports whether expr runs over a comment's end or a CF tag,
-// which means its opening '#' was not one: it sat in a comment, say.
-func crossesMarkup(expr string) bool {
-	return strings.Contains(expr, "--->") || parser.IndexFold(expr, "<cf") >= 0 || parser.IndexFold(expr, "</cf") >= 0
-}
-
-// splitsString reports whether expr ends inside a string that an expression
-// could have opened: one after an operator, a comma or an opening bracket.
-func splitsString(expr string) bool {
-	var quote, before byte
-
-	opened := false
-
-	for i := range len(expr) {
-		switch c := expr[i]; {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			quote, opened = c, strings.IndexByte("([{,=&?:+", before) >= 0
-		case !lex.IsRegexpSpace(c):
-			before = c
-		}
-	}
-
-	return quote != 0 && opened
+	return parser.TextHashExprEnd(s, start-1)
 }
 
 // forEachHashExpr calls fn with each #...# expression in text and its offset, a
