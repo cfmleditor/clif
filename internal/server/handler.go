@@ -183,6 +183,7 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 			// logged about logging.
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
+			s.stopRouteDiagnostics()
 			s.stopRefresh()
 			s.stopDiagnosticRefresh()
 			s.stopDiagSender()
@@ -191,6 +192,7 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 		case protocol.MethodExit:
 			s.detachLogSink()
 			s.stopStructureDiagnostics()
+			s.stopRouteDiagnostics()
 			s.stopRefresh()
 			s.stopDiagnosticRefresh()
 			s.stopDiagSender()
@@ -419,6 +421,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 		cflog.Bool("folding", s.Features.Folding),
 		cflog.Bool("typeDefinition", s.Features.TypeDefinition),
 		cflog.Bool("structureDiagnostics", s.Features.StructureDiagnostics),
+		cflog.Bool("routeDiagnostics", s.Features.RouteDiagnostics),
 		cflog.Bool("inlayHints", s.Features.InlayHints),
 		cflog.Bool("rename", s.Features.Rename),
 		cflog.Bool("semanticTokens", s.Features.SemanticTokens),
@@ -519,6 +522,7 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 	// Scheduled when the lock is released: scheduling takes the server's lock,
 	// which an open has no need to hold the document's for.
 	defer s.scheduleStructureDiagnostics(docURI)
+	defer s.scheduleRouteDiagnostics(docURI)
 	defer s.scheduleLiveLint(docURI)
 
 	defer s.lockDoc(docURI)()
@@ -583,6 +587,7 @@ func (s *Server) handleDidChange(_ context.Context, rawParams []byte) (any, erro
 	// last, after the document's lock is released: scheduling takes the
 	// server's lock, which a keystroke has no need to hold the document's for.
 	defer s.scheduleStructureDiagnostics(docURI)
+	defer s.scheduleRouteDiagnostics(docURI)
 	defer s.scheduleLiveLint(docURI)
 
 	// Not lockDoc: that would run the reparse deferred by the last keystroke
@@ -885,6 +890,7 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 	s.diagnosticsClosed(docURI)
 	s.storeDiagnostics(docURI, sourceLint, nil)
 	s.cancelStructureDiagnostics(ctx, docURI)
+	s.cancelRouteDiagnostics(ctx, docURI)
 	s.setDiagnostics(ctx, docURI, sourceParse, nil)
 
 	return nil, nil

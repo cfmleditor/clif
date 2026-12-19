@@ -1,0 +1,947 @@
+package server
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
+	routepkg "github.com/cfmleditor/clif/internal/route"
+	"go.lsp.dev/protocol"
+)
+
+type routeCompMode uint8
+
+const (
+	routeCompNone routeCompMode = iota
+	routeCompAny
+	routeCompView
+	routeCompAction
+	routeCompNamed
+	routeCompControllerName
+	routeCompActionForController
+)
+
+type routeCompCtx struct {
+	mode       routeCompMode
+	prefix     string
+	controller string // populated for Wheels controller="users", action="|"
+	quoteStart int    // byte column on cursor line where string content starts, or -1
+}
+
+// routeViewFunctions are framework route calls whose primary string argument is
+// a view template path rather than a handler.action event.
+var routeViewFunctions = map[string]bool{
+	"setview":        true,
+	"view":           true,
+	"renderview":     true,
+	"renderpartial":  true,
+	"includepartial": true,
+}
+
+// routeActionFunctions are framework route calls whose primary string argument
+// is a handler.action / controller.action event (or named route).
+var routeActionFunctions = map[string]bool{
+	"relocate":     true,
+	"setnextevent": true,
+	"runevent":     true,
+	"redirect":     true,
+	"redirectto":   true,
+	"buildlink":    true,
+	"buildurl":     true,
+	"to":           true,
+	"linkto":       true,
+	"urlfor":       true,
+}
+
+var routeLifecycleMethods = map[string]bool{
+	"init":                true,
+	"config":              true,
+	"prehandler":          true,
+	"posthandler":         true,
+	"aroundhandler":       true,
+	"onmissingaction":     true,
+	"onerror":             true,
+	"oninvalidhttpmethod": true,
+	"onmissingmethod":     true,
+}
+
+// routeCompletionContext detects when the cursor sits inside a literal string
+// argument of a configured route function, route HTML attribute, or route URL
+// query parameter.
+func (s *Server) completionStringContexts(
+	content string,
+	params *protocol.CompletionParams,
+	cc *completionContext,
+	hasDoc, inDocBlock bool,
+) (componentPathCtx, routeCompCtx) {
+	if !hasDoc || inDocBlock {
+		return componentPathCtx{}, routeCompCtx{}
+	}
+
+	var compCtx componentPathCtx
+	if !cc.inHashExpr {
+		compCtx = componentPathContext(content, int(params.Position.Line), cc.char, cc)
+	}
+
+	var routeCtx routeCompCtx
+	if compCtx.kind == componentPathNone && s.Features.Routes && s.Routes.Enabled() {
+		routeCtx = routeCompletionContext(content, int(params.Position.Line), cc.char, cc, &s.Routes)
+	}
+
+	return compCtx, routeCtx
+}
+
+func routeCompletionContext(content string, line, char int, cc *completionContext, cfg *routepkg.Config) routeCompCtx {
+	if cfg == nil || !cfg.Enabled() {
+		return routeCompCtx{}
+	}
+
+	if ctx := routeFunctionCallContext(content, line, char, cfg); ctx.mode != routeCompNone {
+		return ctx
+	}
+
+	if cc.inAttrValue {
+		if ctx := routeAttrOrQueryContext(content, line, char, cfg); ctx.mode != routeCompNone {
+			return ctx
+		}
+	}
+
+	return routeCompCtx{}
+}
+
+func routeFunctionCallContext(content string, line, char int, cfg *routepkg.Config) routeCompCtx {
+	if len(cfg.Functions) == 0 {
+		return routeCompCtx{}
+	}
+
+	textBefore := parser.TextBeforeCursor(content, line, char)
+
+	openParen := findUnclosedParen(textBefore)
+	if openParen < 0 {
+		return routeCompCtx{}
+	}
+
+	fnName := identBeforeIndex(textBefore, openParen)
+	if fnName == "" || !containsFoldSlice(cfg.Functions, fnName) {
+		return routeCompCtx{}
+	}
+
+	argsText := textBefore[openParen+1:]
+
+	prefix, ok := openStringArgPrefix(argsText)
+	if !ok || strings.ContainsRune(prefix, '#') {
+		return routeCompCtx{}
+	}
+
+	argName, argIdx, siblingCtrl := inspectRouteCallArgs(argsText)
+	mode := classifyRouteCallArg(strings.ToLower(fnName), strings.ToLower(argName), argIdx, siblingCtrl)
+
+	if mode == routeCompNone {
+		return routeCompCtx{}
+	}
+
+	quoteStart := -1
+	if !strings.ContainsRune(prefix, '\n') {
+		quoteStart = char - len(prefix)
+	}
+
+	return routeCompCtx{
+		mode:       mode,
+		prefix:     prefix,
+		controller: siblingCtrl,
+		quoteStart: quoteStart,
+	}
+}
+
+func classifyRouteCallArg(lowerFn, lowerArg string, argIdx int, siblingCtrl string) routeCompMode {
+	switch lowerArg {
+	case "view", "template", "partial":
+		return routeCompView
+	case "event", "to", "target":
+		return routeCompAction
+	case "route":
+		return routeCompNamed
+	case "controller":
+		return routeCompControllerName
+	case "action":
+		if siblingCtrl != "" {
+			return routeCompActionForController
+		}
+
+		return routeCompAction
+	case "":
+		if argIdx != 0 {
+			return routeCompNone
+		}
+
+		if routeViewFunctions[lowerFn] {
+			return routeCompView
+		}
+
+		if routeActionFunctions[lowerFn] {
+			return routeCompAction
+		}
+
+		return routeCompAny
+	default:
+		return routeCompNone
+	}
+}
+
+func routeAttrOrQueryContext(content string, line, char int, cfg *routepkg.Config) routeCompCtx {
+	textBefore := parser.TextBeforeCursor(content, line, char)
+
+	lastOpen := strings.LastIndexByte(textBefore, '<')
+	if lastOpen < 0 {
+		return routeCompCtx{}
+	}
+
+	afterOpen := textBefore[lastOpen:]
+
+	prefix, ok := openAttrQuotePrefix(afterOpen)
+	if !ok || strings.ContainsRune(prefix, '#') {
+		return routeCompCtx{}
+	}
+
+	// Check URL query parameter inside href/action/etc.: `?event=...` or `&event=...`
+	if len(cfg.QueryParams) > 0 {
+		if qPrefix, matched := queryParamPrefix(prefix, cfg.QueryParams); matched {
+			quoteStart := -1
+			if !strings.ContainsRune(qPrefix, '\n') {
+				quoteStart = char - len(qPrefix)
+			}
+
+			return routeCompCtx{
+				mode:       routeCompAction,
+				prefix:     qPrefix,
+				quoteStart: quoteStart,
+			}
+		}
+	}
+
+	attrName := parser.FindCurrentAttr(content, line, char)
+	if attrName != "" && containsFoldSlice(cfg.Attributes, attrName) {
+		quoteStart := -1
+		if !strings.ContainsRune(prefix, '\n') {
+			quoteStart = char - len(prefix)
+		}
+
+		return routeCompCtx{
+			mode:       routeCompAny,
+			prefix:     prefix,
+			quoteStart: quoteStart,
+		}
+	}
+
+	return routeCompCtx{}
+}
+
+func queryParamPrefix(attrPrefix string, params []string) (string, bool) {
+	qIdx := strings.LastIndexAny(attrPrefix, "?&")
+	if qIdx < 0 {
+		return "", false
+	}
+
+	segment := attrPrefix[qIdx+1:]
+	if strings.HasPrefix(strings.ToLower(segment), "amp;") {
+		segment = segment[4:]
+	}
+
+	eq := strings.IndexByte(segment, '=')
+	if eq <= 0 {
+		return "", false
+	}
+
+	key := strings.TrimSpace(segment[:eq])
+	if !containsFoldSlice(params, key) {
+		return "", false
+	}
+
+	return segment[eq+1:], true
+}
+
+func findUnclosedParen(s string) int {
+	var (
+		stack []int
+		quote byte
+	)
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == quote {
+				if i+1 < len(s) && s[i+1] == quote {
+					i++
+
+					continue
+				}
+
+				quote = 0
+			}
+
+			continue
+		}
+
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+
+	if len(stack) == 0 {
+		return -1
+	}
+
+	return stack[len(stack)-1]
+}
+
+// openStringArgPrefix walks forward over argsText and returns the unclosed
+// trailing string literal prefix if the cursor is currently inside quotes.
+func openStringArgPrefix(argsText string) (string, bool) {
+	var quote byte
+
+	openIdx := -1
+
+	for i := 0; i < len(argsText); i++ {
+		ch := argsText[i]
+		if quote == 0 {
+			if ch == '"' || ch == '\'' {
+				quote = ch
+				openIdx = i
+			}
+
+			continue
+		}
+
+		if ch == quote {
+			if i+1 < len(argsText) && argsText[i+1] == quote {
+				i++
+
+				continue
+			}
+
+			quote = 0
+			openIdx = -1
+		}
+	}
+
+	if quote == 0 || openIdx < 0 {
+		return "", false
+	}
+
+	return argsText[openIdx+1:], true
+}
+
+func identBeforeIndex(s string, idx int) string {
+	end := idx
+	for end > 0 && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+
+	start := end
+	for start > 0 && lex.IsIdent(s[start-1]) {
+		start--
+	}
+
+	if start == end {
+		return ""
+	}
+
+	return s[start:end]
+}
+
+// inspectRouteCallArgs inspects argsText (after '(' up to cursor inside an open
+// string) and reports the current argument's name (if named), 0-based argument
+// index, and any sibling `controller="..."` literal value in the same call.
+func inspectRouteCallArgs(argsText string) (curName string, argIdx int, siblingCtrl string) {
+	var quote byte
+
+	depth := 0
+	segStart := 0
+
+	for i := 0; i < len(argsText); i++ {
+		ch := argsText[i]
+		if quote != 0 {
+			if ch == quote {
+				if i+1 < len(argsText) && argsText[i+1] == quote {
+					i++
+
+					continue
+				}
+
+				quote = 0
+			}
+
+			continue
+		}
+
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				if k, v, ok := parseSimpleNamedArg(argsText[segStart:i]); ok && strings.EqualFold(k, "controller") {
+					siblingCtrl = v
+				}
+
+				argIdx++
+				segStart = i + 1
+			}
+		}
+	}
+
+	curSeg := strings.TrimSpace(argsText[segStart:])
+	if eq := strings.IndexAny(curSeg, "=:"); eq > 0 {
+		name := strings.TrimSpace(curSeg[:eq])
+		if isSimpleIdent(name) {
+			curName = name
+		}
+	}
+
+	return curName, argIdx, siblingCtrl
+}
+
+func parseSimpleNamedArg(seg string) (name, val string, ok bool) {
+	seg = strings.TrimSpace(seg)
+
+	eq := strings.IndexAny(seg, "=:")
+	if eq <= 0 {
+		return "", "", false
+	}
+
+	name = strings.TrimSpace(seg[:eq])
+	if !isSimpleIdent(name) {
+		return "", "", false
+	}
+
+	rhs := strings.TrimSpace(seg[eq+1:])
+	if len(rhs) >= 2 && (rhs[0] == '"' || rhs[0] == '\'') && rhs[len(rhs)-1] == rhs[0] {
+		return name, rhs[1 : len(rhs)-1], true
+	}
+
+	return "", "", false
+}
+
+func isSimpleIdent(s string) bool {
+	if s == "" || !lex.IsWordStart(s[0]) {
+		return false
+	}
+
+	for i := 1; i < len(s); i++ {
+		if !lex.IsIdent(s[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func containsFoldSlice(list []string, target string) bool {
+	for _, s := range list {
+		if strings.EqualFold(s, target) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// routeCompletionItems enumerates and filters route candidates for rctx.
+func (s *Server) routeCompletionItems(pos protocol.Position, content string, rctx routeCompCtx) []protocol.CompletionItem {
+	r := s.routeResolver()
+	if r == nil {
+		return nil
+	}
+
+	candidates := s.collectRouteCandidates(r, rctx)
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	lowerPrefix := strings.ToLower(rctx.prefix)
+
+	var matched []routepkg.Candidate
+
+	for i := range candidates {
+		c := &candidates[i]
+		if lowerPrefix == "" || strings.Contains(strings.ToLower(c.Value), lowerPrefix) {
+			matched = append(matched, *c)
+		}
+	}
+
+	if len(matched) == 0 {
+		return nil
+	}
+
+	sort.Slice(matched, func(i, j int) bool {
+		pi := strings.HasPrefix(strings.ToLower(matched[i].Value), lowerPrefix)
+
+		pj := strings.HasPrefix(strings.ToLower(matched[j].Value), lowerPrefix)
+		if pi != pj {
+			return pi
+		}
+
+		if matched[i].Kind != matched[j].Kind {
+			return matched[i].Kind < matched[j].Kind
+		}
+
+		return strings.ToLower(matched[i].Value) < strings.ToLower(matched[j].Value)
+	})
+
+	const maxRouteCompletions = 200
+	if len(matched) > maxRouteCompletions {
+		matched = matched[:maxRouteCompletions]
+	}
+
+	var editRange *protocol.Range
+
+	if rctx.quoteStart >= 0 {
+		lineText := routeLineAt(content, int(pos.Line))
+		startCol := conv.Uint32(lex.UTF16Len(lineText[:min(rctx.quoteStart, len(lineText))]))
+		rng := protocol.Range{
+			Start: protocol.Position{Line: pos.Line, Character: startCol},
+			End:   pos,
+		}
+		editRange = &rng
+	}
+
+	items := make([]protocol.CompletionItem, 0, len(matched))
+
+	for i := range matched {
+		c := &matched[i]
+
+		kind := protocol.CompletionItemKindReference
+
+		switch c.Kind {
+		case routepkg.CandidateController:
+			kind = protocol.CompletionItemKindMethod
+		case routepkg.CandidateView:
+			kind = protocol.CompletionItemKindFile
+		case routepkg.CandidateControllerName:
+			kind = protocol.CompletionItemKindClass
+		case routepkg.CandidateNamedRoute:
+			kind = protocol.CompletionItemKindReference
+		}
+
+		rank := "1"
+		if strings.HasPrefix(strings.ToLower(c.Value), lowerPrefix) {
+			rank = "0"
+		}
+
+		item := protocol.CompletionItem{
+			Label:    c.Value,
+			Kind:     kind,
+			Detail:   optStr(c.Detail),
+			SortText: optStr(rank + strings.ToLower(c.Value)),
+		}
+
+		if editRange != nil {
+			item.TextEdit = &protocol.TextEdit{
+				Range:   *editRange,
+				NewText: c.Value,
+			}
+		}
+
+		items = append(items, item)
+	}
+
+	return items
+}
+
+func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx routeCompCtx) []routepkg.Candidate {
+	var out []routepkg.Candidate
+
+	seen := map[string]bool{}
+	add := func(c routepkg.Candidate) {
+		k := strings.ToLower(c.Value)
+		if k == "" || seen[k] {
+			return
+		}
+
+		seen[k] = true
+
+		out = append(out, c)
+	}
+
+	switch rctx.mode {
+	case routeCompView:
+		useDot := strings.Contains(rctx.prefix, ".") && !strings.Contains(rctx.prefix, "/")
+		for _, c := range s.enumerateViewCandidates(&r.Config, useDot) {
+			add(c)
+		}
+	case routeCompAction:
+		for _, c := range s.enumerateControllerCandidates(&r.Config, false) {
+			add(c)
+		}
+
+		for _, c := range s.enumerateNamedRouteCandidates() {
+			add(c)
+		}
+	case routeCompNamed:
+		for _, c := range s.enumerateNamedRouteCandidates() {
+			add(c)
+		}
+	case routeCompControllerName:
+		for _, c := range s.enumerateControllerCandidates(&r.Config, true) {
+			add(c)
+		}
+	case routeCompActionForController:
+		for _, c := range s.enumerateActionsForController(&r.Config, rctx.controller) {
+			add(c)
+		}
+	case routeCompAny:
+		for _, c := range s.enumerateControllerCandidates(&r.Config, false) {
+			add(c)
+		}
+
+		for _, c := range s.enumerateViewCandidates(&r.Config, true) {
+			add(c)
+		}
+
+		for _, c := range s.enumerateNamedRouteCandidates() {
+			add(c)
+		}
+	case routeCompNone:
+	}
+
+	return out
+}
+
+func (s *Server) enumerateControllerCandidates(cfg *routepkg.Config, namesOnly bool) []routepkg.Candidate {
+	roots := s.searchRoots()
+	if len(roots) == 0 || s.index == nil {
+		return nil
+	}
+
+	type ruleSpec struct {
+		prefix   string
+		segCount int
+	}
+
+	var specs []ruleSpec
+
+	for _, rule := range cfg.Controllers {
+		if p, n, ok := routepkg.ControllerRulePrefix(rule); ok {
+			specs = append(specs, ruleSpec{prefix: strings.ToLower(p), segCount: n})
+		}
+	}
+
+	if len(specs) == 0 {
+		return nil
+	}
+
+	var out []routepkg.Candidate
+
+	for _, u := range s.index.ComponentFiles() {
+		p := fileuri.Path(u)
+
+		dotPath := relativeComponentDotPath(p, roots)
+		if dotPath == "" {
+			continue
+		}
+
+		lowerDot := strings.ToLower(dotPath)
+
+		for _, sp := range specs {
+			if !strings.HasPrefix(lowerDot, sp.prefix) {
+				continue
+			}
+
+			rest := dotPath[len(sp.prefix):]
+			if strings.Count(rest, ".")+1 != sp.segCount {
+				continue
+			}
+
+			if namesOnly {
+				out = append(out, routepkg.Candidate{
+					Value:  rest,
+					Kind:   routepkg.CandidateControllerName,
+					Detail: dotPath,
+					Path:   p,
+				})
+
+				continue
+			}
+
+			for _, fn := range s.index.FunctionsForFile(u) {
+				if routeLifecycleMethods[strings.ToLower(fn.Name)] {
+					continue
+				}
+
+				out = append(out, routepkg.Candidate{
+					Value:  rest + "." + fn.Name,
+					Kind:   routepkg.CandidateController,
+					Detail: dotPath + "." + fn.Name + "()",
+					Path:   p,
+					Method: fn.Name,
+				})
+			}
+		}
+	}
+
+	return out
+}
+
+func (s *Server) enumerateActionsForController(cfg *routepkg.Config, ctrlName string) []routepkg.Candidate {
+	if ctrlName == "" {
+		return nil
+	}
+
+	roots := s.searchRoots()
+
+	base := ""
+	if len(roots) > 0 {
+		base = roots[0]
+	}
+
+	var out []routepkg.Candidate
+
+	seen := map[string]bool{}
+
+	for _, rule := range cfg.Controllers {
+		prefix, _, ok := routepkg.ControllerRulePrefix(rule)
+		if !ok {
+			continue
+		}
+
+		comp := prefix + ctrlName
+
+		cfcPath := s.getResolver().ComponentPath(comp, base)
+		if cfcPath == "" {
+			continue
+		}
+
+		for _, fn := range s.getResolver().EnsureIndexed(cfcPath) {
+			lower := strings.ToLower(fn.Name)
+			if routeLifecycleMethods[lower] || seen[lower] {
+				continue
+			}
+
+			seen[lower] = true
+
+			out = append(out, routepkg.Candidate{
+				Value:  fn.Name,
+				Kind:   routepkg.CandidateController,
+				Detail: comp + "." + fn.Name + "()",
+				Path:   cfcPath,
+				Method: fn.Name,
+			})
+		}
+	}
+
+	return out
+}
+
+func (s *Server) enumerateViewCandidates(cfg *routepkg.Config, dotSep bool) []routepkg.Candidate {
+	roots := s.searchRoots()
+	if len(roots) == 0 {
+		return nil
+	}
+
+	type viewSpec struct {
+		prefix   string
+		ext      string
+		segCount int
+	}
+
+	var specs []viewSpec
+
+	for _, rule := range cfg.Views {
+		if p, ext, n, ok := routepkg.ViewRulePrefix(rule); ok {
+			specs = append(specs, viewSpec{
+				prefix:   strings.TrimSuffix(filepath.ToSlash(p), "/"),
+				ext:      strings.ToLower(ext),
+				segCount: n,
+			})
+		}
+	}
+
+	if len(specs) == 0 {
+		return nil
+	}
+
+	var out []routepkg.Candidate
+
+	const maxFiles = 2048
+
+	for _, root := range roots {
+		visitedDirs := map[string]bool{}
+
+		for _, sp := range specs {
+			if sp.prefix == "" || visitedDirs[sp.prefix] {
+				continue
+			}
+
+			visitedDirs[sp.prefix] = true
+			dir := filepath.Join(root, filepath.FromSlash(sp.prefix))
+
+			info, err := os.Stat(dir)
+			if err != nil || !info.IsDir() {
+				continue
+			}
+
+			_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return nil //nolint:nilerr // skip unreadable view subdirectories
+				}
+
+				if d.IsDir() {
+					if strings.HasPrefix(d.Name(), ".") {
+						return filepath.SkipDir
+					}
+
+					return nil
+				}
+
+				if len(out) >= maxFiles {
+					return filepath.SkipAll
+				}
+
+				if !strings.EqualFold(filepath.Ext(p), sp.ext) {
+					return nil
+				}
+
+				rel, err := filepath.Rel(dir, p)
+				if err != nil {
+					return nil //nolint:nilerr // skip files outside view root
+				}
+
+				relSlash := filepath.ToSlash(rel)
+				noExt := relSlash[:len(relSlash)-len(sp.ext)]
+
+				val := noExt
+				if dotSep {
+					val = strings.ReplaceAll(noExt, "/", ".")
+				}
+
+				out = append(out, routepkg.Candidate{
+					Value:  val,
+					Kind:   routepkg.CandidateView,
+					Detail: sp.prefix + "/" + relSlash,
+					Path:   p,
+				})
+
+				return nil
+			})
+		}
+	}
+
+	return out
+}
+
+func (s *Server) enumerateNamedRouteCandidates() []routepkg.Candidate {
+	routes := s.workspaceDeclarativeRoutes()
+
+	var out []routepkg.Candidate
+
+	for i := range routes {
+		dr := &routes[i]
+		if dr.Name == "" {
+			continue
+		}
+
+		detail := dr.Method + " " + dr.Pattern
+		if dr.Handler != "" {
+			detail += " -> " + dr.Handler
+			if dr.Action != "" {
+				detail += "." + dr.Action
+			}
+		}
+
+		out = append(out, routepkg.Candidate{
+			Value:  dr.Name,
+			Kind:   routepkg.CandidateNamedRoute,
+			Detail: detail,
+			Path:   dr.File,
+		})
+	}
+
+	return out
+}
+
+// workspaceDeclarativeRoutes scans config/Router.cfc files across workspace
+// roots for ColdBox declarative routes (including named `.as("...")` routes).
+func (s *Server) workspaceDeclarativeRoutes() []routepkg.DeclarativeRoute {
+	var out []routepkg.DeclarativeRoute
+
+	seen := map[string]bool{}
+
+	for _, root := range s.searchRoots() {
+		for _, rel := range []string{"config/Router.cfc", "config/Routes.cfc"} {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			if seen[p] {
+				continue
+			}
+
+			seen[p] = true
+
+			var content string
+			if doc, ok := s.getDocument(cfpath.ToURI(p)); ok {
+				content = doc
+			} else if b, err := os.ReadFile(p); err == nil { //nolint:gosec // workspace router file
+				content = string(b)
+			} else {
+				continue
+			}
+
+			out = append(out, routepkg.ScanDeclarativeRoutes(p, content)...)
+		}
+	}
+
+	return out
+}
+
+func relativeComponentDotPath(absPath string, roots []string) string {
+	if !strings.EqualFold(filepath.Ext(absPath), ".cfc") {
+		return ""
+	}
+
+	var best string
+
+	for _, root := range roots {
+		rel, ok := cfpath.Under(absPath, root)
+		if !ok {
+			continue
+		}
+
+		if best == "" || len(rel) < len(best) {
+			best = rel
+		}
+	}
+
+	if best == "" {
+		return ""
+	}
+
+	noExt := best[:len(best)-len(filepath.Ext(best))]
+
+	return strings.ReplaceAll(filepath.ToSlash(noExt), "/", ".")
+}
+
+func routeLineAt(content string, target int) string {
+	lines := strings.Split(content, "\n")
+	if target < 0 || target >= len(lines) {
+		return ""
+	}
+
+	return lines[target]
+}

@@ -643,6 +643,12 @@ type Features struct {
 	// own such errors would show each twice. Turn it on with
 	// `{"features": {"structureDiagnostics": true}}`.
 	StructureDiagnostics *bool `json:"structureDiagnostics"`
+	// RouteDiagnostics warns when a literal framework route string (e.g.
+	// ColdBox setView/relocate, Wheels renderView/redirectTo) points to a
+	// missing view file or missing handler action, with quick fixes to create
+	// the missing target. Off by default; turn it on with
+	// `{"features": {"routeDiagnostics": true}}`.
+	RouteDiagnostics *bool `json:"routeDiagnostics"`
 	// InlayHints answers textDocument/inlayHint: the component's own dot path
 	// beside its declaration (`Path: (models.User)`) and parameter-name hints
 	// before positional call arguments (`name:`). Off by default: an editor
@@ -694,6 +700,7 @@ type ResolvedFeatures struct {
 	OutputContextInterpolation bool
 	TypeDefinition             bool
 	StructureDiagnostics       bool
+	RouteDiagnostics           bool
 	InlayHints                 bool
 	InlayHintsParameterNames   bool
 	InlayHintsComponentPath    bool
@@ -712,6 +719,9 @@ const typeDefinitionDefault = true
 
 // structureDiagnosticsDefault is on.
 const structureDiagnosticsDefault = true
+
+// routeDiagnosticsDefault is off: opt-in until verified on real workspaces.
+const routeDiagnosticsDefault = false
 
 // inlayHintsDefault is on.
 const inlayHintsDefault = true
@@ -753,6 +763,7 @@ func ResolveFeatures(f *Features) ResolvedFeatures {
 		OutputContextInterpolation: BoolDefault(f.OutputContextInterpolation, true),
 		TypeDefinition:             BoolDefault(f.TypeDefinition, typeDefinitionDefault),
 		StructureDiagnostics:       BoolDefault(f.StructureDiagnostics, structureDiagnosticsDefault),
+		RouteDiagnostics:           BoolDefault(f.RouteDiagnostics, routeDiagnosticsDefault),
 		InlayHints:                 BoolDefault(f.InlayHints, inlayHintsDefault),
 		InlayHintsParameterNames:   BoolDefault(f.InlayHintsParameterNames, true),
 		InlayHintsComponentPath:    BoolDefault(f.InlayHintsComponentPath, true),
@@ -1410,6 +1421,7 @@ func mergeFeatures(base, over *Features) *Features {
 		{&out.OutputContextInterpolation, &over.OutputContextInterpolation},
 		{&out.TypeDefinition, &over.TypeDefinition},
 		{&out.StructureDiagnostics, &over.StructureDiagnostics},
+		{&out.RouteDiagnostics, &over.RouteDiagnostics},
 		{&out.InlayHints, &over.InlayHints},
 		{&out.InlayHintsParameterNames, &over.InlayHintsParameterNames},
 		{&out.InlayHintsComponentPath, &over.InlayHintsComponentPath},

@@ -187,6 +187,9 @@ type Server struct {
 	structure        map[uri.URI]*structureState     // the open documents' structure checks; see scheduleStructureDiagnostics
 	structureStopped bool                            // the server is going: no more checks are scheduled
 	structureSeq     uint64                          // the last structure check started, over all documents
+	routeDiag        map[uri.URI]*structureState     // the open documents' route checks; see scheduleRouteDiagnostics
+	routeDiagStopped bool                            // the server is going: no more route checks are scheduled
+	routeDiagSeq     uint64                          // the last route check started, over all documents
 	reparsePending   map[uri.URI]bool                // documents whose ParseResult lags their text; see flushReparse
 	docLocks         map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
 	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
