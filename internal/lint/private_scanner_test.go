@@ -45,7 +45,7 @@ var readsSource = map[string]string{
 	"classifyAttrXSSContext":     "Asks what one literal holds, not where code ends.",
 	"hasPrecedingDocComment":     "Looks backwards for a doc comment.",
 	"precedingDocCommentBody":    "Looks backwards for a doc comment.",
-	"parseSuppressions":          "Looks for a directive inside a comment.",
+	"ParseFileSuppressions":      "Looks for a directive inside a comment.",
 	"parseMultilineBlockIgnores": "Looks for a directive inside a comment; the parser reads where each ends.",
 	"findFormActionPage":         "Held by a test to the regular expression it replaced.",
 	"extractIdentRefs":           "Also reads attribute values, where `//` is text (parser.SkipOpaque would take it for a comment).",
@@ -53,7 +53,8 @@ var readsSource = map[string]string{
 	"containsQuotedFold":         "Not yet moved: its own reading of the strings in one expression.",
 	"onlyLiterals":               "Not yet moved: its own reading of the strings in one expression.",
 	"splitStructEntry":           "Not yet moved: its own reading of the strings in one expression.",
-	"blankComments":              "Only asks whether there is a comment to blank.",
+	"blankCFML":                  "Only asks whether there is a comment to blank.",
+	"opaqueOver":                 "Asks whether a quote of a markup line opens a string, which the parser leaves to its caller.",
 }
 
 // TestLintGrowsNoPrivateScanner fails when a function of lint starts reading

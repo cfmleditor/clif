@@ -82,6 +82,8 @@ const (
 func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag, kind chunkKind) {
 	unclosed := map[string]bool{}
 
+	var tags tagReader
+
 	n := len(chunk)
 	i := 0
 
@@ -132,7 +134,7 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 			continue
 		}
 
-		endIdx := findMarkupTagEnd(chunk, nameEnd)
+		endIdx := tags.end(chunk, nameEnd)
 		if endIdx < 0 || (kind != markupChunk && rawText) {
 			i = nameEnd
 
@@ -181,16 +183,35 @@ func scanRawTextBody(chunk string, base int, name, attrs string, from int, want 
 // A tag is read for its '>' only so far: without a bound a file of tags that
 // never end, each of them read to the end of it, cost the square of its
 // length. maxTagLength is the whole tag's, and maxTagSyntax that of the part
-// outside quoted values and comments, which inline data leaves small.
+// outside quoted values and comments, which inline data leaves small. Once a
+// scan has spent maxTagWaste on tags that never end, the rest of its tags are
+// read no further than maxTagSyntax in all.
 const (
 	maxTagLength = 1 << 20
 	maxTagSyntax = 16 << 10
+	maxTagWaste  = 4 << 20
 )
 
 // findMarkupTagEnd is the offset of the '>' ending the tag whose attributes
 // start at from, or -1 (parser.ReadMarkupTag).
 func findMarkupTagEnd(s string, from int) int {
-	s = s[:min(len(s), from+maxTagLength)]
+	var r tagReader
+
+	return r.end(s, from)
+}
+
+// tagReader reads the ends of one text's tags, and remembers what it spent on
+// those that never end.
+type tagReader struct{ wasted int }
+
+// end is findMarkupTagEnd for the next tag of the scan.
+func (r *tagReader) end(s string, from int) int {
+	whole := maxTagLength
+	if r.wasted > maxTagWaste {
+		whole = maxTagSyntax
+	}
+
+	s = s[:min(len(s), from+whole)]
 	if from >= len(s) {
 		return -1
 	}
@@ -205,7 +226,12 @@ func findMarkupTagEnd(s string, from int) int {
 		}
 	}
 
-	return parser.ReadMarkupTagWithin(s, from, maxTagSyntax)
+	end := parser.ReadMarkupTagWithin(s, from, maxTagSyntax)
+	if end < 0 {
+		r.wasted += len(s) - from
+	}
+
+	return end
 }
 
 // markupTagAttr is the value of attribute attrName (case-insensitive) in a
@@ -432,8 +458,8 @@ func isSimpleLiteralRHS(rhs string) bool {
 		return !strings.Contains(lit, "#")
 	}
 
-	lower := strings.ToLower(s)
-	if lower == "true" || lower == "false" {
+	// A value may run to the end of a broken file, so it is not copied to lower it.
+	if strings.EqualFold(s, "true") || strings.EqualFold(s, "false") {
 		return true
 	}
 
