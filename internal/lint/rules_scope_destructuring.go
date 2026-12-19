@@ -37,16 +37,28 @@ func tryDestructuringScopeVar(toks []parser.Token, i, baseOffset int, cur, next 
 		return -1
 	}
 
-	return walkDestructuringDecls(toks, i+1, baseOffset, func(name string, offset int) {
+	d := destructuringWalk{toks: toks, base: baseOffset, onDecl: func(name string, offset int) {
 		addDestructuredVar(a, name, offset)
-	})
+	}}
+
+	return d.walk(i+1, 0)
 }
 
-// walkDestructuringDecls invokes onDecl for every bound identifier in a
-// destructuring declaration (`var { a, b: alias, c = 1, ...rest } = x` or
-// `var [ first, ...tail ] = arr`) starting at the opening `{` or `[` at idx,
-// returning the index of the matching closing delimiter.
-func walkDestructuringDecls(toks []parser.Token, idx, baseOffset int, onDecl func(name string, offset int)) int {
+// destructuringWalk reads a destructuring declaration's tokens: onDecl gets
+// every identifier it binds and onDefault, which may be nil, the tokens
+// [from, to) of each default value.
+type destructuringWalk struct {
+	toks      []parser.Token
+	base      int
+	onDecl    func(name string, offset int)
+	onDefault func(from, to int)
+}
+
+// walk reads the pattern (`{ a, b: alias, c = 1, ...rest }` or
+// `[ first, ...tail ]`) opening at idx, and returns the index of its closing
+// delimiter. Like the parser, it reads patterns no more than 8 deep.
+func (d *destructuringWalk) walk(idx, depth int) int {
+	toks, baseOffset, onDecl := d.toks, d.base, d.onDecl
 	if idx >= len(toks) {
 		return idx
 	}
@@ -56,6 +68,10 @@ func walkDestructuringDecls(toks []parser.Token, idx, baseOffset int, onDecl fun
 	closeKind := parser.TokRBrace
 	if openKind == parser.TokLBracket {
 		closeKind = parser.TokRBracket
+	}
+
+	if depth >= 8 {
+		return d.skipDefault(idx+1, closeKind)
 	}
 
 	i := idx + 1
@@ -80,7 +96,11 @@ func walkDestructuringDecls(toks []parser.Token, idx, baseOffset int, onDecl fun
 		}
 
 		if openKind == parser.TokLBracket && (tok.Kind == parser.TokLBrace || tok.Kind == parser.TokLBracket) {
-			i = walkDestructuringDecls(toks, i, baseOffset, onDecl) + 1
+			i = d.walk(i, depth+1) + 1
+
+			if tokAt(toks, i).Kind == parser.TokEquals {
+				i = d.skipDefault(i+1, closeKind)
+			}
 
 			continue
 		}
@@ -102,13 +122,13 @@ func walkDestructuringDecls(toks []parser.Token, idx, baseOffset int, onDecl fun
 
 				i += 3
 			case parser.TokLBrace, parser.TokLBracket:
-				i = walkDestructuringDecls(toks, i+2, baseOffset, onDecl) + 1
+				i = d.walk(i+2, depth+1) + 1
 			default:
 				i += 2
 			}
 
 			if tokAt(toks, i).Kind == parser.TokEquals {
-				i = skipDestructuringDefaultToks(toks, i+1, closeKind)
+				i = d.skipDefault(i+1, closeKind)
 			}
 
 			continue
@@ -121,20 +141,23 @@ func walkDestructuringDecls(toks []parser.Token, idx, baseOffset int, onDecl fun
 		i++
 
 		if tokAt(toks, i).Kind == parser.TokEquals {
-			i = skipDestructuringDefaultToks(toks, i+1, closeKind)
+			i = d.skipDefault(i+1, closeKind)
 		}
 	}
 
 	return len(toks) - 1
 }
 
-func skipDestructuringDefaultToks(toks []parser.Token, i int, closeKind parser.TokenKind) int {
+// skipDefault returns the index of the ',' or closer ending the default value
+// that starts at i, and reports the value's tokens.
+func (d *destructuringWalk) skipDefault(i int, closeKind parser.TokenKind) int {
+	toks, from := d.toks, i
 	depth := 0
 
 	for i < len(toks) {
 		k := toks[i].Kind
 		if depth == 0 && (k == parser.TokComma || k == closeKind) {
-			return i
+			break
 		}
 
 		switch k {
@@ -148,6 +171,10 @@ func skipDestructuringDefaultToks(toks []parser.Token, i int, closeKind parser.T
 		}
 
 		i++
+	}
+
+	if d.onDefault != nil && from < i {
+		d.onDefault(from, i)
 	}
 
 	return i

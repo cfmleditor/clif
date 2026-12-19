@@ -263,6 +263,12 @@ func scanScriptForUnused(text string, baseOffset int, a *unusedFuncAnalysis) {
 		toks = append(toks, tok)
 	}
 
+	scanTokensForUnused(toks, baseOffset, a)
+}
+
+// scanTokensForUnused records the locals toks declare and the variables they
+// read.
+func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnalysis) {
 	for i := 0; i < len(toks); i++ {
 		tok := toks[i]
 
@@ -296,7 +302,10 @@ func scanScriptForUnused(text string, baseOffset int, a *unusedFuncAnalysis) {
 			}
 
 			if toks[i+1].Kind == parser.TokLBrace || toks[i+1].Kind == parser.TokLBracket {
-				i = walkDestructuringDecls(toks, i+1, baseOffset, a.addLocal)
+				d := destructuringWalk{toks: toks, base: baseOffset, onDecl: a.addLocal, onDefault: func(from, to int) {
+					scanTokensForUnused(toks[from:to], baseOffset, a)
+				}}
+				i = d.walk(i+1, 0)
 
 				continue
 			}
