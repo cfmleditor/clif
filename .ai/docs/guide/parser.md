@@ -461,3 +461,23 @@ the *formatter*, not the parser.
 - **`import models.User;` qualifies a later bare `new User()`.** `import
   models.*;` does not: which component a bare name then means is a question
   about what is on disk, and the parser has no filesystem.
+
+## Lint reads source with these readers
+
+`internal/lint` has no string, comment, bracket or tag scanner of its own. It once had dozens, each
+with its own idea of where a string or a comment ends (#635). Use:
+
+| To | Use |
+|---|---|
+| step over a string or comment | `parser.SkipOpaque`, `CFMLStringEnd`, `CFMLCommentEnd`/`SkipCFMLComment` |
+| read a `#...#` | `parser.HashExprEnd`; `TextHashExprEnd` where a `#` may be a stray |
+| match a parenthesis | `parser.ClosingParen` |
+| read a tag of a page's markup, and its attributes | `parser.ReadMarkupTag` |
+| read CF tags | `parser.CFTags`, `CFTagEnd`, `TagAttribute` |
+| tokenise CFScript | `parser.NewSourceScanner`, `NewScriptScanner` |
+| read a `<script>` body | `jsComment` and `jsLiteral`, or `jsCode` to search the code alone |
+| split a file into script and tag regions | `FileContext.Regions`, `regionsAt`, `IsScript` |
+
+`TestLintGrowsNoPrivateScanner` fails when a function of lint compares bytes with a quote or looks
+for a comment's opener and is not listed in it with a reason. It does not catch a reader that only
+searches for `>` or a bracket, so look for those in review.
