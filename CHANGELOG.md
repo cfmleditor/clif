@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- **The LSP `exit` notification ends the session.** A server run without the supervisor (`CLIF_NO_SUPERVISOR`), and a daemon's first editor, kept running after `exit` until the editor closed the pipe, so an editor that waited for the process hung, and a daemon outlived the editors that used it. The server now ends on `exit` with the protocol's code (0 after `shutdown`, 1 without); a socket client's `exit` closes its own session, and an editor attached through the proxy ends with 0 at once rather than reporting the daemon gone.
 - **Saving a file while the server is busy no longer hangs or crashes it.** A save drops the resolver's path caches, and it did so by replacing a structure that held a lock and two concurrent maps others were using, and the record of which files were being indexed. A save that landed during indexing panicked with the resolver's lock held, after which nothing that resolved answered again; one during a lookup could stop the process.
 - **`unresolved` and `graph` no longer slow down with the square of a function's length.** Each call searched the whole function, or the file, again for the assignments that type its receiver. A 6,000-line function full of calls took 5.9 seconds; it takes under 0.1.
 - **A badly broken file is refused at once by `format`.** The formatter recorded the parse error and then formatted the broken tree anyway: thousands of unclosed parentheses took 21 seconds to report.

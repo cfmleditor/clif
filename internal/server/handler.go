@@ -178,6 +178,8 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 		case protocol.MethodInitialized:
 			return s.handleInitialized(ctx)
 		case protocol.MethodShutdown:
+			s.shutdownRequested.Store(true)
+
 			// Stop forwarding before the connection goes: a notification written
 			// to a closing connection is at best ignored and at worst an error
 			// logged about logging.
@@ -196,6 +198,20 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 			s.stopRefresh()
 			s.stopDiagnosticRefresh()
 			s.stopDiagSender()
+
+			code := 1
+			if s.shutdownRequested.Load() {
+				code = 0
+			}
+
+			s.exitCode.Store(int32(code))
+			s.exited.Store(true)
+
+			if s.OnExit != nil {
+				// Off the read loop: ending the session may close the
+				// connection this handler is running on.
+				go s.OnExit(code)
+			}
 
 			return nil, nil
 		case protocol.MethodTextDocumentDidOpen:

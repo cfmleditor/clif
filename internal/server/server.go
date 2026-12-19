@@ -74,6 +74,19 @@ type Server struct {
 	// (config_reload.go). It reports false when that cannot be done (no
 	// supervisor, or a daemon other editors are connected to). Nil for none.
 	RequestRestart func() bool
+	// OnExit ends the session once the client has sent `exit`, with the code
+	// the protocol gives the process: 0 after a shutdown request, 1 without
+	// one. The server cannot end it itself: what ends it is the process in
+	// standalone, one editor's connection in a daemon, and stdin may be a
+	// pipe that closing it does not wake. Nil leaves the session to end when
+	// the client closes the stream, as it did before.
+	OnExit func(code int)
+	// shutdownRequested records a shutdown request, for exit's code.
+	shutdownRequested atomic.Bool
+	// exited and exitCode record the client's exit and its code. Set on the
+	// read loop, so before the end of the stream can be read.
+	exited   atomic.Bool
+	exitCode atomic.Int32
 	// workspaceIndexed is set once indexWorkspace has indexed the workspace:
 	// the lint rule UNRESOLVED reports nothing before then, when every call
 	// into a component not yet indexed would read as unresolved.
@@ -197,6 +210,19 @@ type Server struct {
 	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
 	lastResolveKey   string                          // dedup key for hover/definition (uri:line:char)
 	lastResolveDef   *parser.FunctionDef             // cached result
+}
+
+// ExitCode is the code the client's exit gives the process (0 after a
+// shutdown request, 1 without one), and false when the client has not sent
+// exit. A process whose stream ended reads it to tell an editor's exit,
+// which a supervisor follows by closing the stream at once, from a
+// stream that was simply closed.
+func (s *Server) ExitCode() (int, bool) {
+	if !s.exited.Load() {
+		return 0, false
+	}
+
+	return int(s.exitCode.Load()), true
 }
 
 // NewServer creates a new LSP server. If sharedIndex is non-nil it is used
