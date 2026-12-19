@@ -98,9 +98,26 @@ func formatNum(n float64) string {
 // ---- parsing ----------------------------------------------------------------
 
 type exprParser struct {
-	src string
-	pos int
+	src   string
+	pos   int
+	depth int // recursions into ternary, not and unary
 }
+
+// maxExprDepth bounds how deeply an expression nests. An expression is typed by
+// a person or an agent, and a stack overflow ends the process, debugger and all.
+const maxExprDepth = 200
+
+// enter counts one level of recursion; leave ends it.
+func (p *exprParser) enter() error {
+	p.depth++
+	if p.depth > maxExprDepth {
+		return fmt.Errorf("%q nests too deeply", truncate(p.src, 60))
+	}
+
+	return nil
+}
+
+func (p *exprParser) leave() { p.depth-- }
 
 // parseExpr reads a CFML expression.
 func parseExpr(src string) (*expr, error) {
@@ -175,6 +192,11 @@ func (p *exprParser) symbol(ops ...string) (string, bool) {
 // ternary reads `cond ? a : b` and the elvis `a ?: b` (a, unless it is null
 // or undefined), the loosest operators.
 func (p *exprParser) ternary() (*expr, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
+
 	cond, err := p.or()
 	if err != nil {
 		return nil, err
@@ -258,6 +280,11 @@ func (p *exprParser) and() (*expr, error) {
 }
 
 func (p *exprParser) not() (*expr, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
+
 	p.space()
 
 	negate := false
@@ -306,12 +333,15 @@ func (p *exprParser) compareOp() (string, bool) {
 		return "eq", true
 	}
 
+	start := p.pos
 	if _, ok := p.keyword("does"); ok {
 		if _, not := p.keyword("not"); not {
 			if _, c := p.keyword("contain"); c {
 				return "ncontains", true
 			}
 		}
+
+		p.pos = start
 
 		return "", false
 	}
@@ -414,6 +444,11 @@ func (p *exprParser) pow() (*expr, error) {
 }
 
 func (p *exprParser) unary() (*expr, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
+
 	if op, ok := p.symbol("-", "+"); ok {
 		arg, err := p.unary()
 		if err != nil {

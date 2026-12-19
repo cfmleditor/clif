@@ -37,7 +37,7 @@ func ScanDeclarativeRoutes(filePath, content string) []DeclarativeRoute {
 	var out []DeclarativeRoute
 
 	base := strings.ToLower(filepath.Base(filePath))
-	if base == "router.cfc" || strings.Contains(content, ".to(") || strings.Contains(content, ".toHandler(") {
+	if base == "router.cfc" || parser.IndexFold(content, ".to(") >= 0 || parser.IndexFold(content, ".toHandler(") >= 0 {
 		out = append(out, scanColdBoxRouter(filePath, content)...)
 	}
 
@@ -266,6 +266,14 @@ func scanColdBoxCallAt(filePath, content string, i, line int) (found []Declarati
 		return nil, i, line
 	}
 
+	// Only a route call's arguments are read: reading every call's, to throw
+	// them away, cost the square of the depth where calls nest.
+	switch name {
+	case "route", "get", "post", "put", "patch", "delete", "options", "head", "resources":
+	default:
+		return nil, i, line
+	}
+
 	args, closeIdx, newLine := readCallArgs(content, j, line)
 	if closeIdx < 0 {
 		return nil, i, line
@@ -449,7 +457,7 @@ func splitHandlerAction(handler, action string) (outHandler, outAction string) {
 // ---------------------------------------------------------------------------
 
 func hasTaffyURI(content string) bool {
-	return containsFoldASCII(content, "taffy_uri")
+	return parser.IndexFold(content, "taffy_uri") >= 0 || parser.IndexFold(content, "taffy:uri") >= 0
 }
 
 func scanTaffyComponent(filePath, content string) []DeclarativeRoute {
@@ -501,6 +509,10 @@ func extractTaffyURI(content string) (string, int) {
 
 		pos := strings.Index(lower, "taffy_uri")
 		if pos < 0 {
+			pos = strings.Index(lower, "taffy:uri")
+		}
+
+		if pos < 0 {
 			continue
 		}
 
@@ -541,7 +553,7 @@ func extractTaffyURI(content string) (string, int) {
 // ---------------------------------------------------------------------------
 
 func hasNativeREST(content string) bool {
-	return containsFoldASCII(content, "restpath") || containsFoldASCII(content, "httpmethod")
+	return parser.IndexFold(content, "restpath") >= 0 || parser.IndexFold(content, "httpmethod") >= 0
 }
 
 func scanNativeRESTComponent(filePath, content string) []DeclarativeRoute {
@@ -608,7 +620,10 @@ func scanNativeRESTComponent(filePath, content string) []DeclarativeRoute {
 // ---------------------------------------------------------------------------
 
 func findUnquotedHeaderEnd(s string) int {
-	var quote byte
+	var (
+		quote byte
+		depth int
+	)
 
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -632,16 +647,20 @@ func findUnquotedHeaderEnd(s string) int {
 			continue
 		}
 
-		if c == '{' || c == '>' {
+		// A struct default among the parameters ends no header.
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+
+		if depth <= 0 && (c == '{' || c == '>') {
 			return i
 		}
 	}
 
 	return -1
-}
-
-func containsFoldASCII(s, sub string) bool {
-	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
 
 func skipQuotedLiteral(s string, i, line int) (nextIdx, nextLine int) {
@@ -741,6 +760,13 @@ func readCallArgs(s string, openParen, line int) (args []string, closeIdx, endLi
 			continue
 		}
 
+		// An apostrophe in a comment opens no string.
+		if c == '/' && i+1 < n && (s[i+1] == '/' || s[i+1] == '*') {
+			i, line = skipSpaceAndComments(s, i, line)
+
+			continue
+		}
+
 		if c == '(' || c == '[' || c == '{' {
 			depth++
 			i++
@@ -751,7 +777,7 @@ func readCallArgs(s string, openParen, line int) (args []string, closeIdx, endLi
 		if c == ')' || c == ']' || c == '}' {
 			depth--
 			if depth == 0 {
-				seg := strings.TrimSpace(s[argStart:i])
+				seg := argumentText(s, argStart, i)
 				if seg != "" {
 					args = append(args, seg)
 				}
@@ -765,7 +791,7 @@ func readCallArgs(s string, openParen, line int) (args []string, closeIdx, endLi
 		}
 
 		if c == ',' && depth == 1 {
-			args = append(args, strings.TrimSpace(s[argStart:i]))
+			args = append(args, argumentText(s, argStart, i))
 			argStart = i + 1
 		}
 
@@ -773,6 +799,13 @@ func readCallArgs(s string, openParen, line int) (args []string, closeIdx, endLi
 	}
 
 	return nil, -1, line
+}
+
+// argumentText is the argument written at s[from:to], past any comment before it.
+func argumentText(s string, from, to int) string {
+	start, _ := skipSpaceAndComments(s[:to], from, 0)
+
+	return strings.TrimSpace(s[start:to])
 }
 
 func firstStringArg(args []string, namedKey string) string {
@@ -826,29 +859,32 @@ func extractLeadingQuoted(s string) string {
 	return ""
 }
 
+// extractAttrValue is the value of attribute attrName in header, or "". What a
+// string or a comment says is not an attribute.
 func extractAttrValue(header, attrName string) string {
-	lower := strings.ToLower(header)
-	want := strings.ToLower(attrName)
+	for i := 0; i < len(header); {
+		if next := parser.SkipOpaque(header, i); next > i {
+			i = next
 
-	pos := 0
-	for pos < len(lower) {
-		idx := strings.Index(lower[pos:], want)
-		if idx < 0 {
-			return ""
-		}
-
-		abs := pos + idx
-		pos = abs + len(want)
-
-		if abs > 0 && lex.IsIdent(header[abs-1]) {
 			continue
 		}
 
-		if pos < len(header) && lex.IsIdent(header[pos]) {
+		if !lex.IsIdent(header[i]) {
+			i++
+
 			continue
 		}
 
-		j := lex.SkipSpace(header, pos)
+		start := i
+		for i < len(header) && lex.IsIdent(header[i]) {
+			i++
+		}
+
+		if !strings.EqualFold(header[start:i], attrName) {
+			continue
+		}
+
+		j := lex.SkipSpace(header, i)
 		if j >= len(header) || header[j] != '=' {
 			continue
 		}

@@ -619,6 +619,12 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 		candidate = filepath.Join(root, filepath.FromSlash(candidate))
 	}
 
+	// Before anything asks whether it exists: an answer that differed for a
+	// path outside the workspace would say what is on the host.
+	if err := withinRoot(query, candidate, confine.Roots(root)); err != nil {
+		return nil, err
+	}
+
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 		outline, oerr := mcpOutline(root, candidate)
 		if oerr != nil {

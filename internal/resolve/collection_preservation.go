@@ -47,7 +47,7 @@ func (r *Resolver) collectionExpressionElement(receiver string, calls []chainCal
 			return ""
 		}
 
-		return r.methodElement(comp, last.name, last.args, baseDir)
+		return r.methodElement(comp, last.name, last.args, baseDir, depth)
 	}
 
 	if len(calls) != 1 {
@@ -107,11 +107,11 @@ func (r *Resolver) collectionExpressionElement(receiver string, calls []chainCal
 	// assignment of one would.
 	if receiver != "" && (target == "" || target == self) {
 		if comp := r.loopElementD(&parser.CallSite{Variable: receiver, Line: conv.Uint32(header)}, pr, baseDir, nil, depth+1); comp != "" {
-			return r.methodElement(comp, last.name, last.args, baseDir)
+			return r.methodElement(comp, last.name, last.args, baseDir, depth)
 		}
 	}
 
-	return r.methodElement(target, last.name, last.args, baseDir)
+	return r.methodElement(target, last.name, last.args, baseDir, depth)
 }
 
 func (r *Resolver) structCollectionValue(expression string, header, start int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {

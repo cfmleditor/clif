@@ -18,6 +18,7 @@ package frameworkapi
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
 	"net/url"
 	"os"
@@ -29,6 +30,7 @@ import (
 	"sync"
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 //go:embed all:stubs
@@ -443,11 +445,24 @@ func IsContentURI(u string) bool {
 func DefaultStubCacheDir() string {
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
-		dir = os.TempDir()
+		return privateStubDir()
 	}
 
 	return filepath.Join(dir, "clif", "stubs")
 }
+
+// privateStubDir stands in where the user has no cache directory: one made for
+// this process and readable by this user alone. A fixed name under the shared
+// temporary directory could be prepared by someone else, with a link to a file
+// of the user's where a stub would be written.
+var privateStubDir = sync.OnceValue(func() string {
+	dir, err := os.MkdirTemp("", "clif-stubs-*")
+	if err != nil {
+		return ""
+	}
+
+	return dir
+})
 
 // MaterializeStub writes the embedded stub at p (under Root) into cacheRoot as
 // a read-only file and returns its disk path, skipping the write when the
@@ -467,10 +482,20 @@ func MaterializeStub(p, cacheRoot string) (string, bool) {
 		cacheRoot = DefaultStubCacheDir()
 	}
 
+	if cacheRoot == "" {
+		return "", false
+	}
+
 	rel := strings.TrimPrefix(e, "stubs/")
 	dst := filepath.Join(cacheRoot, filepath.FromSlash(rel))
 
-	if existing, err := os.ReadFile(dst); err == nil && string(existing) == text { //nolint:gosec // dst is rooted under cacheRoot with a validated embedded stub path.
+	// Anything there that is not a file (a pipe, a device) is left alone.
+	existing, err := vfs.ReadRegular(dst)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+
+	if err == nil && string(existing) == text {
 		if fi, err := os.Stat(dst); err == nil && fi.Mode().Perm()&0o222 == 0 {
 			return dst, true
 		}

@@ -238,7 +238,14 @@ func unquoteSimpleLiteral(expr string) (string, bool) {
 			return "", false
 		}
 
+		// "##" is a literal '#', a single one opens an expression.
 		if inner[i] == '#' {
+			if i+1 < len(inner) && inner[i+1] == '#' {
+				i++
+
+				continue
+			}
+
 			return "", false
 		}
 	}
@@ -317,7 +324,9 @@ func checkInsecureFileUpload(fc *FileContext) []report.Issue {
 		}
 
 		accept, hasAccept := tag.Attr("accept")
-		if !hasAccept || isWildcardAccept(accept) {
+		extensions, hasExtensions := tag.Attr("allowedextensions")
+
+		if (!hasAccept || isWildcardAccept(accept)) && (!hasExtensions || isWildcardExtensions(extensions)) {
 			out = append(out, fc.IssueAt(tag.Start,
 				"Insecure file upload: <cffile action=\""+actLower+"\"> is missing a restrictive accept allowlist.",
 				"cffile"))
@@ -359,6 +368,10 @@ func checkInsecureFileUpload(fc *FileContext) []report.Issue {
 		}
 
 		accept, hasAccept := namedOrPositionalArg(args, "accept", acceptPos)
+		if allowsSomeExtensions(args) {
+			hasAccept, accept = true, ""
+		}
+
 		if !hasAccept {
 			out = append(out, fc.IssueAt(offset,
 				fmt.Sprintf("Insecure file upload: %s() is missing a restrictive accept allowlist.", name),
@@ -377,6 +390,32 @@ func checkInsecureFileUpload(fc *FileContext) []report.Issue {
 	})
 
 	return out
+}
+
+// allowsSomeExtensions reports whether an upload call names an
+// allowedExtensions list, the allowlist Lucee and later Adobe CF take.
+func allowsSomeExtensions(args []string) bool {
+	for _, a := range args {
+		k, v, ok := splitNamedArg(a)
+		if !ok || !strings.EqualFold(k, "allowedExtensions") {
+			continue
+		}
+
+		lit, isLit := unquoteSimpleLiteral(v)
+
+		return !isLit || !isWildcardExtensions(lit)
+	}
+
+	return false
+}
+
+func isWildcardExtensions(list string) bool {
+	switch strings.TrimSpace(list) {
+	case "", "*", ".*", "*.*", "*/*":
+		return true
+	}
+
+	return false
 }
 
 func isWildcardAccept(accept string) bool {
@@ -401,7 +440,13 @@ func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
 			return
 		}
 
-		if ref := findTaintedRef(fc, offset, argsText, taintGeneric); ref != "" {
+		// What a string interpolates is evaluated too.
+		expr := argsText
+		if hashed := extractHashExprs(argsText); len(hashed) > 0 {
+			expr += " " + strings.Join(hashed, " ")
+		}
+
+		if ref := findTaintedRef(fc, offset, expr, taintGeneric); ref != "" {
 			msg := fmt.Sprintf("Remote code execution risk: %s() evaluates untrusted input %s.", name, ref)
 			out = append(out, fc.IssueAt(offset, msg, name))
 
@@ -1110,11 +1155,22 @@ var unsafeJavaXMLFactories = []string{
 	"javax.xml.parsers.documentbuilderfactory",
 	"javax.xml.parsers.saxparserfactory",
 	"javax.xml.stream.xmlinputfactory",
+	"javax.xml.transform.transformerfactory",
+	"javax.xml.validation.schemafactory",
+	"org.xml.sax.helpers.xmlreaderfactory",
+}
+
+// externalAccessFactories are guarded by their accessExternalDTD property too.
+var externalAccessFactories = []string{
+	"javax.xml.transform.transformerfactory",
+	"javax.xml.validation.schemafactory",
 }
 
 func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
-	src := fc.Text()
-	hasXXEGuard := parser.IndexFold(src, "disallow-doctype-decl") >= 0
+	// A guard is code: one only mentioned in a comment guards nothing.
+	src := fc.BlankedText()
+	noDoctype := namedInCode(src, "disallow-doctype-decl")
+	noExternal := namedInCode(src, "accessExternalDTD") || namedInCode(src, "access_external_dtd")
 
 	var out []report.Issue
 
@@ -1134,10 +1190,6 @@ func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
 				out = append(out, fc.IssueAt(offset, msg, name))
 			}
 		case "createobject":
-			if hasXXEGuard {
-				return
-			}
-
 			args := splitArgs(argsText)
 			if len(args) < 2 {
 				return
@@ -1151,7 +1203,9 @@ func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
 			}
 
 			classLower := strings.ToLower(strings.TrimSpace(class))
-			if slices.Contains(unsafeJavaXMLFactories, classLower) {
+
+			guarded := noDoctype || noExternal && slices.Contains(externalAccessFactories, classLower)
+			if !guarded && slices.Contains(unsafeJavaXMLFactories, classLower) {
 				msg := fmt.Sprintf("Potential XXE: Java XML factory %q instantiated without disabling DOCTYPE declarations (disallow-doctype-decl).", class)
 				out = append(out, fc.IssueAt(offset, msg, class))
 			}
@@ -1159,6 +1213,38 @@ func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
 	})
 
 	return out
+}
+
+// namedInCode reports whether src names want, in any case, outside its script
+// comments (CFML ones are blanked already).
+func namedInCode(src, want string) bool {
+	for i := 0; i < len(src); {
+		next := parser.SkipOpaque(src, i)
+
+		switch {
+		case next > i && strings.HasPrefix(src[i:], "/"):
+			// The "//" of a URL written bare is no comment.
+			if i == 0 || src[i-1] != ':' {
+				i = next
+
+				continue
+			}
+		case next > i:
+			if parser.IndexFold(src[i:next], want) >= 0 {
+				return true
+			}
+
+			i = next
+
+			continue
+		case lex.HasPrefixFold(src[i:], want):
+			return true
+		}
+
+		i++
+	}
+
+	return false
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,6 +1282,27 @@ func checkHardcodedSecret(fc *FileContext) []report.Issue {
 			}
 		}
 	}
+
+	// The same tags written as script calls.
+	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
+		switch strings.ToLower(name) {
+		case "cfhttp", "cfmail", "cfldap", "cfftp":
+		default:
+			return
+		}
+
+		for _, a := range splitArgs(argsText) {
+			k, v, ok := splitNamedArg(a)
+			if !ok || !strings.EqualFold(k, "password") {
+				continue
+			}
+
+			if lit, isLit := unquoteSimpleLiteral(v); isLit && isHardcodedSecretValue(lit) {
+				msg := fmt.Sprintf("Potential hardcoded credential in %s(password=...); load secrets from environment variables or a secret store.", name)
+				out = append(out, fc.IssueAt(offset, msg, "password"))
+			}
+		}
+	})
 
 	// B. Variable/property assignments to secret-like names with non-empty literal values.
 	if pr := fc.ParseResult(); pr != nil {

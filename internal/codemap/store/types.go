@@ -33,6 +33,7 @@ type SearchOptions struct {
 	File      string // path prefix
 	Island    *int
 	OnlyDead  bool // no entry point reaches it
+	Uncalled  bool // nothing depends on it
 	Limit     int
 	SortByFan bool // most depended on first, rather than by name
 }

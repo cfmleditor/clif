@@ -127,24 +127,13 @@ func (n *NativeRunner) Registry() *Registry {
 	return n.registry
 }
 
-// Lint runs native rules over files read from disk.
+// Lint runs native rules over files read from disk. Each is read by the worker
+// that lints it, and let go with it: read all first, a workspace's whole source
+// was held until the last file was done.
 func (n *NativeRunner) Lint(ctx context.Context, files []string) (*report.Run, error) {
-	sources := make([]report.Source, 0, len(files))
-
-	for _, f := range files {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-
-		data, err := vfs.ReadRegular(f)
-		if err != nil {
-			return nil, err
-		}
-
-		sources = append(sources, report.Source{Path: f, Content: data})
-	}
-
-	return n.LintContent(ctx, sources)
+	return n.lintAll(ctx, len(files),
+		func(i int) string { return files[i] },
+		func(i int) ([]byte, error) { return vfs.ReadRegular(files[i]) })
 }
 
 // isLintableExt reports whether filePath has a CFML template/component
@@ -159,8 +148,16 @@ func isLintableExt(filePath string) bool {
 // LintContent runs native rules over in-memory sources in parallel across
 // available CPU cores, returning deterministically sorted findings.
 func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source) (*report.Run, error) {
+	return n.lintAll(ctx, len(sources),
+		func(i int) string { return sources[i].Path },
+		func(i int) ([]byte, error) { return sources[i].Content, nil })
+}
+
+// lintAll lints count files, asking read for one's content only where it is to
+// be linted.
+func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) string, read func(int) ([]byte, error)) (*report.Run, error) {
 	run := &report.Run{Version: n.version}
-	if len(sources) == 0 {
+	if count == 0 {
 		return run, nil
 	}
 
@@ -170,10 +167,10 @@ func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source)
 	}
 	rules := n.registry.Rules()
 
-	workers := min(max(runtime.GOMAXPROCS(0), 1), len(sources))
-	jobs := make(chan int, len(sources))
+	workers := min(max(runtime.GOMAXPROCS(0), 1), count)
+	jobs := make(chan int, count)
 
-	for i := range sources {
+	for i := range count {
 		jobs <- i
 	}
 
@@ -198,12 +195,12 @@ func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source)
 					return
 				}
 
-				src := sources[idx]
-				if !isLintableExt(src.Path) {
+				file := path(idx)
+				if !isLintableExt(file) {
 					continue
 				}
 
-				rc, err := rcCache.forFile(src.Path)
+				rc, err := rcCache.forFile(file)
 				if err != nil {
 					mu.Lock()
 					if firstErr == nil {
@@ -214,12 +211,23 @@ func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source)
 					return
 				}
 
-				if rc.FileExcluded(src.Path) {
+				if rc.FileExcluded(file) {
 					continue
 				}
 
-				content := normalizeLineBreaks(src.Content)
-				issues := n.lintOne(src.Path, content, rc, rules)
+				raw, err := read(idx)
+				if err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+
+					return
+				}
+
+				content := normalizeLineBreaks(raw)
+				issues := n.lintOne(file, content, rc, rules)
 				lines := countLines(content)
 
 				mu.Lock()

@@ -36,10 +36,25 @@ func assertLinearScaling(t *testing.T, small, large string, run func(string)) {
 	}
 }
 
+// everyRuleRunner runs every registered rule, the opt-in ones too, with
+// parameters for those that do nothing without them.
+func everyRuleRunner(version string) *NativeRunner {
+	runner := NewNativeRunner(DefaultRegistry, "", version)
+	runner.SetConfigOverrides(ConfigOverrides{
+		Includes: DefaultRegistry.Codes(),
+		Parameters: map[string]any{
+			"HardcodedPermissionChecker.attributes":  "cf*@permission,*@access,cf:*@role",
+			"SSRFChecker.requestReachableComponents": "*",
+		},
+	})
+
+	return runner
+}
+
 func runAllNativeRulesOnSource(t *testing.T, name, content string) {
 	t.Helper()
 
-	runner := NewNativeRunner(DefaultRegistry, "", "scaling")
+	runner := everyRuleRunner("scaling")
 
 	if _, err := runner.LintContent(context.Background(), []report.Source{{Path: name, Content: []byte(content)}}); err != nil {
 		t.Fatalf("LintContent(%s): %v", name, err)
@@ -113,11 +128,18 @@ func FuzzNativeLint(f *testing.F) {
 		`<cfloop query="q"><cfoutput query="q2">#col#`,
 	}
 
+	seeds = append(seeds,
+		`<script>/* x <cfset a <input a=">" window.open(x </script>`,
+		`component { remote function f(required string u) { cfhttp(url="#u#"); evaluate("#url.x#"); } }`,
+		`<cffile action="upload" destination="#expandPath('.')#"><cfinclude template="#url.page#">`,
+		`x = 1; // cflint ignore:MISSING_VAR`,
+	)
+
 	for _, s := range seeds {
 		f.Add(s)
 	}
 
-	runner := NewNativeRunner(DefaultRegistry, "", "fuzz")
+	runner := everyRuleRunner("fuzz")
 
 	f.Fuzz(func(t *testing.T, src string) {
 		if len(src) > 64*1024 {

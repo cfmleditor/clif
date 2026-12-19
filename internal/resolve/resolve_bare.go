@@ -279,22 +279,22 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 		}
 	}
 
-	if def == nil && call.This {
-		if ret, ok := nativetype.Method(nativetype.Type("struct"), first); ok && ret != "" {
-			tr.addf("this.%s() is a struct member method on this, returning %q", first, ret)
-
-			rest := *call
-			rest.This = false
-			rest.Chain = call.Chain[1:]
-			rest.Component = ret
-
-			return r.canResolveCall(&rest, pr, baseDir, tr)
-		}
-	}
-
 	if def == nil {
 		if answer, ok := r.unboundChainHop(first, expression, call, pr, baseDir, tr); ok {
 			return answer
+		}
+
+		if call.This {
+			if ret, ok := nativetype.Method(nativetype.Type("struct"), first); ok && ret != "" {
+				tr.addf("this.%s() is a struct member method on this, returning %q", first, ret)
+
+				rest := *call
+				rest.This = false
+				rest.Chain = call.Chain[1:]
+				rest.Component = ret
+
+				return r.canResolveCall(&rest, pr, baseDir, tr)
+			}
 		}
 
 		return "chained on '" + first + "', which is not found (calling '" + call.FuncName + "')"

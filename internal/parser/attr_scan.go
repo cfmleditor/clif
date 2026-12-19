@@ -280,6 +280,10 @@ func quotedValueEnd(s string, open int, mode attrMode) int {
 func hashExprEnd(s string, open int, q byte) int {
 	prev := byte('#')
 
+	// No further than the hash window: with many '#' that close nothing, each
+	// read to the end of a long line, the cost was the square of its length.
+	s = s[:min(len(s), open+hashAwareWindow)]
+
 	for i := open + 1; i < len(s); i++ {
 		c := s[i]
 
@@ -308,8 +312,6 @@ func hashExprEnd(s string, open int, q byte) int {
 
 			i += 1 + end
 			prev = c
-		case c == '\n' && i-open > 4096:
-			return -1
 		default:
 			if !lex.IsRegexpSpace(c) {
 				prev = c

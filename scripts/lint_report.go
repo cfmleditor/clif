@@ -157,7 +157,8 @@ var unknownRule = regexp.MustCompile(`--rules (\S+): no such native rule`)
 
 // run lints dir once. The exit status 1 means findings, not failure.
 func run(bin, dir string, rules []string) ([]finding, cost, error) {
-	cmd := exec.Command(bin, "lint", "--engine", "native", "--format", "json", "--rules", strings.Join(rules, ","), ".")
+	// --strict: a linting.minSeverity in the code base would drop rules unsaid.
+	cmd := exec.Command(bin, "lint", "--engine", "native", "--strict", "--format", "json", "--rules", strings.Join(rules, ","), ".")
 	cmd.Dir = dir
 
 	var out, errOut bytes.Buffer
@@ -223,6 +224,11 @@ func shared(bins, rules []string) ([]string, error) {
 
 			fmt.Printf("leaving out %s, which %s does not have\n", m[1], filepath.Base(bin))
 			rules = slices.DeleteFunc(rules, func(r string) bool { return r == m[1] })
+
+			// An empty --rules runs every rule, which was not asked for.
+			if len(rules) == 0 {
+				return nil, errors.New("no rule asked for is in both builds")
+			}
 		}
 	}
 

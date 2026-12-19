@@ -277,18 +277,26 @@ func (r *Resolver) superOverrideReturn(fd *parser.FunctionDef, depth int, budget
 	return ret
 }
 
+// bodyReturnsSuperSameMethod reports whether every return of body, leaving out
+// those of closures in it, is `super.methodName(…)` and nothing more.
 func bodyReturnsSuperSameMethod(body []parser.Token, methodName string) bool {
 	found := false
 
-	for i := 0; i+4 < len(body); i++ {
-		if body[i].Kind != parser.TokIdent || !strings.EqualFold(body[i].Value, "return") {
+	for i := 0; i < len(body); i++ {
+		if end, ok := closureEnd(body, i); ok {
+			i = end
+
 			continue
 		}
 
-		if body[i+1].Kind == parser.TokIdent && strings.EqualFold(body[i+1].Value, "super") &&
+		if !isReturnKeyword(body, i) {
+			continue
+		}
+
+		if i+4 < len(body) && body[i+1].Kind == parser.TokIdent && strings.EqualFold(body[i+1].Value, "super") &&
 			body[i+2].Kind == parser.TokDot &&
 			body[i+3].Kind == parser.TokIdent && strings.EqualFold(body[i+3].Value, methodName) &&
-			body[i+4].Kind == parser.TokLParen {
+			body[i+4].Kind == parser.TokLParen && endsReturn(body, producerGroupEnd(body, i+4, parser.TokLParen, parser.TokRParen)) {
 			found = true
 
 			continue
@@ -299,6 +307,65 @@ func bodyReturnsSuperSameMethod(body []parser.Token, methodName string) bool {
 	}
 
 	return found
+}
+
+// isReturnKeyword reports whether tokens[i] is a return statement's keyword,
+// not a member named return.
+func isReturnKeyword(tokens []parser.Token, i int) bool {
+	return tokens[i].Kind == parser.TokIdent && strings.EqualFold(tokens[i].Value, "return") &&
+		(i == 0 || tokens[i-1].Kind != parser.TokDot)
+}
+
+// closureEnd is the brace closing the closure that starts at tokens[i], a
+// `function (…) {` or the `{` of an arrow's block.
+func closureEnd(tokens []parser.Token, i int) (int, bool) {
+	open := i
+
+	switch t := tokens[i]; {
+	case t.Kind == parser.TokIdent && strings.EqualFold(t.Value, "function") && (i == 0 || tokens[i-1].Kind != parser.TokDot):
+		for open < len(tokens) && tokens[open].Kind != parser.TokLParen {
+			open++
+		}
+
+		// A struct default among the parameters is not the body.
+		if open < len(tokens) {
+			if end := producerGroupEnd(tokens, open, parser.TokLParen, parser.TokRParen); end >= 0 {
+				open = end
+			}
+		}
+
+		for open < len(tokens) && tokens[open].Kind != parser.TokLBrace {
+			open++
+		}
+	case t.Kind == parser.TokLBrace && i >= 2 && tokens[i-1].Kind == parser.TokGT && tokens[i-2].Kind == parser.TokEquals:
+	default:
+		return 0, false
+	}
+
+	if open >= len(tokens) {
+		return 0, false
+	}
+
+	end := producerGroupEnd(tokens, open, parser.TokLBrace, parser.TokRBrace)
+
+	return end, end >= 0
+}
+
+// endsReturn reports whether the ')' at end is the last of its return
+// statement: nothing after it takes the value further.
+func endsReturn(body []parser.Token, end int) bool {
+	if end < 0 {
+		return false
+	}
+
+	if end+1 >= len(body) {
+		return true
+	}
+
+	next := body[end+1]
+
+	return next.Kind == parser.TokSemicolon || next.Kind == parser.TokRBrace ||
+		next.Kind == parser.TokIdent && next.Line > body[end].Line
 }
 
 // producerReturn is the component a function that declares none returns, as

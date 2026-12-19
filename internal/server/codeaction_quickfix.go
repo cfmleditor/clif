@@ -4,7 +4,9 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/lint"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -24,7 +26,7 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 
 	lineInScript := func(lineIdx int) bool {
 		if !parsed {
-			regions = parser.ClassifyRegions(content)
+			regions = lint.FileRegions(fileuri.Path(docURI), content)
 			parsed = true
 		}
 
@@ -350,8 +352,9 @@ func existingLineIgnoreEnd(line string) (int, bool) {
 func existingTagIgnoreEnd(line string) (int, bool) {
 	const tag = "@CFLintIgnore"
 
+	// Only a mention inside a CFML comment is a suppression.
 	at := strings.Index(line, tag)
-	if at < 0 {
+	if at < 0 || strings.LastIndex(line[:at], "<!---") < 0 || strings.Contains(line[strings.LastIndex(line[:at], "<!---"):at], "--->") {
 		return 0, false
 	}
 

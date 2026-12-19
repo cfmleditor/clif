@@ -750,7 +750,31 @@ func (r *Resolver) IsSoft() bool {
 		return true
 	}
 
-	return strings.EqualFold(r.Prefix, "createObject") && strings.Contains(strings.ToLower(r.Match), "java")
+	if !strings.EqualFold(r.Prefix, "createObject") {
+		return false
+	}
+
+	return namesJava(strings.ToLower(r.Match))
+}
+
+// namesJava reports whether match holds "java" as a word of its own, as a
+// type argument does, written literally or as a regular expression
+// (`['\"]java['\"]`). In "javaloader.$1" and "model.java.$1" it is part of a
+// component's path.
+func namesJava(match string) bool {
+	part := func(i int) bool { return i >= 0 && i < len(match) && (match[i] == '.' || lex.IsIdent(match[i])) }
+
+	for i := 0; ; i += len("java") {
+		at := strings.Index(match[i:], "java")
+		if at < 0 {
+			return false
+		}
+
+		i += at
+		if !part(i-1) && !part(i+len("java")) {
+			return true
+		}
+	}
 }
 
 // noteSoft records comp as produced by r, when r is soft.

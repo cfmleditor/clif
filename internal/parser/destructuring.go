@@ -19,6 +19,12 @@ func (p *scriptParser) parseDestructuringVarDecl(openTok Token, scope Scope, dep
 	}
 
 	for {
+		// A pattern still being typed ends at the ';' or the closer that is
+		// not its own, left for the statement and block around it.
+		if strayInPattern(p.sc.PeekSkipComments().Kind, closeKind) {
+			return
+		}
+
 		tok := p.sc.NextSkipComments()
 		if tok.Kind == TokEOF || tok.Kind == closeKind {
 			return
@@ -40,6 +46,11 @@ func (p *scriptParser) parseDestructuringVarDecl(openTok Token, scope Scope, dep
 		// Nested array/struct destructuring in array position: `var [ [a, b], { c } ] = x`
 		if openTok.Kind == TokLBracket && (tok.Kind == TokLBrace || tok.Kind == TokLBracket) {
 			p.parseDestructuringVarDecl(tok, scope, depth+1)
+
+			if p.sc.PeekSkipComments().Kind == TokEquals {
+				p.sc.NextSkipComments()
+				p.skipDestructuringDefault(closeKind)
+			}
 
 			continue
 		}
@@ -82,8 +93,20 @@ func (p *scriptParser) parseDestructuringVarDecl(openTok Token, scope Scope, dep
 	}
 }
 
-// skipDestructuringDefault skips a destructuring default value expression up
-// to the next top-level ',' or closing delimiter.
+// strayInPattern reports whether k cannot stand in a destructuring pattern
+// closed by closeKind.
+func strayInPattern(k, closeKind TokenKind) bool {
+	switch k {
+	case TokSemicolon, TokRBrace, TokRBracket, TokRParen:
+		return k != closeKind
+	default:
+		return false
+	}
+}
+
+// skipDestructuringDefault consumes a default value up to the next top-level
+// ',' or closing delimiter, recording the calls written in it as skipDefault
+// does for an argument's.
 func (p *scriptParser) skipDestructuringDefault(closeKind TokenKind) {
 	depth := 0
 
@@ -93,7 +116,7 @@ func (p *scriptParser) skipDestructuringDefault(closeKind TokenKind) {
 			return
 		}
 
-		if depth == 0 && (peek.Kind == TokComma || peek.Kind == closeKind) {
+		if depth == 0 && (peek.Kind == TokComma || peek.Kind == closeKind || strayInPattern(peek.Kind, closeKind)) {
 			return
 		}
 
@@ -105,6 +128,10 @@ func (p *scriptParser) skipDestructuringDefault(closeKind TokenKind) {
 			if depth > 0 {
 				depth--
 			}
+		case TokIdent:
+			p.scanNestedCall(tok)
+		case TokString:
+			p.handleLiteralToken(tok)
 		default:
 		}
 	}

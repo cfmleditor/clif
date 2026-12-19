@@ -261,6 +261,8 @@ func (pr *ParseResult) reparseShallow() {
 // wholesale replaced. They were cleared after the reparse, which dropped what
 // its walk had filed, and every function was then read again on its own.
 func (pr *ParseResult) resetFuncCaches() {
+	pr.indexedLocals = nil
+
 	pr.funcVarsMu.Lock()
 	pr.funcVars = make(map[fnKey][]string)
 	pr.funcVarsMu.Unlock()

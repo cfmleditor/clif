@@ -10,7 +10,6 @@ import (
 	"github.com/cfmleditor/clif/internal/daemon"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
-	"go.lsp.dev/uri"
 )
 
 // mcpWorkspace holds a lazily initialized, incrementally refreshed workspace
@@ -28,7 +27,7 @@ type mcpWorkspace struct {
 	cfg         *daemon.Config
 	cfgPath     string
 	cfgModTime  time.Time
-	fileModTime map[string]time.Time
+	fileModTime map[string]fileStamp
 }
 
 func newMCPWorkspace(root string) *mcpWorkspace {
@@ -76,11 +75,11 @@ func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath
 	}
 
 	files := cfpath.CollectCFML(fsys, env.opt.WorkspaceFolders)
-	mtimes := make(map[string]time.Time, len(files))
+	mtimes := make(map[string]fileStamp, len(files))
 
 	for _, f := range files {
 		if info, err := os.Stat(f); err == nil {
-			mtimes[f] = info.ModTime()
+			mtimes[f] = fileStamp{size: info.Size(), modTime: info.ModTime()}
 		}
 	}
 
@@ -108,16 +107,18 @@ func (w *mcpWorkspace) refreshLocked() {
 			continue
 		}
 
-		mt := info.ModTime()
-		if prev, ok := w.fileModTime[f]; !ok || !mt.Equal(prev) {
+		// The size too: two writes within one tick of a coarse clock leave the
+		// time as it was.
+		now := fileStamp{size: info.Size(), modTime: info.ModTime()}
+		if prev, ok := w.fileModTime[f]; !ok || now.size != prev.size || !now.modTime.Equal(prev.modTime) {
 			changed = append(changed, f)
-			w.fileModTime[f] = mt
+			w.fileModTime[f] = now
 		}
 	}
 
 	for f := range w.fileModTime {
 		if _, ok := seen[f]; !ok {
-			w.env.resolver.Index.RemoveFile(uri.File(f))
+			w.env.resolver.Index.RemoveFile(cfpath.ToURI(f))
 			delete(w.fileModTime, f)
 		}
 	}

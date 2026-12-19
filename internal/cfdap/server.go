@@ -374,9 +374,10 @@ func (s *Server) handle(r *request) {
 			},
 		}, nil)
 	case "attach":
-		s.reply(r, nil, s.doAttach(r))
+		err := s.doAttach(r)
+		s.reply(r, nil, err)
 
-		if s.session() != nil {
+		if err == nil {
 			s.event("initialized", nil)
 		}
 	case "launch":

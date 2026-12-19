@@ -135,6 +135,9 @@ func parseAddedLines(repo, diff string) map[string]map[int]bool {
 	var file string
 
 	for line := range strings.SplitSeq(diff, "\n") {
+		// Left on a header, the "\r" of a CRLF diff was part of the file's name.
+		line = strings.TrimSuffix(line, "\r")
+
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			file = ""

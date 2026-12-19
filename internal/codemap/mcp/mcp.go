@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/codemap/store"
+	cflog "github.com/cfmleditor/clif/internal/log"
 )
 
 // protocolVersion is the MCP revision this server implements. A client asking for
@@ -228,9 +229,23 @@ func (s *Server) handleLine(line []byte, enc *json.Encoder, writer *bufio.Writer
 		return nil
 	}
 
-	result, rpcErr := s.dispatch(req.Method, req.Params)
+	result, rpcErr := s.dispatchRecovering(req.Method, req.Params)
 
 	return send(enc, writer, &response{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rpcErr})
+}
+
+// dispatchRecovering is dispatch with a panic in a tool turned into that
+// request's error: let go, it took the whole session with it.
+func (s *Server) dispatchRecovering(method string, params json.RawMessage) (result any, rpcErr *rpcError) {
+	defer func() {
+		if r := recover(); r != nil {
+			cflog.Recovered(nil, "mcp request "+method, r)
+
+			result, rpcErr = nil, &rpcError{codeInternal, fmt.Sprintf("internal error: %v", r)}
+		}
+	}()
+
+	return s.dispatch(method, params)
 }
 
 func send(enc *json.Encoder, writer *bufio.Writer, r *response) error {

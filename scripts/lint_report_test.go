@@ -4,7 +4,12 @@
 
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestCompareSeparatesMovedFromAddedAndRemoved(t *testing.T) {
 	at := func(rule string, line int) finding {
@@ -38,5 +43,39 @@ func TestARuleThatVariesBetweenRunsIsNamed(t *testing.T) {
 
 	if got := without([]finding{same, flaky}, []string{"FLAKY"}); len(got) != 1 || got[0] != same {
 		t.Errorf("without = %v", got)
+	}
+}
+
+// fakeClif stands in for a build: a shell script with body.
+func fakeClif(t *testing.T, body string) string {
+	t.Helper()
+
+	bin := filepath.Join(t.TempDir(), "clif")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	return bin
+}
+
+// A code base's own severity floor must not filter what is compared.
+func TestRunIgnoresTheConfigsSeverityFloor(t *testing.T) {
+	args := filepath.Join(t.TempDir(), "args")
+
+	if _, _, err := run(fakeClif(t, `echo "$@" > `+args+`; echo '{"issues":[]}'`), t.TempDir(), []string{"A"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.ReadFile(args)
+	if err != nil || !strings.Contains(string(got), "--strict") {
+		t.Errorf("ran with %q, %v", got, err)
+	}
+}
+
+func TestNoSharedRuleIsAnError(t *testing.T) {
+	bin := fakeClif(t, `case "$*" in *"--rules NEW"*) echo "--rules NEW: no such native rule" >&2; exit 2;; esac; echo '{"issues":[]}'`)
+
+	if rules, err := shared([]string{bin}, []string{"NEW"}); err == nil {
+		t.Errorf("rules %q left, and no error", rules)
 	}
 }

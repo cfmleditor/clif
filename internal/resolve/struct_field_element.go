@@ -616,7 +616,7 @@ func (r *Resolver) ormQueryFieldEntity(value []parser.Token, statements [][]pars
 	}
 
 	// Unique query returns a single value/aggregate, not an array of entities.
-	if len(pieces) >= 2 && len(pieces[1]) == 1 && strings.EqualFold(pieces[1][0].Value, "true") {
+	if ormQueryIsUnique(pieces[1:]) {
 		return ""
 	}
 
@@ -656,27 +656,69 @@ func (r *Resolver) ormQueryFieldEntity(value []parser.Token, statements [][]pars
 	return r.nearestEntity(entity, baseDir)
 }
 
-// localStringLiteral returns the string literal assigned to local var name
-// in statements, or "" if not uniquely assigned a string literal.
-func localStringLiteral(statements [][]parser.Token, name string) string {
-	found := ""
-
-	for _, s := range statements {
-		i := 0
-		if len(s) > 0 && strings.EqualFold(s[0].Value, "var") {
-			i = 1
-		}
-
-		if i+3 != len(s) || s[i].Kind != parser.TokIdent || !strings.EqualFold(s[i].Value, name) || s[i+1].Kind != parser.TokEquals {
+// ormQueryIsUnique reports whether ormExecuteQuery's arguments after the HQL
+// ask for one result: `true` as the second or third, or unique=true by name.
+func ormQueryIsUnique(args [][]parser.Token) bool {
+	for _, arg := range args {
+		if len(arg) == 0 || !strings.EqualFold(arg[len(arg)-1].Value, "true") {
 			continue
 		}
 
-		if s[i+2].Kind != parser.TokString {
-			return ""
+		if len(arg) == 1 || strings.EqualFold(arg[0].Value, "unique") {
+			return true
 		}
+	}
 
-		found = s[i+2].Value
+	return false
+}
+
+// localStringLiteral returns the string literal assigned to local var name in
+// statements, or "" unless that is the only write to it: a second assignment,
+// conditional or not, and an `&=` both leave the text unknown.
+func localStringLiteral(statements [][]parser.Token, name string) string {
+	found, writes := "", 0
+
+	for _, s := range statements {
+		for i := range s {
+			if s[i].Kind != parser.TokIdent || !strings.EqualFold(s[i].Value, name) || !writesAt(s, i+1) {
+				continue
+			}
+
+			writes++
+
+			start := 0
+			if strings.EqualFold(s[0].Value, "var") {
+				start = 1
+			}
+
+			if i == start && i+3 == len(s) && s[i+2].Kind == parser.TokString {
+				found = s[i+2].Value
+			}
+		}
+	}
+
+	if writes != 1 {
+		return ""
 	}
 
 	return found
+}
+
+// writesAt reports whether the tokens from i assign to the name before them:
+// `=`, not `==`, or a compound such as `&=`.
+func writesAt(s []parser.Token, i int) bool {
+	if i >= len(s) {
+		return false
+	}
+
+	if s[i].Kind == parser.TokEquals {
+		return i+1 >= len(s) || s[i+1].Kind != parser.TokEquals
+	}
+
+	switch s[i].Kind {
+	case parser.TokAmpersand, parser.TokPlus, parser.TokMinus, parser.TokStar, parser.TokSlash:
+		return i+1 < len(s) && s[i+1].Kind == parser.TokEquals
+	default:
+		return false
+	}
 }
