@@ -702,11 +702,7 @@ func (p *scriptParser) recordStaticCall(component string, startTok Token) {
 // would make of it. Anything else is the path as written.
 func (p *scriptParser) staticQualifier(component string, startTok Token) string {
 	if p.afterJavaPrefix(startTok) {
-		if comp := p.resolveCall("createObject(\"java\",\"" + component + "\")"); comp != "" {
-			return comp
-		}
-
-		return "$any"
+		return p.javaComponent(component)
 	}
 
 	return p.applyImport(component)

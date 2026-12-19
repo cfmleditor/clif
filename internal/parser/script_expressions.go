@@ -196,10 +196,10 @@ func (p *scriptParser) parseImport() {
 		p.imports = make(map[string]string, 4)
 	}
 
-	// A JDK class is accepted by its path; any other Java class has no CFC
-	// to find, as with a quoted import.
+	// A JDK class is accepted by its path; any other Java class is what
+	// `new java:` would make of it (applyImport).
 	if java && !lex.HasPrefixFold(path, "java.") && !lex.HasPrefixFold(path, "javax.") {
-		path = "$any"
+		path = javaImport + path
 	}
 
 	p.imports[strings.ToLower(last)] = path
@@ -230,6 +230,10 @@ func (p *scriptParser) applyImport(comp string) string {
 
 	var buf foldScratch
 	if full, ok := p.imports[string(buf.lowerFold(comp))]; ok {
+		if class, ok := strings.CutPrefix(full, javaImport); ok {
+			return p.javaComponent(class)
+		}
+
 		return full
 	}
 
@@ -238,6 +242,20 @@ func (p *scriptParser) applyImport(comp string) string {
 	}
 
 	return comp
+}
+
+// javaImport marks an import of a Java class from outside the JDK.
+const javaImport = "java:"
+
+// javaComponent is what a Java class written as `java:` names is: what the
+// resolvers make of createObject("java", …), a stub where there is one, and
+// otherwise of unknown shape.
+func (p *scriptParser) javaComponent(class string) string {
+	if comp := p.resolveCall("createObject(\"java\",\"" + class + "\")"); comp != "" {
+		return comp
+	}
+
+	return "$any"
 }
 
 // AmbiguousImport marks competing files. An ordinary component union
