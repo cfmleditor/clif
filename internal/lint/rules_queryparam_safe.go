@@ -144,7 +144,8 @@ func (a *safeVarAnalyzer) safeAt(expr string, off, depth int) bool {
 		key                  safeVarKey
 	)
 
-	src := a.fc.Text()
+	// Comments blanked: a commented-out assignment is not one.
+	src := a.fc.BlankedText()
 
 	if fn >= 0 && prefix != "variables" && a.isLocal(fn, name, prefix) {
 		span := a.fc.ParseResult().FunctionSpans()[fn]
@@ -200,7 +201,7 @@ func (a *safeVarAnalyzer) inSafeLoop(name string, off, depth int) bool {
 		return false
 	}
 
-	src := a.fc.Text()
+	src := a.fc.BlankedText()
 	sc := &safeVarScope{text: src[inner.bodyStart:inner.bodyEnd], local: true, base: inner.bodyStart, trusted: a.trusted, occ: a.occ, analyzer: a}
 	ok, _ := sc.writesSafe(name, map[string]bool{name: true})
 
@@ -432,41 +433,18 @@ func (a *safeVarAnalyzer) sqlBodySpans() [][2]int {
 func (a *safeVarAnalyzer) cfTagAngleSpans() [][2]int {
 	if !a.cfTagOnce {
 		a.cfTagOnce = true
-		a.cfTagSpans = scanCFTagAngleSpans(a.fc.Text())
+		a.cfTagSpans = cfTagSpansOf(a.fc.Tags())
 	}
 
 	return a.cfTagSpans
 }
 
-func scanCFTagAngleSpans(t string) [][2]int {
-	var spans [][2]int
-
-	inCF := false
-	start := 0
-
-	for i := range len(t) {
-		switch t[i] {
-		case '<':
-			if inCF {
-				spans = append(spans, [2]int{start, i + 1})
-				inCF = false
-			}
-
-			rest := t[i+1:]
-			if lex.HasPrefixFold(rest, "cf") || lex.HasPrefixFold(rest, "/cf") {
-				inCF = true
-				start = i + 1
-			}
-		case '>':
-			if inCF {
-				spans = append(spans, [2]int{start, i + 1})
-				inCF = false
-			}
-		}
-	}
-
-	if inCF {
-		spans = append(spans, [2]int{start, len(t) + 1})
+// cfTagSpansOf is where each tag's text lies, from after its '<' to after its
+// '>', as the parser ends a tag: a '>' in a quoted value is the value's.
+func cfTagSpansOf(tags []parser.CFTag) [][2]int {
+	spans := make([][2]int, len(tags))
+	for i := range tags {
+		spans[i] = [2]int{tags[i].Start + 1, tags[i].End}
 	}
 
 	return spans
@@ -544,16 +522,11 @@ func (s *safeVarScope) inCFTag(pos int) bool {
 	return inCFTag(s.text, pos)
 }
 
-// inCFTag reports whether pos is inside a CFML tag's angle brackets.
+// inCFTag reports whether offset pos of t lies inside a CF tag.
 func inCFTag(t string, pos int) bool {
-	lt := strings.LastIndexByte(t[:pos], '<')
-	if lt < 0 || lt < strings.LastIndexByte(t[:pos], '>') {
-		return false
-	}
+	_, ok := inSpanSet(cfTagSpansOf(parser.CFTags(t)), pos)
 
-	rest := t[lt+1:]
-
-	return lex.HasPrefixFold(rest, "cf") || lex.HasPrefixFold(rest, "/cf")
+	return ok
 }
 
 // safeName reports whether every write to name in the scope is safe,
@@ -890,17 +863,6 @@ func continuesOnNextLine(head, tail string) bool {
 	return n != "" && strings.ContainsRune("&+-*/.?:", rune(n[0]))
 }
 
-// skipQuoted returns the index just past the string literal opened at s[i],
-// or -1 when it does not close.
-func skipQuoted(s string, i int) int {
-	end := lex.ClosingQuote(s, i)
-	if end < 0 {
-		return -1
-	}
-
-	return end + 1
-}
-
 // isNumLiteral reports whether s matches `^\d+(?:\.\d+)?$`.
 func isNumLiteral(s string) bool {
 	if s == "" {
@@ -982,7 +944,7 @@ func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth, at 
 			// Unary minus or plus.
 		case op == "":
 			return false
-		case len(op) >= 2 && (op[0] == '"' || op[0] == '\'') && skipQuoted(op, 0) == len(op):
+		case len(op) >= 2 && (op[0] == '"' || op[0] == '\'') && parser.CFMLStringEnd(op, 0) == len(op):
 			if strings.Contains(strings.ReplaceAll(op, "##", ""), "#") {
 				return false
 			}
@@ -1146,7 +1108,7 @@ func safeBuiltinValue(expr string) bool {
 
 	mask := strings.TrimSpace(args[pos])
 
-	return len(mask) >= 2 && (mask[0] == '"' || mask[0] == '\'') && skipQuoted(mask, 0) == len(mask) &&
+	return len(mask) >= 2 && (mask[0] == '"' || mask[0] == '\'') && parser.CFMLStringEnd(mask, 0) == len(mask) &&
 		!strings.Contains(strings.ReplaceAll(mask, "##", ""), "#")
 }
 

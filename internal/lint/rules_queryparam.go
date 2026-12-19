@@ -272,27 +272,8 @@ func skipTag(s string, start int) int {
 		}
 	}
 
-	var quote byte
-
-	for i := start + 1; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-
-			continue
-		}
-
-		if c == '"' || c == '\'' {
-			quote = c
-
-			continue
-		}
-
-		if c == '>' {
-			return i + 1
-		}
+	if end := parser.ReadMarkupTag(s, start+1, nil); end >= 0 {
+		return end + 1
 	}
 
 	return start

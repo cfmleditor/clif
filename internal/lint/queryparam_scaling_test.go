@@ -7,28 +7,6 @@ import (
 	"time"
 )
 
-func TestScanCFTagAngleSpansMatchesInCFTag(t *testing.T) {
-	samples := []string{
-		`<cfset x = 1><cfif a lt b>hello</cfif><div>#x#</div>`,
-		`<cfquery name="q">SELECT * FROM t WHERE id = <cfqueryparam value="#id#"> AND x = '#y#'</cfquery>`,
-		`<CFSET a = 1><cfoutput><cfif x < y>ok</cfif></cfoutput>`,
-		`plain text < not a tag > <cfunclosed`,
-		`<cfset a = 1 <cfset b = 2> after`,
-	}
-
-	for _, src := range samples {
-		spans := scanCFTagAngleSpans(src)
-		for pos := 0; pos <= len(src); pos++ {
-			_, got := inSpanSet(spans, pos)
-			want := inCFTag(src, pos)
-
-			if got != want {
-				t.Fatalf("pos %d in %q: span lookup = %v, inCFTag = %v", pos, src, got, want)
-			}
-		}
-	}
-}
-
 func TestQueryParamSafeVarScalesWithManyQueriesAndVars(t *testing.T) {
 	const count = 200
 

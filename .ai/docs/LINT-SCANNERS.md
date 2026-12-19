@@ -18,6 +18,9 @@ Step 3 moved the CFML string, `#...#` and comment readers onto `parser.CFMLStrin
 `parser.HashExprEnd` and `parser.SkipCFMLComment`,
 and step 4 the bracket and argument readers onto `parser.ClosingParen` and `parser.SkipOpaque`,
 and step 5 the markup tag and attribute readers onto `parser.ReadMarkupTag`; the function count above is step 1's.
+Step 8 moved the query, scope and suppression helpers onto the same readers. The query-safety
+analysis reads comment-blanked text. `findPageForms` still ends a `<form>` at the first `>`: a test
+holds it to the regular expression it replaced.
 Step 6 put region classification in `internal/lint/regions.go`: `classifyRegions` (a file, by its
 extension too), `regionsAt` (part of a file, offsets from its start) and `FileContext.IsScript`.
 
@@ -36,7 +39,6 @@ Pinned: `TestScannersWhereAStringEnds`, against `parser.Scanner` and `parser.CFM
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
-| `skipQuoted` | `rules_queryparam_safe.go` | Doubled quote escapes. `#...#` is not read. | `closesAtEnd`, `rhsAt`, `safeBuiltinValue`, `safeExpr` and 2 more |
 | `jsLiteral` | `rules_security_jslex.go` | JavaScript: backslash escapes, ends at the line end unless a template literal. The one string reader for script bodies. | `scanScriptStrings` |
 | `isInsideStringLiteral` | `rules_security.go` | Walks from the start to say whether an offset is quoted. No `#...#`. | `hasSafeWrapper`, `maskSafeWrapperCalls` |
 | `containsQuotedFold` | `rules_security.go` | No escapes. | `appendWeakCryptoCall`, `findWeakHashAlg` |
@@ -49,7 +51,7 @@ Pinned: `TestScannersWhereACommentEnds`. `parser.CFMLCommentEnd` is the grammar'
 | Function | File | How it reads | Callers |
 |---|---|---|---|
 | `findNextQuoteOrComment` | `rules_scope.go` | Finds `"`, `'`, `//`, `/*` or `<!---`. | `scanCFMLScriptTokens` |
-| `scanCFMLScriptTokens` | `rules_scope.go` | `parser.Scanner` tokens, with its own string and comment handling around them. | `checkIfWithoutBraces`, `scanScriptBodyScopeDepth`, `scriptBlockSegments` |
+| `scanCFMLScriptTokens` | `rules_scope.go` | `parser.Scanner` tokens; strings and comments between them by `parser.SkipOpaque`. | `checkIfWithoutBraces`, `scanScriptBodyScopeDepth`, `scriptBlockSegments` |
 | `opensBlockComment` | `rules_security_jslex.go` | JavaScript `/*`, not after a backslash and only when closed. | `jsStringBytes`, `scanScriptStrings` |
 | `skipSQLBlockComment` | `rules_query_syntax.go` | SQL `/* */`. | `scanSQLBody` |
 | `jsStringBytes` | `rules_security_jslex.go` | Marks which bytes of a script body are in literals (`jsComment`, `jsLiteral`). | `scanMarkupTagsInChunk` |
@@ -99,9 +101,9 @@ Pinned: `TestScannersWhereATagEnds`, `TestScannersWhatAnAttributeHolds`. A page'
 |---|---|---|---|
 | `tagCloseOffset` | `rules_scope.go` | `findMarkupTagEnd`; an unclosed tag runs to the end. | `collectCustomTagReturnVars`, `scanCFTagForScope`, `scanCustomTagForScope` |
 | `findMarkupTagEnd` | `rules_security_gaps.go` | `parser.ReadMarkupTag`; returns -1 when unclosed. | `scanMarkupTagsInChunk`, `scanServerTag` |
-| `findTagClosePos` | `suppress.go` | The same, over lines. | `extendOverTarget` |
+| `findTagClosePos` | `suppress.go` | `parser.ReadMarkupTag`, giving a line and column. | `extendOverTarget` |
 | `isSelfClosingTagOnLine` | `suppress.go` | The same, on one line. | `findMatchingCloseTagLine` |
-| `skipTag` | `rules_queryparam.go` | `parser.CFTagEnd` for CF tags, else quote to quote. | `advanceSQLMarkup`, `enclosingCFLoopTag`, `scanQueryBodyHashes`, `skipSQLQuoted` |
+| `skipTag` | `rules_queryparam.go` | `parser.CFTagEnd` for CF tags, else `parser.ReadMarkupTag`. | `advanceSQLMarkup`, `enclosingCFLoopTag`, `scanQueryBodyHashes`, `skipSQLQuoted` |
 | `markupTagAttr` | `rules_security_gaps.go` | `parser.ReadMarkupTag`; the first of a name. | `checkHardcodedPermission`, `checkSecretInFormValue`, `checkWindowOpenNoNoopener`, `scanRawTextBody` and 1 more |
 | `markupTagName` | `rules_security_jslex.go` | A tag name and whether it closes. | `scanMarkupTagsInChunk`, `scanServerTag` |
 | `scanMarkupTagsInChunk` | `rules_security_gaps.go` | Walks markup, or the markup in a script body. | `scanMarkupTags`, `scanScriptBody`, `scanScriptStrings` |
@@ -114,13 +116,13 @@ Pinned: `TestScannersWhereATagEnds`, `TestScannersWhatAnAttributeHolds`. A page'
 | `scanCFTagForScope` | `rules_scope.go` | Its own tag walk for the scope rules. | `scanTagHashesForScope` |
 | `scanCustomTagForScope` | `rules_scope.go` | Imported tag prefixes. | `scanCFTagForScope` |
 | `collectCustomTagReturnVars` | `rules_scope.go` | Custom tag and `cfmodule` calls. | `analyzeCFMScope`, `analyzeFunctionScope`, `collectTagInitVars` |
-| `scanCFTagAngleSpans` | `rules_queryparam_safe.go` | CF tag brackets; quotes are not read. | `cfTagAngleSpans` |
-| `inCFTag` | `rules_queryparam_safe.go` | Whether an offset is inside a CF tag; quotes are not read. | `classifyOccurrence`, `inSQLText` |
+| `cfTagSpansOf` | `rules_queryparam_safe.go` | Where each tag's text lies, from the parser's tags. | `cfTagAngleSpans` |
+| `inCFTag` | `rules_queryparam_safe.go` | Whether an offset is inside a tag (`parser.CFTags`). | `classifyOccurrence`, `inSQLText` |
 | `enclosingCFLoopTag` | `rules_queryparam_safe.go` | The `<cfloop>` holding an offset. | `classifyOccurrence` |
 | `isCFQueryEmbeddedTag` | `rules_query_syntax.go` | Tags allowed inside `<cfquery>`. | `advanceSQLMarkup`, `skipSQLQuoted` |
 | `findPageForms` | `rules_unscoped_request.go` | Forms posting to a page. | `buildRequestParamIndex` |
 | `formFields` | `rules_unscoped_request.go` | Names a form body submits. | `buildRequestParamIndex` |
-| `findMatchingCloseTagLine` | `suppress.go` | Close tag, counting depth; skips comments (not nested). | `extendOverTarget` |
+| `findMatchingCloseTagLine` | `suppress.go` | Close tag, counting depth, over lines with CFML comments blanked. | `extendOverTarget` |
 | `extendOverTarget` | `suppress.go` | What a suppression comment covers. | `addNextNonBlank` |
 | `writtenPart` | `rules_security_gaps.go` | Drops tags and `#...#` from a value. | `isJSScriptType` |
 
@@ -167,4 +169,4 @@ These search source text directly. Unless a caller blanks them first, a match in
 | `onlyLiterals` | `rules_security_taint.go` | Whether an expression is all literals. | `clearsTaint` |
 | `urlPrefixLocksHost` | `rules_security_extra.go` | Whether a URL fixes its host. | `buildArgEvents`, `clearsTaint`, `scanSSRFCHttp` |
 | `leadingUninterpolatedText` | `rules_security_extra.go` | Text before the first `#`. | `urlPrefixLocksHost` |
-| `findBraceBlockEndLine` | `suppress.go` | Counts braces, including those in strings and comments. | `extendOverTarget` |
+| `findBraceBlockEndLine` | `suppress.go` | Counts braces outside strings and comments (`parser.SkipOpaque`). | `extendOverTarget` |

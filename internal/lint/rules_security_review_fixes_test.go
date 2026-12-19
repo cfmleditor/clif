@@ -690,3 +690,29 @@ func TestReviewFix_JSCode(t *testing.T) {
 		t.Errorf("jsCode(%q)\n got %q\nwant %q", in, got, want)
 	}
 }
+
+// What a suppression covers is not cut short by a brace in a string or a tag
+// in a nested comment.
+func TestReviewFix_SuppressionSpans(t *testing.T) {
+	src := "// @CFLintIgnore X\nfunction a() {\n  s = \"}\"; /* } */\n  b();\n}\nc();"
+
+	if got := findBraceBlockEndLine(src, strings.Index(src, "function"), 1); got != 4 {
+		t.Errorf("block ends on line %d, want 4", got)
+	}
+
+	tag := "<cfquery>\n<!--- <!--- n ---> </cfquery> --->\nx\n</cfquery>"
+
+	if got := findMatchingCloseTagLine((&LineSuppressions{src: tag}).codeLines(), 0, 9, "cfquery"); got != 3 {
+		t.Errorf("close tag on line %d, want 3", got)
+	}
+}
+
+// A commented-out assignment does not make a variable unsafe.
+func TestReviewFix_CommentedAssignmentIsNotOne(t *testing.T) {
+	src := "<cffunction name=\"f\">\n<!--- <cfset var d = 111.12> --->\n<cfset var d = 69>\n" +
+		"<cfquery name=\"q\">select #d#</cfquery>\n</cffunction>"
+
+	if got := cfqueryParamExprsIn(t, "a.cfm", src); len(got) != 0 {
+		t.Errorf("reported %q", got)
+	}
+}

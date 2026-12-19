@@ -812,35 +812,15 @@ func scanCFMLScriptTokens(text string) []parser.Token {
 			toks = appendScannerTokens(toks, text[pos:qIdx], pos)
 		}
 
-		if strings.HasPrefix(text[qIdx:], "<!---") {
-			pos = parser.SkipCFMLComment(text, qIdx)
-
-			continue
-		}
-
-		if strings.HasPrefix(text[qIdx:], "//") {
-			if nl := strings.IndexByte(text[qIdx:], '\n'); nl >= 0 {
-				pos = qIdx + nl + 1
-			} else {
-				break
-			}
-
-			continue
-		}
-
-		if strings.HasPrefix(text[qIdx:], "/*") {
-			if end := strings.Index(text[qIdx+2:], "*/"); end >= 0 {
-				pos = qIdx + 2 + end + 2
-			} else {
-				break
-			}
-
-			continue
-		}
-
-		end := parser.CFMLStringEnd(text, qIdx)
+		end := parser.SkipOpaque(text, qIdx)
 		if end < 0 {
-			end = len(text)
+			end = len(text) // a string left open
+		}
+
+		if c := text[qIdx]; c != '"' && c != '\'' {
+			pos = end // a comment
+
+			continue
 		}
 
 		toks = append(toks, parser.Token{

@@ -32,7 +32,6 @@ func upTo(s string, end int) string {
 
 var stringReaders = []reader{
 	{"parser.CFMLStringEnd", func(s string) string { return upTo(s, parser.CFMLStringEnd(s, 0)) }},
-	{"skipQuoted", func(s string) string { return upTo(s, skipQuoted(s, 0)) }},
 	{"jsLiteral", func(s string) string {
 		_, _, next := jsLiteral(s, 0)
 
@@ -115,7 +114,7 @@ var tagEndReaders = []reader{
 		return unclosed
 	}},
 	{"findTagClosePos", func(s string) string {
-		line, col, _ := findTagClosePos([]string{s}, 0)
+		line, col, _ := findTagClosePos(s, 0, 0)
 		if line == 0 && col < len(s) {
 			return s[:col+1]
 		}
@@ -170,14 +169,14 @@ func pin(t *testing.T, readers []reader, cases []pinned) {
 
 func TestScannersWhereAStringEnds(t *testing.T) {
 	pin(t, stringReaders, []pinned{
-		{"\"a\" x", []string{"\"a\"", "\"a\"", "\"a\"", "\"a\""}},
-		{"'a''b' x", []string{"'a''b'", "'a''b'", "'a'", "'a''b'"}},
-		{"\"a##b\" x", []string{"\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\""}},
-		{"\"#f(\"x\")#\" x", []string{"\"#f(\"x\")#\"", "\"#f(\"", "\"#f(\"", "\"#f(\"x\")#\""}},
-		{"\"a\\\"b\" x", []string{"\"a\\\"", "\"a\\\"", "\"a\\\"b\"", "\"a\\\""}},
-		{"\"two\nlines\" x", []string{"\"two\nlines\"", "\"two\nlines\"", "\"two", "\"two\nlines\""}},
-		{"\"a#b\" x", []string{"\"a#b\"", "\"a#b\"", "\"a#b\"", "\"a#b\""}},
-		{"\"open", []string{"-", "-", "\"open", "\"open"}},
+		{"\"a\" x", []string{"\"a\"", "\"a\"", "\"a\""}},
+		{"'a''b' x", []string{"'a''b'", "'a'", "'a''b'"}},
+		{"\"a##b\" x", []string{"\"a##b\"", "\"a##b\"", "\"a##b\""}},
+		{"\"#f(\"x\")#\" x", []string{"\"#f(\"x\")#\"", "\"#f(\"", "\"#f(\"x\")#\""}},
+		{"\"a\\\"b\" x", []string{"\"a\\\"", "\"a\\\"b\"", "\"a\\\""}},
+		{"\"two\nlines\" x", []string{"\"two\nlines\"", "\"two", "\"two\nlines\""}},
+		{"\"a#b\" x", []string{"\"a#b\"", "\"a#b\"", "\"a#b\""}},
+		{"\"open", []string{"-", "\"open", "\"open"}},
 	})
 }
 
@@ -210,9 +209,9 @@ func TestScannersWhatIsInterpolated(t *testing.T) {
 func TestScannersWhereATagEnds(t *testing.T) {
 	pin(t, tagEndReaders, []pinned{
 		{"<a b=\">\">x", []string{"<a b=\">\">", "<a b=\">\">", "<a b=\">\">", "<a b=\">\">"}},
-		{"<cfset k=\"#f(\"a>b\")#\">x", []string{"<cfset k=\"#f(\"a>b\")#\">", "<cfset k=\"#f(\"a>b\")#\">", "<cfset k=\"#f(\"a>", "<cfset k=\"#f(\"a>b\")#\">"}},
+		{"<cfset k=\"#f(\"a>b\")#\">x", []string{"<cfset k=\"#f(\"a>b\")#\">", "<cfset k=\"#f(\"a>b\")#\">", "<cfset k=\"#f(\"a>b\")#\">", "<cfset k=\"#f(\"a>b\")#\">"}},
 		{"<cfif a GT 1>x", []string{"<cfif a GT 1>", "<cfif a GT 1>", "<cfif a GT 1>", "<cfif a GT 1>"}},
-		{"<a <!--- > ---> b>x", []string{"<a <!--- > ---> b>", "<a <!--- > ---> b>", "<a <!--- >", "-"}},
+		{"<a <!--- > ---> b>x", []string{"<a <!--- > ---> b>", "<a <!--- > ---> b>", "<a <!--- > ---> b>", "-"}},
 		{"<a b=\"open>x", []string{"<a b=\"open>x", "-", "-", "-"}},
 		{"<a b='it''s>'>x", []string{"<a b='it''s>'>", "<a b='it''s>'>", "<a b='it''s>'>", "<a b='it''s>'>"}},
 	})
