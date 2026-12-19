@@ -13,6 +13,15 @@ absence has each let one through:
 - **Diff the corpus per file, not by totals.** `make corpus BASELINE=<earlier report>`
   does this. A change that breaks one file and fixes another leaves every column
   identical.
+- **Judge an editor answer against the code it answers.**
+  `python3 scripts/corpus/lsp_check.py <clif> [--corpus <dir>] [project ...]` starts the
+  server on each pinned project and, at real call sites, deletes a call's arguments and
+  asks for inline completion, then compares what it offers with what the call passes. It
+  asks Go to Declaration on every method too. A unit test shows the shapes it was written
+  for; the corpus shows how often an answer is right. Its first run found a commented-out
+  `<cfargument>` still read as an argument, and two inline-completion rules (the one file
+  declaring a name, the one component named like the variable) that were each wrong too
+  often to keep.
 - **Run `go test -short -race ./...` before pushing.** CI's race job found a
   pre-existing data race on the workspace roots that a non-race run could not.
 - **Print actual output before writing an expected string.** Hand-counting the
