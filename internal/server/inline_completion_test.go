@@ -24,8 +24,11 @@ func inlineWorkspace(t *testing.T, caps map[string]any) (string, *workflowClient
   function save(required user, required boolean flush) {}
   function gappy(a = 1, required b) {}
   function optional(x = 1) {}
+  function fetch(required id, required boolean cache = true) {}
 }`,
 		"models/User.cfc":  "component {\n  function init(required name) {}\n}",
+		"Base.cfc":         "component {\n  function inherited(required first) {}\n}",
+		"cli/Deploy.cfc":   "component {\n  function deliver(required opts) {}\n}",
 		"a/Logger.cfc":     "component {\n  function record(required msg) {}\n}",
 		"b/Logger.cfc":     "component {\n  function record(required msg) {}\n}",
 		"plain/Widget.cfm": "<p>not a component</p>",
@@ -88,7 +91,7 @@ func (c *workflowClient) inlineCompletion(doc protocol.TextDocumentIdentifier, l
 func TestInlineCompletionOffersOnlyWhatItIsSureOf(t *testing.T) {
 	root, client := inlineWorkspace(t, inlineCaps)
 
-	const page = `component {
+	const page = `component extends="Base" {
   property name="svc" type="services.UserService";
   function helper(required first, required second) {}
   function run() {
@@ -111,13 +114,18 @@ func TestInlineCompletionOffersOnlyWhatItIsSureOf(t *testing.T) {
 		{"this file's function", "helper(|)", "", "${1:first}, ${2:second}"},
 		{"optional ahead of required", "svc.gappy(|)", "", ""},
 		{"only optional arguments", "svc.optional(|)", "", ""},
+		{"required with a default", "svc.fetch(|)", "", "${1:id}"},
+		{"a Java method", `md = createObject("java", "java.security.MessageDigest").getInstance("SHA-1"); md.digest(|);`, "", ""},
 		{"arguments already typed", "svc.find(1|)", "", ""},
 		{"text after the cursor", "svc.find(|1)", "", ""},
 		{"name declared in two other files", "record(|)", "", ""},
+		{"an inherited function", "inherited(|)", "", "${1:first}"},
+		{"name declared in one other file", "deliver(|)", "", ""},
 		{"unresolved receiver", "mystery.find(|)", "", ""},
 		{"a nested call's own parenthesis", "svc.find(helper(|))", "", "${1:first}, ${2:second}"},
 		{"a parenthesis inside the arguments", "svc.save(1, (|))", "", ""},
 		{"a grouping parenthesis", "svc.find((|))", "", ""},
+		{"a call named in a string", `helper("myhelper(|)")`, "", ""},
 		{"a declaration", "private function helper(|", "", ""},
 		{"a constructor", "u = new helper(|)", "", ""},
 		{"the completion list is open", "svc.find(|)", "id", ""},
@@ -125,13 +133,13 @@ func TestInlineCompletionOffersOnlyWhatItIsSureOf(t *testing.T) {
 		// The component after `new`.
 		{"a property's type", "svc = new |", "", "services.UserService()"},
 		{"a scoped property's type", "variables.svc = new |;", "", "services.UserService()"},
-		{"the one component of the name", "var user = new |", "", "models.User()"},
-		{"two components of the name", "logger = new |", "", ""},
-		{"no component of the name", "widget = new |", "", ""},
-		{"text after new", "user = new |Foo()", "", ""},
-		{"a comparison, not an assignment", "ok = user == new |", "", ""},
-		{"a statement before the assignment", "if (ok) user = new |", "", ""},
-		{"no space after new", "user = new|", "", ""},
+		{"a property's type in a cfset", "<cfset svc = new |>", "", "services.UserService()"},
+		{"a component named like the variable", "var user = new |", "", ""},
+		{"no property of the name", "widget = new |", "", ""},
+		{"text after new", "svc = new |Foo()", "", ""},
+		{"a comparison, not an assignment", "ok = svc == new |", "", ""},
+		{"a statement before the assignment", "if (ok) svc = new |", "", ""},
+		{"no space after new", "svc = new|", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := strings.Replace(strings.Replace(page, "%s", tc.code, 1), "|", "", 1)
@@ -165,7 +173,7 @@ func TestInlineCompletionFillsACfinvoke(t *testing.T) {
 		{"an attribute ending in method", `<cfinvoke component="services.UserService" data-method="find"|>`, ""},
 		{"after another attribute", `<cfinvoke component="services.UserService" method="find" returnVariable="find"|>`, ""},
 		{"quotes that do not match", `<cfinvoke component="services.UserService" method='find"|>`, ""},
-		{"a cfset of new", `<cfset user = new |>`, `models.User()`},
+		{"required with a default", `<cfinvoke component="services.UserService" method="fetch"|>`, ` id="${1}"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := strings.Replace(tc.code, "|", "", 1)

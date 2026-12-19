@@ -9,6 +9,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
@@ -19,11 +20,13 @@ import (
 // user accepts with Tab. The server has no model to guess with, so it offers
 // only what the index shows is right, and nothing where it is not sure:
 //
-//   - after a call's `(`, the function's required arguments, as tab stops;
+//   - after a call's `(`, the function's required arguments, as tab stops,
+//     for a function this file, its extends chain or a resolved receiver
+//     declares;
 //   - after a `<cfinvoke ... method="x"`, the required arguments of x that
 //     the tag does not already pass, as attributes;
-//   - after `name = new `, the component `name` declares as a property's
-//     type, or the one component in the workspace called `name`.
+//   - after `name = new `, the component a property called `name` is typed
+//     as.
 //
 // A wrong suggestion costs more than none: ghost text sits in the line the
 // user is typing. So every shape refuses where it would have to choose.
@@ -143,6 +146,12 @@ func (s *Server) inlineArguments(content string, at *inlineAt, char uint32) stri
 
 	head := before[:len(before)-len(call.Name)]
 
+	// The name must stand alone: in `it("init(` the cursor is in a string,
+	// SignatureCallAt answers it(, and "init" ends with "it".
+	if head != "" && lex.IsIdent(head[len(head)-1]) {
+		return ""
+	}
+
 	// A declaration's parameter list, or a constructor's: neither takes the
 	// function's arguments here.
 	switch strings.ToLower(lastWord(head)) {
@@ -199,24 +208,31 @@ func (s *Server) requiredArguments(call *parser.SignatureCall, at *inlineAt) []s
 			break
 		}
 
-		// An unqualified name declared in several files, none of them this
-		// one, could be any of them.
-		def, inFile, total := s.index.LookupPreferred(call.Name, at.docURI)
-		if def == nil || !inFile && total != 1 {
+		// A bare call is to this file's function or, in a component, one its
+		// extends chain declares. A function some other file declares is no
+		// answer even when it is the only one: a mailer's bare deliver() is
+		// the framework's, not a CLI service's deliver(opts) that happens to
+		// be the one of that name indexed.
+		def := s.index.FunctionInFile(at.docURI, call.Name)
+		if def == nil && isComponentThis("this", at.docURI) {
+			def = s.resolveUserFunc("this", call.Name, at.docURI, at.line)
+		}
+
+		if def == nil || overloaded(def) {
 			return nil
 		}
 
 		for i := range def.Arguments {
-			args = append(args, arg{def.Arguments[i].Name, def.Arguments[i].Required})
+			args = append(args, arg{def.Arguments[i].Name, needsPassing(&def.Arguments[i])})
 		}
 	default:
 		def := s.resolveUserFunc(call.Qualifier, call.Name, at.docURI, at.line)
-		if def == nil {
+		if def == nil || overloaded(def) {
 			return nil
 		}
 
 		for i := range def.Arguments {
-			args = append(args, arg{def.Arguments[i].Name, def.Arguments[i].Required})
+			args = append(args, arg{def.Arguments[i].Name, needsPassing(&def.Arguments[i])})
 		}
 	}
 
@@ -290,7 +306,7 @@ func (s *Server) inlineCfinvoke(at *inlineAt) string {
 
 	for i := range def.Arguments {
 		a := &def.Arguments[i]
-		if _, given := passed[strings.ToLower(a.Name)]; !a.Required || a.Name == "" || given {
+		if _, given := passed[strings.ToLower(a.Name)]; !needsPassing(a) || a.Name == "" || given {
 			continue
 		}
 
@@ -371,9 +387,14 @@ func newTarget(prefix string) string {
 	}
 }
 
-// inlineNew is the component a `name = new ` most likely names: the type of
-// a property called name, or else the one component in the workspace whose
-// file is called name. Either must resolve from this file as written.
+// inlineNew is the component a `name = new ` names: the type of a property
+// called name, as the property spells it, when it resolves from this file.
+//
+// A component found by name alone (`auth = new ` and the one Auth.cfc) was
+// tried and dropped: over seven framework and CMS codebases a third of what
+// it offered was a different component from the one the code constructs,
+// `auth` holding an Authenticator and `factory` an ioc container. The name of
+// a variable says what it is for, not what it holds.
 func (s *Server) inlineNew(at *inlineAt) string {
 	name := newTarget(at.prefix)
 	if name == "" {
@@ -406,39 +427,23 @@ func (s *Server) inlineNew(at *inlineAt) string {
 		}
 	}
 
-	var found string
-
-	for _, u := range s.index.ComponentFiles() {
-		file := fileuri.Path(u)
-
-		base := filepath.Base(file)
-		if !strings.EqualFold(strings.TrimSuffix(base, filepath.Ext(base)), name) {
-			continue
-		}
-
-		if found != "" {
-			return ""
-		}
-
-		found = file
-	}
-
-	if found == "" {
-		return ""
-	}
-
-	dotPath, ok := s.fileToPackageIn(found)
-	if !ok || !samePath(resolver.ComponentPath(dotPath, baseDir), found) {
-		return ""
-	}
-
-	return escapeSnippet(dotPath) + "()"
+	return ""
 }
 
-// samePath reports whether a and b name one file, as the case-insensitive
-// resolver would.
-func samePath(a, b string) bool {
-	return a != "" && strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+// overloaded reports whether def is a Java method, through the bundled stub
+// of its class. Java overloads a method by its arguments, and a stub keeps one
+// signature of each: MessageDigest's is digest(input), and md.digest() is the
+// overload most code calls.
+func overloaded(def *parser.FunctionDef) bool {
+	return frameworkapi.IsJavaStubURI(string(def.URI))
+}
+
+// needsPassing reports whether a caller must pass a: it is required and has
+// no default. CFML takes `required` with a default as the default, and code
+// relies on it (Masa CMS declares nearly a thousand such arguments, and
+// calls them without), so such an argument is not one to fill in.
+func needsPassing(a *parser.Argument) bool {
+	return a.Required && a.Default == nil
 }
 
 // lastWord is the identifier text ends with, after trailing whitespace.
