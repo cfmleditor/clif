@@ -7,6 +7,7 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -26,7 +27,8 @@ func (f onlyFile) ReadFile(p string) ([]byte, error) {
 func TestReviewQueryColumnsReadThroughTheServersFS(t *testing.T) {
 	s := newTestServer()
 	u := uri.File("/nowhere/Dao.cfc")
-	s.FS = onlyFile{FS: s.FS, path: "/nowhere/Dao.cfc", text: `component {
+	// The server asks for the URI's path, which is spelled differently on Windows.
+	s.FS = onlyFile{FS: s.FS, path: fileuri.Path(u), text: `component {
 	function all() { var q = queryNew("id,name"); return q; }
 }`}
 
