@@ -320,6 +320,7 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 	defer fc.Close()
 
 	suppressions := ParseSuppressions(string(content))
+	suppressions.path = filePath
 	fc.suppressions = suppressions
 	fc.noSuppress = n.noSuppress
 	fc.ranRules = make(map[string]bool, len(rules))

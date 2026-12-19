@@ -17,6 +17,10 @@ import (
 // component header.
 func classifyRegions(path, src string) []parser.Region {
 	ext := filepath.Ext(path)
+	if ext == "" {
+		ext = ".cfm" // an unnamed text is read as a template
+	}
+
 	if strings.EqualFold(ext, ".cfs") {
 		return []parser.Region{{Kind: parser.RegionScript, Text: src}}
 	}
@@ -64,4 +68,59 @@ func startsWithScriptComponent(src string) bool {
 	tok := sc.NextSkipComments()
 
 	return tok.Kind == parser.TokIdent && (strings.EqualFold(tok.Value, "component") || strings.EqualFold(tok.Value, "interface"))
+}
+
+// blankComments is src with the CFML comments of its regions blanked and
+// offsets kept. A script region's strings are read, so a "<!---"
+// in one opens nothing and hides no code from a rule.
+func blankComments(regions []parser.Region, src string) string {
+	if !strings.Contains(src, "<!---") {
+		return src
+	}
+
+	out := []byte(src)
+
+	for _, r := range regions {
+		var blanked string
+		if r.Kind == parser.RegionScript {
+			blanked = blankScriptComments(r.Text)
+		} else {
+			blanked = parser.BlankCFMLComments(r.Text)
+		}
+
+		for i := range len(blanked) {
+			if blanked[i] != r.Text[i] {
+				out[r.Offset+i] = blanked[i]
+			}
+		}
+	}
+
+	return string(out)
+}
+
+// blankScriptComments blanks the CFML comments of CFScript, stepping over its
+// strings and its own comments.
+func blankScriptComments(text string) string {
+	out := []byte(text)
+
+	for i := 0; i < len(text); {
+		next := parser.SkipOpaque(text, i)
+		if next <= i {
+			i++ // neither, or a string left open
+
+			continue
+		}
+
+		if text[i] == '<' {
+			for k := i; k < next; k++ {
+				if out[k] != '\n' && out[k] != '\r' {
+					out[k] = ' '
+				}
+			}
+		}
+
+		i = next
+	}
+
+	return string(out)
 }

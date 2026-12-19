@@ -52,6 +52,7 @@ var readsSource = map[string]string{
 	"containsQuotedFold":         "Not yet moved: its own reading of the strings in one expression.",
 	"onlyLiterals":               "Not yet moved: its own reading of the strings in one expression.",
 	"splitStructEntry":           "Not yet moved: its own reading of the strings in one expression.",
+	"blankComments":              "Only asks whether there is a comment to blank.",
 }
 
 // TestLintGrowsNoPrivateScanner fails when a function of lint starts reading
