@@ -332,7 +332,7 @@ func (fc *FileContext) Tags(names ...string) []parser.CFTag {
 
 		var all []parser.CFTag
 
-		if parser.IsScriptSource(src) {
+		if fc.IsScript() {
 			for _, r := range fc.Regions() {
 				if r.Kind != parser.RegionTag {
 					continue
@@ -395,35 +395,6 @@ func (fc *FileContext) LineTable() parser.LineTable {
 	})
 
 	return fc.lineTable
-}
-
-// Regions returns the classified tag/script regions of the file.
-func (fc *FileContext) Regions() []parser.Region {
-	fc.regionsOnce.Do(func() {
-		src := fc.Text()
-		regions := parser.ClassifyRegions(src)
-
-		// A .cfm template is normally tag-mode outside explicit <cfscript>
-		// tags; ClassifyRegions falls back to RegionScript when a file has no
-		// <cf...> tags at all (e.g. a pure HTML partial), so keep it RegionTag
-		// unless it explicitly starts with a script `component`/`interface` header.
-		if strings.EqualFold(filepath.Ext(fc.Path), ".cfm") &&
-			len(regions) == 1 && regions[0].Kind == parser.RegionScript &&
-			parser.IndexFold(src, "<cfscript") < 0 && !startsWithScriptComponent(src) {
-			regions[0].Kind = parser.RegionTag
-		}
-
-		fc.regions = regions
-	})
-
-	return fc.regions
-}
-
-func startsWithScriptComponent(src string) bool {
-	sc := parser.NewSourceScanner(src)
-	tok := sc.NextSkipComments()
-
-	return tok.Kind == parser.TokIdent && (strings.EqualFold(tok.Value, "component") || strings.EqualFold(tok.Value, "interface"))
 }
 
 // Pos1 converts a 0-based byte offset into 1-based (line, column).

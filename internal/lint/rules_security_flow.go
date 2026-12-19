@@ -1,11 +1,9 @@
 package lint
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/language"
-	"github.com/cfmleditor/clif/internal/parser"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -32,7 +30,7 @@ func (s certainSpans) contains(at int) bool {
 func findCertainSpans(fc *FileContext) certainSpans {
 	var out certainSpans
 
-	if isWholeScript(fc) {
+	if fc.IsScript() {
 		tree := language.Parse(language.CFScript, fc.Content, nil)
 		if tree == nil {
 			return nil
@@ -49,21 +47,6 @@ func findCertainSpans(fc *FileContext) certainSpans {
 	}
 
 	return out
-}
-
-// isWholeScript reports whether the parser reads the whole file as CFScript.
-// The CFML grammar reads such a file as text when anything comes before
-// `component` (an annotation, a `#!` line, an include), so it is parsed with
-// the CFScript grammar instead.
-func isWholeScript(fc *FileContext) bool {
-	if strings.EqualFold(filepath.Ext(fc.Path), ".cfs") {
-		return true
-	}
-
-	regions := fc.Regions()
-
-	return len(regions) > 0 && regions[0].Kind == parser.RegionScript &&
-		regions[0].Offset == 0 && len(regions[0].Text) == len(fc.Content)
 }
 
 // loopsOverRows reports whether the script tag statement at n has a query or

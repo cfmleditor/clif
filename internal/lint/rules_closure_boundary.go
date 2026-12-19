@@ -50,7 +50,7 @@ func checkClosureInTagCode(fc *FileContext) []report.Issue {
 	}
 
 	src := fc.Text()
-	if len(src) <= acfParserBuffer || parser.IsScriptSource(src) {
+	if len(src) <= acfParserBuffer || fc.IsScript() {
 		return nil
 	}
 

@@ -296,7 +296,7 @@ func checkXSSUnescapedOutput(fc *FileContext) []report.Issue {
 
 	// B. Script writeOutput(...) calls.
 	if parser.IndexFold(src, "writeoutput") >= 0 {
-		for _, reg := range parser.ClassifyRegions(src) {
+		for _, reg := range fc.Regions() {
 			if reg.Kind != parser.RegionScript {
 				continue
 			}
@@ -376,7 +376,7 @@ func checkOpenRedirectCFLocation(fc *FileContext) []report.Issue {
 
 	// B. Script location(...)
 	if parser.IndexFold(src, "location") >= 0 {
-		for _, reg := range parser.ClassifyRegions(src) {
+		for _, reg := range fc.Regions() {
 			if reg.Kind != parser.RegionScript {
 				continue
 			}
@@ -425,8 +425,6 @@ func checkCommandInjectionCFExecute(fc *FileContext) []report.Issue {
 var fileOpFuncs = []string{"fileread", "filereadbinary", "filewrite", "filedelete", "filecopy", "filemove", "fileappend"}
 
 func checkPathTraversalFileOp(fc *FileContext) []report.Issue {
-	src := fc.Text()
-
 	var out []report.Issue
 
 	// A. <cffile> and <cfinclude> tags
@@ -459,7 +457,7 @@ func checkPathTraversalFileOp(fc *FileContext) []report.Issue {
 	}
 
 	// B. Script fileRead/fileWrite/fileDelete/fileCopy/fileMove/fileAppend calls
-	for _, reg := range parser.ClassifyRegions(src) {
+	for _, reg := range fc.Regions() {
 		if reg.Kind != parser.RegionScript {
 			continue
 		}
@@ -495,7 +493,7 @@ func checkWeakCryptoHash(fc *FileContext) []report.Issue {
 
 	var out []report.Issue
 
-	for _, reg := range parser.ClassifyRegions(src) {
+	for _, reg := range fc.Regions() {
 		if reg.Kind != parser.RegionScript {
 			continue
 		}

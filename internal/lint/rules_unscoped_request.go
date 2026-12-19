@@ -493,10 +493,12 @@ func unscopedParams(fc *FileContext) []unscopedSite {
 		out = append(out, unscopedSite{"cfparam", root, tag.Start})
 	}
 
-	for _, r := range parser.ClassifyRegions(masked) {
+	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript {
 			continue
 		}
+
+		r.Text = masked[r.Offset : r.Offset+len(r.Text)]
 
 		for _, m := range findUnscopedParams(r.Text) {
 			name := ""

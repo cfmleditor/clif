@@ -231,7 +231,7 @@ func computeFunctionComplexity(body string, isScript bool) int {
 		return complexity
 	}
 
-	for _, r := range parser.ClassifyRegions(body) {
+	for _, r := range regionsAt(body, 0) {
 		if r.Kind == parser.RegionScript {
 			countScript(r.Text)
 		}
@@ -283,9 +283,9 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 		if sp.Params >= 0 {
 			out = append(out, scanLiteralsText(fc, body, sp.Body, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
 		} else {
-			for _, r := range parser.ClassifyRegions(body) {
+			for _, r := range regionsAt(body, sp.Body) {
 				if r.Kind == parser.RegionScript {
-					out = append(out, scanLiteralsText(fc, r.Text, sp.Body+r.Offset, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
+					out = append(out, scanLiteralsText(fc, r.Text, r.Offset, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
 				}
 			}
 
@@ -494,9 +494,9 @@ func checkStructArrayNotation(fc *FileContext) []report.Issue {
 		if sp.Params >= 0 {
 			out = append(out, scanStructDotAssign(fc, body, sp.Body, sp.Name)...)
 		} else {
-			for _, r := range parser.ClassifyRegions(body) {
+			for _, r := range regionsAt(body, sp.Body) {
 				if r.Kind == parser.RegionScript {
-					out = append(out, scanStructDotAssign(fc, r.Text, sp.Body+r.Offset, sp.Name)...)
+					out = append(out, scanStructDotAssign(fc, r.Text, r.Offset, sp.Name)...)
 				}
 			}
 

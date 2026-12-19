@@ -102,7 +102,7 @@ type codePiece struct {
 func tagFuncPieces(body string) []codePiece {
 	var pieces []codePiece
 
-	for _, r := range parser.ClassifyRegions(body) {
+	for _, r := range regionsAt(body, 0) {
 		if r.Kind == parser.RegionScript {
 			pieces = append(pieces, codePiece{r.Text, r.Offset})
 		}

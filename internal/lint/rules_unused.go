@@ -120,9 +120,9 @@ func analyzeFuncUnused(src string, sp *parser.FunctionSpan) *unusedFuncAnalysis 
 	if sp.Params >= 0 {
 		scanScriptForUnused(body, sp.Body, a)
 	} else {
-		for _, r := range parser.ClassifyRegions(body) {
+		for _, r := range regionsAt(body, sp.Body) {
 			if r.Kind == parser.RegionScript {
-				scanScriptForUnused(r.Text, sp.Body+r.Offset, a)
+				scanScriptForUnused(r.Text, r.Offset, a)
 			} else {
 				scanHashInterpolationsForUnused(r.Text, a)
 			}

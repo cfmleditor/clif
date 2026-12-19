@@ -45,7 +45,7 @@ func recordCallerWrites(fc *FileContext, a *funcScopeAnalysis) {
 		if !seen {
 			if content, err := fc.Resolver.FS.ReadFile(tpl); err == nil {
 				set = templateNames(fc.Resolver, "caller", tpl, content, func() []string {
-					return callerWritesIn(string(content))
+					return callerWritesIn(tpl, string(content))
 				})
 			}
 
@@ -62,7 +62,7 @@ func recordCallerWrites(fc *FileContext, a *funcScopeAnalysis) {
 // caller's scope: `caller.x = ...` or `caller.x.y = ...` in script or a
 // <cfset>, `caller["x"] = ...`, and a tag binding `caller.x`
 // (`<cfparam name="caller.x">`, `<cfsavecontent variable="caller.x">`).
-func callerWritesIn(text string) []string {
+func callerWritesIn(path, text string) []string {
 	var out []string
 
 	add := func(name string) {
@@ -94,7 +94,7 @@ func callerWritesIn(text string) []string {
 		}
 	}
 
-	for _, r := range parser.ClassifyRegions(text) {
+	for _, r := range classifyRegions(path, text) {
 		if r.Kind == parser.RegionScript {
 			scan(r.Text)
 
