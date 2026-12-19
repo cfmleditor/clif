@@ -68,7 +68,15 @@ func ReturnedQueryColumns(content, funcName string) (columns []string, ok bool) 
 	// nested closures / arrow functions so their returns do not count as the
 	// outer function's return).
 	sc, base := sourceScannerRange(content, target.Start, target.End, script)
-	if !scanScriptReturns(content, sc, base, scope, record) {
+
+	// A `function` past the body's start is a nested one; past the header's
+	// own keyword, where the span records no body.
+	body := target.Body
+	if body <= 0 {
+		body = scope.From + len("function") + 1
+	}
+
+	if !scanScriptReturns(content, sc, base, body, script, scope, record) {
 		return nil, false
 	}
 
@@ -79,7 +87,10 @@ func ReturnedQueryColumns(content, funcName string) (columns []string, ok bool) 
 	return result, true
 }
 
-func scanScriptReturns(content string, sc *Scanner, base int, scope *QueryScope, record func([]string, bool) bool) bool {
+// scanScriptReturns passes record the columns of each `return` of the function
+// in scope, its body starting at body. In a file that is not script, only a
+// <cfscript> block holds one.
+func scanScriptReturns(content string, sc *Scanner, base, body int, script bool, scope *QueryScope, record func([]string, bool) bool) bool {
 	var (
 		nestedStarts []int
 		braceDepth   int
@@ -88,9 +99,15 @@ func scanScriptReturns(content string, sc *Scanner, base int, scope *QueryScope,
 	)
 
 	for t := sc.NextSkipComments(); t.Kind != TokEOF; prev, t = t, sc.NextSkipComments() {
+		// The whole of a tag file is scanned: other functions' tokens are not
+		// this one's.
+		if off := base + t.Offset; off < scope.From || off >= scope.To || !script && !sc.interpAt(t.Offset) {
+			continue
+		}
+
 		switch t.Kind {
 		case TokIdent:
-			if strings.EqualFold(t.Value, "function") && base+t.Offset > scope.From+len("function") {
+			if strings.EqualFold(t.Value, "function") && base+t.Offset >= body {
 				pendingFunc = true
 			} else if strings.EqualFold(t.Value, "return") && len(nestedStarts) == 0 && prev.Kind != TokDot {
 				cols, known := scanReturnRHS(content, sc, base, base+t.Offset, scope)
@@ -114,6 +131,11 @@ func scanScriptReturns(content string, sc *Scanner, base int, scope *QueryScope,
 			}
 		case TokSemicolon:
 			pendingFunc = false
+		case TokGT:
+			// An arrow function's block body: `=> {`.
+			if prev.Kind == TokEquals && t.Offset == prev.Offset+1 && sc.PeekSkipComments().Kind == TokLBrace {
+				pendingFunc = true
+			}
 		default:
 		}
 	}
@@ -158,7 +180,7 @@ func scanReturnRHS(content string, sc *Scanner, base, retOff int, scope *QuerySc
 
 		cols, known := sqlSelectColumns(text)
 
-		if returnsNoQuery(callTail(content, base+sc.Pos())) {
+		if returnsNoQuery(callTail(sc.src, sc.Pos())) {
 			return nil, false
 		}
 
@@ -328,7 +350,7 @@ func readSimpleCallTarget(read func() Token, sc *Scanner) (receiver, method stri
 func endsQueryCall(scanner *Scanner, depth int) bool {
 	sc := *scanner
 	for {
-		switch sc.NextSkipComments().Kind {
+		switch t := sc.NextSkipComments(); t.Kind {
 		case TokEOF:
 			return false
 		case TokLParen:
@@ -336,15 +358,40 @@ func endsQueryCall(scanner *Scanner, depth int) bool {
 		case TokRParen:
 			depth--
 			if depth == 0 {
-				switch sc.NextSkipComments().Kind {
-				case TokSemicolon, TokRBrace, TokEOF:
-					return true
-				default:
-					return false
-				}
+				return endsStatement(&sc, t)
 			}
 		default:
 		}
+	}
+}
+
+// endsStatement reports whether nothing after the ')' closing a call takes its
+// value further: a ';' or '}', the end of a tag, or a new statement on a later
+// line.
+func endsStatement(sc *Scanner, closing Token) bool {
+	switch next := sc.NextSkipComments(); next.Kind {
+	case TokSemicolon, TokRBrace, TokEOF:
+		return true
+	case TokGT:
+		return !sc.interpAt(next.Offset) // <cfset q = f()>
+	case TokSlash:
+		return !sc.interpAt(next.Offset) && sc.NextSkipComments().Kind == TokGT
+	case TokIdent:
+		return next.Line > closing.Line && !isOperatorWord(next.Value)
+	default:
+		return false
+	}
+}
+
+// isOperatorWord reports whether word is an operator spelled as a word, which
+// continues an expression onto its line.
+func isOperatorWord(word string) bool {
+	switch strings.ToLower(word) {
+	case "and", "or", "not", "xor", "eqv", "imp", "mod", "eq", "neq", "gt", "lt", "gte", "ge", "lte", "le",
+		"is", "contains", "does", "equal", "greater", "less":
+		return true
+	default:
+		return false
 	}
 }
 
