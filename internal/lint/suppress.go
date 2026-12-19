@@ -403,15 +403,37 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 		}
 
 		openIdx := pos + openRel
-		startLine := lineNum + strings.Count(content[pos:openIdx], "\n")
 
-		closeRel := strings.Index(content[openIdx+len(openTok):], closeTok)
-		if closeRel < 0 {
-			return
+		// "/*" in a string or after "//" opens nothing.
+		if openTok == "/*" && !opensScriptComment(content, pos, openIdx) {
+			lineNum += strings.Count(content[pos:openIdx], "\n")
+			pos = openIdx + len(openTok)
+
+			continue
 		}
 
-		closeEnd := openIdx + len(openTok) + closeRel + len(closeTok)
-		body := content[openIdx+len(openTok) : openIdx+len(openTok)+closeRel]
+		startLine := lineNum + strings.Count(content[pos:openIdx], "\n")
+
+		var closeEnd int
+
+		if openTok == "<!---" {
+			// CFML comments nest.
+			end, closed := parser.CFMLCommentEnd(content, openIdx)
+			if !closed {
+				return
+			}
+
+			closeEnd = end
+		} else {
+			closeRel := strings.Index(content[openIdx+len(openTok):], closeTok)
+			if closeRel < 0 {
+				return
+			}
+
+			closeEnd = openIdx + len(openTok) + closeRel + len(closeTok)
+		}
+
+		body := content[openIdx+len(openTok) : max(openIdx+len(openTok), closeEnd-len(closeTok))]
 		endLine := startLine + strings.Count(content[openIdx:closeEnd], "\n")
 
 		pos = closeEnd
@@ -433,6 +455,31 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 		tag, fw, targetEnd := s.addNextNonBlank(lines, endLine, codes)
 		s.updateBlockDirectives(startLine, endLine, codes, tag, fw, max(endLine, targetEnd))
 	}
+}
+
+// opensScriptComment reports whether the "/*" at at begins a comment: not
+// inside a string opened earlier on its line, nor in a "//" comment. from is
+// where the last comment ended, so that a quote inside it opens nothing.
+func opensScriptComment(content string, from, at int) bool {
+	for i := max(from, strings.LastIndexByte(content[:at], '\n')+1); i < at; {
+		// The "//" of "http://" is no comment.
+		if strings.HasPrefix(content[i:], "://") {
+			i += 3
+
+			continue
+		}
+
+		switch next := parser.SkipOpaque(content, i); {
+		case next > at:
+			return false
+		case next > i:
+			i = next
+		default:
+			i++
+		}
+	}
+
+	return true
 }
 
 func (s *LineSuppressions) recordDirectives(line int, codes []string, targetTag string, fileWide bool, startLine, endLine int) {
