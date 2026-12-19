@@ -4,6 +4,7 @@ package parser
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cfmleditor/clif/internal/lex"
 )
@@ -183,10 +184,12 @@ func (a *attrScanner) next() (tagAttr, bool) {
 }
 
 // unquotedValueEnd is the offset past the unquoted value starting at k. In
-// markup a #...# and a quoted string in it are read whole, so a CF tag's
+// markup a #...# and a string in it are read whole, so a CF tag's
 // expression (<cfset x=f(a," ")>) does not leave a quote unpaired, and a CF
 // tag ends the value.
 func unquotedValueEnd(s string, k int, mode attrMode) int {
+	start := k
+
 	for k < len(s) && !endsUnquotedValue(s, k) {
 		switch {
 		case mode != markupAttrs:
@@ -195,13 +198,13 @@ func unquotedValueEnd(s string, k int, mode attrMode) int {
 			return k
 		case s[k] == '#':
 			k = skipMarkupExpr(s, k)
-		case lex.IsQuote(s[k]):
-			end := quotedValueEnd(s, k, mode)
-			if end < 0 {
-				return len(s)
+		case lex.IsQuote(s[k]) && stringMayOpen(s[start:k]):
+			// A quote with no closing one is a character: data-x=it's.
+			if end := quotedValueEnd(s, k, mode); end >= 0 {
+				k = end + 1
+			} else {
+				k++
 			}
-
-			k = end + 1
 		default:
 			k++
 		}
@@ -369,39 +372,112 @@ func skipMarkupExpr(s string, i int) int {
 
 // markupExprEnd is the offset of the '#' closing the expression opening at
 // s[open] in markup, inside a value quoted with q (0 for none), or -1 when
-// that '#' is a stray.
+// that '#' is a stray. A stray taken for an expression swallows the tags up to
+// the next '#', and whatever they would have been reported for, so this errs
+// towards a stray.
 func markupExprEnd(s string, open int, q byte) int {
 	if q != 0 && open+1 < len(s) && s[open+1] == q {
 		return -1 // href="#"
 	}
 
 	end := TextHashExprEnd(s, open)
-
-	switch {
-	case end < 0:
+	if end < 0 {
 		return -1
-	case q == 0:
+	}
+
+	expr := s[open+1 : end]
+	if !couldBeExpr(expr, q == 0) {
+		return -1
+	}
+
+	if q == 0 {
 		// Not over an element: <a href=#>text</a> #x#
-		if strings.Contains(s[open:end], "</") || crossesMarkup(s[open:end]) {
+		if strings.Contains(expr, "</") || crossesMarkup(expr) {
 			return -1
 		}
+
+		return end
 	}
 
 	// A q between the two is a string's only where a string may open;
-	// anywhere else it closed the value, and the '#' was a stray.
-	if at := strings.IndexByte(s[open+1:end], q); q != 0 && at >= 0 && !opensString(s[open+1:open+1+at]) {
+	// anywhere else it closed the value.
+	if at := strings.IndexByte(expr, q); at >= 0 && !stringMayOpen(expr[:at]) {
 		return -1
 	}
 
 	return end
 }
 
-// opensString reports whether a string may open after expr: it ends at an
-// operator, a comma or an opening bracket.
-func opensString(expr string) bool {
-	expr = strings.TrimRight(expr, " \t\r\n\f\v")
+// couldBeExpr reports whether expr, the text between two '#', could be a CFML
+// expression: it starts as one does, its brackets balance, its strings close,
+// and no tag or comment starts outside them. An unquoted value's also holds no
+// '>' outside brackets, which there ends the tag.
+func couldBeExpr(expr string, unquoted bool) bool {
+	if t := strings.TrimLeft(expr, " \t\r\n\f\v"); t == "" || !startsExpr(t[0]) {
+		return false
+	}
 
-	return expr != "" && strings.IndexByte("([{,=&?:+", expr[len(expr)-1]) >= 0
+	var quote byte
+
+	depth := 0
+
+	for i := range len(expr) {
+		switch c := expr[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case lex.IsQuote(c):
+			quote = c
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == ']' || c == '}':
+			depth--
+		case c == '>' && unquoted && depth == 0:
+			return false
+		case c == '<' && i+1 < len(expr) && (lex.IsWordStart(expr[i+1]) || expr[i+1] == '/' || expr[i+1] == '!'):
+			return false
+		}
+	}
+
+	return quote == 0 && depth == 0
+}
+
+func startsExpr(c byte) bool {
+	return lex.IsWord(c) || lex.IsQuote(c) || c >= utf8.RuneSelf || strings.IndexByte("$([{-!", c) >= 0
+}
+
+// stringMayOpen reports whether an expression holding expr may go on with a
+// string: after an opening bracket or a joining operator, or inside brackets
+// after a ',' or '='. A value's own text often ends with one of the last two
+// (href="page#tab="), which is why they need a bracket.
+func stringMayOpen(expr string) bool {
+	expr = strings.TrimRight(expr, " \t\r\n\f\v")
+	if expr == "" {
+		return false
+	}
+
+	depth := 0
+
+	for i := range len(expr) {
+		switch expr[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+	}
+
+	switch expr[len(expr)-1] {
+	case '(', '[', '{', '&', '+', '?':
+		return true
+	case ',', '=':
+		return depth > 0
+	case ':':
+		return depth > 0 || strings.IndexByte(expr, '?') >= 0
+	default:
+		return false
+	}
 }
 
 // MarkupAttr is one attribute of a markup tag: its name, and where its value
