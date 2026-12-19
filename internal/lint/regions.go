@@ -35,6 +35,13 @@ func classifyRegions(path, src string) []parser.Region {
 	return regions
 }
 
+// FileRegions is the regions of the file at path as every rule reads them, for
+// a caller that edits it: where a line is markup, a suppression is a CFML
+// comment.
+func FileRegions(path, src string) []parser.Region {
+	return classifyRegions(path, src)
+}
+
 // regionsAt is the regions of text, a part of a file (a function's body) that
 // starts at base, with each Offset counted from the start of the file.
 func regionsAt(text string, base int) []parser.Region {

@@ -140,6 +140,7 @@ func (q *diagSender) pop() (*protocol.PublishDiagnosticsParams, bool) {
 	}
 
 	key := q.order[0]
+	q.order[0] = "" // the array outlives the slice
 	q.order = q.order[1:]
 	params := q.latest[key]
 	delete(q.latest, key)

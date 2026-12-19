@@ -409,13 +409,12 @@ func resolveDeclarativeRoute(root, base string, scanRoots []string, rel string, 
 		return f
 	}
 
-	for _, fn := range cfg.Resolver.EnsureIndexed(targetPath) {
-		if strings.EqualFold(fn.Name, dr.Action) {
-			f.Target = tr + "#" + fn.Name + "()"
-			f.Resolved = true
+	// An action may be inherited.
+	if fn := cfg.Resolver.LookupFuncWithExtends(targetPath, dr.Action); fn != nil {
+		f.Target = tr + "#" + fn.Name + "()"
+		f.Resolved = true
 
-			return f
-		}
+		return f
 	}
 
 	f.Target = tr
