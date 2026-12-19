@@ -62,9 +62,13 @@ func (m *Map) WriteHTML(w io.Writer, opts HTMLOptions) error {
 		return fmt.Errorf("encoding map: %w", err)
 	}
 
-	page := strings.ReplaceAll(viewerHTML, "__CODEMAP_TITLE__", escapeHTMLText(title))
-	page = strings.ReplaceAll(page, "__D3_BUNDLE__", d3Bundle)
-	page = strings.ReplaceAll(page, "__CODEMAP_DATA__", escapeJSONForScript(string(data)))
+	// In one pass: replaced one after another, a placeholder written in the title
+	// or the data was filled in by a later one.
+	page := strings.NewReplacer(
+		"__CODEMAP_TITLE__", escapeHTMLText(title),
+		"__D3_BUNDLE__", d3Bundle,
+		"__CODEMAP_DATA__", escapeJSONForScript(string(data)),
+	).Replace(viewerHTML)
 
 	_, err = io.WriteString(w, page)
 
@@ -73,11 +77,11 @@ func (m *Map) WriteHTML(w io.Writer, opts HTMLOptions) error {
 
 // escapeJSONForScript makes a JSON payload safe inside a <script> element. A "</"
 // anywhere in the data — a component path, a file name, a line of source in a label
-// — closes the element early and turns the rest of the map into markup. Escaping
-// the "<" as a < keeps the JSON identical to a parser and inert to the HTML
-// tokenizer.
+// — closes the element early and turns the rest of the map into markup. Written as
+// a JSON unicode escape, "<" reads the same to a parser and is inert to the HTML
+// tokenizer. json.Marshal does this itself unless told not to.
 func escapeJSONForScript(s string) string {
-	r := strings.NewReplacer("<", `<`, ">", `>`, "&", `&`, " ", ` `, " ", ` `)
+	r := strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "&", `\u0026`, "\u2028", `\u2028`, "\u2029", `\u2029`)
 
 	return r.Replace(s)
 }

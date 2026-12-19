@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cfmleditor/clif/internal/codemap"
 	"github.com/cfmleditor/clif/internal/conv"
@@ -70,7 +71,15 @@ func (s *Store) SearchSymbols(opts *SearchOptions) ([]Symbol, error) {
 
 	from := "nodes n"
 
-	if q := strings.TrimSpace(opts.Query); q != "" {
+	switch q := strings.TrimSpace(opts.Query); {
+	case q == "":
+	case utf8.RuneCountInString(q) < 3:
+		// The trigram index holds nothing shorter than three characters.
+		where = append(where, "(instr(n.name_lower, ?) > 0 OR instr(lower(n.file), ?) > 0 OR instr(lower(n.component), ?) > 0)")
+
+		low := strings.ToLower(q)
+		args = append(args, low, low, low)
+	default:
 		// FTS5 treats a bare string as a query expression, where an unbalanced
 		// quote or a bare AND is a syntax error rather than a search for that text.
 		// Quoting makes the user's input a phrase, which is what they meant.
@@ -86,8 +95,9 @@ func (s *Store) SearchSymbols(opts *SearchOptions) ([]Symbol, error) {
 	}
 
 	if opts.File != "" {
-		where = append(where, "n.file LIKE ?")
-		args = append(args, opts.File+"%")
+		// "_" is common in CFML file names, and a wildcard to LIKE.
+		where = append(where, `n.file LIKE ? ESCAPE '\'`)
+		args = append(args, strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(opts.File)+"%")
 	}
 
 	if opts.Island != nil {
@@ -97,6 +107,10 @@ func (s *Store) SearchSymbols(opts *SearchOptions) ([]Symbol, error) {
 
 	if opts.OnlyDead {
 		where = append(where, "n.reachable = 0")
+	}
+
+	if opts.Uncalled {
+		where = append(where, "n.in_degree = 0")
 	}
 
 	order := "n.in_degree DESC, n.id"
@@ -209,6 +223,9 @@ func (s *Store) neighbours(query, id string, limit int) ([]Neighbour, error) {
 	return out, rows.Err()
 }
 
+// maxPathDepth bounds the hops Path follows, whatever it is asked for.
+const maxPathDepth = 32
+
 // Path returns the shortest dependency path from one node to another, or nil when
 // there is none within maxDepth.
 //
@@ -226,6 +243,8 @@ func (s *Store) Path(from, to string, maxDepth int) ([]Symbol, error) {
 	if maxDepth <= 0 {
 		maxDepth = 12
 	}
+
+	maxDepth = min(maxDepth, maxPathDepth)
 
 	if from == to {
 		sym, err := s.Node(from)
@@ -626,7 +645,7 @@ func (s *Store) islandRoots(island int) ([]string, error) {
 // deletion candidates, not dead code proven: an unresolved call is an edge the map
 // does not have. Read Stats().Unresolved alongside.
 func (s *Store) Orphans(kind string, limit int) ([]Symbol, error) {
-	return s.SearchSymbols(&SearchOptions{Kind: kind, OnlyDead: true, Limit: limit})
+	return s.SearchSymbols(&SearchOptions{Kind: kind, OnlyDead: true, Uncalled: true, Limit: limit})
 }
 
 // Stats returns the build statistics recorded with the map.
