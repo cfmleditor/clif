@@ -196,98 +196,27 @@ func jsStringBytes(body string) []bool {
 	return in
 }
 
+// findMarkupTagEnd is the offset of the '>' ending the tag whose attributes
+// start at from, or -1 (parser.ReadMarkupTag).
 func findMarkupTagEnd(s string, from int) int {
-	var quote byte
-
-	for i := from; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-
-			continue
-		}
-
-		if c == '"' || c == '\'' {
-			quote = c
-
-			continue
-		}
-
-		if c == '>' {
-			return i
-		}
-	}
-
-	return -1
+	return parser.ReadMarkupTag(s, from, nil)
 }
 
-// markupTagAttr extracts the value of attribute attrName (case-insensitive)
-// from a markupTag's attribute body.
+// markupTagAttr is the value of attribute attrName (case-insensitive) in a
+// markupTag's attribute body, the first when it is given twice.
 func markupTagAttr(body, attrName string) (string, bool) {
-	n := len(body)
-	i := 0
+	var (
+		val   string
+		found bool
+	)
 
-	for i < n {
-		i = lex.SkipSpace(body, i)
-		if i >= n {
-			return "", false
+	parser.ReadMarkupTag(body, 0, func(a parser.MarkupAttr) {
+		if !found && strings.EqualFold(a.Name, attrName) {
+			val, found = body[a.ValStart:a.ValEnd], true
 		}
+	})
 
-		if !lex.IsWordStart(body[i]) {
-			i++
-
-			continue
-		}
-
-		start := i
-		for i < n && (lex.IsIdent(body[i]) || body[i] == '-' || body[i] == ':') {
-			i++
-		}
-
-		name := body[start:i]
-		i = lex.SkipSpace(body, i)
-
-		if i >= n || body[i] != '=' {
-			continue
-		}
-
-		i = lex.SkipSpace(body, i+1)
-		if i >= n {
-			return "", false
-		}
-
-		var val string
-
-		if body[i] == '"' || body[i] == '\'' {
-			q := body[i]
-			i++
-			vStart := i
-
-			for i < n && body[i] != q {
-				i++
-			}
-
-			val = body[vStart:i]
-			if i < n {
-				i++
-			}
-		} else {
-			vStart := i
-			for i < n && body[i] != ' ' && body[i] != '\t' && body[i] != '\n' && body[i] != '\r' {
-				i++
-			}
-
-			val = body[vStart:i]
-		}
-
-		if strings.EqualFold(name, attrName) {
-			return val, true
-		}
-	}
-
-	return "", false
+	return val, found
 }
 
 // ---------------------------------------------------------------------------

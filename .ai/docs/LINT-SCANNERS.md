@@ -12,16 +12,12 @@ right. "How it reads" comes from reading the code; only the jobs marked "Pinned"
 | Input | Answers | Which is right |
 |---|---|---|
 | `"#f("x")#"` | three readers take the whole string, three stop at the inner quote | the whole string, in CFML |
-| `<cfset k="#f("a>b")#">` | only `parser.CFTagEnd` reaches the real `>` | the parser |
-| `<a <!--- > ---> b>` | the lint readers end inside the comment, `parser.CFTagEnd` gives up | none is right |
-| `name="#f("x")#"`, `name="a""b"` | lint cuts both short | the parser |
-| `name=v/`, `name=v>` | lint keeps the `/` or `>` | the parser |
 | `name` (no value) | the parser answers `""`, as for unset; lint answers not found | same |
-| `a.name="c" name="d"` | lint reads `c`, the parser `d` | `d` |
 
 Step 3 moved the CFML string, `#...#` and comment readers onto `parser.CFMLStringEnd`,
 `parser.HashExprEnd` and `parser.SkipCFMLComment`,
-and step 4 the bracket and argument readers onto `parser.ClosingParen` and `parser.SkipOpaque`; the function count above is step 1's.
+and step 4 the bracket and argument readers onto `parser.ClosingParen` and `parser.SkipOpaque`,
+and step 5 the markup tag and attribute readers onto `parser.ReadMarkupTag`; the function count above is step 1's.
 
 ## What this means for the later steps
 
@@ -80,7 +76,7 @@ Pinned: `TestScannersWhatIsInterpolated`. `parser.HashExprEnd` reads an expressi
 | Function | File | How it reads | Callers |
 |---|---|---|---|
 | `forEachHashExpr` | `rules_queryparam.go` | Every expression in a text, nested ones included, by `hashExprEnd`. | the name and call collectors |
-| `hashExprEnd` | `rules_queryparam.go` | The next `#`, or `parser.HashExprEnd` when that would split a string the expression opens. | `forEachHashExpr`, the query rules, `scanHashXSS` |
+| `hashExprEnd` | `rules_queryparam.go` | `parser.TextHashExprEnd`: the next `#`, or the whole expression when that would split a string it opens. | `forEachHashExpr`, the query rules, `scanHashXSS` |
 | `extractHashRootIdents` | `rules_naming.go` | Uses `forEachHashExpr`. | `collectVarNameSites` |
 | `scanHashInterpolationsForUnused` | `rules_unused.go` | Uses `forEachHashExpr`. | `analyzeFuncUnused`, `scanScriptForUnused` |
 | `scanHashForTargets` | `rules_workspace.go` | Uses `forEachHashExpr`. | `collectPrivateMethodRefs` |
@@ -96,23 +92,23 @@ Pinned: `TestScannersWhatIsInterpolated`. `parser.HashExprEnd` reads an expressi
 
 ## 5. Tags and attributes
 
-Pinned: `TestScannersWhereATagEnds`, `TestScannersWhatAnAttributeHolds`. `parser.CFTagEnd`, `parser.TagAttribute` and `parser.CFTags` already exist.
+Pinned: `TestScannersWhereATagEnds`, `TestScannersWhatAnAttributeHolds`. A page's markup tags are read by `parser.ReadMarkupTag`: hash-aware values, a lone `#` as text, CF tags among the attributes, CFML comments. `parser.CFTagEnd`, `parser.TagAttribute` and `parser.CFTags` read CF tags.
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
 | `tagCloseOffset` | `rules_scope.go` | `findMarkupTagEnd`; an unclosed tag runs to the end. | `collectCustomTagReturnVars`, `scanCFTagForScope`, `scanCustomTagForScope` |
-| `findMarkupTagEnd` | `rules_security_gaps.go` | The same; returns -1 when unclosed. | `scanMarkupTagsInChunk`, `scanServerTag` |
+| `findMarkupTagEnd` | `rules_security_gaps.go` | `parser.ReadMarkupTag`; returns -1 when unclosed. | `scanMarkupTagsInChunk`, `scanServerTag` |
 | `findTagClosePos` | `suppress.go` | The same, over lines. | `extendOverTarget` |
 | `isSelfClosingTagOnLine` | `suppress.go` | The same, on one line. | `findMatchingCloseTagLine` |
 | `skipTag` | `rules_queryparam.go` | `parser.CFTagEnd` for CF tags, else quote to quote. | `advanceSQLMarkup`, `enclosingCFLoopTag`, `scanQueryBodyHashes`, `skipSQLQuoted` |
-| `markupTagAttr` | `rules_security_gaps.go` | An attribute value ends at the next matching quote; an unquoted one keeps `/` and `>`. | `checkHardcodedPermission`, `checkSecretInFormValue`, `checkWindowOpenNoNoopener`, `scanRawTextBody` and 1 more |
+| `markupTagAttr` | `rules_security_gaps.go` | `parser.ReadMarkupTag`; the first of a name. | `checkHardcodedPermission`, `checkSecretInFormValue`, `checkWindowOpenNoNoopener`, `scanRawTextBody` and 1 more |
 | `markupTagName` | `rules_security_jslex.go` | A tag name and whether it closes. | `scanMarkupTagsInChunk`, `scanServerTag` |
 | `scanMarkupTagsInChunk` | `rules_security_gaps.go` | Walks markup, or the markup in a script body. | `scanMarkupTags`, `scanScriptBody`, `scanScriptStrings` |
 | `scanScriptStrings` | `rules_security_jslex.go` | The string-by-string reading of a script body. | `scanScriptBody` |
 | `scanServerTag` | `rules_security_jslex.go` | A CF or prefixed tag written in script code. | `scanScriptStrings` |
 | `scanXSSOutputContexts` | `rules_security_xss.go` | Its own tag walk, tracking output and script state. | `checkXSSWrongEncodingContext` |
 | `scanXSSMarkupTag` | `rules_security_xss.go` | One tag of that walk. | `scanXSSOutputContexts` |
-| `scanHTMLTagAttributesForXSS` | `rules_security_xss.go` | Attribute by attribute. | `scanXSSMarkupTag` |
+| `scanHTMLTagAttributesForXSS` | `rules_security_xss.go` | `parser.ReadMarkupTag`, attribute by attribute. | `scanXSSMarkupTag` |
 | `scanAttrValueForXSS` | `rules_security_xss.go` | `<cfoutput>` and `#...#` inside a value. | `scanHTMLTagAttributesForXSS` |
 | `scanCFTagForScope` | `rules_scope.go` | Its own tag walk for the scope rules. | `scanTagHashesForScope` |
 | `scanCustomTagForScope` | `rules_scope.go` | Imported tag prefixes. | `scanCFTagForScope` |

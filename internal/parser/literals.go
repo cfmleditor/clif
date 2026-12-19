@@ -128,3 +128,56 @@ func ClosingParen(s string, open int) int {
 
 	return -1
 }
+
+// TextHashExprEnd is the offset of the '#' closing the `#expr#` opening at
+// s[open], in text where a '#' may be a stray, or -1 when there is none.
+//
+// That is the next '#', unless it lies in a string the expression opens, as in
+// `#helper(value="#arguments.x#")#`; then the whole expression is read. A
+// quote that does not follow an operator or an opening bracket is taken for
+// the text's own (`$('#a')`), so a stray '#' pairs with the next.
+func TextHashExprEnd(s string, open int) int {
+	next := strings.IndexByte(s[open+1:], '#')
+	if next < 0 {
+		return -1
+	}
+
+	next += open + 1
+
+	if splitsString(s[open+1 : next]) {
+		if end, multiline := HashExprEnd(s, open); end >= 0 && !multiline && !crossesMarkup(s[open+1:end]) {
+			return end
+		}
+	}
+
+	return next
+}
+
+// crossesMarkup reports whether expr runs over a comment's end or a CF tag,
+// which means its opening '#' was not one: it sat in a comment, say.
+func crossesMarkup(expr string) bool {
+	return strings.Contains(expr, "--->") || IndexFold(expr, "<cf") >= 0 || IndexFold(expr, "</cf") >= 0
+}
+
+// splitsString reports whether expr ends inside a string that an expression
+// could have opened: one after an operator, a comma or an opening bracket.
+func splitsString(expr string) bool {
+	var quote, before byte
+
+	opened := false
+
+	for i := range len(expr) {
+		switch c := expr[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote, opened = c, strings.IndexByte("([{,=&?:+", before) >= 0
+		case !lex.IsRegexpSpace(c):
+			before = c
+		}
+	}
+
+	return quote != 0 && opened
+}

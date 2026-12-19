@@ -316,96 +316,20 @@ func skipUntilCloseTag(body string, from int, closeTagLower string) int {
 	return from + idx + len(closeTagLower)
 }
 
+// scanHTMLTagAttributesForXSS reports the unencoded output in the attributes
+// of the tag read from body[pos]. It returns the offset past the tag and
+// whether it closes itself.
 func scanHTMLTagAttributesForXSS(fc *FileContext, body string, pos, cfoutputDepth int) (int, bool, []report.Issue) {
 	var out []report.Issue
 
-	n := len(body)
-	selfClosing := false
-
-	for pos < n {
-		pos = lex.SkipSpace(body, pos)
-		if pos >= n {
-			break
-		}
-
-		if body[pos] == '>' {
-			return pos + 1, selfClosing, out
-		}
-
-		if body[pos] == '/' && pos+1 < n && body[pos+1] == '>' {
-			return pos + 2, true, out
-		}
-
-		// An embedded CFML tag (`<cfif x>checked</cfif>`) is not the end of
-		// the HTML tag; step over it and keep reading attributes.
-		if body[pos] == '<' && pos+1 < n {
-			rest := body[pos+1:]
-			if lex.HasPrefixFold(rest, "cf") || lex.HasPrefixFold(rest, "/cf") {
-				pos = tagCloseOffset(body, pos+1)
-
-				continue
-			}
-		}
-
-		attrStart := pos
-		for pos < n && isMarkupNameChar(body[pos]) {
-			pos++
-		}
-
-		if pos == attrStart {
-			pos++
-
-			continue
-		}
-
-		attrName := strings.ToLower(body[attrStart:pos])
-		pos = lex.SkipSpace(body, pos)
-
-		if pos >= n || body[pos] != '=' {
-			continue
-		}
-
-		pos = lex.SkipSpace(body, pos+1)
-		if pos >= n {
-			break
-		}
-
-		var (
-			quote  byte
-			valEnd int
-		)
-
-		valStart := pos
-
-		if body[pos] == '"' || body[pos] == '\'' {
-			quote = body[pos]
-			valStart = pos + 1
-
-			pos++
-			for pos < n && body[pos] != quote {
-				pos++
-			}
-
-			valEnd = pos
-			if pos < n {
-				pos++
-			}
-		} else {
-			for pos < n && !isASCIIWhitespace(body[pos]) && body[pos] != '>' {
-				if body[pos] == '/' && pos+1 < n && body[pos+1] == '>' {
-					break
-				}
-
-				pos++
-			}
-
-			valEnd = pos
-		}
-
-		out = append(out, scanAttrValueForXSS(fc, body, attrName, quote, valStart, valEnd, cfoutputDepth)...)
+	gt := parser.ReadMarkupTag(body, pos, func(a parser.MarkupAttr) {
+		out = append(out, scanAttrValueForXSS(fc, body, strings.ToLower(a.Name), a.Quote, a.ValStart, a.ValEnd, cfoutputDepth)...)
+	})
+	if gt < 0 {
+		return len(body), false, out
 	}
 
-	return n, selfClosing, out
+	return gt + 1, body[gt-1] == '/', out
 }
 
 func scanAttrValueForXSS(
@@ -620,8 +544,4 @@ func isHTMLOrXMLEncoder(enc string) bool {
 
 func isMarkupNameChar(c byte) bool {
 	return lex.IsIdent(c) || c == '-' || c == ':'
-}
-
-func isASCIIWhitespace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
