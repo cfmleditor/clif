@@ -206,6 +206,12 @@ func (r *Resolver) includes() *includeGraph {
 		entries = append(entries, entry{file: cfpath.FromURI(string(fileURI)), paths: paths})
 	})
 
+	// ForEachInclude walks a map, so sort entries before building the graph;
+	// g.rev and g.paths then stay in deterministic order across runs.
+	slices.SortFunc(entries, func(a, b entry) int {
+		return strings.Compare(pathKey(a.file), pathKey(b.file))
+	})
+
 	g = &includeGraph{
 		gen:      gen,
 		tagCalls: tagCalls,

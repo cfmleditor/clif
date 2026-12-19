@@ -654,7 +654,9 @@ func perFileResolver(cfg *daemon.Config) func(base *resolve.Resolver, file strin
 		if !seen[r] {
 			// The engine profile is a command-line choice, not a config's.
 			seen[r] = true
-			r.NativeEngine = base.NativeEngine
+			if r != base {
+				r.NativeEngine = base.NativeEngine
+			}
 		}
 
 		return r

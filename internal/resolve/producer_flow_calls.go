@@ -135,15 +135,23 @@ func (e *producerEvaluation) query(node *producerNode, env producerEnvironment) 
 		fields = attrs.fields
 	}
 
-	explicit := map[string]string{"name": node.target, "result": node.alternative[0].target}
-	for key, literal := range explicit {
-		value, exists := fields[key]
-		if literal != "" {
-			if exists && (!value.literalKnown || value.literal != literal) {
+	explicit := []struct {
+		key, literal string
+	}{
+		{key: "name", literal: node.target},
+		{key: "result", literal: node.alternative[0].target},
+	}
+
+	var writes []string
+
+	for _, item := range explicit {
+		value, exists := fields[item.key]
+		if item.literal != "" {
+			if exists && (!value.literalKnown || value.literal != item.literal) {
 				return false
 			}
 
-			value = producerValue{literalKnown: true, literal: literal}
+			value = producerValue{literalKnown: true, literal: item.literal}
 			exists = true
 		}
 
@@ -162,6 +170,10 @@ func (e *producerEvaluation) query(node *producerNode, env producerEnvironment) 
 			}
 		}
 
+		writes = append(writes, path)
+	}
+
+	for _, path := range writes {
 		env[path] = producerValue{primitive: true}
 	}
 

@@ -98,7 +98,7 @@ func (r *Resolver) fewDeclarersNamedLike(name, method string) string {
 	}
 
 	defs := r.Index.Lookup(method)
-	if len(defs) == 0 || len(defs) > maxFewDeclarers {
+	if len(defs) == 0 {
 		return ""
 	}
 
@@ -111,13 +111,23 @@ func (r *Resolver) fewDeclarersNamedLike(name, method string) string {
 	}
 
 	found := ""
+	declarers := 0
 
 	for _, d := range defs {
-		if d.URI == "" || !strings.EqualFold(filepath.Ext(cfpath.FromURI(string(d.URI))), ".cfc") || frameworkapi.IsStub(cfpath.FromURI(string(d.URI))) {
+		if d.URI == "" {
 			continue
 		}
 
 		file := cfpath.FromURI(string(d.URI))
+		if !strings.EqualFold(filepath.Ext(file), ".cfc") || frameworkapi.IsStub(file) {
+			continue
+		}
+
+		declarers++
+		if declarers > maxFewDeclarers {
+			return ""
+		}
+
 		base := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
 
 		for _, w := range camelWords(base) {
@@ -208,7 +218,8 @@ func (r *Resolver) isDistinctiveMember(call *parser.CallSite, reason string) boo
 	var only *parser.FunctionDef
 
 	for _, d := range r.Index.Lookup(call.FuncName) {
-		if frameworkapi.IsStub(cfpath.FromURI(string(d.URI))) {
+		file := cfpath.FromURI(string(d.URI))
+		if !strings.EqualFold(filepath.Ext(file), ".cfc") || frameworkapi.IsStub(file) {
 			continue
 		}
 
@@ -219,11 +230,7 @@ func (r *Resolver) isDistinctiveMember(call *parser.CallSite, reason string) boo
 		only = d
 	}
 
-	if only == nil {
-		return false
-	}
-
-	return strings.EqualFold(filepath.Ext(cfpath.FromURI(string(only.URI))), ".cfc")
+	return only != nil
 }
 
 // distinctiveGuard is isDistinctiveMember but for how many components declare

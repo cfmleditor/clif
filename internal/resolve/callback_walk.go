@@ -489,7 +489,7 @@ func callbackSlot(pieces [][]parser.Token, aliases callbackAliasSet) (slot, name
 		switch {
 		case name == "argumentcollection" && path == "arguments":
 			for alias := range aliases {
-				if strings.HasPrefix(alias, "arguments.") {
+				if strings.HasPrefix(alias, "arguments.") && (slot == "" || alias < slot) {
 					slot = alias
 				}
 			}

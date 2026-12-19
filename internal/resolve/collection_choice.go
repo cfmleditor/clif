@@ -45,11 +45,10 @@ func (r *Resolver) CollectionChoice(rhs string) (owner, element string) {
 }
 
 func (r *Resolver) selectionSource(list, item string) (owner, element string) {
-	if r.Index.CountFunctions(list) > 32 {
-		return "", ""
-	}
-
-	var selector, collection *parser.FunctionDef
+	var (
+		selector, collection *parser.FunctionDef
+		declarers            int
+	)
 
 	for _, fd := range r.Index.Lookup(list) {
 		if !fd.URI.IsFile() {
@@ -59,6 +58,11 @@ func (r *Resolver) selectionSource(list, item string) (owner, element string) {
 		path := fileuri.Path(fd.URI)
 		if frameworkapi.IsStub(path) || !strings.EqualFold(filepath.Ext(path), ".cfc") {
 			continue
+		}
+
+		declarers++
+		if declarers > 32 {
+			return "", ""
 		}
 
 		picked := r.LookupFuncWithExtends(path, item)
