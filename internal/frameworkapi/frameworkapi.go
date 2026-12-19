@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -451,18 +452,26 @@ func DefaultStubCacheDir() string {
 	return filepath.Join(dir, "clif", "stubs")
 }
 
-// privateStubDir stands in where the user has no cache directory: one made for
-// this process and readable by this user alone. A fixed name under the shared
-// temporary directory could be prepared by someone else, with a link to a file
-// of the user's where a stub would be written.
-var privateStubDir = sync.OnceValue(func() string {
+// privateStubDir stands in where the user has no cache directory. A fixed name
+// under the shared temporary directory could be prepared by someone else, with
+// a link to a file of the user's where a stub would be written, so that name is
+// used only while it is a directory of this user's that no one else can open.
+// Otherwise one is made for this process.
+var privateStubDir = sync.OnceValue(newPrivateStubDir)
+
+func newPrivateStubDir() string {
+	dir := filepath.Join(os.TempDir(), "clif-stubs-"+strconv.Itoa(os.Getuid()))
+	if err := os.Mkdir(dir, 0o700); (err == nil || errors.Is(err, fs.ErrExist)) && ownDir(dir) {
+		return dir
+	}
+
 	dir, err := os.MkdirTemp("", "clif-stubs-*")
 	if err != nil {
 		return ""
 	}
 
 	return dir
-})
+}
 
 // MaterializeStub writes the embedded stub at p (under Root) into cacheRoot as
 // a read-only file and returns its disk path, skipping the write when the
