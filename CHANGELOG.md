@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- **A crash in one lint rule no longer ends the language server.** Lint runs on worker goroutines that no caller's recovery covered, so a panic in a rule stopped the process, and with it every editor on a shared server. It is now recovered and reported on the file as `PLUGIN_ERROR`, and the other rules and files are linted as usual.
+- **The editor's lint follows a rebuilt project.** The linter kept the first resolver it was given, so after an `Application.cfc` was saved, or anything else rebuilt the resolver, its cross-file findings (a missing `extends` target, say) stayed as they were until a restart.
+- **Lint no longer keeps resolvers, or whole files, alive.** Two caches kept every resolver a lint had used, so each lint report generated after an `Application.cfc` save held about 225MB more, on a large application, until the server ended. Both now go with their resolver, and copy the names they keep where they had kept the whole text of the files the names came from.
 - **Deterministic `UNRESOLVED` lint and batch resolution across parallel runs (#642).** `NativeRunner` now defers `UNRESOLVED` declaration-count settlement until every file in the batch has been scanned and any background `parseCallers` prefetch workers have drained (`WaitPrefetch`), matching `clif unresolved`. Also prevented reentrant `handlerParse` plain parses from poisoning shared caches (`argCache`, `returnCache`, `funcLookups`, `includerCache`, `ownedKeys`, `keyPrefixes`, `lazyGetters`), ran `parseCallers` inline inside active handler parses, added missing `ctx.callers` and caller-view `mappingsKey` cache-key dimensions, filtered stubs and `.cfm` templates before declaration-count thresholds, and removed Go map-order leaks in `includeGraph`, `EffectiveMappings`, `callbackSlot`, and producer `query` evaluation.
 
 ## [0.9.6]

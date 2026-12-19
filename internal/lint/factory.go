@@ -33,6 +33,19 @@ func AttachResolver(eng Engine, r *resolve.Resolver) {
 	}
 }
 
+// AttachResolverSource is AttachResolver for a resolver that is replaced while
+// eng is in use (NativeRunner.SetResolverSource).
+func AttachResolverSource(eng Engine, source func() *resolve.Resolver) {
+	switch e := eng.(type) {
+	case *NativeRunner:
+		e.SetResolverSource(source)
+	case *HybridRunner:
+		if e.native != nil {
+			e.native.SetResolverSource(source)
+		}
+	}
+}
+
 // AttachUnresolvedChecker gives eng's native runner the rule UNRESOLVED's
 // check (NativeRunner.SetUnresolvedChecker), when eng has one.
 func AttachUnresolvedChecker(eng Engine, c UnresolvedChecker) {
@@ -181,9 +194,11 @@ func IndexIncludes(res *resolve.Resolver, folders []string) {
 					continue
 				}
 
-				if incs := parser.ExtractIncludes(string(content)); len(incs) > 0 {
-					res.Index.SetIncludes(cfpath.ToURI(files[i]), incs)
-				}
+				recovering("include scan panic", files[i], func() {
+					if incs := parser.ExtractIncludes(string(content)); len(incs) > 0 {
+						res.Index.SetIncludes(cfpath.ToURI(files[i]), incs)
+					}
+				})
 			}
 		})
 	}

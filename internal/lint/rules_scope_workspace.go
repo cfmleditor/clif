@@ -267,12 +267,13 @@ func templateWrites(res *resolve.Resolver, path string, content []byte) []string
 	})
 }
 
-// templateNameCaches holds, per resolver, names worked out from a template's
-// content, by what they are and the template's path. An entry is reused
-// while the template's content is unchanged. What it was worked out from
-// beyond that content (an includer's custom tags' templates) is not
-// checked, so an editor sees a change there when the server restarts.
-var templateNameCaches sync.Map // *resolve.Resolver -> *sync.Map of templateNameEntry
+// templateNameKey is what a resolver keeps, in a *sync.Map of
+// templateNameEntry, the names worked out from a template's content under, by
+// what they are and the template's path. An entry is reused while the
+// template's content is unchanged. What it was worked out from beyond that
+// content (an includer's custom tags' templates) is not checked, so an editor
+// sees a change there when the server restarts.
+type templateNameKey struct{}
 
 type templateNameEntry struct {
 	sum   uint64
@@ -282,7 +283,7 @@ type templateNameEntry struct {
 var templateNameSeed = maphash.MakeSeed()
 
 func templateNames(res *resolve.Resolver, kind, path string, content []byte, compute func() []string) []string {
-	v, _ := templateNameCaches.LoadOrStore(res, &sync.Map{})
+	v := res.Attached(templateNameKey{}, func() any { return &sync.Map{} })
 	cache, _ := v.(*sync.Map)
 
 	key := kind + "\x00" + strings.ToLower(filepath.Clean(path))
@@ -295,6 +296,12 @@ func templateNames(res *resolve.Resolver, kind, path string, content []byte, com
 	}
 
 	names := compute()
+
+	// Slices of the template's text, which would be kept whole with them.
+	for i, name := range names {
+		names[i] = strings.Clone(name)
+	}
+
 	cache.Store(key, templateNameEntry{sum: sum, names: names})
 
 	return names
