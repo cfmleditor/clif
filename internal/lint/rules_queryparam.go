@@ -120,6 +120,7 @@ func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	openEnd := -1
+	prefixes := importedTagPrefixes(fc, src)
 
 	for _, tag := range fc.Tags("cfquery") {
 		if !tag.Close {
@@ -142,7 +143,7 @@ func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 		}
 
 		body := src[openEnd:tag.Start]
-		out = append(out, scanQueryBodyHashes(fc, body, openEnd, lines, &matcher)...)
+		out = append(out, scanQueryBodyHashes(fc, body, openEnd, lines, &matcher, prefixes)...)
 		openEnd = -1
 	}
 
@@ -151,7 +152,7 @@ func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 
 // scanQueryBodyHashes finds `#expr#` interpolations inside a <cfquery> body
 // that are outside <cfqueryparam>, <cfprocparam>, and CFML comments.
-func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []string, matcher *queryParamMatcher) []report.Issue {
+func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []string, matcher *queryParamMatcher, prefixes map[string]bool) []report.Issue {
 	var out []report.Issue
 
 	lastGT := strings.LastIndexByte(body, '>')
@@ -168,7 +169,7 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 			// Skip a CF tag: a value="#x#" of <cfqueryparam> is parameterised.
 			// Any other '<' is SQL's, HTML in a string literal included. Stop
 			// looking once past the last '>' in the body.
-			if i < lastGT && isCFQueryEmbeddedTag(body, i) {
+			if i < lastGT && opensQueryTag(body, i, prefixes) {
 				if end := skipTag(body, i); end > i {
 					i = end
 
@@ -254,6 +255,27 @@ func forEachHashExpr(text string, fn func(expr string, off int)) {
 	}
 }
 
+// opensQueryTag reports whether s[i:] starts a tag the server runs inside a
+// query: a CF tag, its closing tag, or one of an imported prefix (<x:tag>).
+// Any other '<' is SQL's, XML in a string literal included.
+func opensQueryTag(s string, i int, prefixes map[string]bool) bool {
+	if isCFQueryEmbeddedTag(s, i) {
+		return true
+	}
+
+	start := i + 1
+	if start < len(s) && s[start] == '/' {
+		start++
+	}
+
+	end := start
+	for end < len(s) && lex.IsWord(s[end]) {
+		end++
+	}
+
+	return end+1 < len(s) && s[end] == ':' && lex.IsWordStart(s[end+1]) && prefixes[strings.ToLower(s[start:end])]
+}
+
 func skipTag(s string, start int) int {
 	if start >= len(s) || s[start] != '<' {
 		return start
@@ -312,7 +334,7 @@ func checkQueryParamReq(fc *FileContext) []report.Issue {
 
 			// Scan `#expr#` inside the SQL string literal. Report at most once
 			// per setSQL/queryExecute call at the call site to match CFLint's QUERYPARAM_REQ.
-			if issues := scanQueryBodyHashes(fc, str.Value, r.Offset+str.Offset, lines, &matcher); len(issues) > 0 {
+			if issues := scanQueryBodyHashes(fc, str.Value, r.Offset+str.Offset, lines, &matcher, nil); len(issues) > 0 {
 				out = append(out, fc.IssueAt(r.Offset+cur.Offset, fmt.Sprintf("setSql/queryExecute '%s' should use query parameters.", cur.Value), cur.Value))
 			}
 		}

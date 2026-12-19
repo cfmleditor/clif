@@ -5,6 +5,7 @@ package lint
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
@@ -70,57 +71,74 @@ func startsWithScriptComponent(src string) bool {
 	return tok.Kind == parser.TokIdent && (strings.EqualFold(tok.Value, "component") || strings.EqualFold(tok.Value, "interface"))
 }
 
-// blankComments is src with the CFML comments of its regions blanked and
-// offsets kept. A script region's strings are read, so a "<!---"
-// in one opens nothing and hides no code from a rule.
+// blankComments is src with its CFML comments blanked, offsets kept. They are
+// found over the whole text, so one runs to its own close past anything that
+// ends a region; only in a script region is a "<!---" inside a string or a
+// script comment not one, so that it hides no code from a rule.
 func blankComments(regions []parser.Region, src string) string {
-	if !strings.Contains(src, "<!---") {
+	at := strings.Index(src, "<!---")
+	if at < 0 {
 		return src
 	}
 
+	kept := scriptOpaqueSpans(regions)
 	out := []byte(src)
 
-	for _, r := range regions {
-		var blanked string
-		if r.Kind == parser.RegionScript {
-			blanked = blankScriptComments(r.Text)
+	for next := 0; at >= 0; {
+		for next < len(kept) && kept[next][1] <= at {
+			next++
+		}
+
+		var end int
+		if next < len(kept) && kept[next][0] <= at {
+			end = kept[next][1]
 		} else {
-			blanked = parser.BlankCFMLComments(r.Text)
-		}
-
-		for i := range len(blanked) {
-			if blanked[i] != r.Text[i] {
-				out[r.Offset+i] = blanked[i]
-			}
-		}
-	}
-
-	return string(out)
-}
-
-// blankScriptComments blanks the CFML comments of CFScript, stepping over its
-// strings and its own comments.
-func blankScriptComments(text string) string {
-	out := []byte(text)
-
-	for i := 0; i < len(text); {
-		next := parser.SkipOpaque(text, i)
-		if next <= i {
-			i++ // neither, or a string left open
-
-			continue
-		}
-
-		if text[i] == '<' {
-			for k := i; k < next; k++ {
+			end = parser.SkipCFMLComment(src, at)
+			for k := at; k < end; k++ {
 				if out[k] != '\n' && out[k] != '\r' {
 					out[k] = ' '
 				}
 			}
 		}
 
-		i = next
+		rel := strings.Index(src[end:], "<!---")
+		if rel < 0 {
+			break
+		}
+
+		at = end + rel
 	}
 
 	return string(out)
+}
+
+// scriptOpaqueSpans is where the strings and script comments of the script
+// regions lie, in file offsets and in order.
+func scriptOpaqueSpans(regions []parser.Region) [][2]int {
+	var spans [][2]int
+
+	for _, r := range regions {
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		for i := 0; i < len(r.Text); {
+			next := parser.SkipOpaque(r.Text, i)
+			if next <= i {
+				i++ // neither, or a string left open
+
+				continue
+			}
+
+			if r.Text[i] != '<' {
+				spans = append(spans, [2]int{r.Offset + i, r.Offset + next})
+			}
+
+			i = next
+		}
+	}
+
+	slices.SortFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
+
+	return spans
 }
