@@ -33,14 +33,20 @@ func preformat(src []byte, tree *sitter.Tree, parse func([]byte) *sitter.Tree) (
 			break
 		}
 
-		src = applyPreformatEdits(src, edits)
+		next := applyPreformatEdits(src, edits)
+
+		// A parse that gives up (language.MaxParseTime) leaves the source
+		// that was last read.
+		parsed := parse(next)
+		if parsed == nil {
+			break
+		}
 
 		if owned != nil {
 			owned.Close()
 		}
 
-		owned = parse(src)
-		tree = owned
+		src, owned, tree = next, parsed, parsed
 	}
 
 	return src, tree, owned
