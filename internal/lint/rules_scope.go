@@ -229,9 +229,9 @@ func analyzeFunctionScope(content string, span *parser.FunctionSpan) *funcScopeA
 	if span.Params >= 0 {
 		scanScriptBodyScope(body, span.Body, a)
 	} else {
-		for _, r := range parser.ClassifyRegions(body) {
+		for _, r := range regionsAt(body, span.Body) {
 			if r.Kind == parser.RegionScript {
-				scanScriptBodyScope(r.Text, span.Body+r.Offset, a)
+				scanScriptBodyScope(r.Text, r.Offset, a)
 			}
 		}
 

@@ -103,7 +103,8 @@ func templateInitVars(fc *FileContext, raw, from string, dst, visited map[string
 	collectTagInitVars(text, dst)
 
 	pieces := tagFuncPieces(text)
-	for _, r := range parser.ClassifyRegions(text) {
+
+	for _, r := range ifc.Regions() {
 		if r.Kind == parser.RegionScript && !strings.Contains(r.Text, "<cf") {
 			pieces = append(pieces, codePiece{r.Text, r.Offset})
 		}

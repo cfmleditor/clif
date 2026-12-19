@@ -974,7 +974,7 @@ func globalVarTagPieces(body string) []codePiece {
 
 	exprTags := map[string]bool{"cfset": true, "cfif": true, "cfelseif": true, "cfreturn": true}
 
-	for _, r := range parser.ClassifyRegions(body) {
+	for _, r := range regionsAt(body, 0) {
 		if r.Kind == parser.RegionScript {
 			pieces = append(pieces, codePiece{r.Text, r.Offset})
 

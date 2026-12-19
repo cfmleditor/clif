@@ -18,6 +18,8 @@ Step 3 moved the CFML string, `#...#` and comment readers onto `parser.CFMLStrin
 `parser.HashExprEnd` and `parser.SkipCFMLComment`,
 and step 4 the bracket and argument readers onto `parser.ClosingParen` and `parser.SkipOpaque`,
 and step 5 the markup tag and attribute readers onto `parser.ReadMarkupTag`; the function count above is step 1's.
+Step 6 put region classification in `internal/lint/regions.go`: `classifyRegions` (a file, by its
+extension too), `regionsAt` (part of a file, offsets from its start) and `FileContext.IsScript`.
 
 ## What this means for the later steps
 
