@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"iter"
 	"slices"
 	"sort"
 	"strconv"
@@ -125,4 +126,45 @@ func (t *tokenTrail) before(at int) parser.TokenKind {
 	}
 
 	return t.kinds[i-1]
+}
+
+// indexRefsOver is how many refs a scope holds before they are indexed by name
+// rather than compared one by one.
+const indexRefsOver = 32
+
+// refsNaming yields, in order, the refs of pr's scope number scope that are for
+// name. Every call in a function asks, so in a long one comparing all its refs
+// each time grows with the square of its length. The index holds positions, and
+// a ref's name never changes in place, so it stays right as refs are typed.
+func refsNaming(pr *parser.ParseResult, scope int, refs []parser.ComponentRef, name string) iter.Seq[*parser.ComponentRef] {
+	return func(yield func(*parser.ComponentRef) bool) {
+		if len(refs) <= indexRefsOver {
+			for i := range refs {
+				if strings.EqualFold(refs[i].Variable, name) && !yield(&refs[i]) {
+					return
+				}
+			}
+
+			return
+		}
+
+		key := "resolve.scopeRefs." + strconv.Itoa(scope) + "." + strconv.Itoa(len(refs))
+
+		byName, _ := pr.Memo(key, func() any {
+			index := make(map[string][]int, len(refs))
+
+			for i := range refs {
+				lower := strings.ToLower(refs[i].Variable)
+				index[lower] = append(index[lower], i)
+			}
+
+			return index
+		}).(map[string][]int)
+
+		for _, i := range byName[strings.ToLower(name)] {
+			if !yield(&refs[i]) {
+				return
+			}
+		}
+	}
 }

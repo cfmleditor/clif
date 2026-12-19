@@ -70,7 +70,9 @@ func TestAScanScalesWithTheLengthOfAFunction(t *testing.T) {
 
 				for range 3 {
 					start := time.Now()
+
 					Scan(vfs.OS{}, []string{path}, []string{path}, &Options{WorkspaceFolders: []string{filepath.Dir(path)}})
+
 					quickest = min(quickest, time.Since(start))
 				}
 

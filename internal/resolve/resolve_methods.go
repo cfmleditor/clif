@@ -510,22 +510,6 @@ func topLevelLine(pr *parser.ParseResult, line uint32) bool {
 	return true
 }
 
-// namedRefs is a lookup of the refs for name among refs, run only if the union
-// of reaching assignments needs them.
-func namedRefs(refs []parser.ComponentRef, name string) func() []*parser.ComponentRef {
-	return func() []*parser.ComponentRef {
-		var found []*parser.ComponentRef
-
-		for i := range refs {
-			if strings.EqualFold(refs[i].Variable, name) {
-				found = append(found, &refs[i])
-			}
-		}
-
-		return found
-	}
-}
-
 // installedCallback recognises bean.$inject = _inject followed by a call
 // on the same bean. A member write alone doesn't make the value callable.
 func installedCallback(pr *parser.ParseResult, call *parser.CallSite) string {
