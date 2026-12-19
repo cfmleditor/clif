@@ -98,13 +98,9 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 
 		// Skip CFML comments `<!--- ... --->`.
 		if strings.HasPrefix(chunk[i:], "<!---") {
-			if end := strings.Index(chunk[i+5:], "--->"); end >= 0 {
-				i += 5 + end + 4
+			i = parser.SkipCFMLComment(chunk, i)
 
-				continue
-			}
-
-			return
+			continue
 		}
 
 		// Skip HTML comments `<!-- ... -->`.
