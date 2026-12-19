@@ -120,6 +120,7 @@ func (s *Server) invalidateRoutes() {
 	s.routeMu.Lock()
 	s.cachedRoutes = nil
 	s.routeMu.Unlock()
+	s.invalidateFrameworkSettings()
 }
 
 // routeWindow is how many lines either side of the cursor are scanned for a

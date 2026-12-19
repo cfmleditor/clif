@@ -72,30 +72,38 @@ var routeLifecycleMethods = map[string]bool{
 	"onmissingmethod":     true,
 }
 
-// routeCompletionContext detects when the cursor sits inside a literal string
-// argument of a configured route function, route HTML attribute, or route URL
-// query parameter.
+type stringCompContexts struct {
+	comp    componentPathCtx
+	route   routeCompCtx
+	setting settingCompCtx
+}
+
+// completionStringContexts detects when the cursor sits inside a literal string
+// argument for a component path, route, or framework setting.
 func (s *Server) completionStringContexts(
 	content string,
 	params *protocol.CompletionParams,
 	cc *completionContext,
 	hasDoc, inDocBlock bool,
-) (componentPathCtx, routeCompCtx) {
+) stringCompContexts {
 	if !hasDoc || inDocBlock {
-		return componentPathCtx{}, routeCompCtx{}
+		return stringCompContexts{}
 	}
 
-	var compCtx componentPathCtx
+	var out stringCompContexts
 	if !cc.inHashExpr {
-		compCtx = componentPathContext(content, int(params.Position.Line), cc.char, cc)
+		out.comp = componentPathContext(content, int(params.Position.Line), cc.char, cc)
 	}
 
-	var routeCtx routeCompCtx
-	if compCtx.kind == componentPathNone && s.Features.Routes && s.Routes.Enabled() {
-		routeCtx = routeCompletionContext(content, int(params.Position.Line), cc.char, cc, &s.Routes)
+	if out.comp.kind == componentPathNone && s.Features.Routes && s.Routes.Enabled() {
+		out.route = routeCompletionContext(content, int(params.Position.Line), cc.char, cc, &s.Routes)
 	}
 
-	return compCtx, routeCtx
+	if out.comp.kind == componentPathNone && out.route.mode == routeCompNone {
+		out.setting = s.settingCompletionContext(content, int(params.Position.Line), cc.char)
+	}
+
+	return out
 }
 
 func routeCompletionContext(content string, line, char int, cc *completionContext, cfg *routepkg.Config) routeCompCtx {

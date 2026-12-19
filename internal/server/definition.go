@@ -61,6 +61,12 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 		return v, nil
 	}
 
+	if v, ok := s.frameworkSettingDefinitionStage(content, line, char); ok {
+		outcome = "setting"
+
+		return v, nil
+	}
+
 	// A custom tag's name, before the word under the cursor: `<cf_layout>`
 	// reads as the word "cf_layout" and `<ui:button>` as "button", and neither
 	// is a function. See customTagStage.

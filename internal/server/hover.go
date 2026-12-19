@@ -33,6 +33,10 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 	line := int(params.Position.Line)
 	char := byteCol(content, line, params.Position.Character)
 
+	if h := s.frameworkSettingHover(content, line, char); h != nil {
+		return h, nil
+	}
+
 	word := parser.WordAtPosition(content, line, char)
 	if word == "" {
 		return nil, nil
