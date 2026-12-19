@@ -217,6 +217,13 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 		return
 	}
 
+	// The daemon went with this editor still there, and what it was sent is
+	// gone with it: the supervisor starts a server that replays the session.
+	if errors.Is(proxyErr, daemon.ErrDaemonGone) {
+		log.Warn("the daemon this session had joined stopped", cflog.String("socket", sock))
+		os.Exit(supervise.ExitDaemonGone)
+	}
+
 	// No daemon running, or a socket that is not this user's: become the
 	// daemon and serve this client over stdio
 	log.Info("starting daemon mode", cflog.String("socket", sock), cflog.Err(proxyErr))

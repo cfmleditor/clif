@@ -41,6 +41,13 @@ const ExitBrokenPipe = 128 + 13
 // the user the server stopped, since nothing went wrong.
 const ExitReload = 75
 
+// ExitDaemonGone is the code a server exits with when the daemon it had joined
+// closed with the editor still there, taking the session with it. It is
+// restarted and the session replayed as after a crash, and counted against
+// MaxRestarts so that a daemon refusing every server cannot loop, but the
+// user is not told the server stopped: nothing is in the crash log.
+const ExitDaemonGone = 76
+
 // SettingsField is the field the supervisor adds to the initialize it replays
 // to a restarted server: the editor's settings as it last gave them, in the
 // shape of workspace/didChangeConfiguration's params (the last such
@@ -231,6 +238,11 @@ func (s *supervisor) watch(ctx context.Context, editorDone <-chan struct{}) (cod
 
 			// A server that was still writing when the session ended died of
 			// the pipe the supervisor closed: it ended, as it was asked to.
+			// The daemon closed on the editor's "exit" before the editor did.
+			if ev.code == ExitDaemonGone {
+				return 0
+			}
+
 			if ev.code == ExitBrokenPipe {
 				s.logf("the server ended of a broken pipe after the session ended; taking that as its end")
 
@@ -330,9 +342,12 @@ func (s *supervisor) restart(ctx context.Context, code int) bool {
 
 	s.adopt(child)
 
-	if code == ExitReload {
+	switch code {
+	case ExitReload:
 		s.logf("the language server restarted to apply a configuration change")
-	} else {
+	case ExitDaemonGone:
+		s.logf("the shared server this one had joined stopped; started another")
+	default:
 		s.logf("the language server exited (code %d); restarted it", code)
 	}
 
@@ -342,7 +357,7 @@ func (s *supervisor) restart(ctx context.Context, code int) bool {
 		return true
 	}
 
-	if code != 0 && code != ExitReload {
+	if code != 0 && code != ExitReload && code != ExitDaemonGone {
 		s.noticeOnce(ctx, "clif's language server stopped after an internal error and was restarted. The crash log has the details.")
 	}
 

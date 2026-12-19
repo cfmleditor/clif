@@ -20,13 +20,14 @@ import (
 
 // behaviour is how one fake server misbehaves.
 type behaviour struct {
-	hangInit      bool          // never answers initialize
-	initDelay     time.Duration // answers initialize this late
-	dieOnInit     bool          // exits with code 2 on initialize
-	dieOnShutdown bool          // exits with code 2 on shutdown, unanswered
-	capacity      int           // the stream's buffer, in messages; 64 when zero
-	ignoreExit    bool          // ends, with code 0, only when its input does
-	brokenPipe    bool          // dies of a broken pipe, not cleanly, on exit
+	hangInit         bool          // never answers initialize
+	initDelay        time.Duration // answers initialize this late
+	daemonGoneOnInit bool          // exits on initialize as a proxy whose daemon went
+	dieOnInit        bool          // exits with code 2 on initialize
+	dieOnShutdown    bool          // exits with code 2 on shutdown, unanswered
+	capacity         int           // the stream's buffer, in messages; 64 when zero
+	ignoreExit       bool          // ends, with code 0, only when its input does
+	brokenPipe       bool          // dies of a broken pipe, not cleanly, on exit
 }
 
 // fakeServer is an in-process language server: it answers initialize and
@@ -115,6 +116,10 @@ func (f *fakeServer) call(ctx context.Context, s jsonrpc2.Stream, m *jsonrpc2.Ca
 	case protocol.MethodInitialize:
 		if f.b.dieOnInit {
 			return 2, true
+		}
+
+		if f.b.daemonGoneOnInit {
+			return ExitDaemonGone, true
 		}
 
 		var p map[string]jsontext.Value
@@ -1008,5 +1013,27 @@ func TestAServerKilledByTheClosedPipeAfterExitEndsCleanly(t *testing.T) {
 
 	if !slices.ContainsFunc(logged, func(m string) bool { return strings.Contains(m, "broken pipe") }) {
 		t.Errorf("the supervisor did not say it took a broken pipe for the end; logged %q", logged)
+	}
+}
+
+// A server that joined another's daemon and lost it is replaced, the session
+// replayed, the unanswered initialize with it, and the editor told nothing.
+func TestAServerWhoseDaemonWentIsReplacedQuietly(t *testing.T) {
+	e, editorEnd := newEditor(t, 64)
+	sv := &servers{plan: []behaviour{{daemonGoneOnInit: true}, {}}}
+	run(t, editorEnd, sv, Options{MaxRestarts: 2})
+
+	e.start()
+
+	if st := e.state(20); st.Inits != 1 {
+		t.Fatalf("the replacement saw %d initialize, want the editor's", st.Inits)
+	}
+
+	e.mu.Lock()
+	shown := len(e.shown)
+	e.mu.Unlock()
+
+	if shown != 0 {
+		t.Errorf("the editor was told %d times, want never", shown)
 	}
 }
