@@ -188,7 +188,7 @@ func (a *attrScanner) next() (tagAttr, bool) {
 // expression (<cfset x=f(a," ")>) does not leave a quote unpaired, and a CF
 // tag ends the value.
 func unquotedValueEnd(s string, k int, mode attrMode) int {
-	start := k
+	var read exprState
 
 	for k < len(s) && !endsUnquotedValue(s, k) {
 		switch {
@@ -198,14 +198,19 @@ func unquotedValueEnd(s string, k int, mode attrMode) int {
 			return k
 		case s[k] == '#':
 			k = skipMarkupExpr(s, k)
-		case lex.IsQuote(s[k]) && stringMayOpen(s[start:k]):
+
+			read.add('#')
+		case lex.IsQuote(s[k]) && read.stringMayOpen():
 			// A quote with no closing one is a character: data-x=it's.
+			read.add(s[k])
+
 			if end := quotedValueEnd(s, k, mode); end >= 0 {
 				k = end + 1
 			} else {
 				k++
 			}
 		default:
+			read.add(s[k])
 			k++
 		}
 	}
@@ -411,7 +416,7 @@ func markupExprEnd(s string, open int, q byte) int {
 // couldBeExpr reports whether expr, the text between two '#', could be a CFML
 // expression: it starts as one does, its brackets balance, its strings close,
 // and no tag or comment starts outside them. An unquoted value's also holds no
-// '>' outside brackets, which there ends the tag.
+// '>' or '=' outside brackets, which there end the tag and start a value.
 func couldBeExpr(expr string, unquoted bool) bool {
 	if t := strings.TrimLeft(expr, " \t\r\n\f\v"); t == "" || !startsExpr(t[0]) {
 		return false
@@ -433,7 +438,7 @@ func couldBeExpr(expr string, unquoted bool) bool {
 			depth++
 		case c == ')' || c == ']' || c == '}':
 			depth--
-		case c == '>' && unquoted && depth == 0:
+		case (c == '>' || c == '=') && unquoted && depth == 0:
 			return false
 		case c == '<' && i+1 < len(expr) && (lex.IsWordStart(expr[i+1]) || expr[i+1] == '/' || expr[i+1] == '!'):
 			return false
@@ -447,37 +452,68 @@ func startsExpr(c byte) bool {
 	return lex.IsWord(c) || lex.IsQuote(c) || c >= utf8.RuneSelf || strings.IndexByte("$([{-!", c) >= 0
 }
 
-// stringMayOpen reports whether an expression holding expr may go on with a
-// string: after an opening bracket or a joining operator, or inside brackets
-// after a ',' or '='. A value's own text often ends with one of the last two
+// exprState is what deciding whether a string may open needs of the text of an
+// expression before it, its strings left out.
+type exprState struct {
+	depth   int  // brackets left open
+	last    byte // the last byte that is not a space
+	ternary bool // a '?' was seen
+}
+
+func (e *exprState) add(c byte) {
+	switch c {
+	case '(', '[', '{':
+		e.depth++
+	case ')', ']', '}':
+		e.depth--
+	case '?':
+		e.ternary = true
+	}
+
+	if !lex.IsRegexpSpace(c) {
+		e.last = c
+	}
+}
+
+// stringMayOpen reports whether the expression may go on with a string: after
+// an opening bracket or a joining operator, or inside brackets after a ',' or
+// '='. A value's own text often ends with one of the last two
 // (href="page#tab="), which is why they need a bracket.
-func stringMayOpen(expr string) bool {
-	expr = strings.TrimRight(expr, " \t\r\n\f\v")
-	if expr == "" {
-		return false
-	}
-
-	depth := 0
-
-	for i := range len(expr) {
-		switch expr[i] {
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			depth--
-		}
-	}
-
-	switch expr[len(expr)-1] {
+func (e *exprState) stringMayOpen() bool {
+	switch e.last {
 	case '(', '[', '{', '&', '+', '?':
 		return true
 	case ',', '=':
-		return depth > 0
+		return e.depth > 0
 	case ':':
-		return depth > 0 || strings.IndexByte(expr, '?') >= 0
+		return e.depth > 0 || e.ternary
 	default:
 		return false
 	}
+}
+
+// stringMayOpen is exprState's answer for the whole of expr.
+func stringMayOpen(expr string) bool {
+	var (
+		read  exprState
+		quote byte
+	)
+
+	for i := range len(expr) {
+		switch c := expr[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case lex.IsQuote(c):
+			quote = c
+			read.add(c)
+		default:
+			read.add(c)
+		}
+	}
+
+	return read.stringMayOpen()
 }
 
 // MarkupAttr is one attribute of a markup tag: its name, and where its value

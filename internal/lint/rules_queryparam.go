@@ -168,7 +168,7 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 			// Skip a CF tag: a value="#x#" of <cfqueryparam> is parameterised.
 			// Any other '<' is SQL's, HTML in a string literal included. Stop
 			// looking once past the last '>' in the body.
-			if i < lastGT && isCFQueryEmbeddedTag(body, i) {
+			if i < lastGT && opensQueryTag(body, i) {
 				if end := skipTag(body, i); end > i {
 					i = end
 
@@ -252,6 +252,32 @@ func forEachHashExpr(text string, fn func(expr string, off int)) {
 
 		i = end + 1
 	}
+}
+
+// opensQueryTag reports whether s[i:] starts a tag the server runs inside a
+// query: a CF tag, its closing tag, or an imported one (<x:tag>). Any other
+// '<' is SQL's.
+func opensQueryTag(s string, i int) bool {
+	start := i + 1
+	if start < len(s) && s[start] == '/' {
+		start++
+	}
+
+	end := start
+	for end < len(s) && lex.IsWord(s[end]) {
+		end++
+	}
+
+	if end == start || end+1 >= len(s) {
+		return false
+	}
+
+	if s[end] == ':' {
+		return lex.IsWordStart(s[end+1])
+	}
+
+	return end-start > 2 && lex.HasPrefixFold(s[start:], "cf") &&
+		(s[end] == '>' || s[end] == '/' || lex.IsRegexpSpace(s[end]))
 }
 
 func skipTag(s string, start int) int {

@@ -855,46 +855,19 @@ func (x *requestParamIndex) forPage(base string) map[string]bool {
 
 var requestIndexes sync.Map // *resolve.Resolver -> *requestIndexEntry
 
-// findFormAttr extracts the identifier value of `\b<name>\s*=\s*["']([A-Za-z_]\w*)["']`
-// (case-insensitive) from a tag's attribute text.
+// findFormAttr is the value of a form control's attribute when it is a plain
+// word, and "" otherwise.
 func findFormAttr(attrs, name string) string {
-	for pos := 0; pos < len(attrs); {
-		i := parser.IndexFoldFrom(attrs, name, pos)
-		if i < 0 {
-			return ""
-		}
-
-		pos = i + 1
-		if !lex.AtWordBoundary(attrs, i) {
-			continue
-		}
-
-		endName := i + len(name)
-		if endName < len(attrs) && lex.IsWord(attrs[endName]) {
-			continue
-		}
-
-		j := lex.SkipRegexpSpace(attrs, endName)
-		if j >= len(attrs) || attrs[j] != '=' {
-			continue
-		}
-
-		j = lex.SkipRegexpSpace(attrs, j+1)
-		if j >= len(attrs) || !lex.IsQuote(attrs[j]) {
-			continue
-		}
-
-		valStart := j + 1
-
-		valEnd, ok := lex.ScanWord(attrs, valStart)
-		if !ok || valEnd >= len(attrs) || attrs[valEnd] != attrs[j] {
-			continue
-		}
-
-		return attrs[valStart:valEnd]
+	val, ok := markupTagAttr(attrs, name)
+	if !ok || val == "" {
+		return ""
 	}
 
-	return ""
+	if end, ok := lex.ScanWord(val, 0); !ok || end != len(val) {
+		return ""
+	}
+
+	return val
 }
 
 // hasIDFieldNameDefault reports whether a custom-tag template declares
@@ -976,6 +949,18 @@ type requestIndexEntry struct {
 	idx  *requestParamIndex
 }
 
+// holdsFormControl reports whether a form or one of its controls opens or
+// closes in s.
+func holdsFormControl(s string) bool {
+	for _, tag := range []string{"<input", "<select", "<textarea", "<button", "<form", "</form"} {
+		if parser.IndexFold(s, tag) >= 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
 // formFields are the names a form body submits: an HTML control's name, a
 // custom tag's fieldname, or its id when its template makes the id the
 // field's name.
@@ -1016,22 +1001,27 @@ func formFields(body string, idFields map[string]bool) []string {
 			continue
 		}
 
-		// The tag is taken to end at its first '>', so a stray quote cannot
-		// hide the controls after it.
-		gtRel := strings.IndexByte(body[j:], '>')
-		if gtRel < 0 {
+		first := strings.IndexByte(body[j:], '>')
+		if first < 0 {
 			break
 		}
 
-		tag := strings.ToLower(body[i+1 : j])
-		attrs := body[j : j+gtRel]
-		pos = j + gtRel + 1
+		first += j
 
-		// A quoted '>' ends that short (value="a>b" name="x"): read on to the
-		// quote-aware end when that runs over no other tag.
-		if at := findMarkupTagEnd(body, j); at >= pos && strings.IndexByte(body[j:at], '<') < 0 {
-			attrs = body[j:at]
-			pos = at + 1
+		// A tag too broken to read ends at its first '>'.
+		gt := findMarkupTagEnd(body, j)
+		if gt < 0 {
+			gt = first
+		}
+
+		tag := strings.ToLower(body[i+1 : j])
+		attrs := body[j:gt]
+		pos = gt + 1
+
+		// A stray quote can carry a tag over the controls after it: read on
+		// from its first '>' then, so that none is hidden.
+		if holdsFormControl(attrs) {
+			pos = first + 1
 		}
 
 		prefix, local, custom := strings.Cut(tag, ":")
