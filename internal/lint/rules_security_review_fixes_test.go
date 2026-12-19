@@ -680,3 +680,13 @@ func TestReviewFix_MarkupTagReading(t *testing.T) {
 		t.Errorf("data-x = %q, want #y#", got)
 	}
 }
+
+// jsCode blanks what is not code and keeps every offset.
+func TestReviewFix_JSCode(t *testing.T) {
+	in := "a('x)') // ')\nb(/* ) */ `y\n)`, \"z\\\")\")"
+	want := "a('  ')      \nb(        ` \n `, \"    \")"
+
+	if got := jsCode(in); got != want {
+		t.Errorf("jsCode(%q)\n got %q\nwant %q", in, got, want)
+	}
+}

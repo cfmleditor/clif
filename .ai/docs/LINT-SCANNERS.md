@@ -37,8 +37,7 @@ Pinned: `TestScannersWhereAStringEnds`, against `parser.Scanner` and `parser.CFM
 | Function | File | How it reads | Callers |
 |---|---|---|---|
 | `skipQuoted` | `rules_queryparam_safe.go` | Doubled quote escapes. `#...#` is not read. | `closesAtEnd`, `rhsAt`, `safeBuiltinValue`, `safeExpr` and 2 more |
-| `jsLiteral` | `rules_security_jslex.go` | JavaScript: backslash escapes, ends at the line end unless a template literal. | `scanScriptStrings` |
-| `skipJSString` | `rules_security_gaps.go` | JavaScript: backslash escapes, runs across lines. | `hasTernary`, `jsStringBytes`, `readJSBalancedParens`, `scanJSWindowOpen` |
+| `jsLiteral` | `rules_security_jslex.go` | JavaScript: backslash escapes, ends at the line end unless a template literal. The one string reader for script bodies. | `scanScriptStrings` |
 | `isInsideStringLiteral` | `rules_security.go` | Walks from the start to say whether an offset is quoted. No `#...#`. | `hasSafeWrapper`, `maskSafeWrapperCalls` |
 | `containsQuotedFold` | `rules_security.go` | No escapes. | `appendWeakCryptoCall`, `findWeakHashAlg` |
 | `unquoteSimpleLiteral` | `rules_security_extra.go` | A whole expression that is one literal with no `#`. | `checkDateFormatUppercaseD`, `checkHardcodedSecret`, `checkInsecureAppSettings`, `checkInsecureFileUpload` and 9 more |
@@ -53,7 +52,7 @@ Pinned: `TestScannersWhereACommentEnds`. `parser.CFMLCommentEnd` is the grammar'
 | `scanCFMLScriptTokens` | `rules_scope.go` | `parser.Scanner` tokens, with its own string and comment handling around them. | `checkIfWithoutBraces`, `scanScriptBodyScopeDepth`, `scriptBlockSegments` |
 | `opensBlockComment` | `rules_security_jslex.go` | JavaScript `/*`, not after a backslash and only when closed. | `jsStringBytes`, `scanScriptStrings` |
 | `skipSQLBlockComment` | `rules_query_syntax.go` | SQL `/* */`. | `scanSQLBody` |
-| `jsStringBytes` | `rules_security_gaps.go` | Marks which bytes of a script body are inside literals. | `scanMarkupTagsInChunk` |
+| `jsStringBytes` | `rules_security_jslex.go` | Marks which bytes of a script body are in literals (`jsComment`, `jsLiteral`). | `scanMarkupTagsInChunk` |
 | `hasPrecedingDocComment` | `rules_hints.go` | Looks backwards for `*/` or `--->`; no nesting. | `checkComponentHintMissing`, `checkFunctionHintMissing` |
 | `precedingDocCommentBody` | `rules_hints.go` | As above, `/* */` only. | `checkArgHintMissingScript` |
 
@@ -65,7 +64,7 @@ Pinned: `TestScannersWhereAParenCloses`. `parser.ClosingParen` and `parser.SkipO
 |---|---|---|---|
 | `readBalancedParenText` | `rules_security.go` | Uses `parser.ClosingParen`. | `appendWeakCryptoCall`, `collectCodeCalls`, `scanScriptCallUntrusted` |
 | `closesAtEnd` | `rules_queryparam_trusted.go` | Uses `parser.ClosingParen`. | `safeBuiltinValue`, `trusted` |
-| `readJSBalancedParens` | `rules_security_gaps.go` | JavaScript strings. | `scanJSWindowOpen` |
+| `readJSBalancedParens` | `rules_security_gaps.go` | Counts brackets in a body's code (`jsCode`). | `scanJSWindowOpen` |
 | `splitArgs` | `rules_queryparam_safe.go` | Top-level commas, all three bracket kinds; `parser.SkipOpaque`. | `checkDateFormatUppercaseD`, `checkImplicitCryptoAlgorithm`, `checkInsecureFileUpload`, `checkSessionCookieStructLiteral` and 8 more |
 | `splitOperands` | `rules_queryparam_safe.go` | Top-level operators, `(` and `[` only; reports imbalance; `parser.SkipOpaque`. | `safeExpr` |
 | `rhsAt` | `rules_queryparam_safe.go` | Where an assigned expression ends; `parser.SkipOpaque`. | `classifyOccurrence` |
@@ -137,14 +136,17 @@ One family, only in the query rules. Not pinned: no second implementation to dif
 
 ## 7. JavaScript constructs
 
+Script bodies are read by `jsComment` and `jsLiteral` (`rules_security_jslex.go`); `jsCode` blanks
+both, so the checks below search and match brackets in code alone.
+
 Not pinned: each has one implementation.
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
-| `scanJSWindowOpen` | `rules_security_gaps.go` | `window.open` calls; skips strings and comments, not regular expressions. | `checkWindowOpenNoNoopener` |
+| `scanJSWindowOpen` | `rules_security_gaps.go` | `window.open` calls, searched in `jsCode`; not regular expressions. | `checkWindowOpenNoNoopener` |
 | `isSwitchLabel` | `rules_security_gaps.go` | Reads backwards from a colon. | `jsReturnValueUsed` |
-| `hasTernary` | `rules_security_gaps.go` | A `?` outside strings. | `isSwitchLabel` |
-| `braceOpensSwitch` | `rules_security_gaps.go` | Reads backwards from a brace; strings are not read. | `isSwitchLabel` |
+| `hasTernary` | `rules_security_gaps.go` | A `?` in a statement's code (`jsCode`). | `isSwitchLabel` |
+| `braceOpensSwitch` | `rules_security_gaps.go` | Reads backwards from a brace of `jsCode`. | `isSwitchLabel` |
 | `leadingJSStringPrefix` | `rules_security_gaps.go` | Static start of a URL argument. | `isSameOriginJSLiteral` |
 
 ## 8. Finding a construct in raw text

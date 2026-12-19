@@ -172,30 +172,6 @@ func scanRawTextBody(chunk string, base int, name, attrs string, from int, want 
 	return from + closeIdx
 }
 
-// jsStringBytes marks the bytes of a script body that lie in a string or
-// template literal. A misreading only changes which `<` the plain reading
-// takes for comparisons; the string reading still sees those in strings.
-func jsStringBytes(body string) []bool {
-	in := make([]bool, len(body))
-
-	for i := 0; i < len(body); {
-		switch {
-		case strings.HasPrefix(body[i:], "//"):
-			i = skipPast(body, i+2, "\n")
-		case opensBlockComment(body, i):
-			i = skipPast(body, i+2, "*/")
-		case body[i] == '"' || body[i] == '\'' || body[i] == '`':
-			for end := min(skipJSString(body, i), len(body)); i < end; i++ {
-				in[i] = true
-			}
-		default:
-			i++
-		}
-	}
-
-	return in
-}
-
 // findMarkupTagEnd is the offset of the '>' ending the tag whose attributes
 // start at from, or -1 (parser.ReadMarkupTag).
 func findMarkupTagEnd(s string, from int) int {
@@ -730,90 +706,64 @@ func writtenPart(s string) string {
 func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Issue {
 	var out []report.Issue
 
-	n := len(body)
+	// Searched as code, so nothing in a comment or a string is taken for a
+	// call or a bracket; argument values are read from body.
+	code := jsCode(body)
+	n := len(code)
 	i := 0
 
 	for i < n {
-		c := body[i]
-
-		// Skip JS line comments.
-		if c == '/' && i+1 < n && body[i+1] == '/' {
-			for i < n && body[i] != '\n' {
-				i++
-			}
-
-			continue
-		}
-
-		// Skip JS block comments.
-		if c == '/' && i+1 < n && body[i+1] == '*' {
-			if end := strings.Index(body[i+2:], "*/"); end >= 0 {
-				i += 2 + end + 2
-
-				continue
-			}
-
-			return out
-		}
-
-		// Skip JS string & template literals.
-		if c == '"' || c == '\'' || c == '`' {
-			i = skipJSString(body, i)
-
-			continue
-		}
-
-		if !lex.IsWordStart(c) {
+		if !lex.IsWordStart(code[i]) {
 			i++
 
 			continue
 		}
 
 		start := i
-		for i < n && lex.IsIdent(body[i]) {
+		for i < n && lex.IsIdent(code[i]) {
 			i++
 		}
 
-		if body[start:i] != "window" {
+		if code[start:i] != "window" {
 			continue
 		}
 
-		if start > 0 && body[start-1] == '.' {
+		if start > 0 && code[start-1] == '.' {
 			continue
 		}
 
-		j := lex.SkipSpace(body, i)
-		if j >= n || body[j] != '.' {
+		j := lex.SkipSpace(code, i)
+		if j >= n || code[j] != '.' {
 			continue
 		}
 
-		k := lex.SkipSpace(body, j+1)
-		if !strings.HasPrefix(body[k:], "open") {
+		k := lex.SkipSpace(code, j+1)
+		if !strings.HasPrefix(code[k:], "open") {
 			continue
 		}
 
 		afterOpen := k + len("open")
-		if afterOpen < n && lex.IsIdent(body[afterOpen]) {
+		if afterOpen < n && lex.IsIdent(code[afterOpen]) {
 			continue
 		}
 
-		parenIdx := lex.SkipSpace(body, afterOpen)
-		if parenIdx >= n || body[parenIdx] != '(' {
+		parenIdx := lex.SkipSpace(code, afterOpen)
+		if parenIdx >= n || code[parenIdx] != '(' {
 			continue
 		}
 
-		argsText, closeIdx, ok := readJSBalancedParens(body, parenIdx)
+		argsText, closeIdx, ok := readJSBalancedParens(code, parenIdx)
 		if !ok {
 			continue
 		}
 
-		if jsReturnValueUsed(body, start, closeIdx) {
+		if jsReturnValueUsed(code, start, closeIdx) {
 			i = closeIdx + 1
 
 			continue
 		}
 
-		args := splitArgs(argsText)
+		args := jsArgs(body[parenIdx+1:closeIdx], argsText)
 		if len(args) == 0 || isSameOriginJSLiteral(args[0]) {
 			i = closeIdx + 1
 
@@ -834,40 +784,13 @@ func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Iss
 	return out
 }
 
-func skipJSString(s string, start int) int {
-	q := s[start]
-	i := start + 1
-
-	for i < len(s) {
-		if s[i] == '\\' && i+1 < len(s) {
-			i += 2
-
-			continue
-		}
-
-		if s[i] == q {
-			return i + 1
-		}
-
-		i++
-	}
-
-	return i
-}
-
+// readJSBalancedParens is the text between the parenthesis at s[openParen] of
+// a body's code (jsCode) and the one closing it.
 func readJSBalancedParens(s string, openParen int) (inner string, closeIdx int, ok bool) {
-	depth := 1
-	i := openParen + 1
+	depth := 0
 
-	for i < len(s) && depth > 0 {
-		c := s[i]
-		if c == '"' || c == '\'' || c == '`' {
-			i = skipJSString(s, i)
-
-			continue
-		}
-
-		switch c {
+	for i := openParen; i < len(s); i++ {
+		switch s[i] {
 		case '(':
 			depth++
 		case ')':
@@ -876,11 +799,23 @@ func readJSBalancedParens(s string, openParen int) (inner string, closeIdx int, 
 				return s[openParen+1 : i], i, true
 			}
 		}
-
-		i++
 	}
 
 	return "", -1, false
+}
+
+// jsArgs splits a call's arguments where their code (jsCode) has its top-level
+// commas, and returns them as written.
+func jsArgs(written, code string) []string {
+	parts := splitArgs(code)
+	at := 0
+
+	for i, p := range parts {
+		parts[i] = written[at : at+len(p)]
+		at += len(p) + 1
+	}
+
+	return parts
 }
 
 // jsReturnValueUsed reports whether the expression starting at start and ending
@@ -965,26 +900,23 @@ func isSwitchLabel(body string, colon int) bool {
 	return false
 }
 
-// hasTernary reports whether stmt holds a `?` outside string literals.
+// hasTernary reports whether a statement's code (jsCode) holds a ternary.
 func hasTernary(stmt string) bool {
-	for i := 0; i < len(stmt); {
-		switch stmt[i] {
-		case '"', '\'', '`':
-			i = skipJSString(stmt, i)
-		case '?':
-			// `a?.b` and `a ?? b` are not ternaries.
-			// `a?.5:b` is a ternary: `?.` chains only before a non-digit.
-			chain := i+1 < len(stmt) && stmt[i+1] == '.' && (i+2 >= len(stmt) || stmt[i+2] < '0' || stmt[i+2] > '9')
-			if chain || (i+1 < len(stmt) && stmt[i+1] == '?') {
-				i += 2
-
-				continue
-			}
-
-			return true
-		default:
-			i++
+	for i := 0; i < len(stmt); i++ {
+		if stmt[i] != '?' {
+			continue
 		}
+
+		// `a?.b` and `a ?? b` are not ternaries.
+		// `a?.5:b` is a ternary: `?.` chains only before a non-digit.
+		chain := i+1 < len(stmt) && stmt[i+1] == '.' && (i+2 >= len(stmt) || stmt[i+2] < '0' || stmt[i+2] > '9')
+		if chain || (i+1 < len(stmt) && stmt[i+1] == '?') {
+			i++
+
+			continue
+		}
+
+		return true
 	}
 
 	return false
