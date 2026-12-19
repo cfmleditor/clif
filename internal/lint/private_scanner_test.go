@@ -45,7 +45,7 @@ var readsSource = map[string]string{
 	"classifyAttrXSSContext":     "Asks what one literal holds, not where code ends.",
 	"hasPrecedingDocComment":     "Looks backwards for a doc comment.",
 	"precedingDocCommentBody":    "Looks backwards for a doc comment.",
-	"ParseSuppressions":          "Looks for a directive inside a comment.",
+	"parseSuppressions":          "Looks for a directive inside a comment.",
 	"parseMultilineBlockIgnores": "Looks for a directive inside a comment; the parser reads where each ends.",
 	"findFormActionPage":         "Held by a test to the regular expression it replaced.",
 	"extractIdentRefs":           "Also reads attribute values, where `//` is text (parser.SkipOpaque would take it for a comment).",

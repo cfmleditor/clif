@@ -44,6 +44,10 @@ type attrScanner struct {
 	// embedded counts the CF tags open among a markup tag's attributes, and
 	// gt is one past the '>' that ended the tag, 0 when none has.
 	embedded, gt int
+	// limit, when set, is how many bytes outside quoted values and comments
+	// are read past from before the tag is given up; skipped counts those
+	// inside them.
+	limit, from, skipped int
 }
 
 func newAttrScanner(s string, mode attrMode) attrScanner {
@@ -88,11 +92,19 @@ func (a *attrScanner) next() (tagAttr, bool) {
 	s := a.s
 
 	for a.i < len(s) {
+		if a.limit > 0 && a.i-a.from-a.skipped > a.limit {
+			a.i = len(s)
+
+			break
+		}
+
 		c := s[a.i]
 
 		switch {
 		case c == '<' && a.mode != htmlAttrs && strings.HasPrefix(s[a.i:], "<!---"):
-			a.i = SkipCFMLComment(s, a.i)
+			end := SkipCFMLComment(s, a.i)
+			a.skipped += end - a.i
+			a.i = end
 
 			continue
 		case a.mode == markupAttrs && a.skipNonAttr():
@@ -105,6 +117,7 @@ func (a *attrScanner) next() (tagAttr, bool) {
 		case lex.IsQuote(c):
 			// A value with no name before it: step over it whole.
 			if end := quotedValueEnd(s, a.i, a.mode); end >= 0 {
+				a.skipped += end + 1 - a.i
 				a.i = end + 1
 			} else {
 				a.i = len(s)
@@ -161,6 +174,7 @@ func (a *attrScanner) next() (tagAttr, bool) {
 
 			attr.valStart, attr.valEnd = j+1, end
 			a.i = min(len(s), end+1)
+			a.skipped += a.i - j
 
 			if a.embedded > 0 {
 				continue
@@ -530,7 +544,19 @@ type MarkupAttr struct {
 // its name, passing attr (which may be nil) each attribute that has a value.
 // It returns the offset of the '>' ending the tag, or -1 when none does.
 func ReadMarkupTag(s string, from int, attr func(MarkupAttr)) int {
-	a := attrScanner{s: s, i: from, mode: markupAttrs}
+	return readMarkupTag(attrScanner{s: s, i: from, mode: markupAttrs}, attr)
+}
+
+// ReadMarkupTagWithin is ReadMarkupTag, giving up on a tag with more than
+// limit bytes outside its quoted values and comments: -1, as for one that
+// never ends. Inline data in a value does not count, so only broken markup
+// reaches the limit, and reading it costs no more than the limit each time.
+func ReadMarkupTagWithin(s string, from, limit int) int {
+	return readMarkupTag(attrScanner{s: s, i: from, mode: markupAttrs, from: from, limit: limit}, nil)
+}
+
+func readMarkupTag(a attrScanner, attr func(MarkupAttr)) int {
+	s := a.s
 
 	for {
 		t, ok := a.next()
