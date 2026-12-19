@@ -285,12 +285,7 @@ func hookInstall(args []string) {
 		}
 	}
 
-	rel, err := filepath.Rel(repo, dir)
-	if err != nil || !confine.Within(dir, []string{repo}) {
-		rel = dir
-	}
-
-	rel = filepath.ToSlash(rel)
+	rel := hooksPath(repo, dir)
 
 	if prev := gitConfig(repo, "core.hooksPath"); prev != rel {
 		if _, err := git(repo, "config", "core.hooksPath", rel); err != nil {
@@ -304,6 +299,17 @@ func hookInstall(args []string) {
 
 	fmt.Fprintf(os.Stderr, "Installed the clif pre-commit hook in %s and set core.hooksPath to it.\n", rel)
 	fmt.Fprintf(os.Stderr, "Commit %s so every clone has it. Git does not copy core.hooksPath, so each clone runs `clif hook install` once; `clif hook check` fails on one that has not.\n", rel)
+}
+
+// hooksPath is how core.hooksPath names dir: from the repository's root when it
+// is inside it, so that every clone reads it alike, and whole otherwise.
+func hooksPath(repo, dir string) string {
+	rel, err := filepath.Rel(repo, dir)
+	if err != nil || !confine.Within(dir, []string{repo}) {
+		rel = dir
+	}
+
+	return filepath.ToSlash(rel)
 }
 
 // gitConfig is a git setting's effective value, or "" when unset.
@@ -340,9 +346,7 @@ func hookUninstall(args []string) {
 		fmt.Fprintf(os.Stderr, "Removed %s\n", path)
 	}
 
-	rel, _ := filepath.Rel(repo, dir)
-
-	if local, _ := git(repo, "config", "--local", "--get", "core.hooksPath"); strings.TrimSpace(string(local)) == filepath.ToSlash(rel) {
+	if local, _ := git(repo, "config", "--local", "--get", "core.hooksPath"); strings.TrimSpace(string(local)) == hooksPath(repo, dir) {
 		if _, err := git(repo, "config", "--local", "--unset", "core.hooksPath"); err != nil {
 			cflintFailf("%v\n", err)
 		}
@@ -411,8 +415,17 @@ func hasCFLintConfig(repo string) bool {
 	found := false
 
 	_ = filepath.WalkDir(repo, func(path string, d os.DirEntry, err error) error {
-		if err != nil || found {
-			return filepath.SkipDir
+		if found {
+			return filepath.SkipAll
+		}
+
+		if err != nil {
+			// SkipDir on anything but a directory skips the rest of its parent.
+			if d == nil || d.IsDir() {
+				return filepath.SkipDir
+			}
+
+			return nil
 		}
 
 		if d.IsDir() && path != repo && strings.HasPrefix(d.Name(), ".") {
