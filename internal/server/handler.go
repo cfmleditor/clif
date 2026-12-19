@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,7 +53,25 @@ func docOf(params []byte) string {
 // (releaseReadLoop): until then nothing behind it is read, the cancel
 // included, and its answer is on its way anyway.
 func (s *Server) Handler() jsonrpc2.Handler {
-	return cancellable(s.dispatch())
+	return coded(cancellable(s.dispatch()))
+}
+
+// coded gives a handler's plain error the code the protocol has for it,
+// RequestFailed: a request that was understood and could not be answered (a
+// rename refused, a command missing its document). jsonrpc2 writes a plain
+// error with code 0, which neither JSON-RPC nor the protocol defines. An error
+// that already carries a code (RequestCancelled, InternalError) keeps it.
+func coded(handler jsonrpc2.Handler) jsonrpc2.Handler {
+	return func(ctx context.Context, req *jsonrpc2.Request) (any, error) {
+		result, err := handler(ctx, req)
+
+		var wire *jsonrpc2.Error
+		if err != nil && !errors.As(err, &wire) {
+			err = jsonrpc2.NewError(jsonrpc2.Code(protocol.LSPErrorCodesRequestFailed), err.Error())
+		}
+
+		return result, err
+	}
 }
 
 // cancellable gives each request a context that $/cancelRequest cancels,
@@ -151,7 +169,7 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 		defer func() {
 			if r := recover(); r != nil {
 				cflog.Recovered(s.log, "handler panic", r, cflog.String("method", req.Method()))
-				result, err = nil, fmt.Errorf("internal error: %v", r)
+				result, err = nil, jsonrpc2.Errorf(jsonrpc2.InternalError, "internal error: %v", r)
 			}
 
 			dur := time.Since(start)
