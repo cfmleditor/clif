@@ -77,7 +77,7 @@ func TestLSPTraceRecordsResultsOnlyInDebugMode(t *testing.T) {
 				t.Fatalf("clif exited: %v\n%s", err, &stderr)
 			}
 
-			for _, want := range []string{`"id":"result"`, `"name":"arraylen"`, `"id":"error"`, "requires a document URI argument"} {
+			for _, want := range []string{`"id":"result"`, `"name":"arraylen"`, `"id":"error"`, "no CFML document has had the cursor"} {
 				if !strings.Contains(strings.ToLower(string(stdout)), strings.ToLower(want)) {
 					t.Errorf("LSP output missing %q:\n%s", want, stdout)
 				}
@@ -92,7 +92,7 @@ func TestLSPTraceRecordsResultsOnlyInDebugMode(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			for _, want := range []string{"LSP response", "clif.searchDocs", "arraylen", "clif.format", "requires a document URI argument"} {
+			for _, want := range []string{"LSP response", "clif.searchDocs", "arraylen", "clif.format", "no CFML document has had the cursor"} {
 				if present := strings.Contains(strings.ToLower(string(log)), strings.ToLower(want)); present != debug {
 					t.Errorf("trace contains %q = %t, want %t:\n%s", want, present, debug, log)
 				}

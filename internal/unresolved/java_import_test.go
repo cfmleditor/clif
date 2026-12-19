@@ -22,6 +22,14 @@ func TestJavaImportEvidence(t *testing.T) {
 		{"import org.apache.poi.Version; var x=Version::getVersions();", ""},
 		{"import org.apache.poi.Version; var v=new Version(); v.getVersion();", ""},
 		{"import java.util.*; var x=HashMap::size();", ""},
+		// Any Java object's getClass() names its class; Lucee's tests do this
+		// in an inline component's own import scope.
+		{"var c = new component { import com.x.Categories; function n(){ return new Categories().getClass().getName(); } };", "com.x.Categories"},
+		{"import com.x.*; var n=new Categories().getClass().getSimpleName();", "com.x.Categories"},
+		{"var n=new Categories().getClass().getName();", ""},
+		{"import com.x.Categories; var n=new Categories().getClass().getFields();", ""},
+		{"var c = new component { import com.x.Categories; }; var n=new Categories().getClass().getName();", ""},
+		{"import com.x.Categories; var n=new Categories(new Other()).getClass().getName();", ""},
 	} {
 		t.Run(tc.src, func(t *testing.T) {
 			dir := t.TempDir()

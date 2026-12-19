@@ -528,8 +528,19 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   `sourceActions`), offered wherever the cursor is: open the governing Application.cfc, show
   the file's index entry, show mappings and resolvers, show server status, reindex, generate
   the code map (opened when built) and show its statistics. Zed's picker sends no arguments,
-  so a command that needs the document, or an option such as `open`, is reachable there only
-  as an action. VS Code keeps source actions out of its quick-fix menu (they are under "Source
+  so a command that needs an option such as `open` is reachable there only as an action.
+
+  **A document command sent with no arguments works where the cursor is** (`focus.go`).
+  The server cannot ask which document is focused, but the requests that follow the cursor
+  (`focusMethods`: code action, document highlight, hover, completion, signature help,
+  definition and the like) say so; `noteFocus` keeps the latest, before dispatch, and
+  `didClose` forgets it. Inlay hints, semantic tokens, folding and diagnostics are asked for
+  every visible document and must not count, nor didOpen (a restored session opens a dozen).
+  `focusArguments` fills each command's arguments from it; one that takes input the cursor
+  does not give (a route, a search, a function name) still needs its arguments. What only
+  came back as the result is shown (`showFocusResult`): `goToMatchingTag` moves the cursor by
+  `window/showDocument`, `copyPackage` shows the package. Arguments, when sent, always win.
+  `TestAPickedCommandWorksWhereTheCursorIs`, `TestOnlyCursorRequestsMoveTheFocus`. VS Code keeps source actions out of its quick-fix menu (they are under "Source
   Action…"), and the cfmleditor extension lists the same commands in its palette.
   `TestCodeActionsOfferTheServersViewsAsSourceActions` runs each with its own arguments.
 

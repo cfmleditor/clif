@@ -84,7 +84,35 @@ func (s *Server) handleExecuteCommand(ctx context.Context, rawParams []byte) (an
 		return nil, err
 	}
 
-	switch canonicalCommand(params.Command) {
+	command := canonicalCommand(params.Command)
+
+	// A picker sends no arguments; a document command takes the cursor's
+	// document instead (focus.go).
+	if len(params.Arguments) == 0 {
+		args, ok, err := s.focusArguments(command)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", command, err)
+		}
+
+		if ok {
+			params.Arguments = args
+
+			result, err := s.runCommand(ctx, command, &params)
+			if err == nil {
+				docURI, _ := argString(args, 0)
+				s.showFocusResult(ctx, command, docURI, result)
+			}
+
+			return result, err
+		}
+	}
+
+	return s.runCommand(ctx, command, &params)
+}
+
+// runCommand runs command, the clif. name, with params' arguments.
+func (s *Server) runCommand(ctx context.Context, command string, params *protocol.ExecuteCommandParams) (any, error) {
+	switch command {
 	case "clif.reindex":
 		return s.cmdReindex(ctx, params.Arguments)
 	case "clif.format":
