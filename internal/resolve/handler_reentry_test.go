@@ -101,3 +101,51 @@ func TestABorrowingParseIsNotCached(t *testing.T) {
 		leaveHandlerParse(again)
 	}
 }
+
+// A computation is tainted by a reentry on its own goroutine, before it (a
+// borrowed parse) or during it, and by no other goroutine's.
+func TestAReentryTaintsOnlyItsOwnGoroutine(t *testing.T) {
+	outer, _ := enterHandlerParse("taint-outer")
+	inner, _ := enterHandlerParse("taint-inner")
+
+	mark := markHandlerReentry()
+
+	elsewhere := make(chan struct{})
+
+	go func() {
+		defer close(elsewhere)
+
+		f, _ := enterHandlerParse("taint-elsewhere")
+		defer leaveHandlerParse(f)
+
+		enterHandlerParse("taint-elsewhere")
+	}()
+
+	<-elsewhere
+
+	if mark.tainted() {
+		t.Error("another goroutine's reentry tainted this computation")
+	}
+
+	enterHandlerParse("taint-outer")
+
+	if !mark.tainted() {
+		t.Error("a reentry during the computation did not taint it")
+	}
+
+	if !markHandlerReentry().tainted() {
+		t.Error("a computation begun in a borrowed parse is not tainted")
+	}
+
+	leaveHandlerParse(inner)
+
+	if markHandlerReentry().tainted() {
+		t.Error("the outer parse, which borrowed nothing, is tainted")
+	}
+
+	leaveHandlerParse(outer)
+
+	if n := borrowedFrames.Load(); n != 0 {
+		t.Errorf("%d parses still counted as borrowed", n)
+	}
+}
