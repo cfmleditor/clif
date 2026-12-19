@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
 )
 
 // scanScriptBody finds the markup in a <script> or <style> body, by reading it
@@ -88,7 +89,7 @@ func skipPast(s string, from int, end string) int {
 func jsComment(body string, i int, lineComments bool) int {
 	switch {
 	case strings.HasPrefix(body[i:], "<!---"):
-		return skipPast(body, i+5, "--->")
+		return parser.SkipCFMLComment(body, i)
 	case opensBlockComment(body, i):
 		return skipPast(body, i+2, "*/")
 	case lineComments && strings.HasPrefix(body[i:], "//"):
