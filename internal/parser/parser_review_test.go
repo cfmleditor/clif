@@ -45,6 +45,9 @@ func TestReviewOnlyAJavaTypeArgumentIsSoft(t *testing.T) {
 		`createObject("java","$1")`:                 true,
 		`createObject( 'java', '$1' )`:              true,
 		`createObject("component","javaloader.$1")`: false,
+		// A regular expression's match, as a config writes it.
+		`createObject\s*\(\s*['\"]java['\"]\s*,\s*['\"](.+?)['\"]\s*\)`: true,
+		`createObject\("component",\s*"model.java.(\w+)"\)`:             false,
 	} {
 		r := &Resolver{Match: match, Prefix: "createObject"}
 		if got := r.IsSoft(); got != want {
