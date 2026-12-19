@@ -170,6 +170,8 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 			s.logTrace(req, result, err, dur)
 		}()
 
+		s.noteFocus(req.Method(), req.Params())
+
 		switch req.Method() {
 		case protocol.MethodInitialize:
 			s.startDiagSender()

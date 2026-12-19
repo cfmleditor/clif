@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -114,8 +115,20 @@ func TestCodeActionsOfferTheServersViewsAsSourceActions(t *testing.T) {
 		req := makeCall(t, protocol.MethodWorkspaceExecuteCommand, protocol.ExecuteCommandParams{
 			Command: a.Command.Command, Arguments: a.Command.Arguments,
 		})
-		if _, err := srv.handleExecuteCommand(t.Context(), req); err != nil {
+
+		result, err := srv.handleExecuteCommand(t.Context(), req)
+		if err != nil {
 			t.Errorf("%q: the server refuses its own arguments: %v", a.Title, err)
+		}
+
+		// The map is written in the background, which the server has nothing
+		// to wait on; t.TempDir's removal, racing that write, failed with
+		// "directory not empty". Cleanups run last first, so this wait comes
+		// before it.
+		if m, ok := result.(map[string]any); ok {
+			if out, ok := m["path"].(string); ok {
+				t.Cleanup(func() { waitForFile(out) })
+			}
 		}
 	}
 
@@ -127,5 +140,16 @@ func TestCodeActionsOfferTheServersViewsAsSourceActions(t *testing.T) {
 
 	if got := codeActionsFor(t, srv, docURI, protocol.CodeActionKindSource); len(got) != len(source) {
 		t.Errorf("a request for source actions got %d actions, want the %d source.clif ones", len(got), len(source))
+	}
+}
+
+// waitForFile waits, a while at most, for path to exist.
+func waitForFile(path string) {
+	for range 50 {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+
+		time.Sleep(100 * time.Millisecond)
 	}
 }

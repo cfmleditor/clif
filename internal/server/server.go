@@ -81,6 +81,10 @@ type Server struct {
 	// pipe that closing it does not wake. Nil leaves the session to end when
 	// the client closes the stream, as it did before.
 	OnExit func(code int)
+	// focus is where the editor's cursor last was, for a command a picker
+	// sends with no arguments (focus.go).
+	focus editorFocus
+
 	// shutdownRequested records a shutdown request, for exit's code.
 	shutdownRequested atomic.Bool
 	// exited and exitCode record the client's exit and its code. Set on the
