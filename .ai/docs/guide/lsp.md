@@ -524,6 +524,15 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   parse errors", "Export unresolved calls report for the workspace" and "Export CFLint report
   for the workspace".
 
+  The server's views and housekeeping are **source actions** (kind `source.clif`,
+  `sourceActions`), offered wherever the cursor is: open the governing Application.cfc, show
+  the file's index entry, show mappings and resolvers, show server status, reindex, generate
+  the code map (opened when built) and show its statistics. Zed's picker sends no arguments,
+  so a command that needs the document, or an option such as `open`, is reachable there only
+  as an action. VS Code keeps source actions out of its quick-fix menu (they are under "Source
+  Action…"), and the cfmleditor extension lists the same commands in its palette.
+  `TestCodeActionsOfferTheServersViewsAsSourceActions` runs each with its own arguments.
+
   **`explainCall` parses the buffer afresh rather than using the cached ParseResult**
   (`parseForCalls`). The cache cannot answer "what calls are on this line": an edit outside a
   function reparses it shallowly, which drops every call recorded inside one

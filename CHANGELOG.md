@@ -4,6 +4,7 @@
 
 ### Added
 
+- **The server's views are code actions, for editors that cannot pass a command its arguments.** Open the governing Application.cfc, show what the server indexed for the file, show mappings and resolvers, show server status, reindex, generate the code map (opened when built) and show its statistics are offered as `source.clif` actions wherever the cursor is. Zed's command picker sends no arguments, so the ones that need the document were out of reach there; VS Code lists source actions under "Source Action…", apart from quick fixes.
 - **Missing session cookie & `sameSite` checks in `INSECURE_APP_SETTINGS` and `INSECURE_COOKIE` (opt-in).** `INSECURE_APP_SETTINGS` now reports once per `Application.cfc` when `this.sessionManagement = true` omits `this.sessionCookie` `httpOnly`, `secure`, or `sameSite` (accounting for inherited `extends` settings and noting server-level settings may cover them). `INSECURE_COOKIE` now flags `<cfcookie>` without `sameSite`, skipping `expires="now"` deletions and dynamic attribute values.
 - **New opt-in `HARDCODED_PERMISSION` lint rule.** Config-driven (`HardcodedPermissionChecker.attributes`, e.g. `["ui:page@security"]`; off when unconfigured): flags variables assigned only literal values and passed to a configured permission attribute for review, staying quiet if any assignment is non-literal.
 - **New opt-in `SECRET_IN_FORM_VALUE` lint rule.** Flags `<input type="password">` with a dynamic `value` expression (`WARNING`), and hidden/text inputs whose `value` expression references a secret-like name (`password`, `secret`, `api_key`, `token`, etc., excluding CSRF tokens) at lower severity (`INFO`).
@@ -17,6 +18,7 @@
 
 ### Fixed
 
+- **A code map built to be opened is opened.** `clif.generateCodeMap` with `open` sent `window/showDocument` as a notification, which clients drop since it is a request, so the map was written and never shown; VS Code's Generate Code Map always asks for it.
 - **The LSP `exit` notification ends the session.** A server run without the supervisor (`CLIF_NO_SUPERVISOR`), and a daemon's first editor, kept running after `exit` until the editor closed the pipe, so an editor that waited for the process hung, and a daemon outlived the editors that used it. The server now ends on `exit` with the protocol's code (0 after `shutdown`, 1 without); a socket client's `exit` closes its own session, and an editor attached through the proxy ends with 0 at once rather than reporting the daemon gone.
 - **A `<cfargument>` inside a `<!--- --->` comment is no longer an argument.** An argument commented out of a tag function still counted, so signature help, hover and inline completion put it first and moved every real argument one place along. Masa CMS's `s3.putFileOnS3` is one such function.
 - **Inline completion suggests less, and is wrong less often.** Run over seven framework and CMS codebases (about 25,000 calls), it was contradicted by the code it completed about 1 time in 150; now it is about 1 in 3,000:

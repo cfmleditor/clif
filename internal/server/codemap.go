@@ -104,7 +104,10 @@ func (s *Server) handleGenerateCodeMap(params []protocol.LSPAny) (any, error) {
 
 		if req.Open {
 			external := true
-			s.notify(ctx, protocol.MethodWindowShowDocument, &protocol.ShowDocumentParams{
+			// A request, not a notification: window/showDocument expects an
+			// answer, and a client drops it sent any other way, so the map
+			// was written and never opened.
+			s.call(ctx, protocol.MethodWindowShowDocument, &protocol.ShowDocumentParams{
 				URI:      cfpath.ToURI(out),
 				External: &external,
 			})

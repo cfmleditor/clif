@@ -47,6 +47,14 @@ func (s *Server) handleCodeAction(_ context.Context, rawParams []byte) (any, err
 		actions = append(actions, s.refactorActions(params.TextDocument.URI, content, params.Range)...)
 	}
 
+	// The server's views and housekeeping, as source actions. A client with
+	// no command picker for a server's commands, such as Zed, reaches them
+	// only here; one with a picker of its own keeps them out of its quick-fix
+	// menu, as VS Code does every source action.
+	if wantsKind(params.Context.Only, sourceClifKind) {
+		actions = append(actions, sourceActions(docURI)...)
+	}
+
 	// The remaining commands do not declare a kind. Only return them when
 	// the client requested the unrestricted list.
 	if !wantsKind(params.Context.Only, "") {
@@ -171,6 +179,44 @@ func workspaceActions() []protocol.CodeAction {
 		out = append(out, protocol.CodeAction{
 			Title:   r.title,
 			Command: protocol.Command{Title: r.title, Command: r.command},
+		})
+	}
+
+	return out
+}
+
+// sourceClifKind is the kind of the actions sourceActions offers.
+const sourceClifKind = protocol.CodeActionKindSource + ".clif"
+
+// sourceActions offers the commands that show what the server knows or redo
+// its work, each of which a client with a command picker of its own (the
+// cfmleditor extension) lists there instead. Every one is about the file or the
+// workspace, so the cursor does not matter.
+func sourceActions(docURI string) []protocol.CodeAction {
+	open := map[string]any{"format": "html", "open": true}
+
+	cmds := []struct {
+		title, command string
+		args           []protocol.LSPAny
+	}{
+		{"Open the Application.cfc that governs this file", "clif.openActiveApplicationFile", lspAnyArgs(docURI)},
+		{"Show what the server indexed for this file", "clif.showFileIndex", lspAnyArgs(docURI)},
+		{"Show mappings and component resolvers", "clif.showResolvers", nil},
+		{"Show language server status", "clif.showConnections", nil},
+		{"Reindex the workspace", "clif.reindex", nil},
+		{"Generate code map of the workspace", "clif.generateCodeMap", lspAnyArgs(open)},
+		{"Show code map statistics", "clif.showCodeMapStats", nil},
+	}
+
+	out := make([]protocol.CodeAction, 0, len(cmds))
+
+	for _, c := range cmds {
+		kind := sourceClifKind
+
+		out = append(out, protocol.CodeAction{
+			Title:   c.title,
+			Kind:    &kind,
+			Command: protocol.Command{Title: c.title, Command: c.command, Arguments: c.args},
 		})
 	}
 
