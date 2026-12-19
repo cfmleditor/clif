@@ -1168,9 +1168,8 @@ var externalAccessFactories = []string{
 
 func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
 	// A guard is code: one only mentioned in a comment guards nothing.
-	src := fc.BlankedText()
-	noDoctype := namedInCode(src, "disallow-doctype-decl")
-	noExternal := namedInCode(src, "accessExternalDTD") || namedInCode(src, "access_external_dtd")
+	noDoctype := namedInCode(fc, "disallow-doctype-decl")
+	noExternal := namedInCode(fc, "accessExternalDTD") || namedInCode(fc, "access_external_dtd")
 
 	var out []report.Issue
 
@@ -1215,9 +1214,30 @@ func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
 	return out
 }
 
-// namedInCode reports whether src names want, in any case, outside its script
-// comments (CFML ones are blanked already).
-func namedInCode(src, want string) bool {
+// namedInCode reports whether fc names want, in any case, outside its
+// comments. A "//" or "/*" opens one in script alone: in markup it is text.
+func namedInCode(fc *FileContext, want string) bool {
+	src := fc.BlankedText() // CFML comments are blanked here
+	done := 0
+
+	for _, r := range fc.Regions() {
+		if r.Kind != parser.RegionScript || r.Offset < done {
+			continue
+		}
+
+		end := min(len(src), r.Offset+len(r.Text))
+		if parser.IndexFold(src[done:r.Offset], want) >= 0 || namedInScript(src[r.Offset:end], want) {
+			return true
+		}
+
+		done = end
+	}
+
+	return parser.IndexFold(src[done:], want) >= 0
+}
+
+// namedInScript is namedInCode for one region of script.
+func namedInScript(src, want string) bool {
 	for i := 0; i < len(src); {
 		next := parser.SkipOpaque(src, i)
 

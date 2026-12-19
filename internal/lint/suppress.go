@@ -53,6 +53,9 @@ type LineSuppressions struct {
 	path string
 }
 
+// maxStrayOpeners is how many unclosed "<!---" are read past in one file.
+const maxStrayOpeners = 16
+
 type lineCode struct {
 	line int
 	code string
@@ -94,9 +97,16 @@ func (s *LineSuppressions) Directives() []SuppressionDirective {
 // its own line and the next non-blank line (or the entire file if placed before
 // any code on line 1 or on the component header).
 func ParseSuppressions(content string) *LineSuppressions {
+	return parseSuppressions("", content)
+}
+
+// parseSuppressions is ParseSuppressions for the file at path, whose extension
+// says which parts of it are script.
+func parseSuppressions(path, content string) *LineSuppressions {
 	s := &LineSuppressions{
 		byLine:   make(map[int]map[string]bool),
 		fileWide: make(map[string]bool),
+		path:     path,
 	}
 
 	s.src = content
@@ -425,8 +435,19 @@ func findTagClosePos(content string, from, startIdx int) (endLine, closeCol int,
 }
 
 func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []string, openTok, closeTok string) {
+	if !strings.Contains(content, "@CFLintIgnore") {
+		return
+	}
+
+	// A "<!---" in a script string or comment opens nothing.
+	var kept [][2]int
+	if openTok == "<!---" {
+		kept = scriptOpaqueSpans(classifyRegions(s.path, content))
+	}
+
 	pos := 0
 	lineNum := 1 // 1-based line at pos; advanced incrementally so scanning is O(N)
+	strays := 0
 
 	for {
 		openRel := strings.Index(content[pos:], openTok)
@@ -436,10 +457,25 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 
 		openIdx := pos + openRel
 
+		// past is where to look next when the opener at openIdx opens nothing.
+		past := 0
+
+		for len(kept) > 0 && kept[0][1] <= openIdx {
+			kept = kept[1:]
+		}
+
+		if len(kept) > 0 && kept[0][0] <= openIdx {
+			past = kept[0][1]
+		}
+
 		// "/*" in a string or after "//" opens nothing.
-		if openTok == "/*" && !opensScriptComment(content, pos, openIdx) {
-			lineNum += strings.Count(content[pos:openIdx], "\n")
-			pos = openIdx + len(openTok)
+		if openTok == "/*" {
+			past = opaqueOver(content, pos, openIdx)
+		}
+
+		if past > 0 {
+			lineNum += strings.Count(content[pos:past], "\n")
+			pos = past
 
 			continue
 		}
@@ -452,7 +488,18 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 			// CFML comments nest.
 			end, closed := parser.CFMLCommentEnd(content, openIdx)
 			if !closed {
-				return
+				// Most likely a "<!---" in a tag's string, with real comments
+				// after it. Each is read to the end of the file to find that
+				// out, so only so many are.
+				strays++
+				if strays > maxStrayOpeners {
+					return
+				}
+
+				lineNum = startLine
+				pos = openIdx + len(openTok)
+
+				continue
 			}
 
 			closeEnd = end
@@ -512,11 +559,15 @@ func outsideNested(body, open string) string {
 	}
 }
 
-// opensScriptComment reports whether the "/*" at at begins a comment: not
-// inside a string opened earlier on its line, nor in a "//" comment. from is
-// where the last comment ended, so that a quote inside it opens nothing.
-func opensScriptComment(content string, from, at int) bool {
-	for i := max(from, strings.LastIndexByte(content[:at], '\n')+1); i < at; {
+// opaqueOver is where the string or "//" comment holding the "/*" at at ends,
+// or 0 when that "/*" begins a comment. from is a place outside both, so that a
+// quote before it opens nothing.
+func opaqueOver(content string, from, at int) int {
+	if nl := strings.LastIndexByte(content[from:at], '\n'); nl >= 0 {
+		from += nl + 1
+	}
+
+	for i := from; i < at; {
 		// The "//" of "http://" is no comment.
 		if strings.HasPrefix(content[i:], "://") {
 			i += 3
@@ -526,7 +577,7 @@ func opensScriptComment(content string, from, at int) bool {
 
 		switch next := parser.SkipOpaque(content, i); {
 		case next > at:
-			return false
+			return next
 		case next > i:
 			i = next
 		default:
@@ -534,7 +585,7 @@ func opensScriptComment(content string, from, at int) bool {
 		}
 	}
 
-	return true
+	return 0
 }
 
 func (s *LineSuppressions) recordDirectives(line int, codes []string, targetTag string, fileWide bool, startLine, endLine int) {

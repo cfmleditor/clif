@@ -178,20 +178,34 @@ func scanRawTextBody(chunk string, base int, name, attrs string, from int, want 
 	return from + closeIdx
 }
 
-// maxTagLength is how far a tag is read for its '>'. Without a bound a file of
-// tags that never end, each of them read to the end of it, cost the square of
-// its length. No real tag comes near.
-const maxTagLength = 16 << 10
+// A tag is read for its '>' only so far: without a bound a file of tags that
+// never end, each of them read to the end of it, cost the square of its
+// length. maxTagLength is the whole tag's, and maxTagSyntax that of the part
+// outside quoted values and comments, which inline data leaves small.
+const (
+	maxTagLength = 1 << 20
+	maxTagSyntax = 16 << 10
+)
 
 // findMarkupTagEnd is the offset of the '>' ending the tag whose attributes
 // start at from, or -1 (parser.ReadMarkupTag).
 func findMarkupTagEnd(s string, from int) int {
 	s = s[:min(len(s), from+maxTagLength)]
-	if from >= len(s) || strings.IndexByte(s[from:], '>') < 0 {
+	if from >= len(s) {
 		return -1
 	}
 
-	return parser.ReadMarkupTag(s, from, nil)
+	// With no '>' near and no quoted value opening to carry the tag past here,
+	// there is nothing to read for. A tag's first quote comes early.
+	near := s[from:min(len(s), from+maxTagSyntax)]
+	if strings.IndexByte(near, '>') < 0 {
+		head := near[:min(len(near), 1<<10)]
+		if len(near) == len(s)-from || strings.IndexByte(head, '"') < 0 && strings.IndexByte(head, '\'') < 0 {
+			return -1
+		}
+	}
+
+	return parser.ReadMarkupTagWithin(s, from, maxTagSyntax)
 }
 
 // markupTagAttr is the value of attribute attrName (case-insensitive) in a

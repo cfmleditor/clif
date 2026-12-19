@@ -240,6 +240,11 @@ func (c *mcpDaemonClient) LiveExplore(query string, includeSource bool) (any, er
 		candidate = filepath.Join(c.root, filepath.FromSlash(candidate))
 	}
 
+	// Before anything asks whether it exists, as mcpLiveExplore does.
+	if err := withinRoot(query, candidate, confine.Roots(c.root)); err != nil {
+		return nil, err
+	}
+
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 		outline, oerr := mcpOutline(c.root, candidate)
 		if oerr != nil {

@@ -81,3 +81,35 @@ func TestReviewStubCacheDoesNotReadAPipe(t *testing.T) {
 		t.Fatal("blocked reading the pipe")
 	}
 }
+
+// Runs sharing a temporary directory share one stub directory, rather than each
+// leaving its own behind, unless someone else could have prepared it.
+func TestReview654StubDirIsReused(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+
+	first, second := newPrivateStubDir(), newPrivateStubDir()
+	if first != second || filepath.Dir(first) != filepath.Clean(tmp) || !ownDir(first) {
+		t.Fatalf("directories %q and %q", first, second)
+	}
+
+	if err := os.Chmod(first, 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	if other := newPrivateStubDir(); other == first || !ownDir(other) {
+		t.Errorf("a directory open to others is used: %q", other)
+	}
+
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(t.TempDir(), first); err != nil {
+		t.Skip(err)
+	}
+
+	if other := newPrivateStubDir(); other == first {
+		t.Errorf("a link is followed: %q", other)
+	}
+}
