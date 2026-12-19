@@ -253,14 +253,13 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		docItems, inDocBlock = s.docBlockItems(content, params)
 	}
 
-	var compCtx componentPathCtx
-	if hasDoc && !inDocBlock && !cc.inHashExpr {
-		compCtx = componentPathContext(content, int(params.Position.Line), char, cc)
-	}
+	compCtx, routeCtx := s.completionStringContexts(content, params, cc, hasDoc, inDocBlock)
 
 	switch {
 	case inDocBlock:
 		items = docItems
+	case routeCtx.mode != routeCompNone:
+		items = s.routeCompletionItems(params.Position, content, routeCtx)
 	case cc.inHashExpr:
 		// `#users.` after a query the page declares offers its columns.
 		if cc.triggeredByDot && hasDoc {

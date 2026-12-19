@@ -149,7 +149,12 @@ func (r *Resolver) view(rule ViewRule, segs []string) (Target, bool) {
 	}
 
 	for _, ext := range exts {
-		if p := r.findFile(rule.Root, rel+ext); p != "" {
+		candidate := rel
+		if !strings.HasSuffix(strings.ToLower(candidate), strings.ToLower(ext)) {
+			candidate += ext
+		}
+
+		if p := r.findFile(rule.Root, candidate); p != "" {
 			return Target{Kind: KindView, Path: p}, true
 		}
 	}

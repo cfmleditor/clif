@@ -422,7 +422,12 @@ func Split(route string) []string {
 		return nil
 	}
 
-	segs := strings.Split(route, ".")
+	sep := "."
+	if !strings.Contains(route, ".") && strings.Contains(route, "/") {
+		sep = "/"
+	}
+
+	segs := strings.Split(route, sep)
 	for i := range segs {
 		segs[i] = strings.TrimSpace(segs[i])
 		if segs[i] == "" {

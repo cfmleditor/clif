@@ -95,6 +95,7 @@ var featureDefaults = map[string]bool{
 	"OutputContextInterpolation": true,
 	"TypeDefinition":             typeDefinitionDefault,
 	"StructureDiagnostics":       structureDiagnosticsDefault,
+	"RouteDiagnostics":           routeDiagnosticsDefault,
 	"InlayHints":                 inlayHintsDefault,
 	"InlayHintsParameterNames":   true,
 	"InlayHintsComponentPath":    true,

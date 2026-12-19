@@ -17,6 +17,7 @@ type DeclarativeRoute struct {
 	Framework string // "coldbox", "taffy", "rest"
 	Method    string // HTTP method ("GET", "POST", "PUT", "PATCH", "DELETE", "ANY")
 	Pattern   string // Normalized URL pattern starting with "/"
+	Name      string // Optional named route (e.g. ColdBox .as("users.show") / as="users.show")
 	Handler   string // ColdBox handler.action (or handler name) when declared in Router.cfc
 	Action    string // Target method name when known
 	File      string // Source file declaring the route
@@ -286,17 +287,22 @@ func scanColdBoxCallAt(filePath, content string, i, line int) (found []Declarati
 			return nil, closeIdx + 1, newLine
 		}
 
-		handler, action, method, endIdx, endLine := readColdBoxChain(content, closeIdx+1, newLine)
-		if handler != "" || action != "" {
-			if method == "" {
-				method = "ANY"
+		chain, endIdx, endLine := readColdBoxChain(content, closeIdx+1, newLine)
+		if chain.routeName == "" {
+			chain.routeName = namedStringArg(args, "as")
+		}
+
+		if chain.handler != "" || chain.action != "" || chain.routeName != "" {
+			if chain.method == "" {
+				chain.method = "ANY"
 			}
 
-			h, a := splitHandlerAction(handler, action)
+			h, a := splitHandlerAction(chain.handler, chain.action)
 			found = append(found, DeclarativeRoute{
 				Framework: "coldbox",
-				Method:    method,
+				Method:    chain.method,
 				Pattern:   normalizeURLPattern(pattern),
+				Name:      chain.routeName,
 				Handler:   h,
 				Action:    a,
 				File:      filePath,
@@ -322,16 +328,24 @@ func scanColdBoxVerbCall(filePath, content, name string, args []string, callLine
 
 		target := firstStringArg(args[1:], "target")
 		if pattern != "" && target != "" {
+			chain, endIdx, endLine := readColdBoxChain(content, closeIdx+1, newLine)
+			if chain.routeName == "" {
+				chain.routeName = namedStringArg(args, "as")
+			}
+
 			h, a := splitHandlerAction(target, "")
 			found = append(found, DeclarativeRoute{
 				Framework: "coldbox",
 				Method:    strings.ToUpper(name),
 				Pattern:   normalizeURLPattern(pattern),
+				Name:      chain.routeName,
 				Handler:   h,
 				Action:    a,
 				File:      filePath,
 				Line:      callLine,
 			})
+
+			return found, endIdx, endLine
 		}
 
 		return found, closeIdx + 1, newLine
@@ -340,13 +354,14 @@ func scanColdBoxVerbCall(filePath, content, name string, args []string, callLine
 	if len(args) == 1 {
 		pattern := firstStringArg(args, "pattern")
 		if pattern != "" {
-			handler, action, _, endIdx, endLine := readColdBoxChain(content, closeIdx+1, newLine)
-			if handler != "" || action != "" {
-				h, a := splitHandlerAction(handler, action)
+			chain, endIdx, endLine := readColdBoxChain(content, closeIdx+1, newLine)
+			if chain.handler != "" || chain.action != "" || chain.routeName != "" {
+				h, a := splitHandlerAction(chain.handler, chain.action)
 				found = append(found, DeclarativeRoute{
 					Framework: "coldbox",
 					Method:    strings.ToUpper(name),
 					Pattern:   normalizeURLPattern(pattern),
+					Name:      chain.routeName,
 					Handler:   h,
 					Action:    a,
 					File:      filePath,
@@ -384,7 +399,14 @@ func scanColdBoxResourcesCall(filePath string, args []string, callLine int) []De
 	}
 }
 
-func readColdBoxChain(content string, start, startLine int) (handler, action, method string, endIdx, endLine int) {
+type coldBoxChain struct {
+	handler   string
+	action    string
+	method    string
+	routeName string
+}
+
+func readColdBoxChain(content string, start, startLine int) (chain coldBoxChain, endIdx, endLine int) {
 	i := start
 	line := startLine
 	n := len(content)
@@ -392,7 +414,7 @@ func readColdBoxChain(content string, start, startLine int) (handler, action, me
 	for {
 		j, l := skipSpaceAndComments(content, i, line)
 		if j >= n || content[j] != '.' {
-			return handler, action, method, i, line
+			return chain, i, line
 		}
 
 		j++
@@ -406,33 +428,37 @@ func readColdBoxChain(content string, start, startLine int) (handler, action, me
 
 		k = lex.SkipSpace(content, k)
 		if k >= n || content[k] != '(' {
-			return handler, action, method, i, line
+			return chain, i, line
 		}
 
 		args, closeIdx, nl := readCallArgs(content, k, l)
 		if closeIdx < 0 {
-			return handler, action, method, i, line
+			return chain, i, line
 		}
 
 		switch chainName {
 		case "to":
 			if v := firstStringArg(args, "target"); v != "" {
-				handler = v
+				chain.handler = v
 			}
 		case "tohandler":
 			if v := firstStringArg(args, "handler"); v != "" {
-				handler = v
+				chain.handler = v
 			}
 		case "toaction":
 			if v := firstStringArg(args, "action"); v != "" {
-				action = v
+				chain.action = v
 			}
 		case "withhandler":
 			if v := firstStringArg(args, "handler"); v != "" {
-				handler = v
+				chain.handler = v
+			}
+		case "as":
+			if v := firstStringArg(args, "name"); v != "" {
+				chain.routeName = v
 			}
 		case "get", "post", "put", "patch", "delete":
-			method = strings.ToUpper(chainName)
+			chain.method = strings.ToUpper(chainName)
 		}
 
 		i = closeIdx + 1

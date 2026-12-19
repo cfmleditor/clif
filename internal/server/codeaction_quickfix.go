@@ -67,6 +67,11 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 
 		case "MISSING_VAR":
 			out = append(out, s.fixMissingVar(docURI, lines, &d)...)
+
+		case routeDiagCode:
+			if act, ok := s.fixUnresolvedRoute(&d); ok {
+				out = append(out, act)
+			}
 		}
 
 		if isSuppressibleLintDiag(&d, code) {
