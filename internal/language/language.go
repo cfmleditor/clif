@@ -62,7 +62,14 @@ func Parse(g Grammar, src []byte, oldTree *sitter.Tree) *sitter.Tree {
 	p := NewParser(g)
 	defer p.Close()
 
-	deadline := time.Now().Add(MaxParseTime)
+	// The parser's own time limit, not ParseOptions.ProgressCallback:
+	// go-tree-sitter (0.25.0) records the options in a process-wide table for
+	// the callback to find and never removes them, so every parse given any
+	// kept memory for as long as the process ran, which in the language server
+	// is every keystroke that lints. At least a microsecond, since the library
+	// reads zero as no limit.
+	p.SetTimeoutMicros(uint64(max(1, MaxParseTime.Microseconds()))) //nolint:staticcheck // the replacement is what leaks
+
 	length := len(src)
 
 	return p.ParseWithOptions(func(i int, _ sitter.Point) []byte {
@@ -71,7 +78,5 @@ func Parse(g Grammar, src []byte, oldTree *sitter.Tree) *sitter.Tree {
 		}
 
 		return []byte{}
-	}, oldTree, &sitter.ParseOptions{ProgressCallback: func(sitter.ParseState) bool {
-		return time.Now().After(deadline)
-	}})
+	}, oldTree, nil)
 }

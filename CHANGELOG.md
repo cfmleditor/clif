@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- **Saving a file while the server is busy no longer hangs or crashes it.** A save drops the resolver's path caches, and it did so by replacing a structure that held a lock and two concurrent maps others were using, and the record of which files were being indexed. A save that landed during indexing panicked with the resolver's lock held, after which nothing that resolved answered again; one during a lookup could stop the process.
+- **The language server no longer grows with every file it parses.** The grammar binding keeps the options of each parse for as long as the process runs, and every parse passed some, so a server grew a little on every keystroke that linted, about 200 bytes a parse. The parse time limit is now set on the parser instead.
 - **A crash in one lint rule no longer ends the language server.** Lint runs on worker goroutines that no caller's recovery covered, so a panic in a rule stopped the process, and with it every editor on a shared server. It is now recovered and reported on the file as `PLUGIN_ERROR`, and the other rules and files are linted as usual.
 - **The editor's lint follows a rebuilt project.** The linter kept the first resolver it was given, so after an `Application.cfc` was saved, or anything else rebuilt the resolver, its cross-file findings (a missing `extends` target, say) stayed as they were until a restart.
 - **Lint no longer keeps resolvers, or whole files, alive.** Two caches kept every resolver a lint had used, so each lint report generated after an `Application.cfc` save held about 225MB more, on a large application, until the server ended. Both now go with their resolver, and copy the names they keep where they had kept the whole text of the files the names came from.

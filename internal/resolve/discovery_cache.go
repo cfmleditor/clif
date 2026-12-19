@@ -152,7 +152,13 @@ func (r *Resolver) InvalidatePaths() {
 	r.contextViews = nil
 	r.pathCacheEpoch++
 	r.pathCaches = pathCaches{}
+	r.resolveCache.Clear()
+	r.funcLookups.Clear()
 	r.mu.Unlock()
+
+	r.funcMu.Lock()
+	r.funcCache = funcCache{}
+	r.funcMu.Unlock()
 
 	for _, view := range views {
 		view.InvalidatePaths()
