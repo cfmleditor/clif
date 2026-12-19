@@ -32,9 +32,20 @@ var (
 // by the parse that asked for it and then dropped. What is cached is always the
 // file parsed with itself at the root, whoever asked.
 
+// handlerReentries counts the reentries of every goroutine. A computation
+// during which it did not move read no reentrant parse, which tainted can then
+// say without asking which goroutine it is on, and borrowedFrames, the parses
+// in progress that are marked borrowed, does the same for markHandlerReentry.
+var (
+	handlerReentries atomic.Uint64
+	borrowedFrames   atomic.Int64
+)
+
 // handlerParseFrame is one handler parse in progress on a goroutine.
 type handlerParseFrame struct {
 	key string
+	// id is the goroutine parsing, kept so leaving need not ask again.
+	id uint64
 	// borrowed is set when the parse, or one it started, met a file further
 	// out on the goroutine that was still being parsed.
 	borrowed bool
@@ -42,11 +53,13 @@ type handlerParseFrame struct {
 
 var handlerParsing = struct {
 	sync.Mutex
-	stacks    map[uint64][]*handlerParseFrame
-	reentries map[uint64]uint64
+	stacks map[uint64][]*handlerParseFrame
+	// lastReentry is handlerReentries as each goroutine's latest reentry
+	// left it.
+	lastReentry map[uint64]uint64
 }{
-	stacks:    map[uint64][]*handlerParseFrame{},
-	reentries: map[uint64]uint64{},
+	stacks:      map[uint64][]*handlerParseFrame{},
+	lastReentry: map[uint64]uint64{},
 }
 
 // enterHandlerParse records that the current goroutine starts parsing key. It
@@ -66,15 +79,19 @@ func enterHandlerParse(key string) (*handlerParseFrame, bool) {
 		}
 
 		for _, f := range stack[i+1:] {
-			f.borrowed = true
+			if !f.borrowed {
+				f.borrowed = true
+
+				borrowedFrames.Add(1)
+			}
 		}
 
-		handlerParsing.reentries[id]++
+		handlerParsing.lastReentry[id] = handlerReentries.Add(1)
 
 		return nil, true
 	}
 
-	frame := &handlerParseFrame{key: key}
+	frame := &handlerParseFrame{key: key, id: id}
 	handlerParsing.stacks[id] = append(stack, frame)
 
 	activeHandlerParses.Add(1)
@@ -84,7 +101,7 @@ func enterHandlerParse(key string) (*handlerParseFrame, bool) {
 
 // leaveHandlerParse records that the current goroutine finished frame's parse.
 func leaveHandlerParse(frame *handlerParseFrame) {
-	id := goroutineID()
+	id := frame.id
 
 	handlerParsing.Lock()
 	defer handlerParsing.Unlock()
@@ -94,11 +111,15 @@ func leaveHandlerParse(frame *handlerParseFrame) {
 	stack := handlerParsing.stacks[id]
 	if n := len(stack); n > 0 && stack[n-1] == frame {
 		stack = stack[:n-1]
+
+		if frame.borrowed {
+			borrowedFrames.Add(-1)
+		}
 	}
 
 	if len(stack) == 0 {
 		delete(handlerParsing.stacks, id)
-		delete(handlerParsing.reentries, id)
+		delete(handlerParsing.lastReentry, id)
 
 		return
 	}
@@ -124,16 +145,20 @@ func inHandlerParse() bool {
 }
 
 // reentryMark snapshots whether the current goroutine's handler parse has
-// already read a reentrant plain parse, and how many reentries had occurred
+// already read a reentrant plain parse, and how many reentries there had been
 // before a cacheable computation began.
 type reentryMark struct {
 	reentries uint64
 	borrowed  bool
 }
 
+// markHandlerReentry is taken before every cacheable computation of a scan, so
+// it asks which goroutine it is on only while some parse is marked borrowed.
 func markHandlerReentry() reentryMark {
-	if activeHandlerParses.Load() == 0 {
-		return reentryMark{}
+	m := reentryMark{reentries: handlerReentries.Load()}
+
+	if borrowedFrames.Load() == 0 {
+		return m
 	}
 
 	id := goroutineID()
@@ -141,12 +166,9 @@ func markHandlerReentry() reentryMark {
 	handlerParsing.Lock()
 	defer handlerParsing.Unlock()
 
-	stack := handlerParsing.stacks[id]
+	m.borrowed = topBorrowed(id)
 
-	return reentryMark{
-		reentries: handlerParsing.reentries[id],
-		borrowed:  len(stack) > 0 && stack[len(stack)-1].borrowed,
-	}
+	return m
 }
 
 // tainted reports whether a computation started at m observed a reentrant
@@ -159,7 +181,8 @@ func (m reentryMark) tainted() bool {
 		return true
 	}
 
-	if activeHandlerParses.Load() == 0 {
+	// No goroutine has reentered since, so neither has this one.
+	if handlerReentries.Load() == m.reentries {
 		return false
 	}
 
@@ -168,14 +191,21 @@ func (m reentryMark) tainted() bool {
 	handlerParsing.Lock()
 	defer handlerParsing.Unlock()
 
+	return handlerParsing.lastReentry[id] > m.reentries || topBorrowed(id)
+}
+
+// topBorrowed reports whether the parse id is in the middle of is marked
+// borrowed. The caller holds handlerParsing.
+func topBorrowed(id uint64) bool {
 	stack := handlerParsing.stacks[id]
 
-	return handlerParsing.reentries[id] != m.reentries || len(stack) > 0 && stack[len(stack)-1].borrowed
+	return len(stack) > 0 && stack[len(stack)-1].borrowed
 }
 
 // goroutineID is the running goroutine's number, read from the header of its
-// stack trace ("goroutine 18 [running]:"). It is asked only when a handler
-// parse misses the cache, once per file.
+// stack trace ("goroutine 18 [running]:"). Reading that takes a lock of the
+// runtime's that every goroutine shares, so keep it off paths a scan's workers
+// run often: asked at every cacheable lookup, it made a scan take 70% longer.
 func goroutineID() uint64 {
 	var buf [64]byte
 
