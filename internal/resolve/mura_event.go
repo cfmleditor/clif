@@ -81,7 +81,7 @@ func (r *Resolver) handsMuraEvent(path string, pr *parser.ParseResult) bool {
 	}
 
 	o := r.owner()
-	key := pathKey(path)
+	key := r.mappingsKey + "\x00" + pathKey(path)
 
 	o.mu.RLock()
 	ok, seen := o.muraEventFiles[key]

@@ -9,7 +9,10 @@ import (
 
 // handlerParses counts the parses handlerParse runs, for the test that holds
 // a self-referring file to a few of them.
-var handlerParses atomic.Int64
+var (
+	handlerParses       atomic.Int64
+	activeHandlerParses atomic.Int64
+)
 
 // A handler parse asks this resolver what functions return, and answering can
 // need the parse of the very file being parsed: Preside's PageTypesService
@@ -39,8 +42,12 @@ type handlerParseFrame struct {
 
 var handlerParsing = struct {
 	sync.Mutex
-	stacks map[uint64][]*handlerParseFrame
-}{stacks: map[uint64][]*handlerParseFrame{}}
+	stacks    map[uint64][]*handlerParseFrame
+	reentries map[uint64]uint64
+}{
+	stacks:    map[uint64][]*handlerParseFrame{},
+	reentries: map[uint64]uint64{},
+}
 
 // enterHandlerParse records that the current goroutine starts parsing key. It
 // reports nil and true when the goroutine is already parsing key, marking
@@ -62,11 +69,15 @@ func enterHandlerParse(key string) (*handlerParseFrame, bool) {
 			f.borrowed = true
 		}
 
+		handlerParsing.reentries[id]++
+
 		return nil, true
 	}
 
 	frame := &handlerParseFrame{key: key}
 	handlerParsing.stacks[id] = append(stack, frame)
+
+	activeHandlerParses.Add(1)
 
 	return frame, false
 }
@@ -78,6 +89,8 @@ func leaveHandlerParse(frame *handlerParseFrame) {
 	handlerParsing.Lock()
 	defer handlerParsing.Unlock()
 
+	activeHandlerParses.Add(-1)
+
 	stack := handlerParsing.stacks[id]
 	if n := len(stack); n > 0 && stack[n-1] == frame {
 		stack = stack[:n-1]
@@ -85,11 +98,79 @@ func leaveHandlerParse(frame *handlerParseFrame) {
 
 	if len(stack) == 0 {
 		delete(handlerParsing.stacks, id)
+		delete(handlerParsing.reentries, id)
 
 		return
 	}
 
 	handlerParsing.stacks[id] = stack
+}
+
+// inHandlerParse reports whether the current goroutine is inside a handler or
+// scan parse. Callers that spawn worker goroutines (parseCallers) run inline
+// while this holds so the goroutine's parse stack and flight ownership stay
+// visible to reentry and deadlock checks.
+func inHandlerParse() bool {
+	if activeHandlerParses.Load() == 0 {
+		return false
+	}
+
+	id := goroutineID()
+
+	handlerParsing.Lock()
+	defer handlerParsing.Unlock()
+
+	return len(handlerParsing.stacks[id]) > 0
+}
+
+// reentryMark snapshots whether the current goroutine's handler parse has
+// already read a reentrant plain parse, and how many reentries had occurred
+// before a cacheable computation began.
+type reentryMark struct {
+	reentries uint64
+	borrowed  bool
+}
+
+func markHandlerReentry() reentryMark {
+	if activeHandlerParses.Load() == 0 {
+		return reentryMark{}
+	}
+
+	id := goroutineID()
+
+	handlerParsing.Lock()
+	defer handlerParsing.Unlock()
+
+	stack := handlerParsing.stacks[id]
+
+	return reentryMark{
+		reentries: handlerParsing.reentries[id],
+		borrowed:  len(stack) > 0 && stack[len(stack)-1].borrowed,
+	}
+}
+
+// tainted reports whether a computation started at m observed a reentrant
+// plain parse — either because it was already inside a borrowed parse frame or
+// because a new reentry occurred during the computation. Tainted answers depend
+// on which file sat at the root of the parse and must not populate shared
+// caches.
+func (m reentryMark) tainted() bool {
+	if m.borrowed {
+		return true
+	}
+
+	if activeHandlerParses.Load() == 0 {
+		return false
+	}
+
+	id := goroutineID()
+
+	handlerParsing.Lock()
+	defer handlerParsing.Unlock()
+
+	stack := handlerParsing.stacks[id]
+
+	return handlerParsing.reentries[id] != m.reentries || len(stack) > 0 && stack[len(stack)-1].borrowed
 }
 
 // goroutineID is the running goroutine's number, read from the header of its

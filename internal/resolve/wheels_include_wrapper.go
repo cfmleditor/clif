@@ -70,7 +70,7 @@ func (r *Resolver) wheelsWrappedTemplateFunc(pr *parser.ParseResult, name string
 // cfwheels.
 func (r *Resolver) wheelsTemplateHosts(file string) ([]string, bool) {
 	o := r.owner()
-	key := pathKey(file)
+	key := r.mappingsKey + "\x00" + pathKey(file)
 
 	o.mu.RLock()
 	hosts, cached := o.wrapperHosts[key]
@@ -146,7 +146,7 @@ type wrapperCall struct {
 // cfwheels scan's 19 GB of allocation.
 func (r *Resolver) wheelsWrapperCalls(caller, wrapper string) []wrapperCall {
 	o := r.owner()
-	key := pathKey(caller) + "\x00" + strings.ToLower(wrapper)
+	key := r.mappingsKey + "\x00" + pathKey(caller) + "\x00" + strings.ToLower(wrapper)
 
 	o.mu.RLock()
 	calls, cached := o.wrapperCalls[key]

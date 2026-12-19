@@ -369,9 +369,22 @@ func (r *Resolver) moduleFiles(module, sub, ext string) []string {
 // 18% more memory, for the share of files a caller's inference never asks.
 // A parse held for other text, as when the file changed since, is not used.
 func (r *Resolver) ScanParse(file, content string) *parser.ParseResult {
-	if pr, ok := r.forCaller(filepath.Dir(file)).cachedHandlerParse(pathKey(file)); ok && pr.Content == content {
+	key := pathKey(file)
+	if pr, ok := r.forCaller(filepath.Dir(file)).cachedHandlerParse(key); ok && pr.Content == content {
 		return pr
 	}
+
+	// Push onto handlerParsing so a self-referential lookup during ScanParse
+	// sees the same reentrant plain parse that handlerParse produces, whether
+	// or not handlerCache already held file.
+	frame, reentered := enterHandlerParse(key)
+	if reentered {
+		source := r.sourceInfo(file)
+
+		return source.plainParse(file)
+	}
+
+	defer leaveHandlerParse(frame)
 
 	return r.ParseFile(file, content, BatchSpec())
 }

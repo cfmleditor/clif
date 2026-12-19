@@ -36,7 +36,7 @@ import (
 func (r *Resolver) lazyGetterReturn(fd *parser.FunctionDef) string {
 	path := fileuri.Path(fd.URI)
 	o := r.owner()
-	key := pathKey(path) + "\x00" + strings.ToLower(fd.Name)
+	key := r.mappingsKey + "\x00" + pathKey(path) + "\x00" + strings.ToLower(fd.Name)
 
 	o.mu.RLock()
 	answer, ok := o.lazyGetters[key]
@@ -58,6 +58,7 @@ func (r *Resolver) lazyGetterReturn(fd *parser.FunctionDef) string {
 		return ""
 	}
 
+	reentry := markHandlerReentry()
 	content := source.content
 	guarded = mentions(content, "isobject(")
 
@@ -65,6 +66,10 @@ func (r *Resolver) lazyGetterReturn(fd *parser.FunctionDef) string {
 		if field := lazyField(functionBodyNamed(content, source.functionSpans(), fd.Name)); field != "" {
 			answer = r.fieldWrites(content, source.assignments(), field, filepath.Dir(path))
 		}
+	}
+
+	if reentry.tainted() {
+		return answer
 	}
 
 	o.mu.Lock()

@@ -69,6 +69,10 @@ type callerIndex struct {
 	// when that fails too, withholds rather than typing an argument from
 	// the callers that were read.
 	failed []string
+	// prefetchWG tracks background parseCallers worker goroutines so
+	// WaitPrefetch can drain them before Pending.Settle reads declaration
+	// counts from r.Index.
+	prefetchWG sync.WaitGroup
 }
 
 func newCallerIndex() *callerIndex {
@@ -540,9 +544,10 @@ func (r *Resolver) argumentFromCallers(variable, caller string, pr *parser.Parse
 		return ""
 	}
 
-	// ctx.callers is in the key: an answer worked out without inference for
-	// the arguments its callers pass on is not the answer with it.
-	key := fileuri.Path(pr.URI) + "\x00" + strconv.Itoa(int(fd.Line)) + "\x00" + strings.ToLower(name) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatBool(ctx.callers)
+	// ctx.callers and r.mappingsKey are in the key: an answer worked out without
+	// inference for the arguments its callers pass on, or under one application
+	// view's mappings, is not the answer under another.
+	key := r.mappingsKey + "\x00" + fileuri.Path(pr.URI) + "\x00" + strconv.Itoa(int(fd.Line)) + "\x00" + strings.ToLower(name) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatBool(ctx.callers)
 
 	o.mu.RLock()
 	cached, ok := o.argCache[key]
@@ -552,7 +557,12 @@ func (r *Resolver) argumentFromCallers(variable, caller string, pr *parser.Parse
 		return cached
 	}
 
+	reentry := markHandlerReentry()
 	answer := r.inferArgument(fd, pos, fileuri.Path(pr.URI), ctx)
+
+	if reentry.tainted() {
+		return answer
+	}
 
 	o.mu.Lock()
 	if o.argCache == nil || len(o.argCache) >= 8192 {
@@ -1373,6 +1383,26 @@ type parsedFile struct {
 	pr   *parser.ParseResult
 }
 
+// WaitPrefetch waits for any background caller-parse prefetch workers started
+// on this resolver's caller index to finish. Pending.Settle calls it before
+// reading declaration counts so no detached worker is still lazily indexing
+// components into r.Index.
+func (r *Resolver) WaitPrefetch() {
+	if r == nil {
+		return
+	}
+
+	o := r.owner()
+
+	o.mu.RLock()
+	idx := o.callerIdx
+	o.mu.RUnlock()
+
+	if idx != nil {
+		idx.prefetchWG.Wait()
+	}
+}
+
 // parseCallers hands over each file's parse through next, false when there
 // are no more; stop ends the parsing of files not yet started.
 //
@@ -1388,7 +1418,7 @@ type parsedFile struct {
 // caller-inference limits configured.
 func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool), stop func()) {
 	limits := r.CallerInferenceLimits
-	if len(files) < 2 || limits.MaxCallSites > 0 || limits.MaxCallerFiles > 0 || r.allParsed(files) {
+	if len(files) < 2 || limits.MaxCallSites > 0 || limits.MaxCallerFiles > 0 || inHandlerParse() || r.allParsed(files) {
 		i := 0
 
 		return func() (parsedFile, bool) {
@@ -1412,10 +1442,24 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 	work := make(chan string)
 	done := make(chan struct{})
 
+	o := r.owner()
+	o.mu.RLock()
+	idx := o.callerIdx
+	o.mu.RUnlock()
+
+	workers := min(len(files), prefetchWorkers)
+	if idx != nil {
+		idx.prefetchWG.Add(workers)
+	}
+
 	var wg sync.WaitGroup
 
-	for range min(len(files), prefetchWorkers) {
+	for range workers {
 		wg.Go(func() {
+			if idx != nil {
+				defer idx.prefetchWG.Done()
+			}
+
 			for path := range work {
 				select {
 				case out <- parsedFile{path: path, pr: r.callerParse(path)}:

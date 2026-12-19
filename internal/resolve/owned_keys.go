@@ -47,7 +47,7 @@ func (r *Resolver) ownedKeyReturn(fd *parser.FunctionDef) string {
 	}
 
 	o := r.owner()
-	key := fileuri.Path(fd.URI) + "\t" + strings.ToLower(fd.Name)
+	key := r.mappingsKey + "\x00" + fileuri.Path(fd.URI) + "\t" + strings.ToLower(fd.Name)
 
 	o.mu.RLock()
 	component, known := o.ownedKeys[key]
@@ -57,9 +57,15 @@ func (r *Resolver) ownedKeyReturn(fd *parser.FunctionDef) string {
 		return component
 	}
 
+	reentry := markHandlerReentry()
 	component, prefix := r.ownedKeyFactory(fd)
+
 	if component != "" && !strings.EqualFold(r.prefixComponent(prefix), component) {
 		component = ""
+	}
+
+	if reentry.tainted() {
+		return component
 	}
 
 	o.mu.Lock()
@@ -141,15 +147,17 @@ func (r *Resolver) ownedKeyFactory(fd *parser.FunctionDef) (component, prefix st
 // load both in one request.
 func (r *Resolver) prefixComponent(prefix string) string {
 	o := r.owner()
+	key := r.mappingsKey + "\x00" + prefix
 
 	o.mu.RLock()
-	component, known := o.keyPrefixes[prefix]
+	component, known := o.keyPrefixes[key]
 	o.mu.RUnlock()
 
 	if known {
 		return component
 	}
 
+	reentry := markHandlerReentry()
 	component = ""
 
 	for _, path := range o.InferArgsFiles {
@@ -168,12 +176,16 @@ func (r *Resolver) prefixComponent(prefix string) string {
 		component = c
 	}
 
+	if reentry.tainted() {
+		return component
+	}
+
 	o.mu.Lock()
 	if o.keyPrefixes == nil {
 		o.keyPrefixes = map[string]string{}
 	}
 
-	o.keyPrefixes[prefix] = component
+	o.keyPrefixes[key] = component
 	o.mu.Unlock()
 
 	return component
