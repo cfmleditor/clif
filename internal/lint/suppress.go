@@ -97,12 +97,12 @@ func (s *LineSuppressions) Directives() []SuppressionDirective {
 // its own line and the next non-blank line (or the entire file if placed before
 // any code on line 1 or on the component header).
 func ParseSuppressions(content string) *LineSuppressions {
-	return parseSuppressions("", content)
+	return ParseFileSuppressions("", content)
 }
 
-// parseSuppressions is ParseSuppressions for the file at path, whose extension
+// ParseFileSuppressions is ParseSuppressions for the file at path, whose extension
 // says which parts of it are script.
-func parseSuppressions(path, content string) *LineSuppressions {
+func ParseFileSuppressions(path, content string) *LineSuppressions {
 	s := &LineSuppressions{
 		byLine:   make(map[int]map[string]bool),
 		fileWide: make(map[string]bool),
@@ -401,7 +401,7 @@ func (s *LineSuppressions) lineStart(lines []string, n int) int {
 // codeLines is the lines of src with its CFML comments blanked.
 func (s *LineSuppressions) codeLines() []string {
 	if s.code == nil {
-		s.code = strings.Split(blankComments(classifyRegions(s.path, s.src), s.src), "\n")
+		s.code = strings.Split(blankCFML(classifyRegions(s.path, s.src), s.src, maxStrayOpeners), "\n")
 	}
 
 	return s.code
@@ -439,11 +439,11 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 		return
 	}
 
-	// A "<!---" in a script string or comment opens nothing.
-	var kept [][2]int
-	if openTok == "<!---" {
-		kept = scriptOpaqueSpans(classifyRegions(s.path, content))
-	}
+	// An opener inside a string or comment of script opens nothing. In markup
+	// only a "/*" is judged, by its own line (opaqueOver).
+	regions := classifyRegions(s.path, content)
+	kept := scriptOpaqueSpans(regions, true)
+	script := scriptRanges(regions)
 
 	pos := 0
 	lineNum := 1 // 1-based line at pos; advanced incrementally so scanning is O(N)
@@ -464,12 +464,15 @@ func (s *LineSuppressions) parseMultilineBlockIgnores(content string, lines []st
 			kept = kept[1:]
 		}
 
-		if len(kept) > 0 && kept[0][0] <= openIdx {
+		if len(kept) > 0 && kept[0][0] < openIdx {
 			past = kept[0][1]
 		}
 
-		// "/*" in a string or after "//" opens nothing.
-		if openTok == "/*" {
+		for len(script) > 0 && script[0][1] <= openIdx {
+			script = script[1:]
+		}
+
+		if openTok == "/*" && (len(script) == 0 || openIdx < script[0][0]) {
 			past = opaqueOver(content, pos, openIdx)
 		}
 
@@ -559,12 +562,35 @@ func outsideNested(body, open string) string {
 	}
 }
 
-// opaqueOver is where the string or "//" comment holding the "/*" at at ends,
-// or 0 when that "/*" begins a comment. from is a place outside both, so that a
-// quote before it opens nothing.
+// scriptRanges is where the script regions lie, in order.
+func scriptRanges(regions []parser.Region) [][2]int {
+	var out [][2]int
+
+	for _, r := range regions {
+		if r.Kind == parser.RegionScript {
+			out = append(out, [2]int{r.Offset, r.Offset + len(r.Text)})
+		}
+	}
+
+	slices.SortFunc(out, func(a, b [2]int) int { return a[0] - b[0] })
+
+	return out
+}
+
+// opaqueOver is where the string or comment holding the "/*" at at in markup
+// ends, or 0 when that "/*" begins a comment. from is a place outside both.
+//
+// Markup is page text as much as code, so a quote opens a string there only
+// when it does not follow a word (the apostrophe of "don't") and closes on its
+// line.
 func opaqueOver(content string, from, at int) int {
 	if nl := strings.LastIndexByte(content[from:at], '\n'); nl >= 0 {
 		from += nl + 1
+	}
+
+	line := content
+	if nl := strings.IndexByte(content[at:], '\n'); nl >= 0 {
+		line = content[:at+nl]
 	}
 
 	for i := from; i < at; {
@@ -575,7 +601,16 @@ func opaqueOver(content string, from, at int) int {
 			continue
 		}
 
-		switch next := parser.SkipOpaque(content, i); {
+		var next int
+
+		switch {
+		case !lex.IsQuote(content[i]):
+			next = parser.SkipOpaque(content, i)
+		case i == 0 || !lex.IsWord(content[i-1]):
+			next = parser.SkipOpaque(line, i)
+		}
+
+		switch {
 		case next > at:
 			return next
 		case next > i:

@@ -83,12 +83,18 @@ func startsWithScriptComponent(src string) bool {
 // ends a region; only in a script region is a "<!---" inside a string or a
 // script comment not one, so that it hides no code from a rule.
 func blankComments(regions []parser.Region, src string) string {
+	return blankCFML(regions, src, 0)
+}
+
+// blankCFML is blankComments, leaving up to strays openers that never close as
+// they are and reading on past them.
+func blankCFML(regions []parser.Region, src string, strays int) string {
 	at := strings.Index(src, "<!---")
 	if at < 0 {
 		return src
 	}
 
-	kept := scriptOpaqueSpans(regions)
+	kept := scriptOpaqueSpans(regions, false)
 	out := []byte(src)
 
 	for next := 0; at >= 0; {
@@ -100,10 +106,17 @@ func blankComments(regions []parser.Region, src string) string {
 		if next < len(kept) && kept[next][0] <= at {
 			end = kept[next][1]
 		} else {
-			end = parser.SkipCFMLComment(src, at)
-			for k := at; k < end; k++ {
-				if out[k] != '\n' && out[k] != '\r' {
-					out[k] = ' '
+			var closed bool
+
+			end, closed = parser.CFMLCommentEnd(src, at)
+			if !closed && strays > 0 {
+				strays--
+				end = at + len("<!---")
+			} else {
+				for k := at; k < end; k++ {
+					if out[k] != '\n' && out[k] != '\r' {
+						out[k] = ' '
+					}
 				}
 			}
 		}
@@ -120,8 +133,9 @@ func blankComments(regions []parser.Region, src string) string {
 }
 
 // scriptOpaqueSpans is where the strings and script comments of the script
-// regions lie, in file offsets and in order.
-func scriptOpaqueSpans(regions []parser.Region) [][2]int {
+// regions lie, and with cfml their CFML comments too, in file offsets and in
+// order.
+func scriptOpaqueSpans(regions []parser.Region, cfml bool) [][2]int {
 	var spans [][2]int
 
 	for _, r := range regions {
@@ -137,7 +151,7 @@ func scriptOpaqueSpans(regions []parser.Region) [][2]int {
 				continue
 			}
 
-			if r.Text[i] != '<' {
+			if cfml || r.Text[i] != '<' {
 				spans = append(spans, [2]int{r.Offset + i, r.Offset + next})
 			}
 

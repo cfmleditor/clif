@@ -10,7 +10,7 @@ import (
 // unresolved call: `<!--- @CFLintIgnore UNRESOLVED --->` or
 // `// @CFLintIgnore UNRESOLVED` on the line above the call, or
 // `// cflint ignore:UNRESOLVED` on the call's own line. The comments are the
-// lint engine's (lint.ParseSuppressions), with its scope rules: an annotation
+// lint engine's (lint.ParseFileSuppressions), with its scope rules: an annotation
 // covers the next non-blank line and, for a tag spread over several lines, the
 // whole tag.
 const SuppressCode = "UNRESOLVED"
@@ -33,7 +33,7 @@ func (s *suppressions) add(file, content string) {
 		return
 	}
 
-	parsed := lint.ParseSuppressions(content)
+	parsed := lint.ParseFileSuppressions(file, content)
 
 	s.mu.Lock()
 	s.byFile[file] = parsed
