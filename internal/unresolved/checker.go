@@ -61,13 +61,13 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 			file = abs
 		}
 
-		calls := CheckFile(opt.resolverFor(r, file), file, text, opt)
-		if len(calls) == 0 {
+		calls, _, open := checkContent(opt.resolverFor(r, file), file, text, opt)
+		if len(calls) == 0 && len(open) == 0 {
 			return nil
 		}
 
 		lines := strings.Split(text, "\n")
-		out := make([]lint.UnresolvedFinding, 0, len(calls))
+		out := make([]lint.UnresolvedFinding, 0, len(calls)+len(open))
 
 		for i := range calls {
 			c := &calls[i]
@@ -76,6 +76,22 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 				Column:   callColumn(lines, c),
 				Message:  c.CallText() + " (" + c.Reason + ")",
 				Function: c.Caller,
+			})
+		}
+
+		for i := range open {
+			p := open[i]
+			c := &p.entry
+			out = append(out, lint.UnresolvedFinding{
+				Line:     int(c.Line) + 1,
+				Column:   callColumn(lines, c),
+				Message:  c.CallText() + " (" + c.Reason + ")",
+				Function: c.Caller,
+				Pending: func() bool {
+					verdict, _ := p.pending.Settle(p.resolver)
+
+					return verdict == resolve.Unresolved
+				},
 			})
 		}
 

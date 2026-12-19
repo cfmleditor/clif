@@ -64,7 +64,9 @@ func (r *Resolver) includerHeld(variable string, pr *parser.ParseResult, tr *cal
 
 	// The answer does not depend on where in the template the name is read,
 	// and a template's untyped names are read once per call made on them.
-	key := pathKey(file) + "\x00" + strings.ToLower(variable) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatUint(g.gen, 10)
+	// ctx.callers is in the key because pass 1 runs with callers=false and
+	// lateReceiverComponent retries with callers=true at the same depth.
+	key := pathKey(file) + "\x00" + strings.ToLower(variable) + "\x00" + strconv.Itoa(ctx.depth) + "\x00" + strconv.FormatBool(ctx.callers) + "\x00" + strconv.FormatUint(g.gen, 10)
 
 	r.mu.RLock()
 	cached, hit := r.includerCache[key]
@@ -78,18 +80,22 @@ func (r *Resolver) includerHeld(variable string, pr *parser.ParseResult, tr *cal
 		return cached
 	}
 
+	reentry := markHandlerReentry()
 	answer := ""
+
 	if !setsName(pr.Content, pr.Assignments, name) {
 		answer = r.includerHeldUncached(variable, file, g, extra, ctx)
 	}
 
-	r.mu.Lock()
-	if r.includerCache == nil || len(r.includerCache) >= 8192 {
-		r.includerCache = map[string]string{}
-	}
+	if !reentry.tainted() {
+		r.mu.Lock()
+		if r.includerCache == nil || len(r.includerCache) >= 8192 {
+			r.includerCache = map[string]string{}
+		}
 
-	r.includerCache[key] = answer
-	r.mu.Unlock()
+		r.includerCache[key] = answer
+		r.mu.Unlock()
+	}
 
 	if answer != "" {
 		tr.addf("resolved %q to %q: what every file including this one holds by that name at the include", variable, answer)
@@ -238,7 +244,7 @@ func isCFMLScope(s string) bool {
 // a template reads, and finding them reads files.
 func (r *Resolver) frameworkIncludeHosts(file string) []includeHost {
 	o := r.owner()
-	key := pathKey(file)
+	key := r.mappingsKey + "\x00" + pathKey(file)
 
 	o.mu.RLock()
 	hosts, ok := o.extraIncludeHosts[key]

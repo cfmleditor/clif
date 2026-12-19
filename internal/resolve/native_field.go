@@ -68,7 +68,7 @@ func (r *Resolver) emptyCollectionField(variable string, line uint32, caller, me
 // the component at path, or "", cached per index generation.
 func (r *Resolver) collectionFieldKind(path, name string) string {
 	o := r.owner()
-	key := pathKey(path) + "\x00" + strings.ToLower(name) + "\x00" + strconv.FormatUint(r.Index.Generation(), 10)
+	key := r.mappingsKey + "\x00" + pathKey(path) + "\x00" + strings.ToLower(name) + "\x00" + strconv.FormatUint(r.Index.Generation(), 10)
 
 	o.mu.RLock()
 	kind, ok := o.collectionFields[key]

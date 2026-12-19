@@ -11,6 +11,10 @@
 - **Function-argument SSRF tracking in `SSRF_CFHTTP` and new opt-in `SSRF_CFHTTP_ARG`.** `SSRF_CFHTTP` now follows function arguments (including local variable chains like `var target = trim(arguments.api_url) & "/"`) when they control `<cfhttp>` scheme/host in `remote` functions or components matching `SSRFChecker.requestReachableComponents` (for dynamic dispatch), while skipping fixed `https://host/...` prefixes. Added opt-in `SSRF_CFHTTP_ARG` (`WARNING`) for reviewing public function arguments in unconfigured components.
 - **Context-aware XSS encoding checks (`XSS_WRONG_ENCODING_CONTEXT`, `LEGACY_XSS_ENCODER`) and partial-expression fix in `XSS_UNESCAPED_OUTPUT`.** `XSS_UNESCAPED_OUTPUT` now masks only the wrapped call span so partially-encoded expressions like `#encodeForHTML(url.a) & url.b#` still flag unescaped sibling references. Added opt-in `XSS_WRONG_ENCODING_CONTEXT` (`WARNING`) to flag mismatched ESAPI/legacy encoders across `<script>`, `<style>`, `on*` event handlers, URL query parameters, unquoted/single-quoted attributes, and HTML body, plus opt-in `LEGACY_XSS_ENCODER` (`INFO`) for migrating `htmlEditFormat`/`htmlCodeFormat`/`jsStringFormat`/`urlEncodedFormat` to ESAPI `encodeFor*`.
 
+### Fixed
+
+- **Deterministic `UNRESOLVED` lint and batch resolution across parallel runs (#642).** `NativeRunner` now defers `UNRESOLVED` declaration-count settlement until every file in the batch has been scanned and any background `parseCallers` prefetch workers have drained (`WaitPrefetch`), matching `clif unresolved`. Also prevented reentrant `handlerParse` plain parses from poisoning shared caches (`argCache`, `returnCache`, `funcLookups`, `includerCache`, `ownedKeys`, `keyPrefixes`, `lazyGetters`), ran `parseCallers` inline inside active handler parses, added missing `ctx.callers` and caller-view `mappingsKey` cache-key dimensions, filtered stubs and `.cfm` templates before declaration-count thresholds, and removed Go map-order leaks in `includeGraph`, `EffectiveMappings`, `callbackSlot`, and producer `query` evaluation.
+
 ## [0.9.6]
 
 ### Fixed

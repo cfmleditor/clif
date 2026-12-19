@@ -100,6 +100,8 @@ func (r *Resolver) classifyPending(call *parser.CallSite, reason string, opt Cla
 // the rule that decided it ("" for Unresolved). Call it once the run has
 // indexed everything it will.
 func (p *Pending) Settle(r *Resolver) (v Verdict, rule string) {
+	r.WaitPrefetch()
+
 	in := classifyInput{call: &p.call, reason: p.reason}
 
 	for _, s := range p.slots {

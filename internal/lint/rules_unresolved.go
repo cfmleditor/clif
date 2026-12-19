@@ -18,6 +18,11 @@ type UnresolvedFinding struct {
 	Column   int
 	Message  string
 	Function string
+	// Pending, when non-nil, defers whether this finding is kept until the
+	// batch run finishes scanning every file (WaitPrefetch + Pending.Settle).
+	// It returns true when the call is still unresolved against the finished
+	// index.
+	Pending func() bool
 }
 
 // UnresolvedChecker reports the unresolved calls in one file's content. It is
@@ -54,18 +59,34 @@ func checkUnresolved(fc *FileContext) []report.Issue {
 	out := make([]report.Issue, 0, len(findings))
 
 	for _, f := range findings {
-		out = append(out, report.Issue{
-			Message: f.Message,
-			Locations: []report.Location{{
-				File:     fc.Path,
-				FileName: filepath.Base(fc.Path),
-				Line:     f.Line,
-				Column:   f.Column,
-				Message:  f.Message,
-				Function: f.Function,
-			}},
-		})
+		if f.Pending != nil {
+			if fc.deferPending {
+				fc.pendingUnresolved = append(fc.pendingUnresolved, f)
+
+				continue
+			}
+
+			if !f.Pending() {
+				continue
+			}
+		}
+
+		out = append(out, unresolvedFindingIssue(fc.Path, f))
 	}
 
 	return out
+}
+
+func unresolvedFindingIssue(filePath string, f UnresolvedFinding) report.Issue {
+	return report.Issue{
+		Message: f.Message,
+		Locations: []report.Location{{
+			File:     filePath,
+			FileName: filepath.Base(filePath),
+			Line:     f.Line,
+			Column:   f.Column,
+			Message:  f.Message,
+			Function: f.Function,
+		}},
+	}
 }

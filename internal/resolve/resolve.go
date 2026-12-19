@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -364,14 +365,16 @@ func (r *Resolver) effectiveMappings(baseDir string) map[string]string {
 	merged := make(map[string]string, len(appMappings)+len(r.Mappings))
 	maps.Copy(merged, appMappings)
 
-	for key, value := range r.Mappings {
+	for _, key := range slices.Sorted(maps.Keys(r.Mappings)) {
+		norm := strings.Trim(key, "/")
+
 		for existing := range merged {
-			if strings.EqualFold(existing, key) {
+			if strings.EqualFold(strings.Trim(existing, "/"), norm) {
 				delete(merged, existing)
 			}
 		}
 
-		merged[key] = value
+		merged[key] = r.Mappings[key]
 	}
 
 	return merged

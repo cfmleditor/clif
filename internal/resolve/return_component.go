@@ -109,11 +109,13 @@ func (r *Resolver) returnComponentOfCached(fd *parser.FunctionDef, startupVisiti
 	}
 
 	budget := 128
+	reentry := markHandlerReentry()
 	component := r.returnComponentOfWithVisiting(fd, 0, &budget, startupVisiting)
 
-	// Do not cache answers computed under an active startup-visiting set,
-	// because a cycle-broken result depends on which keys were in flight.
-	if len(startupVisiting) > 0 {
+	// Do not cache answers computed under an active startup-visiting set or a
+	// reentrant handler parse, because a cycle-broken result depends on which
+	// keys or files were in flight.
+	if len(startupVisiting) > 0 || reentry.tainted() {
 		return component
 	}
 
@@ -613,8 +615,12 @@ func (r *Resolver) FuncLookup(baseDir string) func(component, funcName string) s
 			return s
 		}
 
+		reentry := markHandlerReentry()
 		answer := lookup(component, funcName)
-		cache.Store(key, answer)
+
+		if !reentry.tainted() {
+			cache.Store(key, answer)
+		}
 
 		return answer
 	}

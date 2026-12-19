@@ -132,3 +132,36 @@ func TestUnresolvedRuleIsOptIn(t *testing.T) {
 		}
 	})
 }
+
+func TestUnresolvedPendingAndUnusedSuppression(t *testing.T) {
+	const page = "<!--- @CFLintIgnore UNRESOLVED --->\n<cfset svc.first() />\n<!--- @CFLintIgnore UNRESOLVED --->\n<cfset svc.second() />\n"
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "page.cfm")
+
+	if err := os.WriteFile(file, []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "test")
+	runner.SetConfigOverrides(ConfigOverrides{
+		Includes: []string{UnresolvedCode, "UNUSED_SUPPRESSION"},
+	})
+	runner.SetUnresolvedChecker(func(_ string, _ []byte) []UnresolvedFinding {
+		return []UnresolvedFinding{
+			// Settles to unresolved: line 1's suppression IS used.
+			{Line: 2, Column: 1, Message: "svc.first", Pending: func() bool { return true }},
+			// Settles to accepted: line 3's suppression is UNUSED.
+			{Line: 4, Column: 1, Message: "svc.second", Pending: func() bool { return false }},
+		}
+	})
+
+	run, err := runner.Lint(context.Background(), []string{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(run.Issues) != 1 || run.Issues[0].ID != "UNUSED_SUPPRESSION" || run.Issues[0].Locations[0].Line != 3 {
+		t.Fatalf("got issues %+v, want 1 UNUSED_SUPPRESSION at line 3", run.Issues)
+	}
+}
