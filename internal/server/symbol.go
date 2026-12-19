@@ -47,10 +47,14 @@ func (s *Server) handleDocumentSymbol(_ context.Context, rawParams []byte) (any,
 		pr = parser.ParseWithOptions(docURI, content, &parser.ParseOptions{Shallow: true})
 	}
 
-	return buildDocumentSymbols(docURI, pr), nil
+	return buildDocumentSymbolsWithFrameworks(docURI, pr, s.effectiveFrameworks()), nil
 }
 
 func buildDocumentSymbols(docURI uri.URI, pr *parser.ParseResult) []protocol.DocumentSymbol {
+	return buildDocumentSymbolsWithFrameworks(docURI, pr, nil)
+}
+
+func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, frameworks []string) []protocol.DocumentSymbol {
 	content := pr.Content
 	lines := parser.NewLineTable(content)
 	columns := newUTF16Columns(content, lines)
@@ -93,6 +97,10 @@ func buildDocumentSymbols(docURI uri.URI, pr *parser.ParseResult) []protocol.Doc
 	}
 
 	if !isComp {
+		if extras := frameworkDocumentSymbols(docURI, pr, lines, frameworks); len(extras) > 0 {
+			return attachFrameworkSymbols(methods, extras)
+		}
+
 		return methods
 	}
 
@@ -126,13 +134,19 @@ func buildDocumentSymbols(docURI uri.URI, pr *parser.ParseResult) []protocol.Doc
 	selRange := offsetRange(content, lines, header.NameStart, header.NameEnd)
 	fullRange := containRange(offsetRange(content, lines, header.Start, header.End), selRange)
 
-	return []protocol.DocumentSymbol{{
+	roots := []protocol.DocumentSymbol{{
 		Name:           componentSymbolName(docURI, header.IsInterface),
 		Kind:           kind,
 		Range:          fullRange,
 		SelectionRange: selRange,
 		Children:       children,
 	}}
+
+	if extras := frameworkDocumentSymbols(docURI, pr, lines, frameworks); len(extras) > 0 {
+		roots = attachFrameworkSymbols(roots, extras)
+	}
+
+	return roots
 }
 
 func componentSymbolName(docURI uri.URI, isInterface bool) string {
