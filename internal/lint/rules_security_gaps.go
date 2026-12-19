@@ -613,62 +613,29 @@ func checkSecretInFormValue(fc *FileContext) []report.Issue {
 func extractHashExprs(val string) []string {
 	var out []string
 
-	n := len(val)
-	for i := 0; i < n; {
+	for i := 0; i < len(val); {
 		if val[i] != '#' {
 			i++
 
 			continue
 		}
 
-		if i+1 < n && val[i+1] == '#' {
+		if i+1 < len(val) && val[i+1] == '#' {
 			i += 2
 
 			continue
 		}
 
-		j := i + 1
-		depth := 0
-
-	hashLoop:
-		for j < n {
-			c := val[j]
-			if c == '"' || c == '\'' {
-				q := c
-				j++
-
-				for j < n && val[j] != q {
-					j++
-				}
-
-				j++
-
-				continue
-			}
-
-			switch {
-			case c == '(':
-				depth++
-			case c == ')' && depth > 0:
-				depth--
-			case c == '#' && depth == 0:
-				break hashLoop
-			}
-
-			j++
+		end, _ := parser.HashExprEnd(val, i)
+		if end < 0 {
+			break
 		}
 
-		if j < n && val[j] == '#' {
-			if expr := strings.TrimSpace(val[i+1 : j]); expr != "" {
-				out = append(out, expr)
-			}
-
-			i = j + 1
-
-			continue
+		if expr := strings.TrimSpace(val[i+1 : end]); expr != "" {
+			out = append(out, expr)
 		}
 
-		break
+		i = end + 1
 	}
 
 	return out

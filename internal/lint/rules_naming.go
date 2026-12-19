@@ -669,7 +669,7 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 	for _, tag := range parser.CFTags(src) {
 		if !tag.Close {
 			txt := tag.Text()
-			forEachHashExpression(txt, func(expr string, off int) { scan(expr, tag.Start+off) })
+			forEachHashExpr(txt, func(expr string, off int) { scan(expr, tag.Start+off) })
 		}
 
 		if strings.EqualFold(tag.Name, "cfoutput") {
@@ -677,7 +677,7 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 			case !tag.Close && !strings.HasSuffix(strings.TrimSpace(tag.Text()), "/>"):
 				outputOpen = tag.Start + len(tag.Text())
 			case tag.Close && outputOpen >= 0 && outputOpen <= tag.Start:
-				forEachHashExpression(src[outputOpen:tag.Start], func(expr string, off int) { scan(expr, outputOpen+off) })
+				forEachHashExpr(src[outputOpen:tag.Start], func(expr string, off int) { scan(expr, outputOpen+off) })
 
 				outputOpen = -1
 			}
@@ -704,61 +704,15 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 	return sites
 }
 
-// forEachHashExpression calls fn with every #...# expression in text and its
-// offset, a ## being a literal hash.
-func forEachHashExpression(text string, fn func(expr string, off int)) {
-	for i := 0; i < len(text); {
-		open := strings.IndexByte(text[i:], '#')
-		if open < 0 {
-			return
-		}
-
-		open += i
-		if open+1 < len(text) && text[open+1] == '#' {
-			i = open + 2
-
-			continue
-		}
-
-		closeRel := strings.IndexByte(text[open+1:], '#')
-		if closeRel < 0 {
-			return
-		}
-
-		if expr := text[open+1 : open+1+closeRel]; strings.TrimSpace(expr) != "" {
-			fn(expr, open+1)
-		}
-
-		i = open + 1 + closeRel + 1
-	}
-}
-
 func extractHashRootIdents(s string) []string {
 	var out []string
 
-	for i := 0; i < len(s); {
-		open := strings.IndexByte(s[i:], '#')
-		if open < 0 {
-			break
-		}
-
-		open += i
-
-		closeRel := strings.IndexByte(s[open+1:], '#')
-		if closeRel < 0 {
-			break
-		}
-
-		expr := s[open+1 : open+1+closeRel]
-		i = open + 1 + closeRel + 1
-
-		sc := parser.NewSourceScanner(expr)
-
-		tok := sc.NextSkipComments()
+	forEachHashExpr(s, func(expr string, _ int) {
+		tok := parser.NewSourceScanner(expr).NextSkipComments()
 		if tok.Kind == parser.TokIdent && !cfmlScopes[strings.ToLower(tok.Value)] {
 			out = append(out, tok.Value)
 		}
-	}
+	})
 
 	return out
 }

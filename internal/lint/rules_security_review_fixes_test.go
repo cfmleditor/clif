@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -619,5 +620,37 @@ u = "https://a.example/x";
 `)
 	if len(got) != 1 || !strings.Contains(got[0], "url.b") {
 		t.Errorf("append source: expected the unsafe url.b, got %v", got)
+	}
+}
+
+// A stray # in markup or jQuery must not pair past the quote after it.
+func TestReviewFix_HashExpressionsAroundStrings(t *testing.T) {
+	for in, want := range map[string]string{
+		`#f("#")#`:                         `f("#")`,
+		`#r.run(a="#url.b#")# x`:           `r.run(a="#url.b#")`,
+		`#f('a', "b#c#")#`:                 `f('a', "b#c#")`,
+		`#feedbackLoop').html(d); $('#b')`: `feedbackLoop').html(d); $('`,
+		`#a').x = '#b`:                     `a').x = '`,
+		`#a (") --->\n<cfset b="#c#">`:     `a (") --->\n<cfset b="`,
+	} {
+		end := hashExprEnd(in, 1)
+		if end < 0 || in[1:end] != want {
+			t.Errorf("hashExprEnd(%q) read to %d, want %q", in, end, want)
+		}
+	}
+}
+
+// A name used only in an expression nested in a string is still used.
+func TestReviewFix_NestedInterpolationCountsAsUse(t *testing.T) {
+	var got []string
+
+	forEachHashExpr(`#concat('?', 'Right(#arguments.col#, #lenFn('#arguments.n#')#)')#`, func(e string, _ int) {
+		got = append(got, e)
+	})
+
+	for _, want := range []string{"arguments.col", "arguments.n"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s was not passed: %q", want, got)
+		}
 	}
 }

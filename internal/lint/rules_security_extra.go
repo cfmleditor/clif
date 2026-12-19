@@ -200,38 +200,7 @@ func scanPoundExprs(body string, baseOffset int, fn func(code string, base int))
 				continue
 			}
 
-			j := i + 1
-			depth := 0
-
-		loopPound:
-			for j < n {
-				c := body[j]
-				if c == '"' || c == '\'' {
-					q := c
-					j++
-
-					for j < n && body[j] != q {
-						j++
-					}
-
-					j++
-
-					continue
-				}
-
-				switch {
-				case c == '(':
-					depth++
-				case c == ')' && depth > 0:
-					depth--
-				case c == '#' && depth == 0:
-					break loopPound
-				}
-
-				j++
-			}
-
-			if j < n && body[j] == '#' {
+			if j, _ := parser.HashExprEnd(body, i); j >= 0 {
 				fn(body[i+1:j], baseOffset+i+1)
 				i = j + 1
 

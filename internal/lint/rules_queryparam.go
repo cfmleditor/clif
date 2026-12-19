@@ -217,91 +217,89 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 // hashExprEnd returns the index of the '#' closing the `#expr#` whose
 // expression starts at start, or -1 when there is none.
 //
-// A '#' inside one of the expression's string literals does not close it:
-// `#helper(value="#arguments.x#")#` is one expression, not the three
-// fragments `helper(value="`, `arguments.x` and `")` that cutting at each
-// '#' gave. When the quotes never balance (text that is not really an
-// expression), it falls back to the next '#', as before.
+// That is the next '#', unless it lies in a string the expression opens, as in
+// `#helper(value="#arguments.x#")#`; then the whole expression is read. A
+// quote that does not follow an operator or an opening bracket is taken for
+// the page's own (`$('#a')`), so a stray '#' in markup pairs as it always did.
 func hashExprEnd(s string, start int) int {
-	if end := scanHashExpr(s, start, 0); end >= 0 {
-		return end
-	}
-
-	if idx := strings.IndexByte(s[start:], '#'); idx >= 0 {
-		return start + idx
-	}
-
-	return -1
-}
-
-// maxHashNesting bounds the `"#..."#..."#"` recursion so pathological input
-// cannot exhaust the stack; real code nests two or three levels at most.
-const maxHashNesting = 16
-
-// scanHashExpr scans a CFML expression from i up to its closing '#', skipping
-// string literals (and the `#expr#` interpolations inside them). It returns
-// that '#”s index, or -1 when the expression does not close cleanly.
-func scanHashExpr(s string, i, depth int) int {
-	if depth > maxHashNesting {
+	next := strings.IndexByte(s[start:], '#')
+	if next < 0 {
 		return -1
 	}
 
-	for i < len(s) {
-		switch c := s[i]; c {
-		case '#':
-			return i
-		case '"', '\'':
-			end := scanHashString(s, i+1, c, depth)
-			if end < 0 {
-				return -1
-			}
+	next += start
 
-			i = end
-		default:
-			i++
+	if splitsString(s[start:next]) {
+		if end, multiline := parser.HashExprEnd(s, start-1); end >= 0 && !multiline && !crossesMarkup(s[start:end]) {
+			return end
 		}
 	}
 
-	return -1
+	return next
 }
 
-// scanHashString scans a string literal opened by quote just before i and
-// returns the index after its closing quote, or -1. A doubled quote is an
-// escaped quote, `##` a literal '#', and `#expr#` an interpolation.
-func scanHashString(s string, i int, quote byte, depth int) int {
-	for i < len(s) {
-		switch c := s[i]; c {
-		case quote:
-			if i+1 < len(s) && s[i+1] == quote {
-				i += 2
+// crossesMarkup reports whether expr runs over a comment's end or a CF tag,
+// which means its opening '#' was not one: it sat in a comment, say.
+func crossesMarkup(expr string) bool {
+	return strings.Contains(expr, "--->") || parser.IndexFold(expr, "<cf") >= 0 || parser.IndexFold(expr, "</cf") >= 0
+}
 
-				continue
+// splitsString reports whether expr ends inside a string that an expression
+// could have opened: one after an operator, a comma or an opening bracket.
+func splitsString(expr string) bool {
+	var quote, before byte
+
+	opened := false
+
+	for i := range len(expr) {
+		switch c := expr[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
 			}
-
-			return i + 1
-		case '#':
-			if i+1 < len(s) && s[i+1] == '#' {
-				i += 2
-
-				continue
-			}
-
-			end := scanHashExpr(s, i+1, depth+1)
-			if end < 0 {
-				return -1
-			}
-
-			i = end + 1
-		case '\n':
-			// A string literal left open to the end of the line is an
-			// apostrophe in SQL text, not a string: give up and fall back.
-			return -1
-		default:
-			i++
+		case c == '"' || c == '\'':
+			quote, opened = c, strings.IndexByte("([{,=&?:+", before) >= 0
+		case !lex.IsRegexpSpace(c):
+			before = c
 		}
 	}
 
-	return -1
+	return quote != 0 && opened
+}
+
+// forEachHashExpr calls fn with each #...# expression in text and its offset, a
+// ## being a literal hash. Expressions inside an expression's strings are
+// passed too, after it: callers tokenise what they are given, and would not
+// look inside a string.
+func forEachHashExpr(text string, fn func(expr string, off int)) {
+	for i := 0; i < len(text); {
+		open := strings.IndexByte(text[i:], '#')
+		if open < 0 {
+			return
+		}
+
+		open += i
+		if open+1 < len(text) && text[open+1] == '#' {
+			i = open + 2
+
+			continue
+		}
+
+		end := hashExprEnd(text, open+1)
+		if end < 0 {
+			return
+		}
+
+		if expr := text[open+1 : end]; strings.TrimSpace(expr) != "" {
+			fn(expr, open+1)
+
+			if strings.IndexByte(expr, '#') >= 0 {
+				forEachHashExpr(expr, func(inner string, off int) { fn(inner, open+1+off) })
+			}
+		}
+
+		i = end + 1
+	}
 }
 
 func isQueryTagStart(c byte) bool {

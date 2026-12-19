@@ -360,25 +360,10 @@ func scanHashXSS(fc *FileContext, body string, baseOffset int) []report.Issue {
 	var out []report.Issue
 
 	n := len(body)
-	commentDepth := 0
 
 	for i := 0; i < n; {
 		if strings.HasPrefix(body[i:], "<!---") {
-			commentDepth++
-			i += 5
-
-			continue
-		}
-
-		if commentDepth > 0 {
-			if strings.HasPrefix(body[i:], "--->") {
-				commentDepth--
-				i += 4
-
-				continue
-			}
-
-			i++
+			i = parser.SkipCFMLComment(body, i)
 
 			continue
 		}
@@ -390,12 +375,7 @@ func scanHashXSS(fc *FileContext, body string, baseOffset int) []report.Issue {
 				continue
 			}
 
-			j := i + 1
-			for j < n && body[j] != '#' && body[j] != '\n' {
-				j++
-			}
-
-			if j < n && body[j] == '#' {
+			if j := hashExprEnd(body, i+1); j >= 0 && !strings.Contains(body[i:j], "\n") {
 				expr := body[i+1 : j]
 
 				masked := maskSafeWrapperCalls(expr, xssSafeWrappers)

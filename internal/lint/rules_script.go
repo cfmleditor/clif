@@ -97,41 +97,11 @@ func scanHashExprsForCall(fc *FileContext, text string, baseOffset int, fnName, 
 
 	var out []report.Issue
 
-	for i := 0; i < len(text); {
-		if strings.HasPrefix(text[i:], "<!---") {
-			if end := strings.Index(text[i+5:], "--->"); end >= 0 {
-				i += 5 + end + 4
-
-				continue
-			}
-
-			return out
-		}
-
-		if text[i] != '#' {
-			i++
-
-			continue
-		}
-
-		if i+1 < len(text) && text[i+1] == '#' {
-			i += 2
-
-			continue
-		}
-
-		closeRel := strings.IndexByte(text[i+1:], '#')
-		if closeRel < 0 {
-			return out
-		}
-
-		expr := text[i+1 : i+1+closeRel]
+	forEachHashExpr(parser.BlankCFMLComments(text), func(expr string, off int) {
 		if parser.IndexFold(expr, fnName) >= 0 {
-			out = append(out, scanScriptTextForCall(fc, expr, baseOffset+i+1, fnName, msg)...)
+			out = append(out, scanScriptTextForCall(fc, expr, baseOffset+off, fnName, msg)...)
 		}
-
-		i += closeRel + 2
-	}
+	})
 
 	return out
 }

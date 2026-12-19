@@ -110,7 +110,7 @@ func scanXSSOutputContexts(fc *FileContext, body string) []report.Issue {
 	for i < n {
 		// CFML comment <!--- ... --->
 		if strings.HasPrefix(body[i:], "<!---") {
-			i = skipCFMLComment(body, i)
+			i = parser.SkipCFMLComment(body, i)
 
 			continue
 		}
@@ -175,74 +175,14 @@ type xssScanState struct {
 	inStyle       bool
 }
 
-func skipCFMLComment(body string, start int) int {
-	n := len(body)
-	depth := 1
-	i := start + 5
-
-	for i < n && depth > 0 {
-		switch {
-		case strings.HasPrefix(body[i:], "<!---"):
-			depth++
-			i += 5
-		case strings.HasPrefix(body[i:], "--->"):
-			depth--
-			i += 4
-		default:
-			i++
-		}
-	}
-
-	return i
-}
-
+// readHashInterp reads the `#expr#` opening at body[start], on one line.
 func readHashInterp(body string, start int) (string, int, bool) {
-	n := len(body)
-	j := start + 1
-	depth := 0
-
-	for j < n {
-		c := body[j]
-		if c == '\n' {
-			return "", start + 1, false
-		}
-
-		if c == '"' || c == '\'' {
-			q := c
-			j++
-
-			for j < n && body[j] != '\n' {
-				if body[j] == q {
-					if j+1 < n && body[j+1] == q {
-						j += 2
-
-						continue
-					}
-
-					j++
-
-					break
-				}
-
-				j++
-			}
-
-			continue
-		}
-
-		switch {
-		case c == '(':
-			depth++
-		case c == ')' && depth > 0:
-			depth--
-		case c == '#' && depth == 0:
-			return body[start+1 : j], j + 1, true
-		}
-
-		j++
+	end, _ := parser.HashExprEnd(body, start)
+	if end < 0 || strings.Contains(body[start:end], "\n") {
+		return "", start + 1, false
 	}
 
-	return "", start + 1, false
+	return body[start+1 : end], end + 1, true
 }
 
 // scanXSSMarkupTag handles `<tag ...>` or `</tag>` while tracking <cfoutput>,

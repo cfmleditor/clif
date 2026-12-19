@@ -12,8 +12,6 @@ right. "How it reads" comes from reading the code; only the jobs marked "Pinned"
 | Input | Answers | Which is right |
 |---|---|---|
 | `"#f("x")#"` | three readers take the whole string, three stop at the inner quote | the whole string, in CFML |
-| `"a#b" x` (unpaired `#`) | `readCFMLStringEnd` runs past the closing quote, `scanHashString` gives up | the others stop at the quote |
-| `#f("#")#` | `forEachHashExpression` cuts it at the quoted `#` | the whole expression |
 | `("#g(")")#")` | all four paren readers close at the inner `)` | none is right |
 | `(a /* ) */ b)`, `// )`, `<!--- ) --->` | all four close inside the comment | none is right |
 | `<cfset k="#f("a>b")#">` | only `parser.CFTagEnd` reaches the real `>` | the parser |
@@ -22,6 +20,9 @@ right. "How it reads" comes from reading the code; only the jobs marked "Pinned"
 | `name=v/`, `name=v>` | lint keeps the `/` or `>` | the parser |
 | `name` (no value) | the parser answers `""`, as for unset; lint answers not found | same |
 | `a.name="c" name="d"` | lint reads `c`, the parser `d` | `d` |
+
+Step 3 moved the CFML string, `#...#` and comment readers onto `parser.CFMLStringEnd`,
+`parser.HashExprEnd` and `parser.SkipCFMLComment`; the function count above is step 1's.
 
 ## What this means for the later steps
 
@@ -34,15 +35,11 @@ right. "How it reads" comes from reading the code; only the jobs marked "Pinned"
 
 ## 1. Where a CFML or JavaScript string ends
 
-Pinned: `TestScannersWhereAStringEnds`, against `parser.Scanner`. `lex.ClosingQuote` already exists.
+Pinned: `TestScannersWhereAStringEnds`, against `parser.Scanner` and `parser.CFMLStringEnd`.
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
 | `skipQuoted` | `rules_queryparam_safe.go` | Doubled quote escapes. `#...#` is not read. | `closesAtEnd`, `rhsAt`, `safeBuiltinValue`, `safeExpr` and 2 more |
-| `readCFMLStringEnd` | `rules_scope.go` | Doubled quote, `##`, and `#...#` with strings inside. An unpaired `#` runs on past the closing quote. | `scanCFMLScriptTokens`, `skipHashExprInString` |
-| `skipHashExprInString` | `rules_scope.go` | The `#...#` half of the above. | `appendHashExprs`, `forEachStringHashExpr`, `readCFMLStringEnd`, `scanHashExprsInRange` and 1 more |
-| `scanHashString` | `rules_queryparam.go` | As `readCFMLStringEnd`, but gives up at a line end or an unpaired `#`. | `scanHashExpr` |
-| `scanHashExpr` | `rules_queryparam.go` | The `#...#` half of the above. | `hashExprEnd`, `scanHashString` |
 | `jsLiteral` | `rules_security_jslex.go` | JavaScript: backslash escapes, ends at the line end unless a template literal. | `scanScriptStrings` |
 | `skipJSString` | `rules_security_gaps.go` | JavaScript: backslash escapes, runs across lines. | `hasTernary`, `jsStringBytes`, `readJSBalancedParens`, `scanJSWindowOpen` |
 | `isInsideStringLiteral` | `rules_security.go` | Walks from the start to say whether an offset is quoted. No `#...#`. | `hasSafeWrapper`, `maskSafeWrapperCalls` |
@@ -55,7 +52,6 @@ Pinned: `TestScannersWhereACommentEnds`. `parser.CFMLCommentEnd` is the grammar'
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
-| `skipCFMLComment` | `rules_security_xss.go` | Nested `<!--- --->`. Agrees with `parser.SkipCFMLComment` on every pinned case. | `scanXSSOutputContexts` |
 | `findNextQuoteOrComment` | `rules_scope.go` | Finds `"`, `'`, `//`, `/*` or `<!---`. | `scanCFMLScriptTokens` |
 | `scanCFMLScriptTokens` | `rules_scope.go` | `parser.Scanner` tokens, with its own string and comment handling around them. | `checkIfWithoutBraces`, `scanScriptBodyScopeDepth`, `scriptBlockSegments` |
 | `opensBlockComment` | `rules_security_jslex.go` | JavaScript `/*`, not after a backslash and only when closed. | `jsStringBytes`, `scanScriptStrings` |
@@ -81,23 +77,24 @@ Pinned: `TestScannersWhereAParenCloses`. None of the four reads comments or `#..
 
 ## 4. `#...#` in text
 
-Pinned: `TestScannersWhatIsInterpolated`. The four with nothing to say about strings end a span at the next `#`, so `#f("#")#` is cut short.
+Pinned: `TestScannersWhatIsInterpolated`. `parser.HashExprEnd` reads an expression; `hashExprEnd` is lint's tolerant use of it for text where a `#` may be a stray.
 
 | Function | File | How it reads | Callers |
 |---|---|---|---|
-| `forEachHashExpression` | `rules_naming.go` | Next `#`; skips `##`. | `collectVarNameSites` |
-| `extractHashRootIdents` | `rules_naming.go` | Next `#`; does not skip `##`. | `collectVarNameSites` |
-| `scanHashInterpolationsForUnused` | `rules_unused.go` | Next `#`; skips `##`. | `analyzeFuncUnused`, `scanScriptForUnused` |
-| `scanHashForTargets` | `rules_workspace.go` | Next `#`; skips `##`. | `collectPrivateMethodRefs` |
-| `scanHashExprsForCall` | `rules_script.go` | Next `#`; skips `##` and comments (not nested). | `findScriptCalls` |
-| `scanHashXSS` | `rules_security.go` | Next `#` on the line; nested comments. | `checkXSSUnescapedOutput` |
-| `extractHashExprs` | `rules_security_gaps.go` | Skips strings (no doubled quote) and counts parentheses. | `checkSecretInFormValue`, `scanSSRFCHttp` |
-| `scanPoundExprs` | `rules_security_extra.go` | As `extractHashExprs`, stepping over `<cf...>` tags to the first `>`. | `collectCodeCalls` |
-| `readHashInterp` | `rules_security_xss.go` | As `extractHashExprs`, on one line, with doubled quotes. | `scanAttrValueForXSS`, `scanXSSOutputContexts` |
-| `forEachStringHashExpr` | `rules_scope.go` | Uses `skipHashExprInString`. | `checkGlobalVar`, `scanGlobalVarScript`, `scanScriptBodyScopeDepth` |
-| `appendHashExprs` | `rules_structure.go` | Uses `skipHashExprInString`. | `globalVarTagPieces` |
-| `scanHashExprsInRange` | `rules_scope.go` | Uses `skipHashExprInString`. | `scanCFTagForScope`, `scanCustomTagForScope` |
-| `scanTagHashesForScope` | `rules_scope.go` | Uses `skipHashExprInString`, inside `<cfoutput>` only. | `analyzeCFMScope` |
+| `forEachHashExpr` | `rules_queryparam.go` | Every expression in a text, nested ones included, by `hashExprEnd`. | the name and call collectors |
+| `hashExprEnd` | `rules_queryparam.go` | The next `#`, or `parser.HashExprEnd` when that would split a string the expression opens. | `forEachHashExpr`, the query rules, `scanHashXSS` |
+| `extractHashRootIdents` | `rules_naming.go` | Uses `forEachHashExpr`. | `collectVarNameSites` |
+| `scanHashInterpolationsForUnused` | `rules_unused.go` | Uses `forEachHashExpr`. | `analyzeFuncUnused`, `scanScriptForUnused` |
+| `scanHashForTargets` | `rules_workspace.go` | Uses `forEachHashExpr`. | `collectPrivateMethodRefs` |
+| `scanHashExprsForCall` | `rules_script.go` | Uses `forEachHashExpr`, comments blanked. | `findScriptCalls` |
+| `scanHashXSS` | `rules_security.go` | Uses `hashExprEnd`, one line. | `checkXSSUnescapedOutput` |
+| `extractHashExprs` | `rules_security_gaps.go` | Uses `parser.HashExprEnd`. | `checkSecretInFormValue`, `scanSSRFCHttp` |
+| `scanPoundExprs` | `rules_security_extra.go` | Uses `parser.HashExprEnd`, stepping over `<cf...>` tags to the first `>`. | `collectCodeCalls` |
+| `readHashInterp` | `rules_security_xss.go` | Uses `parser.HashExprEnd`, on one line. | `scanAttrValueForXSS`, `scanXSSOutputContexts` |
+| `forEachStringHashExpr` | `rules_scope.go` | Uses `parser.HashExprEnd`. | `checkGlobalVar`, `scanGlobalVarScript`, `scanScriptBodyScopeDepth` |
+| `appendHashExprs` | `rules_structure.go` | Uses `parser.HashExprEnd`. | `globalVarTagPieces` |
+| `scanHashExprsInRange` | `rules_scope.go` | Uses `parser.HashExprEnd`. | `scanCFTagForScope`, `scanCustomTagForScope` |
+| `scanTagHashesForScope` | `rules_scope.go` | Uses `parser.HashExprEnd`, inside `<cfoutput>` only. | `analyzeCFMScope` |
 
 ## 5. Tags and attributes
 
