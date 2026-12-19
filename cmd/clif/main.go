@@ -268,6 +268,20 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 	restart, reload := reloadRequests(func() bool { return ct.Count() == 1 })
 	srv.RequestRestart = restart
 
+	// This editor's session ends when it sends exit or closes stdin, which
+	// ever comes first, and is counted out once. Exit cannot wait for stdin:
+	// closing a pipe does not wake a read blocked on it, so an editor that
+	// sent exit and waited for the process kept the daemon for good.
+	var endSession sync.Once
+
+	end := func() {
+		endSession.Do(func() {
+			srv.StopDiagnostics()
+			ct.Remove()
+		})
+	}
+	srv.OnExit = func(int) { end() }
+
 	conn.Go(ctx, srv.Handler())
 
 	go func() {
@@ -279,8 +293,7 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 			<-conn.Done()
 		}
 
-		srv.StopDiagnostics()
-		ct.Remove()
+		end()
 	}()
 
 	go func() {
@@ -317,11 +330,30 @@ func runStandalone(log cflog.Logger) {
 	restart, reload := reloadRequests(func() bool { return true })
 	srv.RequestRestart = restart
 
+	// Exit ends the process with the protocol's code, without waiting for the
+	// editor to close stdin.
+	exited := make(chan int, 1)
+	srv.OnExit = func(code int) {
+		select {
+		case exited <- code:
+		default:
+		}
+	}
+
 	conn.Go(context.Background(), srv.Handler())
 
 	select {
 	case <-conn.Done():
 		srv.StopDiagnostics()
+
+		// A supervisor closes the stream as soon as it has passed exit on,
+		// which can end it before OnExit runs: the code is still exit's.
+		if code, ok := srv.ExitCode(); ok {
+			os.Exit(code)
+		}
+	case code := <-exited:
+		srv.StopDiagnostics()
+		os.Exit(code)
 	case <-reload:
 		srv.StopDiagnostics()
 		os.Exit(supervise.ExitReload)

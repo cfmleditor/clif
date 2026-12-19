@@ -834,3 +834,16 @@ are a whole second workspace, and putting them in the shared `testdata/` changed
 what the repo-wide scans find — `TestReachabilityDoesNotFollowContains` failed
 on the fixture `Application.cfc`'s `onRequestStart`, correctly, because a second
 application had appeared in the tree it walks.
+
+## Ending a session
+
+The `exit` handler runs on jsonrpc2's read goroutine, before end-of-stream is read, and closing the
+connection neither closes stdin nor wakes a blocked read, so the handler alone cannot end the
+process. It records the code the spec asks for (0 after `shutdown`, 1 without; `Server.ExitCode`)
+and calls `Server.OnExit` in a goroutine. `runStandalone` exits with that code (also when the
+supervisor's stdin close wins the race to `conn.Done`), `runDaemon` removes the stdio client from
+the `ConnTracker`, and `daemon.Serve` closes that socket client's connection. A proxied editor's
+`exit` reaches only the daemon, so `daemon.Proxy` watches the editor's stream for it (`exitWatch`)
+and returns 0 when the daemon then closes, rather than `ErrDaemonGone`. Tests:
+`TestExitEndsTheSessionWithTheProtocolsCode`, `TestServeEndsASessionOnItsExit`,
+`TestProxyEndsCleanlyOnTheEditorsExit`, `TestExitWatchFindsTheExitNotification`.

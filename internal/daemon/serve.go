@@ -125,6 +125,11 @@ func Serve(ctx context.Context, sockPath string, log cflog.Logger, idx *index.In
 			defer srv.StopDiagnostics()
 
 			settings.Apply(srv)
+
+			// Exit ends this editor's session: closing the socket wakes the
+			// read loop, and the daemon serves the others on.
+			srv.OnExit = func(int) { _ = c.Close() }
+
 			conn.Go(ctx, srv.Handler())
 
 			select {
