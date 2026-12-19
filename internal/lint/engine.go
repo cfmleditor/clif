@@ -317,7 +317,7 @@ func (fc *FileContext) Text() string {
 // (preserving offsets and line breaks), cached once per file.
 func (fc *FileContext) BlankedText() string {
 	fc.blankedOnce.Do(func() {
-		fc.blanked = parser.BlankCFMLComments(fc.Text())
+		fc.blanked = blankComments(fc.Regions(), fc.Text())
 	})
 
 	return fc.blanked

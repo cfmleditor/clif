@@ -41,6 +41,9 @@ type LineSuppressions struct {
 	// blanked, made when a directive first needs a closing tag.
 	src  string
 	code []string
+	// path is the file's, which settles how its regions are read; "" is read
+	// as a .cfm template.
+	path string
 }
 
 // Directives returns the parsed suppression directives in source order.
@@ -356,7 +359,7 @@ func lineStart(lines []string, n int) int {
 // codeLines is the lines of src with its CFML comments blanked.
 func (s *LineSuppressions) codeLines() []string {
 	if s.code == nil {
-		s.code = strings.Split(parser.BlankCFMLComments(s.src), "\n")
+		s.code = strings.Split(blankComments(classifyRegions(s.path, s.src), s.src), "\n")
 	}
 
 	return s.code
