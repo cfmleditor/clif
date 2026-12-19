@@ -48,17 +48,14 @@ func scanScriptBody(body string, base int, js bool, want func(string) bool, out 
 // a quote misread (in a regular expression, say) costs no more than that.
 func scanScriptStrings(body string, base int, js bool, want func(string) bool, out *[]markupTag) {
 	for i := 0; i < len(body); {
-		c := body[i]
-		rest := body[i:]
+		if next := jsComment(body, i, js); next > i {
+			i = next
 
-		switch {
-		case strings.HasPrefix(rest, "<!---"):
-			i = skipPast(body, i+5, "--->")
-		case opensBlockComment(body, i):
-			i = skipPast(body, i+2, "*/")
-		case js && strings.HasPrefix(rest, "//"):
-			i = skipPast(body, i+2, "\n")
-		case c == '"' || c == '\'' || c == '`':
+			continue
+		}
+
+		switch c := body[i]; {
+		case isJSQuote(c):
 			from, to, next := jsLiteral(body, i)
 			scanMarkupTagsInChunk(body[from:to], base+from, want, out, scriptStringChunk)
 
@@ -83,6 +80,88 @@ func skipPast(s string, from int, end string) int {
 	}
 
 	return len(s)
+}
+
+// jsComment is the offset past the comment opening at body[i] of a script or
+// style body, or i when none does. A CFML comment counts: the server removes
+// it. lineComments is false for CSS, which has no `//`.
+func jsComment(body string, i int, lineComments bool) int {
+	switch {
+	case strings.HasPrefix(body[i:], "<!---"):
+		return skipPast(body, i+5, "--->")
+	case opensBlockComment(body, i):
+		return skipPast(body, i+2, "*/")
+	case lineComments && strings.HasPrefix(body[i:], "//"):
+		return skipPast(body, i+2, "\n")
+	default:
+		return i
+	}
+}
+
+func isJSQuote(c byte) bool { return c == '"' || c == '\'' || c == '`' }
+
+// jsCode is a JavaScript body with its comments, and the text of its string
+// literals, blanked: quotes and line breaks stay, so offsets hold, and what is
+// left can be searched and its brackets matched as code.
+func jsCode(body string) string {
+	out := []byte(body)
+	blank := func(from, to int) {
+		for k := from; k < to; k++ {
+			if out[k] != '\n' && out[k] != '\r' {
+				out[k] = ' '
+			}
+		}
+	}
+
+	for i := 0; i < len(body); {
+		if next := jsComment(body, i, true); next > i {
+			blank(i, next)
+			i = next
+
+			continue
+		}
+
+		if isJSQuote(body[i]) {
+			from, to, next := jsLiteral(body, i)
+			blank(from, to)
+
+			i = next
+
+			continue
+		}
+
+		i++
+	}
+
+	return string(out)
+}
+
+// jsStringBytes marks the bytes of a script body that lie in a string or
+// template literal. A misreading only changes which `<` the plain reading
+// takes for comparisons; the string reading still sees those in strings.
+func jsStringBytes(body string) []bool {
+	in := make([]bool, len(body))
+
+	for i := 0; i < len(body); {
+		if next := jsComment(body, i, true); next > i {
+			i = next
+
+			continue
+		}
+
+		if isJSQuote(body[i]) {
+			_, _, next := jsLiteral(body, i)
+			for ; i < next; i++ {
+				in[i] = true
+			}
+
+			continue
+		}
+
+		i++
+	}
+
+	return in
 }
 
 // opensBlockComment reports whether a comment opens at body[i]. One after a

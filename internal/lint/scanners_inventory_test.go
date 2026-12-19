@@ -38,7 +38,6 @@ var stringReaders = []reader{
 
 		return upTo(s, next)
 	}},
-	{"skipJSString", func(s string) string { return upTo(s, skipJSString(s, 0)) }},
 	{"parser.Scanner", func(s string) string {
 		t := parser.NewScriptScanner(s).Next()
 
@@ -71,7 +70,7 @@ var parenReaders = []reader{
 		return unclosed
 	}},
 	{"readJSBalancedParens", func(s string) string {
-		if _, at, ok := readJSBalancedParens(s, 0); ok {
+		if _, at, ok := readJSBalancedParens(jsCode(s), 0); ok {
 			return s[:at+1]
 		}
 
@@ -171,14 +170,14 @@ func pin(t *testing.T, readers []reader, cases []pinned) {
 
 func TestScannersWhereAStringEnds(t *testing.T) {
 	pin(t, stringReaders, []pinned{
-		{"\"a\" x", []string{"\"a\"", "\"a\"", "\"a\"", "\"a\"", "\"a\""}},
-		{"'a''b' x", []string{"'a''b'", "'a''b'", "'a'", "'a'", "'a''b'"}},
-		{"\"a##b\" x", []string{"\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\""}},
-		{"\"#f(\"x\")#\" x", []string{"\"#f(\"x\")#\"", "\"#f(\"", "\"#f(\"", "\"#f(\"", "\"#f(\"x\")#\""}},
-		{"\"a\\\"b\" x", []string{"\"a\\\"", "\"a\\\"", "\"a\\\"b\"", "\"a\\\"b\"", "\"a\\\""}},
-		{"\"two\nlines\" x", []string{"\"two\nlines\"", "\"two\nlines\"", "\"two", "\"two\nlines\"", "\"two\nlines\""}},
-		{"\"a#b\" x", []string{"\"a#b\"", "\"a#b\"", "\"a#b\"", "\"a#b\"", "\"a#b\""}},
-		{"\"open", []string{"-", "-", "\"open", "\"open", "\"open"}},
+		{"\"a\" x", []string{"\"a\"", "\"a\"", "\"a\"", "\"a\""}},
+		{"'a''b' x", []string{"'a''b'", "'a''b'", "'a'", "'a''b'"}},
+		{"\"a##b\" x", []string{"\"a##b\"", "\"a##b\"", "\"a##b\"", "\"a##b\""}},
+		{"\"#f(\"x\")#\" x", []string{"\"#f(\"x\")#\"", "\"#f(\"", "\"#f(\"", "\"#f(\"x\")#\""}},
+		{"\"a\\\"b\" x", []string{"\"a\\\"", "\"a\\\"", "\"a\\\"b\"", "\"a\\\""}},
+		{"\"two\nlines\" x", []string{"\"two\nlines\"", "\"two\nlines\"", "\"two", "\"two\nlines\""}},
+		{"\"a#b\" x", []string{"\"a#b\"", "\"a#b\"", "\"a#b\"", "\"a#b\""}},
+		{"\"open", []string{"-", "-", "\"open", "\"open"}},
 	})
 }
 
@@ -187,9 +186,9 @@ func TestScannersWhereAParenCloses(t *testing.T) {
 		{"(a(b)) x", []string{"(a(b))", "(a(b))", "(a(b))", "(a(b))"}},
 		{"(f(\")\")) x", []string{"(f(\")\"))", "(f(\")\"))", "(f(\")\"))", "(f(\")\"))"}},
 		{"(\"#g(\")\")#\") x", []string{"(\"#g(\")\")#\")", "(\"#g(\")\")#\")", "(\"#g(\")", "(\"#g(\")"}},
-		{"(a /* ) */ b) x", []string{"(a /* ) */ b)", "(a /* ) */ b)", "(a /* ) */ b)", "(a /* )"}},
-		{"(a // )\n b) x", []string{"(a // )\n b)", "(a // )\n b)", "(a // )\n b)", "(a // )"}},
-		{"(a <!--- ) ---> b) x", []string{"(a <!--- ) ---> b)", "(a <!--- ) ---> b)", "(a <!--- ) ---> b)", "(a <!--- )"}},
+		{"(a /* ) */ b) x", []string{"(a /* ) */ b)", "(a /* ) */ b)", "(a /* ) */ b)", "(a /* ) */ b)"}},
+		{"(a // )\n b) x", []string{"(a // )\n b)", "(a // )\n b)", "(a // )\n b)", "(a // )\n b)"}},
+		{"(a <!--- ) ---> b) x", []string{"(a <!--- ) ---> b)", "(a <!--- ) ---> b)", "(a <!--- ) ---> b)", "(a <!--- ) ---> b)"}},
 		{"(`)`) x", []string{"(`)", "(`)", "(`)", "(`)`)"}},
 		{"('a\\')') x", []string{"('a\\')", "('a\\')", "('a\\')", "('a\\')')"}},
 	})
