@@ -456,8 +456,23 @@ func DefaultStubCacheDir() string {
 // under the shared temporary directory could be prepared by someone else, with
 // a link to a file of the user's where a stub would be written, so that name is
 // used only while it is a directory of this user's that no one else can open.
-// Otherwise one is made for this process.
-var privateStubDir = sync.OnceValue(newPrivateStubDir)
+// Otherwise one is made for this process. It is checked each time it is asked
+// for, as a temporary directory may be cleared under a long-running server.
+func privateStubDir() string {
+	privateStubs.Lock()
+	defer privateStubs.Unlock()
+
+	if privateStubs.dir == "" || !ownDir(privateStubs.dir) {
+		privateStubs.dir = newPrivateStubDir()
+	}
+
+	return privateStubs.dir
+}
+
+var privateStubs struct {
+	sync.Mutex
+	dir string
+}
 
 func newPrivateStubDir() string {
 	dir := filepath.Join(os.TempDir(), "clif-stubs-"+strconv.Itoa(os.Getuid()))
@@ -512,7 +527,9 @@ func MaterializeStub(p, cacheRoot string) (string, bool) {
 		return dst, os.Chmod(dst, 0o400) == nil
 	}
 
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+	// Only this user's: the stand-in directory is refused if others can open
+	// it, and this may be what creates it again.
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", false
 	}
 
