@@ -1196,6 +1196,14 @@ func (s *Server) handleDidChangeWorkspaceFolders(_ context.Context, rawParams []
 	return nil, nil
 }
 
+// recoverPanic, deferred, records a panic on a goroutine the request handler's
+// recovery does not cover, such as a timer's.
+func (s *Server) recoverPanic(label string) {
+	if r := recover(); r != nil {
+		cflog.Recovered(s.log, "goroutine panic", r, cflog.String("label", label))
+	}
+}
+
 // safeGo runs fn in a goroutine with panic recovery.
 func (s *Server) safeGo(label string, fn func()) {
 	go func() {
