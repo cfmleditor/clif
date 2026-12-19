@@ -1203,6 +1203,7 @@ func checkUnsafeXMLParse(fc *FileContext) []report.Issue {
 			}
 
 			classLower := strings.ToLower(strings.TrimSpace(class))
+
 			guarded := noDoctype || noExternal && slices.Contains(externalAccessFactories, classLower)
 			if !guarded && slices.Contains(unsafeJavaXMLFactories, classLower) {
 				msg := fmt.Sprintf("Potential XXE: Java XML factory %q instantiated without disabling DOCTYPE declarations (disallow-doctype-decl).", class)

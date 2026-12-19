@@ -1,6 +1,7 @@
 package formatter
 
 import (
+	"bytes"
 	"testing"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -20,7 +21,7 @@ func TestReviewPreformatSurvivesAReparseTimeout(t *testing.T) {
 		defer owned.Close()
 	}
 
-	if got != tree || string(out) != string(src) {
+	if got != tree || !bytes.Equal(out, src) {
 		t.Errorf("source %q with tree %v", out, got != nil)
 	}
 }

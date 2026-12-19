@@ -518,6 +518,7 @@ func (s *LineSuppressions) recordDirectives(line int, codes []string, targetTag 
 	for _, code := range codes {
 		if i, ok := s.at[lineCode{line, code}]; ok {
 			d := &s.directives[i]
+
 			if targetTag != "" && d.TargetTag == "" {
 				d.TargetTag = targetTag
 			}
@@ -560,6 +561,7 @@ func (s *LineSuppressions) updateBlockDirectives(startLine, endLine int, codes [
 		for line := startLine; line <= endLine; line++ {
 			if i, ok := s.at[lineCode{line, code}]; ok {
 				d := &s.directives[i]
+
 				d.TargetTag = targetTag
 				if fileWide {
 					d.FileWide = true

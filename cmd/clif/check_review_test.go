@@ -38,7 +38,7 @@ func TestReviewUninstallUnsetsAHooksPathOutsideTheRepository(t *testing.T) {
 		t.Fatalf("install: exit %d\n%s", code, out)
 	}
 
-	if got := gitConfig(repo, "core.hooksPath"); got == "" {
+	if got, _ := git(repo, "config", "--get", "core.hooksPath"); len(got) == 0 {
 		t.Fatal("core.hooksPath not set")
 	}
 
@@ -46,7 +46,7 @@ func TestReviewUninstallUnsetsAHooksPathOutsideTheRepository(t *testing.T) {
 		t.Fatalf("uninstall: exit %d\n%s", code, out)
 	}
 
-	if got := gitConfig(repo, "core.hooksPath"); got != "" {
+	if got, _ := git(repo, "config", "--get", "core.hooksPath"); len(got) != 0 {
 		t.Errorf("core.hooksPath = %q", got)
 	}
 }

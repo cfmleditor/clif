@@ -11,7 +11,9 @@ func routeList(t *testing.T, path, src string) string {
 
 	var out []string
 
-	for _, r := range ScanDeclarativeRoutes(path, src) {
+	routes := ScanDeclarativeRoutes(path, src)
+	for i := range routes {
+		r := &routes[i]
 		out = append(out, r.Method+" "+r.Pattern+" "+r.Handler+"."+r.Action)
 	}
 
