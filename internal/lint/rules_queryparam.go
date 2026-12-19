@@ -165,11 +165,10 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 				continue
 			}
 
-			// Skip over any CFML/HTML tag (<cfqueryparam ...>, <cfif ...>, <cfloop ...>, etc.)
-			// because attributes of <cfqueryparam value="#x#"> are parameterized.
-			// Ignore SQL comparison operators (`a < b`, `a <= b`, `a <> b`) and
-			// stop scanning once past the last '>' in the body.
-			if i < lastGT && i+1 < len(body) && isQueryTagStart(body[i+1]) {
+			// Skip a CF tag: a value="#x#" of <cfqueryparam> is parameterised.
+			// Any other '<' is SQL's, HTML in a string literal included. Stop
+			// looking once past the last '>' in the body.
+			if i < lastGT && isCFQueryEmbeddedTag(body, i) {
 				if end := skipTag(body, i); end > i {
 					i = end
 
@@ -253,10 +252,6 @@ func forEachHashExpr(text string, fn func(expr string, off int)) {
 
 		i = end + 1
 	}
-}
-
-func isQueryTagStart(c byte) bool {
-	return c == '/' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 func skipTag(s string, start int) int {
