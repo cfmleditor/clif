@@ -110,7 +110,7 @@ func scanScriptReturns(content string, sc *Scanner, base, body int, script bool,
 			if strings.EqualFold(t.Value, "function") && base+t.Offset >= body {
 				pendingFunc = true
 			} else if strings.EqualFold(t.Value, "return") && len(nestedStarts) == 0 && prev.Kind != TokDot {
-				cols, known := scanReturnRHS(content, sc, base, base+t.Offset, scope)
+				cols, known := scanReturnRHS(content, sc, base+t.Offset, scope)
 				if !record(cols, known) {
 					return false
 				}
@@ -143,7 +143,7 @@ func scanScriptReturns(content string, sc *Scanner, base, body int, script bool,
 	return true
 }
 
-func scanReturnRHS(content string, sc *Scanner, base, retOff int, scope *QueryScope) ([]string, bool) {
+func scanReturnRHS(content string, sc *Scanner, retOff int, scope *QueryScope) ([]string, bool) {
 	first := sc.NextSkipComments()
 	if first.Kind != TokIdent {
 		return nil, false
@@ -211,7 +211,7 @@ func scanReturnRHS(content string, sc *Scanner, base, retOff int, scope *QuerySc
 func queryColumnsFromReturnExpr(content, expr string, retOff int, scope *QueryScope) ([]string, bool) {
 	sc := NewScanner(expr)
 
-	return scanReturnRHS(content, sc, retOff, retOff, scope)
+	return scanReturnRHS(content, sc, retOff, scope)
 }
 
 func tagReturnExpr(tagText string) string {

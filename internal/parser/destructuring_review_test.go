@@ -13,7 +13,9 @@ func declaredAndCalled(src string) (vars, calls, funcs map[string]bool) {
 		vars[v.Name] = true
 	}
 
-	for _, c := range pr.AllCalls() {
+	sites := pr.AllCalls()
+	for i := range sites {
+		c := &sites[i]
 		calls[strings.ToLower(c.FuncName)] = true
 	}
 

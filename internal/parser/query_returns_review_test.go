@@ -5,26 +5,26 @@ import (
 	"testing"
 )
 
-func wantColumns(t *testing.T, label, src, function, want string) {
+func wantColumns(t *testing.T, label, src, function string) {
 	t.Helper()
 
 	cols, ok := ReturnedQueryColumns(src, function)
-	if got := strings.Join(cols, ","); !ok || !strings.EqualFold(got, want) {
-		t.Errorf("%s: columns %q ok=%v, want %q", label, got, ok, want)
+	if got := strings.Join(cols, ","); !ok || !strings.EqualFold(got, "id") {
+		t.Errorf("%s: columns %q ok=%v, want id", label, got, ok)
 	}
 }
 
 func TestReviewReturnedQueryColumnsWithModifiers(t *testing.T) {
 	for _, head := range []string{"public query function", "public any function", "private query function", "public static function"} {
 		src := "component { " + head + ` getUsers() { return queryExecute("SELECT id FROM u"); } }`
-		wantColumns(t, head, src, "getUsers", "id")
+		wantColumns(t, head, src, "getUsers")
 	}
 }
 
 func TestReviewReturnedQueryColumnsReadOnlyTheNamedFunction(t *testing.T) {
 	a := "<cffunction name=\"getA\">\n<cfquery name=\"q\">SELECT id FROM t</cfquery>\n<cfreturn q>\n</cffunction>\n"
 
-	wantColumns(t, "another returns true", "<cfcomponent>\n<cfscript>\nfunction other(){ return true; }\n</cfscript>\n"+a+"</cfcomponent>", "getA", "id")
+	wantColumns(t, "another returns true", "<cfcomponent>\n<cfscript>\nfunction other(){ return true; }\n</cfscript>\n"+a+"</cfcomponent>", "getA")
 
 	none := "<cfcomponent>\n<cfscript>\nfunction other(){ return queryNew(\"x\"); }\n</cfscript>\n<cffunction name=\"getB\">\n</cffunction>\n</cfcomponent>"
 	if cols, ok := ReturnedQueryColumns(none, "getB"); ok {
@@ -34,13 +34,13 @@ func TestReviewReturnedQueryColumnsReadOnlyTheNamedFunction(t *testing.T) {
 
 func TestReviewReturnInAnArrowBodyIsNotTheFunctions(t *testing.T) {
 	src := "component { function f(arr) { var q = queryNew(\"id\"); arr.each((x) => { return; }); return q; } }"
-	wantColumns(t, "arrow", src, "f", "id")
+	wantColumns(t, "arrow", src, "f")
 }
 
 func TestReviewCfreturnQueryExecuteIsNotReadPastItsCall(t *testing.T) {
 	src := "<cfcomponent>\n<cffunction name=\"a\">\n<cfreturn queryExecute(\"SELECT id FROM t\")>\n</cffunction>\n" +
 		"<cffunction name=\"x\" returntype=\"void\">\n</cffunction>\n</cfcomponent>"
-	wantColumns(t, "cfreturn", src, "a", "id")
+	wantColumns(t, "cfreturn", src, "a")
 }
 
 func TestReviewQueryCallWithNoSemicolon(t *testing.T) {

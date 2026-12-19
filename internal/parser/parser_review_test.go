@@ -11,6 +11,7 @@ func TestReviewImportedJavaClassIsNotAComponent(t *testing.T) {
 		refs := ParseComponentRefs(testURI, src)
 
 		got := ""
+
 		for _, r := range refs {
 			if r.Variable == "s" {
 				got = r.Component
