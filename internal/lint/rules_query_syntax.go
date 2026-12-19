@@ -589,7 +589,7 @@ func isCFQueryEmbeddedTag(s string, i int) bool {
 	}
 
 	nameEnd := nameStart + 2
-	for nameEnd < len(s) && (isASCIIAlpha(s[nameEnd]) || s[nameEnd] == '_') {
+	for nameEnd < len(s) && lex.IsWord(s[nameEnd]) {
 		nameEnd++
 	}
 

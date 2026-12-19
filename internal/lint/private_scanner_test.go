@@ -14,6 +14,7 @@ import (
 // readsSource is the functions of lint that look for quotes or comment openers
 // themselves, each with why the shared readers do not serve.
 var readsSource = map[string]string{
+	"findFormAttr":               "Takes a form control's plain quoted value, and finds it however broken the tag is.",
 	"jsComment":                  "The shared readers for a script body.",
 	"isJSQuote":                  "The shared readers for a script body.",
 	"opensBlockComment":          "The shared readers for a script body.",
