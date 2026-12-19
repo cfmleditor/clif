@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- **A request the server cannot answer fails with `RequestFailed`, and one whose handler panicked with `InternalError`.** Every error a handler returned (a rename refused, an unknown command, a command missing its document) went out with code 0, which neither JSON-RPC nor the protocol defines, and a handler panic was indistinguishable from a refusal. Errors that already carry a code, such as `RequestCancelled`, keep it.
 - **A code map built to be opened is opened.** `clif.generateCodeMap` with `open` sent `window/showDocument` as a notification, which clients drop since it is a request, so the map was written and never shown; VS Code's Generate Code Map always asks for it.
 - **The LSP `exit` notification ends the session.** A server run without the supervisor (`CLIF_NO_SUPERVISOR`), and a daemon's first editor, kept running after `exit` until the editor closed the pipe, so an editor that waited for the process hung, and a daemon outlived the editors that used it. The server now ends on `exit` with the protocol's code (0 after `shutdown`, 1 without); a socket client's `exit` closes its own session, and an editor attached through the proxy ends with 0 at once rather than reporting the daemon gone.
 - **A `<cfargument>` inside a `<!--- --->` comment is no longer an argument.** An argument commented out of a tag function still counted, so signature help, hover and inline completion put it first and moved every real argument one place along. Masa CMS's `s3.putFileOnS3` is one such function.
