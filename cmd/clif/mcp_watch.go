@@ -12,6 +12,8 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
+
+	cflog "github.com/cfmleditor/clif/internal/log"
 )
 
 type fileStamp struct {
@@ -27,6 +29,7 @@ type mcpMapWatcher struct {
 	dbPath       string
 	pollInterval time.Duration
 	debounce     time.Duration
+	build        func() error // rebuild, unless a test replaces it
 
 	mu         sync.Mutex
 	stamps     map[string]fileStamp
@@ -41,13 +44,16 @@ type mcpMapWatcher struct {
 }
 
 func newMCPMapWatcher(root, dbPath string) *mcpMapWatcher {
-	return &mcpMapWatcher{
+	w := &mcpMapWatcher{
 		root:         root,
 		dbPath:       dbPath,
 		pollInterval: 3 * time.Second,
 		debounce:     2 * time.Second,
 		pending:      make(map[string]struct{}),
 	}
+	w.build = w.rebuild
+
+	return w
 }
 
 // Start takes an initial snapshot of the workspace and launches the background
@@ -122,10 +128,16 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 		return
 	}
 
-	err := w.rebuild()
+	panicked, err := w.buildRecovered()
 
 	w.mu.Lock()
 	w.syncing = false
+
+	// A build that panics would likely panic again: it waits for the next
+	// change rather than running again every poll.
+	if panicked {
+		w.dirtySince = time.Time{}
+	}
 
 	if err != nil {
 		w.lastErr = err.Error()
@@ -141,6 +153,20 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 	}
 
 	w.mu.Unlock()
+}
+
+// buildRecovered runs the build, turning a panic into its error: the watch loop
+// is a goroutine of its own, and a panic there ended the MCP server.
+func (w *mcpMapWatcher) buildRecovered() (panicked bool, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			cflog.Recovered(nil, "mcp map rebuild panic", rec)
+
+			panicked, err = true, fmt.Errorf("rebuild panicked: %v", rec)
+		}
+	}()
+
+	return false, w.build()
 }
 
 func (w *mcpMapWatcher) rebuild() error {

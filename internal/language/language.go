@@ -2,6 +2,7 @@
 package language
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
@@ -55,10 +56,21 @@ func NewParser(g Grammar) *sitter.Parser {
 // parse in well under a second.
 var MaxParseTime = 10 * time.Second
 
+// maxUnclosedComments is how many more `<!---` than `--->` a source may hold
+// and still be parsed. The grammar reads to the end of the file for each
+// comment that never closes, so 6,000 of them took 5 seconds and 24,000 ran to
+// MaxParseTime, and no file anyone wrote comes near.
+const maxUnclosedComments = 1000
+
 // Parse parses source code using the given grammar and returns the tree, or
-// nil when the parse did not finish within MaxParseTime. The caller must call
-// Close() on the returned tree when done.
+// nil when the parse did not finish within MaxParseTime, or was not tried for
+// the number of its unclosed comments. The caller must call Close() on the
+// returned tree when done.
 func Parse(g Grammar, src []byte, oldTree *sitter.Tree) *sitter.Tree {
+	if bytes.Count(src, []byte("<!---"))-bytes.Count(src, []byte("--->")) > maxUnclosedComments {
+		return nil
+	}
+
 	p := NewParser(g)
 	defer p.Close()
 

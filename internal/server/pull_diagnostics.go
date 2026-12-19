@@ -91,6 +91,8 @@ func (s *Server) scheduleDiagnosticRefresh() {
 	}
 
 	r.timer = time.AfterFunc(diagnosticRefreshDelay, func() {
+		defer s.recoverPanic("diagnosticRefresh")
+
 		r.mu.Lock()
 		r.timer = nil
 		stopped := r.stopped

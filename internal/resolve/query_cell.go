@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -21,15 +22,20 @@ func queryCellClass(pr *parser.ParseResult, c *parser.CallSite) bool {
 	}
 
 	scope := pr.FuncScopeAt(int(c.Line))
+	local := "local." + root
+	matches := func(s string) bool { return strings.EqualFold(s, root) || strings.EqualFold(s, local) }
+	as := pr.Assignments()
 
-	as := onLines(pr.Assignments(), scope.Start, int(c.Line))
-	for i := len(as) - 1; i >= 0; i-- {
+	for _, i := range slices.Backward(assignmentsNaming(pr, root)) {
 		a := &as[i]
-		if a.At >= int(c.StartByte) {
+		if a.Line < scope.Start {
+			break
+		}
+
+		if a.Line > int(c.Line) || a.At >= int(c.StartByte) {
 			continue
 		}
 
-		matches := func(s string) bool { return strings.EqualFold(s, root) || strings.EqualFold(s, "local."+root) }
 		if a.Op == parser.AssignAttribute && a.HasLiteral && matches(a.Literal) {
 			return (a.Tag == "query" || a.Tag == "cfquery") && a.Target == "name"
 		}
@@ -55,12 +61,17 @@ func cfqueryNamedOutput(pr *parser.ParseResult, variable string, line uint32, ca
 	}
 
 	scope := pr.FuncScopeAt(int(line))
-	as := onLines(pr.Assignments(), scope.Start, int(line))
-	matches := func(s string) bool { return strings.EqualFold(s, name) || strings.EqualFold(s, "local."+name) }
+	local := "local." + name
+	matches := func(s string) bool { return strings.EqualFold(s, name) || strings.EqualFold(s, local) }
+	as := pr.Assignments()
 
-	for i := len(as) - 1; i >= 0; i-- {
+	for _, i := range slices.Backward(assignmentsNaming(pr, name)) {
 		a := &as[i]
-		if a.At >= int(call.StartByte) {
+		if a.Line < scope.Start {
+			break
+		}
+
+		if a.Line > int(line) || a.At >= int(call.StartByte) {
 			continue
 		}
 

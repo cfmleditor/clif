@@ -510,22 +510,6 @@ func topLevelLine(pr *parser.ParseResult, line uint32) bool {
 	return true
 }
 
-// namedRefs is a lookup of the refs for name among refs, run only if the union
-// of reaching assignments needs them.
-func namedRefs(refs []parser.ComponentRef, name string) func() []*parser.ComponentRef {
-	return func() []*parser.ComponentRef {
-		var found []*parser.ComponentRef
-
-		for i := range refs {
-			if strings.EqualFold(refs[i].Variable, name) {
-				found = append(found, &refs[i])
-			}
-		}
-
-		return found
-	}
-}
-
 // installedCallback recognises bean.$inject = _inject followed by a call
 // on the same bean. A member write alone doesn't make the value callable.
 func installedCallback(pr *parser.ParseResult, call *parser.CallSite) string {
@@ -585,7 +569,7 @@ func assignedCallback(pr *parser.ParseResult, call *parser.CallSite, template bo
 		}
 
 		start, ok := lineOffset(pr.Content, max(scope.Start, 0))
-		if !ok || start > w.Statement || !callbackStatement(pr.Content[start:w.Statement]) {
+		if !ok || start > w.Statement || !followsStatement(pr, start, w.Statement) {
 			return ""
 		}
 
@@ -614,20 +598,4 @@ func assignedCallback(pr *parser.ParseResult, call *parser.CallSite, template bo
 	}
 
 	return ""
-}
-
-// callbackStatement rejects a conditional assignment without braces.
-// Comments before a statement do not change its control flow.
-func callbackStatement(before string) bool {
-	sc := parser.NewScriptScanner(before)
-	prev := parser.TokEOF
-
-	for {
-		next := sc.NextSkipComments()
-		if next.Kind == parser.TokEOF {
-			return prev == parser.TokLBrace || prev == parser.TokRBrace || prev == parser.TokSemicolon
-		}
-
-		prev = next.Kind
-	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
+	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
@@ -260,7 +261,7 @@ func parallel(items []string, fn func(string)) {
 	for range runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
 			for it := range work {
-				fn(it)
+				recovering(it, fn)
 			}
 		})
 	}
@@ -271,6 +272,20 @@ func parallel(items []string, fn func(string)) {
 
 	close(work)
 	wg.Wait()
+}
+
+// recovering runs fn on file, recording a panic rather than letting it end the
+// process: it runs on a worker goroutine, which no caller's recovery covers,
+// inside the language server and the MCP server too. That file's findings go
+// without their candidates.
+func recovering(file string, fn func(string)) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			cflog.Recovered(nil, "candidate annotation panic", rec, cflog.String("file", file))
+		}
+	}()
+
+	fn(file)
 }
 
 // annotator holds what one file's findings are annotated from.

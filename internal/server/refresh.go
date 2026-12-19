@@ -88,6 +88,8 @@ func (s *Server) scheduleRefresh() {
 	}
 
 	r.timer = time.AfterFunc(refreshDelay, func() {
+		defer s.recoverPanic("refresh")
+
 		r.mu.Lock()
 		r.timer = nil
 		stopped := r.stopped

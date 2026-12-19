@@ -352,7 +352,11 @@ func parseErrors(file string, content []byte) []scanError {
 
 	tree := language.Parse(grammar, content, nil)
 	if tree == nil {
-		return nil
+		// Not a clean file: nothing was checked, and `clif check` passed it.
+		return []scanError{{
+			file: file, lang: label, line: 1, col: 1,
+			message: "not parsed: it takes too long, or has too many unclosed comments",
+		}}
 	}
 
 	defer tree.Close()

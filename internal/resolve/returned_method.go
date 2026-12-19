@@ -49,7 +49,7 @@ func (r *Resolver) returnedMethod(call *parser.CallSite, pr *parser.ParseResult,
 		}
 
 		start, ok := lineOffset(pr.Content, max(0, pr.FuncScopeAt(w.Line).Start))
-		if !ok || start > w.Statement || !callbackStatement(pr.Content[start:w.Statement]) {
+		if !ok || start > w.Statement || !followsStatement(pr, start, w.Statement) {
 			return nil
 		}
 

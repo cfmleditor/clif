@@ -4,6 +4,7 @@ package resolve
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/abspath"
@@ -542,13 +543,14 @@ func funcScopedRefFor(pr *parser.ParseResult, line uint32, name string, in parse
 		// Only a forward reference takes the first.
 		var closure, wide *parser.ComponentRef
 
-		for i := range refs {
-			ref := &refs[i]
+		named := refsNaming(pr, scopeIndex, refs, name)
+
+		for ref := range named {
 			if scopeIndex == len(pr.Scopes) && !ref.HasClosureSpan {
 				continue
 			}
 
-			if !strings.EqualFold(ref.Variable, name) || !ref.VisibleAtCall(line, call) || !in.Admits(ref) || assignedByCallAt(ref, line) {
+			if !ref.VisibleAtCall(line, call) || !in.Admits(ref) || assignedByCallAt(ref, line) {
 				continue
 			}
 
@@ -585,7 +587,7 @@ func funcScopedRefFor(pr *parser.ParseResult, line uint32, name string, in parse
 		}
 
 		if scopeIndex < len(pr.Scopes) {
-			return reachingUnion(pr, pr.Assignments(), scope.Start, name, line, namedRefs(refs, name), wide)
+			return reachingUnion(pr, pr.Assignments(), scope.Start, name, line, func() []*parser.ComponentRef { return slices.Collect(named) }, wide)
 		}
 
 		return wide
