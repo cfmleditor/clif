@@ -177,9 +177,10 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 	close(jobs)
 
 	var (
-		mu       sync.Mutex
-		wg       sync.WaitGroup
-		firstErr error
+		mu           sync.Mutex
+		wg           sync.WaitGroup
+		firstErr     error
+		pendingFiles []*pendingLintFile
 	)
 
 	for range workers {
@@ -227,13 +228,17 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 				}
 
 				content := normalizeLineBreaks(raw)
-				issues := n.lintOne(file, content, rc, rules)
+				issues, pf := n.lintOne(file, content, rc, rules)
 				lines := countLines(content)
 
 				mu.Lock()
 				run.TotalFiles++
 				run.TotalLines += lines
 				run.Issues = append(run.Issues, issues...)
+
+				if pf != nil {
+					pendingFiles = append(pendingFiles, pf)
+				}
 				mu.Unlock()
 			}
 		})
@@ -243,6 +248,10 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 
 	if firstErr != nil {
 		return nil, firstErr
+	}
+
+	for _, pf := range pendingFiles {
+		run.Issues = append(run.Issues, n.settlePendingFile(pf)...)
 	}
 
 	sortRunIssues(run.Issues)
@@ -316,14 +325,29 @@ func (n *NativeRunner) ScanFiles(ctx context.Context, files []string) (map[strin
 	return run.Diagnostics(), nil
 }
 
-func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) []report.RunIssue {
+// pendingLintFile holds a file's deferred UNRESOLVED findings (whose fate
+// depends on workspace-wide declaration counts once every file has been
+// scanned) plus the lightweight suppression state needed to run PostPass rules
+// after they settle.
+type pendingLintFile struct {
+	filePath      string
+	rc            *RCConfig
+	suppressions  *LineSuppressions
+	ranRules      map[string]bool
+	unresolvedSev string
+	pending       []UnresolvedFinding
+	postPass      []Rule
+}
+
+func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule) ([]report.RunIssue, *pendingLintFile) {
 	fc := &FileContext{
-		Path:       filePath,
-		Content:    content,
-		RC:         rc,
-		Resolver:   n.resolver,
-		CFMLEngine: n.cfmlEngine,
-		Unresolved: n.unresolved,
+		Path:         filePath,
+		Content:      content,
+		RC:           rc,
+		Resolver:     n.resolver,
+		CFMLEngine:   n.cfmlEngine,
+		Unresolved:   n.unresolved,
+		deferPending: true,
 	}
 	defer fc.Close()
 
@@ -333,67 +357,28 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 	fc.ranRules = make(map[string]bool, len(rules))
 
 	var (
-		out      []report.RunIssue
-		postPass []Rule
+		out           []report.RunIssue
+		postPass      []Rule
+		unresolvedSev string
 	)
 
 	runRule := func(rule Rule) {
-		if n.auditRules != nil {
-			if !n.auditRules[rule.Code] {
-				return
-			}
-		} else if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) ||
-			(rule.OptIn && !rc.RuleOptedIn(rule.Code)) {
+		sev, ok := n.ruleSeverityIfEnabled(rule, rc)
+		if !ok {
 			return
-		}
-
-		sev := rc.RuleSeverity(rule.Code, rule.DefaultSeverity)
-		if n.minRank > 0 {
-			if rank, ok := report.MinSeverityRank(sev); ok && rank > n.minRank {
-				return
-			}
 		}
 
 		if !rule.PostPass {
 			fc.ranRules[rule.Code] = true
 		}
 
-		for _, iss := range rule.Check(fc) {
-			iss.ID = rule.Code
-			if iss.Severity == "" {
-				iss.Severity = sev
-			} else {
-				iss.Severity = rc.RuleSeverity(rule.Code, iss.Severity)
-			}
+		if rule.Code == UnresolvedCode {
+			unresolvedSev = sev
+		}
 
-			for i := range iss.Locations {
-				loc := iss.Locations[i]
-				if !n.noSuppress && suppressions.IsSuppressed(loc.Line, rule.Code) {
-					continue
-				}
-
-				if loc.File == "" {
-					loc.File = filePath
-				}
-
-				if loc.FileName == "" {
-					loc.FileName = filepath.Base(filePath)
-				}
-
-				single := report.Issue{
-					Severity:  iss.Severity,
-					ID:        iss.ID,
-					Message:   iss.Message,
-					Locations: []report.Location{loc},
-				}
-
-				raw, err := json.Marshal(single)
-				if err != nil {
-					continue
-				}
-
-				out = append(out, report.RunIssue{Issue: single, Raw: raw})
-			}
+		issues := rule.Check(fc)
+		for i := range issues {
+			out = append(out, n.collectIssue(filePath, rc, suppressions, rule.Code, sev, &issues[i])...)
 		}
 	}
 
@@ -407,8 +392,122 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 		runRule(rule)
 	}
 
+	if len(fc.pendingUnresolved) > 0 {
+		return out, &pendingLintFile{
+			filePath:      filePath,
+			rc:            rc,
+			suppressions:  suppressions,
+			ranRules:      fc.ranRules,
+			unresolvedSev: unresolvedSev,
+			pending:       fc.pendingUnresolved,
+			postPass:      postPass,
+		}
+	}
+
 	for _, rule := range postPass {
 		runRule(rule)
+	}
+
+	return out, nil
+}
+
+func (n *NativeRunner) settlePendingFile(pf *pendingLintFile) []report.RunIssue {
+	var out []report.RunIssue
+
+	for i := range pf.pending {
+		f := &pf.pending[i]
+		if !f.Pending() {
+			continue
+		}
+
+		iss := unresolvedFindingIssue(pf.filePath, *f)
+		out = append(out, n.collectIssue(pf.filePath, pf.rc, pf.suppressions, UnresolvedCode, pf.unresolvedSev, &iss)...)
+	}
+
+	if len(pf.postPass) == 0 {
+		return out
+	}
+
+	fc := &FileContext{
+		Path:         pf.filePath,
+		RC:           pf.rc,
+		suppressions: pf.suppressions,
+		ranRules:     pf.ranRules,
+		noSuppress:   n.noSuppress,
+	}
+
+	for _, rule := range pf.postPass {
+		sev, ok := n.ruleSeverityIfEnabled(rule, pf.rc)
+		if !ok {
+			continue
+		}
+
+		issues := rule.Check(fc)
+		for i := range issues {
+			out = append(out, n.collectIssue(pf.filePath, pf.rc, pf.suppressions, rule.Code, sev, &issues[i])...)
+		}
+	}
+
+	return out
+}
+
+func (n *NativeRunner) ruleSeverityIfEnabled(rule Rule, rc *RCConfig) (string, bool) {
+	if n.auditRules != nil {
+		if !n.auditRules[rule.Code] {
+			return "", false
+		}
+	} else if !rc.RuleEnabled(rule.Code) || (rule.Experimental && !rc.RuleEnabledByName(rule.Code)) ||
+		(rule.OptIn && !rc.RuleOptedIn(rule.Code)) {
+		return "", false
+	}
+
+	sev := rc.RuleSeverity(rule.Code, rule.DefaultSeverity)
+	if n.minRank > 0 {
+		if rank, ok := report.MinSeverityRank(sev); ok && rank > n.minRank {
+			return "", false
+		}
+	}
+
+	return sev, true
+}
+
+func (n *NativeRunner) collectIssue(filePath string, rc *RCConfig, suppressions *LineSuppressions, code, sev string, iss *report.Issue) []report.RunIssue {
+	iss.ID = code
+	if iss.Severity == "" {
+		iss.Severity = sev
+	} else {
+		iss.Severity = rc.RuleSeverity(code, iss.Severity)
+	}
+
+	var out []report.RunIssue
+
+	for i := range iss.Locations {
+		loc := iss.Locations[i]
+		if !n.noSuppress && suppressions.IsSuppressed(loc.Line, code) {
+			continue
+		}
+
+		if loc.File == "" {
+			loc.File = filePath
+		}
+
+		if loc.FileName == "" {
+			loc.FileName = filepath.Base(filePath)
+		}
+
+		single := report.Issue{
+			Severity:  iss.Severity,
+			ID:        iss.ID,
+			Message:   iss.Message,
+			Locations: []report.Location{loc},
+		}
+
+		raw, err := json.Marshal(single)
+		if err != nil {
+			continue
+		}
+
+		out = append(out, report.RunIssue{Issue: single, Raw: raw})
 	}
 
 	return out
