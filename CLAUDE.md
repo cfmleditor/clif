@@ -51,6 +51,10 @@ make resolution-report CORPUS="name=dir[,dir] ..." [BASELINE=<dir>] [RUNS=<dir>]
                     # unresolved --json --candidates per named scan; rewrites the lists in
                     # .ai/docs/resolution-candidates/ (LISTS= skips that) and, with BASELINE, prints
                     # findings removed/added per scan. Skipped without CORPUS; not in CI
+make lint-report SETS="name=dir ..." [OLD=<ref|binary>] [RULES=<codes>] [REPS=<n>]
+                    # lint each code base with OLD (main by default) and the working tree, list the
+                    # findings added, removed and moved (target/lint-report/<name>.diff) and time
+                    # each build alone. Every native rule unless RULES. Fails when any differ
 make build-wasm     # wasip1/wasm build (needs WASI_SDK, default /opt/wasi-sdk)
 make release <ver>  # validate, build, test, lint, changelog, commit, tag, push
 make release-dry <ver>

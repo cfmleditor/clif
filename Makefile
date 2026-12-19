@@ -19,7 +19,7 @@ LINK_DIR ?= $(GOBIN_DIR)
 LINK := $(LINK_DIR)/$(BINARY)
 LEGACY_LINK := $(LINK_DIR)/$(LEGACY_BINARY)
 
-.PHONY: build build-wasm check test conformance framework-stubs conformance-summary corpus gapcheck resolution-report shrink install link unlink link-status clean docs docs-cfdocs docs-assemble docs-bump generate cfparse cfparse-build update-grammar vuln release release-dry
+.PHONY: build build-wasm check test conformance framework-stubs conformance-summary corpus gapcheck resolution-report lint-report shrink install link unlink link-status clean docs docs-cfdocs docs-assemble docs-bump generate cfparse cfparse-build update-grammar vuln release release-dry
 
 # Pinned so a scanner change never turns an unrelated build red on its own.
 # Bump deliberately; the advisory database itself is always fetched live, so a
@@ -240,6 +240,17 @@ LISTS ?= .ai/docs/resolution-candidates
 resolution-report:
 	@test -n "$(CORPUS)" || { echo "usage: make resolution-report CORPUS=\"name=dir[,dir...] ...\" [BASELINE=<dir>] [RUNS=<dir>] [LISTS=<dir>]" >&2; exit 2; }
 	OUT="$(LISTS)" JOBS="$(or $(JOBS),4)" RUNS="$(or $(RUNS),target/resolution/latest)" BASELINE="$(BASELINE)" SHOW="$(or $(SHOW),0)" bash scripts/resolution-report.sh $(CORPUS)
+
+# Lints named code bases with OLD (a git revision or a clif binary, main by
+# default) and with the working tree, lists the findings that differ and times
+# each build alone. Exits non-zero when any differ. The code bases are not
+# vendored, so SETS is required and nothing in CI runs this.
+#
+#   make lint-report SETS="corpus=/src/cfml-corpus app=/src/app"
+#   make lint-report SETS="..." OLD=v1.2.0 RULES=SSRF_CFHTTP REPS=5
+lint-report:
+	@test -n "$(SETS)" || { echo "usage: make lint-report SETS=\"name=dir ...\" [OLD=<ref|binary>] [RULES=<codes>] [REPS=<n>]" >&2; exit 2; }
+	go run scripts/lint_report.go -old "$(or $(OLD),main)" -rules "$(RULES)" -reps "$(or $(REPS),3)" $(SETS)
 
 # Reduces the parse-refused and script-refused entries in a corpus report to
 # the smallest contiguous fragment that still fails, so "the grammar cannot
