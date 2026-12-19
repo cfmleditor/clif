@@ -76,7 +76,7 @@ func jsoupElement(call *parser.CallSite, pr *parser.ParseResult) bool {
 
 	before := int(call.Line)
 	for step := range 3 {
-		a, _, found := lastAssignmentTo(pr.Assignments(), pr.Content, name, scope.Start, before)
+		a, _, found := lastAssignmentNamed(pr, name, scope.Start, before)
 		if !found {
 			return false
 		}
@@ -156,7 +156,7 @@ func (r *Resolver) streamContext(provider *parser.CallSite, component string, pr
 		return false
 	}
 
-	a, _, ok := lastAssignmentTo(pr.Assignments(), pr.Content, provider.Variable, scope.Start, int(provider.Line))
+	a, _, ok := lastAssignmentNamed(pr, provider.Variable, scope.Start, int(provider.Line))
 	if !ok {
 		return false
 	}

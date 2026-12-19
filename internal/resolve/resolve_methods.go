@@ -585,7 +585,7 @@ func assignedCallback(pr *parser.ParseResult, call *parser.CallSite, template bo
 		}
 
 		start, ok := lineOffset(pr.Content, max(scope.Start, 0))
-		if !ok || start > w.Statement || !callbackStatement(pr.Content[start:w.Statement]) {
+		if !ok || start > w.Statement || !followsStatement(pr, start, w.Statement) {
 			return ""
 		}
 
@@ -614,20 +614,4 @@ func assignedCallback(pr *parser.ParseResult, call *parser.CallSite, template bo
 	}
 
 	return ""
-}
-
-// callbackStatement rejects a conditional assignment without braces.
-// Comments before a statement do not change its control flow.
-func callbackStatement(before string) bool {
-	sc := parser.NewScriptScanner(before)
-	prev := parser.TokEOF
-
-	for {
-		next := sc.NextSkipComments()
-		if next.Kind == parser.TokEOF {
-			return prev == parser.TokLBrace || prev == parser.TokRBrace || prev == parser.TokSemicolon
-		}
-
-		prev = next.Kind
-	}
 }

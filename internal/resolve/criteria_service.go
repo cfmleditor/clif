@@ -78,7 +78,7 @@ func (r *Resolver) localResourceCriteria(pr *parser.ParseResult, variable string
 		return false
 	}
 
-	a, rhs, ok := lastAssignmentTo(pr.Assignments(), pr.Content, variable, scope.Start, int(line))
+	a, rhs, ok := lastAssignmentNamed(pr, variable, scope.Start, int(line))
 
 	return ok && a.Local && r.resourceCriteria(pr, producerTokens(rhs))
 }

@@ -20,7 +20,7 @@ func (r *Resolver) localFactory(pr *parser.ParseResult, method string, line uint
 		return ""
 	}
 
-	a, _, ok := lastAssignmentTo(pr.Assignments(), pr.Content, method, scope.Start, int(line))
+	a, _, ok := lastAssignmentNamed(pr, method, scope.Start, int(line))
 	if !ok || !a.Local {
 		return ""
 	}

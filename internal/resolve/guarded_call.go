@@ -639,8 +639,13 @@ func (r *Resolver) directCallbackGuard(pr *parser.ParseResult, call *parser.Call
 
 	prefix := strings.TrimRight(pr.Content[:at], space)
 	if trimmed, ok := strings.CutSuffix(prefix, "="); ok && !strings.HasSuffix(trimmed, "=") && !strings.HasSuffix(trimmed, "!") && !strings.HasSuffix(trimmed, "<") && !strings.HasSuffix(trimmed, ">") {
-		if brace := strings.LastIndexByte(trimmed, '{'); brace >= 0 && isSimpleAssignLHS(trimmed[brace+1:]) {
-			prefix = trimmed[:brace+1]
+		// Only the last few thousand bytes are searched: between a block's
+		// brace and a target stands the target, and perhaps a comment. A
+		// template of assignments and no braces was searched from its top at
+		// every call.
+		from := max(0, len(trimmed)-maxBeforeTarget)
+		if brace := strings.LastIndexByte(trimmed[from:], '{'); brace >= 0 && isSimpleAssignLHS(trimmed[from+brace+1:]) {
+			prefix = trimmed[:from+brace+1]
 		}
 	} else if hasWordSuffix(prefix, "return") {
 		prefix = strings.TrimRight(prefix[:len(prefix)-len("return")], space)
@@ -675,20 +680,34 @@ func (r *Resolver) directCallbackGuard(pr *parser.ParseResult, call *parser.Call
 	return ""
 }
 
+// maxBeforeTarget is how far back from an assignment's `=` its block's brace
+// is looked for.
+const maxBeforeTarget = 4 << 10
+
 // isSimpleAssignLHS reports whether s is a single assignment target immediately
-// after `{`, such as `x`, `var x`, or `local.results.data`.
+// after `{`, such as `x`, `var x`, or `local.results.data`. It reads no further
+// than the first token a target cannot hold: s runs to the call being checked,
+// which in a long function is all of it.
 func isSimpleAssignLHS(s string) bool {
-	tokens := allTokens(s)
-	if len(tokens) == 0 {
-		return false
+	sc := parser.NewSourceScanner(s)
+
+	tok := sc.NextSkipComments()
+	if tok.Kind == parser.TokIdent && strings.EqualFold(tok.Value, "var") {
+		tok = sc.NextSkipComments()
 	}
 
-	if tokens[0].Kind == parser.TokIdent && strings.EqualFold(tokens[0].Value, "var") {
-		tokens = tokens[1:]
-		if len(tokens) == 0 {
+	for {
+		if tok.Kind != parser.TokIdent {
+			return false
+		}
+
+		switch tok = sc.NextSkipComments(); tok.Kind {
+		case parser.TokEOF:
+			return true
+		case parser.TokDot:
+			tok = sc.NextSkipComments()
+		default:
 			return false
 		}
 	}
-
-	return producerPath(tokens) != ""
 }

@@ -70,20 +70,25 @@ func lastAssignmentTo(as []parser.Assignment, content, name string, start, heade
 			continue
 		}
 
-		limit := len(content)
-		if at, ok := lineOffset(content, header); ok && at > 0 {
-			limit = at - 1
-		}
-
-		rhs := a.ValueLine(content, limit)
-		if parens, _, _ := parser.OpenGroups(rhs); parens != 0 {
-			return nil, "", false
-		}
-
-		return a, rhs, true
+		return assignmentValue(a, content, header)
 	}
 
 	return nil, "", false
+}
+
+// assignmentValue is a with its value as lastAssignmentTo answers it.
+func assignmentValue(a *parser.Assignment, content string, header int) (*parser.Assignment, string, bool) {
+	limit := len(content)
+	if at, ok := lineOffset(content, header); ok && at > 0 {
+		limit = at - 1
+	}
+
+	rhs := a.ValueLine(content, limit)
+	if parens, _, _ := parser.OpenGroups(rhs); parens != 0 {
+		return nil, "", false
+	}
+
+	return a, rhs, true
 }
 
 // lastAssignment is lastAssignmentTo's value and line.
@@ -99,7 +104,12 @@ func lastAssignment(as []parser.Assignment, content, name string, start, header 
 // localAssignmentAt is the right-hand side of the last assignment to name on
 // a line from start to before header (lastAssignmentTo), and its line.
 func (r *Resolver) localAssignmentAt(pr *parser.ParseResult, name string, start, header int) (string, int, bool) {
-	return lastAssignment(pr.Assignments(), pr.Content, name, start, header)
+	a, rhs, ok := lastAssignmentNamed(pr, name, start, header)
+	if !ok {
+		return "", 0, false
+	}
+
+	return rhs, a.Line, true
 }
 
 // localAssignmentIn is localAssignmentAt without the line.

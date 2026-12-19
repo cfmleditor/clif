@@ -409,7 +409,7 @@ func optionalCriteria(pr *parser.ParseResult, name string, line int) bool {
 		return false
 	}
 
-	a, rhs, ok := lastAssignmentTo(pr.Assignments(), pr.Content, name, scope.Start, line)
+	a, rhs, ok := lastAssignmentNamed(pr, name, scope.Start, line)
 	if !ok || !a.Local {
 		return false
 	}
