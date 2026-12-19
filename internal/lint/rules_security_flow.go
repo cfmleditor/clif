@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/language"
@@ -14,17 +15,33 @@ type byteSpan struct{ from, to int }
 // their function reaches them: at its top level, or inside blocks that always
 // run. Everything else (a branch, loop, try, closure, comment, raw text, or
 // anything the grammar could not parse) is left out, so a construct nobody
-// thought of keeps taint rather than clearing it.
+// thought of keeps taint rather than clearing it. They are sorted and
+// disjoint (merged).
 type certainSpans []byteSpan
 
 func (s certainSpans) contains(at int) bool {
+	// The first span ending past at is the only one that can hold it.
+	i, _ := slices.BinarySearchFunc(s, at+1, func(span byteSpan, end int) int { return span.to - end })
+
+	return i < len(s) && at >= s[i].from
+}
+
+// merged sorts s and joins what overlaps.
+func (s certainSpans) merged() certainSpans {
+	slices.SortFunc(s, func(a, b byteSpan) int { return a.from - b.from })
+
+	out := s[:0]
 	for _, span := range s {
-		if at >= span.from && at < span.to {
-			return true
+		if n := len(out); n > 0 && span.from <= out[n-1].to {
+			out[n-1].to = max(out[n-1].to, span.to)
+
+			continue
 		}
+
+		out = append(out, span)
 	}
 
-	return false
+	return out
 }
 
 func findCertainSpans(fc *FileContext) certainSpans {
@@ -39,14 +56,14 @@ func findCertainSpans(fc *FileContext) certainSpans {
 
 		walkCertain(tree.RootNode(), fc.Content, 0, false, &out)
 
-		return out
+		return out.merged()
 	}
 
 	if tree := fc.Tree(); tree != nil {
 		walkCertain(tree.RootNode(), fc.Content, 0, false, &out)
 	}
 
-	return out
+	return out.merged()
 }
 
 // loopsOverRows reports whether the script tag statement at n has a query or

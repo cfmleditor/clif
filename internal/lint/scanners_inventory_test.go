@@ -68,8 +68,8 @@ var parenReaders = []reader{
 
 		return unclosed
 	}},
-	{"readJSBalancedParens", func(s string) string {
-		if _, at, ok := readJSBalancedParens(jsCode(s), 0); ok {
+	{"matchParens", func(s string) string {
+		if at, ok := matchParens(jsCode(s))[0]; ok {
 			return s[:at+1]
 		}
 

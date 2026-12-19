@@ -48,8 +48,10 @@ func scanScriptBody(body string, base int, js bool, want func(string) bool, out 
 // A string ends at its quote or, unless it is a template literal, its line, so
 // a quote misread (in a regular expression, say) costs no more than that.
 func scanScriptStrings(body string, base int, js bool, want func(string) bool, out *[]markupTag) {
+	lastClose := lastCommentClose(body)
+
 	for i := 0; i < len(body); {
-		if next := jsComment(body, i, js); next > i {
+		if next := jsComment(body, i, lastClose, js); next > i {
 			i = next
 
 			continue
@@ -86,11 +88,11 @@ func skipPast(s string, from int, end string) int {
 // jsComment is the offset past the comment opening at body[i] of a script or
 // style body, or i when none does. A CFML comment counts: the server removes
 // it. lineComments is false for CSS, which has no `//`.
-func jsComment(body string, i int, lineComments bool) int {
+func jsComment(body string, i, lastClose int, lineComments bool) int {
 	switch {
 	case strings.HasPrefix(body[i:], "<!---"):
 		return parser.SkipCFMLComment(body, i)
-	case opensBlockComment(body, i):
+	case opensBlockComment(body, i, lastClose):
 		return skipPast(body, i+2, "*/")
 	case lineComments && strings.HasPrefix(body[i:], "//"):
 		return skipPast(body, i+2, "\n")
@@ -114,8 +116,10 @@ func jsCode(body string) string {
 		}
 	}
 
+	lastClose := lastCommentClose(body)
+
 	for i := 0; i < len(body); {
-		if next := jsComment(body, i, true); next > i {
+		if next := jsComment(body, i, lastClose, true); next > i {
 			blank(i, next)
 			i = next
 
@@ -143,8 +147,10 @@ func jsCode(body string) string {
 func jsStringBytes(body string) []bool {
 	in := make([]bool, len(body))
 
+	lastClose := lastCommentClose(body)
+
 	for i := 0; i < len(body); {
-		if next := jsComment(body, i, true); next > i {
+		if next := jsComment(body, i, lastClose, true); next > i {
 			i = next
 
 			continue
@@ -167,10 +173,13 @@ func jsStringBytes(body string) []bool {
 
 // opensBlockComment reports whether a comment opens at body[i]. One after a
 // backslash, or never closed, is taken for part of a regular expression.
-func opensBlockComment(body string, i int) bool {
-	return strings.HasPrefix(body[i:], "/*") && (i == 0 || body[i-1] != '\\') &&
-		strings.Contains(body[i+2:], "*/")
+// lastClose is the offset of the body's last "*/" (lastCommentClose): asking
+// the rest of the body at every "/*" cost the square of its length.
+func opensBlockComment(body string, i, lastClose int) bool {
+	return strings.HasPrefix(body[i:], "/*") && (i == 0 || body[i-1] != '\\') && lastClose >= i+2
 }
+
+func lastCommentClose(body string) int { return strings.LastIndex(body, "*/") }
 
 // jsLiteral returns the bounds of the text of the string literal opening at
 // body[start], and where to carry on.

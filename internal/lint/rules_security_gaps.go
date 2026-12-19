@@ -80,6 +80,8 @@ const (
 // written in a script body is data, and reporting it would disturb the pairing
 // of the real ones.
 func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *[]markupTag, kind chunkKind) {
+	unclosed := map[string]bool{}
+
 	n := len(chunk)
 	i := 0
 
@@ -142,7 +144,7 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 		i = endIdx + 1
 
 		if rawText && !closing && chunk[endIdx-1] != '/' {
-			i = scanRawTextBody(chunk, base, name, chunk[nameEnd:endIdx], i, want, out)
+			i = scanRawTextBody(chunk, base, name, chunk[nameEnd:endIdx], i, want, out, unclosed)
 		}
 	}
 }
@@ -151,15 +153,23 @@ func scanMarkupTagsInChunk(chunk string, base int, want func(string) bool, out *
 // chunk[from:], and returns where to carry on. A JavaScript or CSS body is
 // lexed on its own, so nothing in it can run past the close tag. A template or
 // JSON script is ordinary markup, as is what follows a missing close tag.
-func scanRawTextBody(chunk string, base int, name, attrs string, from int, want func(string) bool, out *[]markupTag) int {
+// unclosed records the elements with no close tag further on, so that each
+// later opener does not search the rest of the chunk again.
+func scanRawTextBody(chunk string, base int, name, attrs string, from int, want func(string) bool, out *[]markupTag, unclosed map[string]bool) int {
 	if name == "script" {
 		if typeAttr, ok := markupTagAttr(attrs, "type"); ok && !isJSScriptType(typeAttr) {
 			return from
 		}
 	}
 
+	if unclosed[name] {
+		return from
+	}
+
 	closeIdx := parser.IndexFold(chunk[from:], "</"+name)
 	if closeIdx < 0 {
+		unclosed[name] = true
+
 		return from
 	}
 
@@ -168,9 +178,19 @@ func scanRawTextBody(chunk string, base int, name, attrs string, from int, want 
 	return from + closeIdx
 }
 
+// maxTagLength is how far a tag is read for its '>'. Without a bound a file of
+// tags that never end, each of them read to the end of it, cost the square of
+// its length. No real tag comes near.
+const maxTagLength = 16 << 10
+
 // findMarkupTagEnd is the offset of the '>' ending the tag whose attributes
 // start at from, or -1 (parser.ReadMarkupTag).
 func findMarkupTagEnd(s string, from int) int {
+	s = s[:min(len(s), from+maxTagLength)]
+	if from >= len(s) || strings.IndexByte(s[from:], '>') < 0 {
+		return -1
+	}
+
 	return parser.ReadMarkupTag(s, from, nil)
 }
 
@@ -705,6 +725,9 @@ func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Iss
 	// Searched as code, so nothing in a comment or a string is taken for a
 	// call or a bracket; argument values are read from body.
 	code := jsCode(body)
+
+	var closers map[int]int
+
 	n := len(code)
 	i := 0
 
@@ -748,10 +771,16 @@ func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Iss
 			continue
 		}
 
-		argsText, closeIdx, ok := readJSBalancedParens(code, parenIdx)
+		if closers == nil {
+			closers = matchParens(code)
+		}
+
+		closeIdx, ok := closers[parenIdx]
 		if !ok {
 			continue
 		}
+
+		argsText := code[parenIdx+1 : closeIdx]
 
 		if jsReturnValueUsed(code, start, closeIdx) {
 			i = closeIdx + 1
@@ -780,24 +809,27 @@ func scanJSWindowOpen(fc *FileContext, body string, baseOffset int) []report.Iss
 	return out
 }
 
-// readJSBalancedParens is the text between the parenthesis at s[openParen] of
-// a body's code (jsCode) and the one closing it.
-func readJSBalancedParens(s string, openParen int) (inner string, closeIdx int, ok bool) {
-	depth := 0
+// matchParens pairs each parenthesis of code (jsCode) with the one closing it,
+// in one pass: looking forward from each cost the square of the length where
+// none closed.
+func matchParens(code string) map[int]int {
+	closers := map[int]int{}
 
-	for i := openParen; i < len(s); i++ {
-		switch s[i] {
+	var open []int
+
+	for i := range len(code) {
+		switch code[i] {
 		case '(':
-			depth++
+			open = append(open, i)
 		case ')':
-			depth--
-			if depth == 0 {
-				return s[openParen+1 : i], i, true
+			if n := len(open); n > 0 {
+				closers[open[n-1]] = i
+				open = open[:n-1]
 			}
 		}
 	}
 
-	return "", -1, false
+	return closers
 }
 
 // jsArgs splits a call's arguments where their code (jsCode) has its top-level

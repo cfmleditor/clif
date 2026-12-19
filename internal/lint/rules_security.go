@@ -162,6 +162,8 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 
 	var buf []byte
 
+	quoted := literalBytes(expr)
+
 	for _, fn := range wrappers {
 		pos := 0
 		for pos < len(lower) {
@@ -173,7 +175,7 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 			abs := pos + idx
 			pos = abs + len(fn)
 
-			if !wrapperPrefixOK(expr, abs, fn) || isInsideStringLiteral(expr, abs) {
+			if !wrapperPrefixOK(expr, abs, fn) || quoted[abs] {
 				continue
 			}
 
@@ -206,35 +208,38 @@ func maskSafeWrapperCalls(expr string, wrappers []string) string {
 	return string(buf)
 }
 
-func isInsideStringLiteral(s string, target int) bool {
+// literalBytes marks the bytes of s that lie inside a string literal, past its
+// opening quote.
+func literalBytes(s string) []bool {
+	in := make([]bool, len(s))
+
 	var quote byte
 
-	for i := 0; i < target && i < len(s); i++ {
+	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if quote == 0 {
+		in[i] = quote != 0
+
+		switch {
+		case quote == 0:
 			if c == '"' || c == '\'' {
 				quote = c
 			}
-
-			continue
-		}
-
-		if c == quote {
-			if i+1 < len(s) && s[i+1] == quote {
-				i++
-
-				continue
-			}
-
+		case c != quote:
+		case i+1 < len(s) && s[i+1] == quote:
+			i++
+			in[i] = true
+		default:
 			quote = 0
 		}
 	}
 
-	return quote != 0
+	return in
 }
 
 func hasSafeWrapper(expr string, wrappers []string) bool {
 	lower := strings.ToLower(expr)
+
+	quoted := literalBytes(expr)
 
 	for _, fn := range wrappers {
 		pos := 0
@@ -247,7 +252,7 @@ func hasSafeWrapper(expr string, wrappers []string) bool {
 			abs := pos + idx
 
 			pos = abs + len(fn)
-			if !wrapperPrefixOK(expr, abs, fn) || isInsideStringLiteral(expr, abs) {
+			if !wrapperPrefixOK(expr, abs, fn) || quoted[abs] {
 				continue
 			}
 

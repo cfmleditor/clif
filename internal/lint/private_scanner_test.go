@@ -49,7 +49,7 @@ var readsSource = map[string]string{
 	"parseMultilineBlockIgnores": "Looks for a directive inside a comment; the parser reads where each ends.",
 	"findFormActionPage":         "Held by a test to the regular expression it replaced.",
 	"extractIdentRefs":           "Also reads attribute values, where `//` is text (parser.SkipOpaque would take it for a comment).",
-	"isInsideStringLiteral":      "Not yet moved: its own reading of the strings in one expression.",
+	"literalBytes":               "Not yet moved: its own reading of the strings in one expression.",
 	"containsQuotedFold":         "Not yet moved: its own reading of the strings in one expression.",
 	"onlyLiterals":               "Not yet moved: its own reading of the strings in one expression.",
 	"splitStructEntry":           "Not yet moved: its own reading of the strings in one expression.",

@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -37,6 +38,12 @@ type LineSuppressions struct {
 	// directives tracks each parsed directive in source order for unused and
 	// misplaced suppression diagnostics.
 	directives []SuppressionDirective
+	// at finds a directive by its line and code, and index those covering a
+	// line: looked for one by one, a file of directives cost their square.
+	at    map[lineCode]int
+	index map[string]*codeDirectives
+	// starts is the offset of each line of src, made when first needed.
+	starts []int
 	// src is the text being read, and code its lines with CFML comments
 	// blanked, made when a directive first needs a closing tag.
 	src  string
@@ -46,10 +53,33 @@ type LineSuppressions struct {
 	path string
 }
 
+type lineCode struct {
+	line int
+	code string
+}
+
+// codeDirectives are one code's directives, for IsSuppressed: those for the
+// whole file, and the rest by where they start, with the furthest any of them
+// up to each one reaches.
+type codeDirectives struct {
+	fileWide    []int
+	ranged      []int
+	reach       []int
+	fileWideHit int // findings the file-wide ones have yet to be told of
+}
+
 // Directives returns the parsed suppression directives in source order.
 func (s *LineSuppressions) Directives() []SuppressionDirective {
 	if s == nil {
 		return nil
+	}
+
+	for _, c := range s.index {
+		for _, i := range c.fileWide {
+			s.directives[i].Matched += c.fileWideHit
+		}
+
+		c.fileWideHit = 0
 	}
 
 	return s.directives
@@ -138,7 +168,7 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 
 	// Script `[access] [returntype] function name(...) {` covers the function body.
 	if isScriptFunctionHeader(low) {
-		endIdx := findBraceBlockEndLine(s.src, lineStart(lines, startIdx), startIdx)
+		endIdx := findBraceBlockEndLine(s.src, s.lineStart(lines, startIdx), startIdx)
 		for l := startIdx; l <= endIdx; l++ {
 			s.addLine(l+1, codes)
 		}
@@ -151,7 +181,7 @@ func (s *LineSuppressions) extendOverTarget(lines []string, startIdx int, trimme
 	}
 
 	// 1. Cover all lines of a multi-line opening tag `<tag \n ... >`.
-	endTagIdx, closeCol, selfClosing := findTagClosePos(s.src, lineStart(lines, startIdx), startIdx)
+	endTagIdx, closeCol, selfClosing := findTagClosePos(s.src, s.lineStart(lines, startIdx), startIdx)
 	for l := startIdx + 1; l <= endTagIdx; l++ {
 		s.addLine(l+1, codes)
 	}
@@ -347,13 +377,15 @@ func findBraceBlockEndLine(content string, from, startIdx int) int {
 }
 
 // lineStart is the offset of line n in the text lines were split from.
-func lineStart(lines []string, n int) int {
-	at := 0
-	for _, l := range lines[:n] {
-		at += len(l) + 1
+func (s *LineSuppressions) lineStart(lines []string, n int) int {
+	if len(s.starts) != len(lines)+1 {
+		s.starts = make([]int, len(lines)+1)
+		for i, l := range lines {
+			s.starts[i+1] = s.starts[i] + len(l) + 1
+		}
 	}
 
-	return at
+	return s.starts[n]
 }
 
 // codeLines is the lines of src with its CFML comments blanked.
@@ -484,43 +516,40 @@ func opensScriptComment(content string, from, at int) bool {
 
 func (s *LineSuppressions) recordDirectives(line int, codes []string, targetTag string, fileWide bool, startLine, endLine int) {
 	for _, code := range codes {
-		updated := false
-
-		for i := range s.directives {
+		if i, ok := s.at[lineCode{line, code}]; ok {
 			d := &s.directives[i]
-			if d.Line == line && d.Code == code {
-				if targetTag != "" && d.TargetTag == "" {
-					d.TargetTag = targetTag
-				}
-
-				if fileWide {
-					d.FileWide = true
-				}
-
-				if startLine < d.StartLine || d.StartLine == 0 {
-					d.StartLine = startLine
-				}
-
-				if endLine > d.EndLine {
-					d.EndLine = endLine
-				}
-
-				updated = true
-
-				break
+			if targetTag != "" && d.TargetTag == "" {
+				d.TargetTag = targetTag
 			}
+
+			if fileWide {
+				d.FileWide = true
+			}
+
+			if startLine < d.StartLine || d.StartLine == 0 {
+				d.StartLine = startLine
+			}
+
+			if endLine > d.EndLine {
+				d.EndLine = endLine
+			}
+
+			continue
 		}
 
-		if !updated {
-			s.directives = append(s.directives, SuppressionDirective{
-				Line:      line,
-				Code:      code,
-				TargetTag: targetTag,
-				FileWide:  fileWide,
-				StartLine: startLine,
-				EndLine:   endLine,
-			})
+		if s.at == nil {
+			s.at = map[lineCode]int{}
 		}
+
+		s.at[lineCode{line, code}] = len(s.directives)
+		s.directives = append(s.directives, SuppressionDirective{
+			Line:      line,
+			Code:      code,
+			TargetTag: targetTag,
+			FileWide:  fileWide,
+			StartLine: startLine,
+			EndLine:   endLine,
+		})
 	}
 }
 
@@ -528,9 +557,9 @@ func (s *LineSuppressions) updateBlockDirectives(startLine, endLine int, codes [
 	for _, code := range codes {
 		found := false
 
-		for i := range s.directives {
-			d := &s.directives[i]
-			if d.Code == code && d.Line >= startLine && d.Line <= endLine {
+		for line := startLine; line <= endLine; line++ {
+			if i, ok := s.at[lineCode{line, code}]; ok {
+				d := &s.directives[i]
 				d.TargetTag = targetTag
 				if fileWide {
 					d.FileWide = true
@@ -586,15 +615,10 @@ func (s *LineSuppressions) IsSuppressed(line int, code string) bool {
 		return false
 	}
 
-	for i := range s.directives {
-		d := &s.directives[i]
-		if d.Code != k && d.Code != "LINE" {
-			continue
-		}
+	s.match(line, k)
 
-		if d.FileWide || (line >= d.StartLine && line <= d.EndLine) {
-			d.Matched++
-		}
+	if k != "LINE" {
+		s.match(line, "LINE")
 	}
 
 	return true
@@ -717,4 +741,57 @@ func splitCodes(list string) []string {
 	}
 
 	return out
+}
+
+// match counts a finding on line against code's directives that cover it.
+func (s *LineSuppressions) match(line int, code string) {
+	if s.index == nil {
+		s.buildIndex()
+	}
+
+	c := s.index[code]
+	if c == nil {
+		return
+	}
+
+	c.fileWideHit++
+
+	// Those starting at or before line, latest first, while one of them or
+	// an earlier one still reaches it.
+	n, _ := slices.BinarySearchFunc(c.ranged, line+1, func(i, start int) int { return s.directives[i].StartLine - start })
+	for n--; n >= 0 && c.reach[n] >= line; n-- {
+		if d := &s.directives[c.ranged[n]]; line <= d.EndLine {
+			d.Matched++
+		}
+	}
+}
+
+func (s *LineSuppressions) buildIndex() {
+	s.index = map[string]*codeDirectives{}
+
+	for i := range s.directives {
+		d := &s.directives[i]
+
+		c := s.index[d.Code]
+		if c == nil {
+			c = &codeDirectives{}
+			s.index[d.Code] = c
+		}
+
+		if d.FileWide {
+			c.fileWide = append(c.fileWide, i)
+		} else {
+			c.ranged = append(c.ranged, i)
+		}
+	}
+
+	for _, c := range s.index {
+		slices.SortStableFunc(c.ranged, func(a, b int) int { return s.directives[a].StartLine - s.directives[b].StartLine })
+
+		reach := 0
+		for _, i := range c.ranged {
+			reach = max(reach, s.directives[i].EndLine)
+			c.reach = append(c.reach, reach)
+		}
+	}
 }
