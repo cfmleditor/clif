@@ -464,8 +464,9 @@ the *formatter*, not the parser.
 
 ## Lint reads source with these readers
 
-`internal/lint` has no string, comment, bracket or tag scanner of its own. It once had dozens, each
-with its own idea of where a string or a comment ends (#635). Use:
+`internal/lint` reads source with the parser's readers. It once had dozens of its own, each with its
+own idea of where a string or a comment ends (#635). The few that remain are listed with their
+reasons in `TestLintGrowsNoPrivateScanner`. For anything else use:
 
 | To | Use |
 |---|---|
