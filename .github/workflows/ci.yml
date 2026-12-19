@@ -129,8 +129,22 @@ jobs:
       - name: Build
         run: go build ./...
 
+      # internal/language calls into the C parser, and on Windows its tests have
+      # crashed there ("exception dispatched below goroutine stack bottom") with
+      # a trace too damaged to name one. Run them verbosely, alone and never from
+      # the cache, so that the last "=== RUN" line names the test a crash is in.
+      - name: Test the grammar bindings, verbosely
+        if: runner.os == 'Windows'
+        run: go test -short -v -count=1 ./internal/language/
+
+      # On Windows the step above has run internal/language already.
       - name: Test
-        run: go test -short ./...
+        run: |
+          packages=$(go list ./...)
+          if [ "$RUNNER_OS" = Windows ]; then
+            packages=$(echo "$packages" | grep -v '/internal/language$')
+          fi
+          go test -short $packages
 
   race:
     name: Race detector
