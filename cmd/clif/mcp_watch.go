@@ -128,7 +128,7 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 		return
 	}
 
-	err, panicked := w.buildRecovered()
+	panicked, err := w.buildRecovered()
 
 	w.mu.Lock()
 	w.syncing = false
@@ -157,16 +157,16 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 
 // buildRecovered runs the build, turning a panic into its error: the watch loop
 // is a goroutine of its own, and a panic there ended the MCP server.
-func (w *mcpMapWatcher) buildRecovered() (err error, panicked bool) {
+func (w *mcpMapWatcher) buildRecovered() (panicked bool, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			cflog.Recovered(nil, "mcp map rebuild panic", rec)
 
-			err, panicked = fmt.Errorf("rebuild panicked: %v", rec), true
+			panicked, err = true, fmt.Errorf("rebuild panicked: %v", rec)
 		}
 	}()
 
-	return w.build(), false
+	return false, w.build()
 }
 
 func (w *mcpMapWatcher) rebuild() error {
