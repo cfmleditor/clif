@@ -3205,21 +3205,6 @@ func TestHandleDidOpenNonCFML(t *testing.T) {
 	}
 }
 
-func TestResolveMappings(t *testing.T) {
-	result := cfpath.ResolveMappings(map[string]string{
-		"models": "./src/models",
-		"lib":    "/absolute/lib",
-	}, "/project")
-
-	if filepath.ToSlash(result["models"]) != "/project/src/models" {
-		t.Errorf("models: got %q, want /project/src/models", result["models"])
-	}
-
-	if filepath.ToSlash(result["lib"]) != "/absolute/lib" {
-		t.Errorf("lib: got %q, want /absolute/lib", result["lib"])
-	}
-}
-
 func TestHoverUnqualifiedUserFunction(t *testing.T) {
 	srv := newTestServer()
 	docURI := uri.URI("file:///test.cfc")

@@ -519,19 +519,6 @@ func FilePathAtCursor(content string, line, char int) string {
 	return ""
 }
 
-// CountNewlines counts the number of newline characters in s.
-func CountNewlines(s string) int {
-	n := 0
-
-	for i := range len(s) {
-		if s[i] == '\n' {
-			n++
-		}
-	}
-
-	return n
-}
-
 // ResolverArgAtCursor checks if the cursor is inside a string argument of a
 // resolver-matched call (e.g. getService("UserService")). Returns the resolved
 // component dot-path or empty string.

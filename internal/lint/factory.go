@@ -63,23 +63,6 @@ func AttachUnresolvedChecker(eng Engine, c UnresolvedChecker) {
 	}
 }
 
-// AttachRuleOverrides applies per-rule overrides (from .clif.json linting.rules)
-// to eng when eng supports them (NativeRunner or HybridRunner).
-func AttachRuleOverrides(eng Engine, overrides map[string]string) {
-	if len(overrides) == 0 {
-		return
-	}
-
-	switch e := eng.(type) {
-	case *NativeRunner:
-		e.SetRuleOverrides(overrides)
-	case *HybridRunner:
-		if e.native != nil {
-			e.native.SetRuleOverrides(overrides)
-		}
-	}
-}
-
 // AttachAudit puts eng's native runner in audit mode (NativeRunner.SetAudit).
 // It reports false when eng has no native runner to audit with.
 func AttachAudit(eng Engine, codes []string, noSuppress bool) bool {
