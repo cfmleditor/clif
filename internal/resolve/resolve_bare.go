@@ -59,6 +59,16 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 		}
 	}
 
+	// Nor a closure's parameter, checked only here, where the call would be
+	// reported: a file's closures are read in full, and most bare calls
+	// resolve before this.
+	if call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
+		tr.addf("%q is a parameter of a closure enclosing the call — treating as a call through a function-reference value, not a missing function", funcName)
+		tr.hit(TargetDynamic, "", nil)
+
+		return ""
+	}
+
 	if r.fileExtends(pr) != "" {
 		if base, implied := r.fileMissingBase(pr, baseDir); base != "" {
 			if implied {
@@ -130,16 +140,6 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 				slices.ContainsFunc(f.Arguments, func(a parser.Argument) bool { return strings.EqualFold(a.Name, funcName) })
 		}) {
 		tr.addf("%q is an argument of the enclosing function %q — treating as a call through a function-reference value, not a missing function", funcName, call.Caller)
-		tr.hit(TargetDynamic, "", nil)
-
-		return true
-	}
-
-	// Nor a closure's: `var withEnv = ( env, fn ) => { fn(); }`, which a
-	// spec declares inside describe()'s own closure. Any closure holding the
-	// call counts, as a closure sees every enclosing one's parameters.
-	if call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
-		tr.addf("%q is a parameter of a closure enclosing the call — treating as a call through a function-reference value, not a missing function", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
 		return true
