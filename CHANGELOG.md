@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.7]
+
 ### Added
 
 - **A command run from a picker works on the document the cursor is in.** Zed's command picker (1.21 and later) runs a command with no arguments, so `clif.explainCall`, `.showFileIndex`, `.openActiveApplicationFile`, `.exportDeps`, `.copyPackage`, `.format`, `.goToMatchingTag` and `.showComponentPath` failed there for want of a document. Sent with none, they now take the document and line from the editor's last cursor request (a code action, document highlight, hover, completion and the like; not the requests every visible document gets). `showComponentPath` resolves the component name under the cursor, `goToMatchingTag` moves the cursor with `window/showDocument`, and `copyPackage` shows the package, since Zed does nothing with a command's result. A command given arguments uses them, as before.
