@@ -173,6 +173,7 @@ type pathCaches struct {
 	collectionFields    map[string]string                     // file, field and index generation → emptyCollectionField's kind
 	leafSubs            map[string]map[string][]string        // mappings scope → base file and index generation → leafSubclasses
 	tagSites            map[string][]customTagSite            // custom tag name → the tags calling it (customTagSites)
+	namedStubFuncs      map[string]int                        // function name → declarations in the named frameworks' stubs no source shadows (namedStubFunctions)
 	tagTemplates        map[string]int                        // custom tag name → how many templates answer to it
 	tagCallsByFile      map[string]map[string][]customTagSite // file → its custom tag calls, read while it was indexed (recordTagCalls)
 	tagFiles            map[string]tagFileEntry               // custom tag root, name and depth → its template (tagFileIn)
