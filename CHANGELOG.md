@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`clif explain` says which config it used once.** It printed "Using config" itself and again where it built the report's options.
+
+### Changed
+
+- **The lint rule UNRESOLVED and `clif unresolved` are built by one function.** `clif lint`, `clif check` and the MCP lint tool each built the rule's workspace, config and options with a copy of the report's setup; they now share it, and a test holds the rule to the report finding for finding, an argument typed only from its callers included. Over seven open-source projects (702 findings) the two already agreed; the copy was free to drift. The editor's exports (`clif.exportLint`, `clif.exportUnresolved`) share one set of options likewise. Functions nothing called (about 150 lines) are removed.
+
 ## [0.9.7]
 
 ### Added

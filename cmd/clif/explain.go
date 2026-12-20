@@ -111,12 +111,15 @@ type explainEnv struct {
 func newExplainEnv(searchDir string, quiet bool, fl *unresolvedFlags) *explainEnv {
 	fsys := vfs.OS{}
 
-	cfg, _ := daemon.FindConfig(searchDir)
-	if cfg != nil && !quiet {
-		fmt.Fprintf(os.Stderr, "Using config: %s\n", cfg.Path)
+	// The notes about the config, the one used among them, are the report's,
+	// written once: explain printed "Using config" itself as well.
+	var notes io.Writer = os.Stderr
+	if quiet {
+		notes = io.Discard
 	}
 
-	opt := unresolvedOptions(cfg, []string{searchDir}, fl)
+	cfg, _ := daemon.FindConfig(searchDir)
+	opt := unresolvedOptionsTo(cfg, []string{searchDir}, fl, notes)
 	// Each file under its own nearest config, as the report reads it: with one
 	// config for the whole workspace a trace explained a verdict the report
 	// never gave.

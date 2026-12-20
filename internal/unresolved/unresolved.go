@@ -400,7 +400,7 @@ func scanFile(fsys vfs.FS, resolver *resolve.Resolver, file string, opt *Options
 
 // checkContent classifies every call in one file's content: the unresolved
 // ones, how many resolved, and the ones left open until the index is
-// complete (settlePending). scanFile reads the file; CheckFile is handed it.
+// complete (settlePending). scanFile reads the file; LintChecker is handed it.
 func checkContent(resolver *resolve.Resolver, file, content string, opt *Options) (out []Call, resolved int, open []pendingCall) {
 	baseDir := filepath.Dir(file)
 	pr := Parse(resolver, file, content)

@@ -298,7 +298,42 @@ func writeOpenWorldJSON(out io.Writer, rep *unresolved.Report) error {
 // paths given. The MCP server's find_unresolved_calls runs it too.
 func scanUnresolved(args []string, fl *unresolvedFlags) (unresolved.Report, *daemon.Config, string) {
 	fsys := vfs.OS{}
+	ws := loadUnresolvedWorkspace(fsys, args, fl, os.Stderr)
 
+	scanFiles, targetErr := scanTargets(fsys, ws.args, ws.configuredRoots)
+
+	fmt.Fprintf(os.Stderr, "Indexing %d files, then scanning for unresolved calls...\n", len(ws.files))
+
+	rep := unresolved.Scan(fsys, ws.files, scanFiles, ws.opt)
+	rep.Err = errors.Join(ws.walkErr, targetErr, rep.Err)
+
+	return rep, ws.cfg, ws.searchDir
+}
+
+// unresolvedWorkspace is what a command reporting unresolved calls indexes and
+// resolves with: the config governing the first path, the scan's options, and
+// the CFML files of the workspace. The report and the lint rule UNRESOLVED
+// build it here alike, so the rule reports what the report does; each had
+// written its own, and the two copies were free to drift.
+type unresolvedWorkspace struct {
+	cfg *daemon.Config
+	opt *unresolved.Options
+	// args are the paths given, absolute; searchDir is the directory the
+	// config was looked for from.
+	args      []string
+	searchDir string
+	// files are the CFML files indexed: under the config's workspace folders
+	// when it names some (configuredRoots), else under the paths given.
+	files           []string
+	configuredRoots bool
+	walkErr         error
+}
+
+// loadUnresolvedWorkspace finds the config above args[0], builds the scan's
+// options from it and fl, and lists the files to index. What it has to say
+// about the config (the one used, a framework assumed, an unknown preset) goes
+// to notes.
+func loadUnresolvedWorkspace(fsys vfs.FS, args []string, fl *unresolvedFlags, notes io.Writer) unresolvedWorkspace {
 	// The index and the report must name a file alike: the files to scan are
 	// absolute (scanTargets), so the index is built from absolute paths too.
 	// With `.` it was built from relative ones, a file's own functions were
@@ -307,20 +342,18 @@ func scanUnresolved(args []string, fl *unresolvedFlags) (unresolved.Report, *dae
 	// out.
 	args = absolutePaths(args)
 
-	// Find .clif.json config based on the first file/dir argument
-	searchDir, _ := filepath.Abs(args[0])
+	searchDir := args[0]
 	if info, err := os.Stat(searchDir); err == nil && !info.IsDir() {
 		searchDir = filepath.Dir(searchDir)
 	}
 
 	cfg, _ := daemon.FindConfig(searchDir)
-	opt := unresolvedOptions(cfg, args, fl)
+	opt := unresolvedOptionsTo(cfg, args, fl, notes)
 
 	if !fl.oneConfig {
 		opt.ResolverFor = perFileResolver(cfg)
 	}
 
-	// Collect files from workspace folders or args
 	scanRoots := args
 
 	configuredRoots := cfg != nil && len(cfg.WorkspaceFolders()) > 0
@@ -330,20 +363,15 @@ func scanUnresolved(args []string, fl *unresolvedFlags) (unresolved.Report, *dae
 
 	files, walkErr := cfpath.CollectWithErrors(fsys, scanRoots, cfpath.IsCFMLFile)
 
-	scanFiles, targetErr := scanTargets(fsys, args, configuredRoots)
-
-	fmt.Fprintf(os.Stderr, "Indexing %d files, then scanning for unresolved calls...\n", len(files))
-
-	rep := unresolved.Scan(fsys, files, scanFiles, opt)
-	rep.Err = errors.Join(walkErr, targetErr, rep.Err)
-
-	return rep, cfg, searchDir
+	return unresolvedWorkspace{cfg: cfg, opt: opt, args: args, searchDir: searchDir, files: files, configuredRoots: configuredRoots, walkErr: walkErr}
 }
 
 // lintUnresolved is the lint rule UNRESOLVED's check for a lint run over
-// roots: the calls `clif unresolved` reports, resolved under the same config,
-// options and index (scanUnresolved). The index is built the first time the
-// rule runs, so a lint run with the rule off builds none.
+// roots: the calls `clif unresolved` reports, from the workspace the report
+// would index (loadUnresolvedWorkspace) under the report's default flags. The
+// index is built the first time the rule runs, so a lint run with the rule off
+// builds none. The lint run has already named its config, so the notes are
+// dropped.
 func lintUnresolved(roots []string) lint.UnresolvedChecker {
 	if len(roots) == 0 {
 		return nil
@@ -351,33 +379,21 @@ func lintUnresolved(roots []string) lint.UnresolvedChecker {
 
 	return unresolved.LintChecker(sync.OnceValues(func() (*resolve.Resolver, *unresolved.Options) {
 		fsys := vfs.OS{}
-		args := absolutePaths(roots)
+		ws := loadUnresolvedWorkspace(fsys, roots, &unresolvedFlags{}, io.Discard)
 
-		searchDir := args[0]
-		if info, err := os.Stat(searchDir); err == nil && !info.IsDir() {
-			searchDir = filepath.Dir(searchDir)
-		}
-
-		cfg, _ := daemon.FindConfig(searchDir)
-
-		opt := &unresolved.Options{InferArgs: true, WorkspaceFolders: cliWorkspaceFolders(fsys, cfg, args)}
-		opt.Settings, _ = batchSettings(fsys, cfg, opt.WorkspaceFolders)
-		opt.ResolverFor = perFileResolver(cfg)
-
-		scanRoots := args
-		if cfg != nil && len(cfg.WorkspaceFolders()) > 0 {
-			scanRoots = opt.WorkspaceFolders
-		}
-
-		files, _ := cfpath.CollectWithErrors(fsys, scanRoots, cfpath.IsCFMLFile)
-
-		return unresolved.NewResolver(fsys, files, opt), opt
+		return unresolved.NewResolver(fsys, ws.files, ws.opt), ws.opt
 	}))
 }
 
 // unresolvedOptions builds the scan's options from the config, or from the
 // paths given when there is none.
 func unresolvedOptions(cfg *daemon.Config, args []string, fl *unresolvedFlags) *unresolved.Options {
+	return unresolvedOptionsTo(cfg, args, fl, os.Stderr)
+}
+
+// unresolvedOptionsTo is unresolvedOptions with its notes about the config
+// written to notes.
+func unresolvedOptionsTo(cfg *daemon.Config, args []string, fl *unresolvedFlags, notes io.Writer) *unresolved.Options {
 	opt := &unresolved.Options{Confidence: fl.confidence, SpeculativeMethods: fl.speculativeMethods, SpeculativeRanked: fl.speculativeRanked, AssumeOpenWorld: fl.assumeOpenWorld, SpeculativeNative: fl.speculativeNative, NativeEngine: fl.nativeEngine, Speculative: fl.speculative, GlobalDefs: fl.globalDefs, Candidates: fl.candidates, InferArgs: !fl.noInferArgs, NoSuppress: fl.noSuppress, WorkspaceFolders: cliWorkspaceFolders(vfs.OS{}, cfg, args)}
 	if fl.verbose {
 		opt.Verbose = os.Stderr
@@ -390,15 +406,15 @@ func unresolvedOptions(cfg *daemon.Config, args []string, fl *unresolvedFlags) *
 
 	if cfg != nil {
 		if unknown := config.UnknownFrameworks(cfg.Frameworks()); len(unknown) > 0 {
-			fmt.Fprintf(os.Stderr, "frameworks: no preset named %s (known: %s)\n",
+			_, _ = fmt.Fprintf(notes, "frameworks: no preset named %s (known: %s)\n",
 				strings.Join(unknown, ", "), strings.Join(config.KnownFrameworks(), ", "))
 		}
 
 		if regex := config.RegexMatches(cfg.ComponentResolvers()); len(regex) > 0 {
-			fmt.Fprintln(os.Stderr, config.RegexMatchWarning(regex))
+			_, _ = fmt.Fprintln(notes, config.RegexMatchWarning(regex))
 		}
 
-		fmt.Fprintf(os.Stderr, "Using config: %s\n", cfg.Path)
+		_, _ = fmt.Fprintf(notes, "Using config: %s\n", cfg.Path)
 
 		return opt
 	}
@@ -409,7 +425,7 @@ func unresolvedOptions(cfg *daemon.Config, args []string, fl *unresolvedFlags) *
 	}
 
 	if len(assumed) > 0 {
-		fmt.Fprintf(os.Stderr, "Assuming framework context from project source: %s (override with .clif.json)\n", strings.Join(assumed, ", "))
+		_, _ = fmt.Fprintf(notes, "Assuming framework context from project source: %s (override with .clif.json)\n", strings.Join(assumed, ", "))
 	}
 
 	return opt

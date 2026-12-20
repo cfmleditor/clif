@@ -1,10 +1,16 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/testutil"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // TestLintRuleUnresolved: with UNRESOLVED named in linting.rules, `clif lint`
@@ -71,4 +77,76 @@ func TestLintRuleUnresolved(t *testing.T) {
 	if out, _ := runClif(t, off, "lint", "page.cfm"); strings.Contains(out, "UNRESOLVED") {
 		t.Errorf("lint without the rule reported UNRESOLVED:\n%s", out)
 	}
+}
+
+// TestLintRuleUnresolvedMatchesTheReport: the lint rule UNRESOLVED reports, for
+// every file of a workspace, exactly the calls `clif unresolved` reports there,
+// with the report's own text. Both are built by loadUnresolvedWorkspace; the
+// rule's own copy of that setup had drifted from the report's once. The
+// project types an argument only from its caller, so the rule must infer
+// arguments as the report does by default.
+func TestLintRuleUnresolvedMatchesTheReport(t *testing.T) {
+	inferred := t.TempDir()
+
+	for name, content := range map[string]string{
+		".clif.json":  `{"workspaceName": "parity"}`,
+		"Service.cfc": `component { function run() {} }`,
+		"Worker.cfc":  "component {\n function work(svc) {\n  arguments.svc.run();\n  arguments.svc.missing();\n }\n}\n",
+		"page.cfm":    "<cfset w = new Worker() />\n<cfset w.work(new Service()) />\n",
+	} {
+		if err := os.WriteFile(filepath.Join(inferred, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for name, root := range map[string]string{"inferred argument": inferred, "testdata": testutil.Testdata()} {
+		t.Run(name, func(t *testing.T) {
+			want, got := unresolvedReportAndLint(t, root)
+
+			if len(want) == 0 {
+				t.Fatal("the report found nothing: the comparison would prove nothing")
+			}
+
+			if !slices.Equal(got, want) {
+				t.Errorf("the lint rule and the report differ\nlint:\n  %s\nreport:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+			}
+		})
+	}
+}
+
+// unresolvedReportAndLint gives what `clif unresolved` reports over root and
+// what the lint rule UNRESOLVED reports for each of its files, alike spelled
+// and sorted.
+func unresolvedReportAndLint(t *testing.T, root string) (report, lint []string) {
+	t.Helper()
+
+	rep, _, _ := scanUnresolved([]string{root}, &unresolvedFlags{})
+	if rep.Err != nil {
+		t.Fatal(rep.Err)
+	}
+
+	for i := range rep.Calls {
+		c := &rep.Calls[i]
+		report = append(report, fmt.Sprintf("%s:%d: %s (%s)", c.File, c.Line+1, c.CallText(), c.Reason))
+	}
+
+	check := lintUnresolved([]string{root})
+
+	for _, file := range cfpath.CollectCFML(vfs.OS{}, []string{root}) {
+		content, err := vfs.ReadRegular(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, f := range check(file, content) {
+			if f.Pending == nil || f.Pending() {
+				lint = append(lint, fmt.Sprintf("%s:%d: %s", file, f.Line, f.Message))
+			}
+		}
+	}
+
+	slices.Sort(report)
+	slices.Sort(lint)
+
+	return report, lint
 }
