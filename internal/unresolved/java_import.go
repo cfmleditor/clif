@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/resolve"
 )
 
 // A class name and a known member are evidence, not proof that a matching
@@ -50,7 +51,7 @@ func (a *annotator) javaImport(c *Call, site *parser.CallSite) *Inference {
 
 	basis := "Qualified class " + name
 	if !strings.Contains(name, ".") {
-		class, basis = importedClass(prefix, name)
+		class, basis = resolve.ImportedJavaClass(prefix, name)
 		if javaMembers[class] != member && strings.HasSuffix(basis, ".*") && javaMembers["java.lang."+name] == member {
 			class, basis = "java.lang."+name, "Implicit java.lang class"
 		}
@@ -86,112 +87,12 @@ func (a *annotator) importedClassObject(name string, site *parser.CallSite) *Inf
 		return nil
 	}
 
-	class, basis := importedClass(prefix, name)
+	class, basis := resolve.ImportedJavaClass(prefix, name)
 	if !strings.HasPrefix(basis, "import ") {
 		return nil
 	}
 
 	return inferred(ConfidenceMedium, "java-class", class, basis, "Java object "+class+": getClass()."+site.FuncName+"()", "Runtime classpath unverified")
-}
-
-// Track imports only in enclosing blocks. In particular, inline components
-// can import different classes with the same simple name in sibling blocks.
-func importedClass(prefix, name string) (class, evidence string) {
-	sc := parser.NewScriptScanner(prefix)
-
-	var (
-		paths []string
-		marks []int
-	)
-
-	prev := ";"
-
-	for {
-		t := sc.NextSkipComments()
-		if t.Kind == parser.TokEOF {
-			break
-		}
-
-		switch t.Value {
-		case "{":
-			marks = append(marks, len(paths))
-		case "}":
-			if len(marks) == 0 {
-				return "", ""
-			}
-
-			paths = paths[:marks[len(marks)-1]]
-			marks = marks[:len(marks)-1]
-		}
-
-		if (prev == "{" || prev == ";" || prev == "}") && strings.EqualFold(t.Value, "import") {
-			path := javaImportPath(sc)
-			if path == "" {
-				return "", ""
-			}
-
-			paths = append(paths, path)
-			prev = ";"
-
-			continue
-		}
-
-		prev = t.Value
-	}
-
-	explicit, wild := "", ""
-
-	for _, path := range paths {
-		switch {
-		case strings.HasSuffix(path, "."+name):
-			if explicit != "" && explicit != path {
-				return "", ""
-			}
-
-			explicit = path
-		case strings.HasSuffix(path, ".*"):
-			if wild != "" && wild != path {
-				return "", ""
-			}
-
-			wild = path
-		}
-	}
-
-	if explicit != "" {
-		return explicit, "import " + explicit
-	}
-
-	if wild != "" {
-		return strings.TrimSuffix(wild, "*") + name, "import " + wild
-	}
-
-	return "java.lang." + name, "Implicit java.lang class"
-}
-
-func javaImportPath(sc *parser.Scanner) string {
-	t := sc.NextSkipComments()
-	if t.Kind == parser.TokString && len(t.Value) >= 2 && sc.NextSkipComments().Value == ";" {
-		return t.Value[1 : len(t.Value)-1]
-	}
-
-	var b strings.Builder
-	for t.Kind == parser.TokIdent || t.Value == "*" {
-		b.WriteString(t.Value)
-
-		switch sc.NextSkipComments().Value {
-		case ";":
-			return b.String()
-		case ".":
-			b.WriteByte('.')
-		default:
-			return ""
-		}
-
-		t = sc.NextSkipComments()
-	}
-
-	return ""
 }
 
 // Infer the receiver of the last call only. A second direct method on

@@ -106,6 +106,7 @@ type Resolver struct {
 	discoveringDI   bool       // private policy discovery never re-enters injection lookup
 	sourceFacts     spanCache[lexicalSourceFacts]
 	loopCache       spanCache[loopsByName]       // file URI → every loop its current text holds (loopsOf)
+	javaImportCache spanCache[javaImportSpan]    // file URI → every script import its current text holds (importedJavaStub)
 	typeGuardCache  spanCache[receiverTypeGuard] // exact builtin checks in current source
 	closureCache    spanCache[closureSpan]       // file URI → every function literal its current text holds (closuresOf)
 	fw1SetViewCache spanCache[fw1SetView]        // file URI → every setView call its current text holds (fw1SetViews)

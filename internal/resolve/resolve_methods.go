@@ -310,6 +310,21 @@ func (r *Resolver) missingMethod(comp, softComp string, call *parser.CallSite, p
 			return ""
 		}
 
+		// Nor a Java class the imports, or java.lang, name, whose bundled
+		// stub declares the method. A stub is partial, and a method one does
+		// not declare is accepted on a value known to be the class; here the
+		// class is a reading of the name, so only a declared method proves it.
+		if class := r.importedJavaStub(comp, call, pr); class != "" {
+			if def := r.ResolveFunc(class, funcName, baseDir); def != nil {
+				tr.addf("%q names no file; where it is used it is the Java class %s, whose bundled stub declares %q", comp, class, funcName)
+				tr.hit(TargetComponent, class, def)
+
+				return ""
+			}
+
+			tr.addf("%q names no file; where it is used it is the Java class %s, whose bundled stub does not declare %q", comp, class, funcName)
+		}
+
 		return "component '" + displayComponent(comp) + "' does not exist (calling '" + funcName + "')"
 	}
 
