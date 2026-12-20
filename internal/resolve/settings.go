@@ -251,7 +251,7 @@ type ParseSpec struct {
 	AllScopes bool
 	// Links extracts document links.
 	Links bool
-	// Shallow reads signatures only, with no resolver and no lookup: the cheap
+	// Shallow reads signatures and properties only, with no lookup: the cheap
 	// pass an ordinary file's index entry needs.
 	Shallow bool
 	// ByResolversOnly types a call by the configured resolvers alone, and not
@@ -284,7 +284,9 @@ func (r *Resolver) ParseFile(file, content string, spec ParseSpec) *parser.Parse
 	fileURI := cfpath.ToURI(file)
 
 	if spec.Shallow {
-		return parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{Shallow: true})
+		// The property resolvers are rules from the config, with no lookup:
+		// a shallow parse types its properties' refs by them, as a full one does.
+		return parser.ParseWithOptions(fileURI, content, &parser.ParseOptions{Shallow: true, PropertyResolvers: r.PropertyResolvers})
 	}
 
 	po := &parser.ParseOptions{

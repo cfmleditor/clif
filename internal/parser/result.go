@@ -225,7 +225,7 @@ type ParseOptions struct {
 	// (call_names.go).
 	FindCalls     []string
 	ScanAllScopes bool // scan all lines including function bodies (for refs/deps)
-	Shallow       bool // minimal parse: signatures only, no refs/properties/args
+	Shallow       bool // minimal parse: signatures, properties and their accessors; no body refs or args
 	// InterpolateAllText scans #...# in all of a tag file's text, as the
 	// parser did before it learned where ColdFusion evaluates it (see
 	// outputContext), and reads a tag-free .cfm template as CFScript. It is
