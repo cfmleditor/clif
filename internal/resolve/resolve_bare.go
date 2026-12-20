@@ -46,6 +46,19 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 		return ""
 	}
 
+	// Nor one the code checks the component has before calling it:
+	// `if (StructKeyExists(variables, "config")) config();` is how Wheels
+	// calls the config() a subclass may or may not declare, and TestBox-style
+	// runners a spec's setup().
+	for _, scope := range []string{"variables", "this"} {
+		if guard := r.existsCheckGuarding(pr, scope, funcName, int(call.Line)); guard != "" {
+			tr.addf("%q is called only %s — accepted as dynamic", funcName, guard)
+			tr.hit(TargetDynamic, "", nil)
+
+			return ""
+		}
+	}
+
 	if r.fileExtends(pr) != "" {
 		if base, implied := r.fileMissingBase(pr, baseDir); base != "" {
 			if implied {
@@ -117,6 +130,16 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 				slices.ContainsFunc(f.Arguments, func(a parser.Argument) bool { return strings.EqualFold(a.Name, funcName) })
 		}) {
 		tr.addf("%q is an argument of the enclosing function %q — treating as a call through a function-reference value, not a missing function", funcName, call.Caller)
+		tr.hit(TargetDynamic, "", nil)
+
+		return true
+	}
+
+	// Nor a closure's: `var withEnv = ( env, fn ) => { fn(); }`, which a
+	// spec declares inside describe()'s own closure. Any closure holding the
+	// call counts, as a closure sees every enclosing one's parameters.
+	if call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
+		tr.addf("%q is a parameter of a closure enclosing the call — treating as a call through a function-reference value, not a missing function", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
 		return true

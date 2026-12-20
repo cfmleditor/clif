@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
@@ -170,6 +171,20 @@ func (r *Resolver) closureParameter(pr *parser.ParseResult, start int, name stri
 	}
 
 	return closure, parameter
+}
+
+// closureDeclaresParameter reports whether a closure holding the byte at start
+// has a parameter called name.
+func (r *Resolver) closureDeclaresParameter(pr *parser.ParseResult, start int, name string) bool {
+	name = strings.ToLower(name)
+
+	for _, s := range r.closuresOf(pr) {
+		if start >= s.from && start < s.to && slices.Contains(s.params, name) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // callbackProviderFunc is the function a call that is handed a callback runs,

@@ -272,7 +272,9 @@ func (r *Resolver) inheritedFunc(pr *parser.ParseResult, name, baseDir string) *
 		baseDir = filepath.Dir(path)
 	}
 
-	for _, path := range chain[1:] {
+	// The host may be the file itself: Controller.cfc calls the methods it
+	// integrates ($setFlashStorage, from controller/flash.cfc) bare.
+	for _, path := range chain {
 		if !strings.EqualFold(filepath.Base(path), "Controller.cfc") && !strings.EqualFold(filepath.Base(path), "Model.cfc") {
 			continue
 		}
