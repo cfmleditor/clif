@@ -221,17 +221,21 @@ func (r *Resolver) isUndeclaredMemberCall(call *parser.CallSite, reason string) 
 	return r.undeclaredMemberGuard(call, reason) && !r.hasWorkspaceFunction(call.FuncName)
 }
 
-// hasWorkspaceFunction reports whether any non-Java-stub component in the
-// index declares a function with this name. Bundled Java stubs are loaded into
-// the index on demand and declare common JVM names (length, size, flush,
-// replaceAll, lastModified), which must not mask CFML member-method guards.
+// hasWorkspaceFunction reports whether any component of the workspace's own
+// source in the index declares a function with this name. Bundled stubs are
+// loaded into the index on demand: the Java ones declare common JVM names
+// (length, size, flush, replaceAll, lastModified), which must not mask CFML
+// member-method guards, and a framework's are there only once something in
+// the run reached them. TestBox's Assertion declares toPath, and a scan that
+// had reached it reported Lucee's `file.toPath()` on a java.io.File, which
+// `explain` and the editor, not having reached it, accepted.
 func (r *Resolver) hasWorkspaceFunction(name string) bool {
 	if r.Index.CountFunctions(name) == 0 {
 		return false
 	}
 
 	for _, d := range r.Index.Lookup(name) {
-		if !frameworkapi.IsJavaStubURI(string(d.URI)) {
+		if !frameworkapi.IsStubURI(string(d.URI)) {
 			return true
 		}
 	}
