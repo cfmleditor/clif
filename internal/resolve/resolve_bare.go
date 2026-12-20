@@ -46,6 +46,29 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 		return ""
 	}
 
+	// Nor one the code checks the component has before calling it:
+	// `if (StructKeyExists(variables, "config")) config();` is how Wheels
+	// calls the config() a subclass may or may not declare, and TestBox-style
+	// runners a spec's setup().
+	for _, scope := range []string{"variables", "this"} {
+		if guard := r.existsCheckGuarding(pr, scope, funcName, int(call.Line)); guard != "" {
+			tr.addf("%q is called only %s — accepted as dynamic", funcName, guard)
+			tr.hit(TargetDynamic, "", nil)
+
+			return ""
+		}
+	}
+
+	// Nor a closure's parameter, checked only here, where the call would be
+	// reported: a file's closures are read in full, and most bare calls
+	// resolve before this.
+	if call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
+		tr.addf("%q is a parameter of a closure enclosing the call — treating as a call through a function-reference value, not a missing function", funcName)
+		tr.hit(TargetDynamic, "", nil)
+
+		return ""
+	}
+
 	if r.fileExtends(pr) != "" {
 		if base, implied := r.fileMissingBase(pr, baseDir); base != "" {
 			if implied {

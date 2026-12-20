@@ -170,3 +170,36 @@ func TestAWheelsMapperMixinsBareCallsAreTheMappers(t *testing.T) {
 		}
 	}
 }
+
+// TestTheWheelsControllerCallsItsOwnMixinsBare: Controller.cfc calls the
+// public methods it integrates bare, from its own body ($setFlashStorage, from
+// controller/flash.cfc). The host is the file itself, not an ancestor; a
+// private method of the package, and a name nothing declares, are still
+// reported, and a Controller that does not integrate a package proves none of
+// its methods.
+func TestTheWheelsControllerCallsItsOwnMixinsBare(t *testing.T) {
+	files := controllerFiles()
+	host := files["wheels/Controller.cfc"]
+	end := strings.LastIndex(host, "}")
+	files["wheels/Controller.cfc"] = host[:end] + ` function $initControllerClass() {redirectTo("home"); linkTo("x"); untouched(); secret(); missing();}
+}`
+
+	dir := t.TempDir()
+	writeFiles(t, dir, files)
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "wheels/Controller.cfc"), map[string]string{
+		"redirectTo": "", "linkTo": "", "untouched": "",
+		"secret": "not found in extends chain", "missing": "not found in extends chain",
+	})
+
+	unproven := controllerFiles()
+	unproven["wheels/Controller.cfc"] = strings.Replace(files["wheels/Controller.cfc"], `$integrateComponents("wheels.view");`, ``, 1)
+
+	dir = t.TempDir()
+	writeFiles(t, dir, unproven)
+
+	// untouched, not linkTo: Posts.cfc, the only subclass, declares its own
+	// linkTo, which accepts that call whatever the Controller integrates.
+	if got := reasonsWith(t, &Resolver{}, dir, "wheels/Controller.cfc"); got["untouched"] == "" {
+		t.Error("untouched resolved through a Controller that does not integrate wheels.view")
+	}
+}

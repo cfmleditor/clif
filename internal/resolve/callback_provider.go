@@ -1,9 +1,11 @@
 package resolve
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -170,6 +172,32 @@ func (r *Resolver) closureParameter(pr *parser.ParseResult, start int, name stri
 	}
 
 	return closure, parameter
+}
+
+// hasClosureSyntax reports whether content has a closure's arrow or a
+// function literal (`function(`, `function (`), which is all a closure is.
+func hasClosureSyntax(content string) bool {
+	return lex.IndexFold(content, "=>") >= 0 || lex.IndexFold(content, "function(") >= 0 || lex.IndexFold(content, "function (") >= 0
+}
+
+// closureDeclaresParameter reports whether a closure holding the byte at start
+// has a parameter called name.
+func (r *Resolver) closureDeclaresParameter(pr *parser.ParseResult, start int, name string) bool {
+	// A file with no closure syntax has no closure: tokenizing it to find
+	// out is most of what the check would cost on a file of plain functions.
+	if !hasClosureSyntax(pr.Content) {
+		return false
+	}
+
+	name = strings.ToLower(name)
+
+	for _, s := range r.closuresOf(pr) {
+		if start >= s.from && start < s.to && slices.Contains(s.params, name) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // callbackProviderFunc is the function a call that is handed a callback runs,
