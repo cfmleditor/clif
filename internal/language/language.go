@@ -37,12 +37,19 @@ func Language(g Grammar) *sitter.Language {
 // NewParser creates a tree-sitter parser configured for the given grammar.
 // The caller must call Close() on the returned parser when done.
 func NewParser(g Grammar) *sitter.Parser {
+	// Checked here: SetLanguage dereferences a nil language, and a recovered
+	// nil dereference can corrupt memory on Windows (golang/go#81238).
+	lang := Language(g)
+	if lang == nil {
+		panic(fmt.Sprintf("tree-sitter: no %v grammar", g))
+	}
+
 	p := sitter.NewParser()
 
 	// A panic, not an exit: this runs inside a request (formatting) whose
 	// recovery fails that one request, where os.Exit took the language
 	// server and every editor of a daemon with it.
-	if err := p.SetLanguage(Language(g)); err != nil {
+	if err := p.SetLanguage(lang); err != nil {
 		p.Close()
 		panic(fmt.Sprintf("tree-sitter: cannot set the %v grammar: %v", g, err))
 	}
