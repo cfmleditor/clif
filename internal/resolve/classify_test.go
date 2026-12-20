@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -211,5 +212,33 @@ func TestTheRuleThatDecidedIsNamed(t *testing.T) {
 	bare := &parser.CallSite{FuncName: "len"}
 	if _, _, rule := r.ClassifyReasonRule(bare, "function 'len' not found", ClassifyOptions{}, nil, ""); rule != "builtin" {
 		t.Errorf("a built-in's rule is %q", rule)
+	}
+}
+
+// TestAStubDeclaresNoWorkspaceFunction: a bundled stub is in the index once
+// something in the run reached it, so whether it declares a name cannot decide
+// a call: TestBox's Assertion declares toPath, and a scan that had reached it
+// reported Lucee's `file.toPath()` on a java.io.File, which `explain` and the
+// editor, not having reached it, accepted. A component of the workspace that
+// declares the name still does decide it.
+func TestAStubDeclaresNoWorkspaceFunction(t *testing.T) {
+	call := &parser.CallSite{Variable: "file", FuncName: "toPath"}
+	reason := "variable 'file' has no component ref"
+
+	idx := index.New()
+	r := &Resolver{Index: idx}
+
+	stub := filepath.Join(frameworkapi.Root, "testbox", "testbox", "system", "Assertion.cfc")
+	idx.IndexParsed(cfpath.ToURI(stub), "", parser.ParseWithOptions(cfpath.ToURI(stub), "component { function toPath() {} }", &parser.ParseOptions{Shallow: true}))
+
+	if !r.isKnownNativeMember(call, reason) {
+		t.Error("with a framework stub declaring toPath: the call is not accepted as a Java member")
+	}
+
+	own := filepath.Join(t.TempDir(), "Paths.cfc")
+	idx.IndexParsed(cfpath.ToURI(own), "", parser.ParseWithOptions(cfpath.ToURI(own), "component { function toPath() {} }", &parser.ParseOptions{Shallow: true}))
+
+	if r.isKnownNativeMember(call, reason) {
+		t.Error("with a workspace component declaring toPath: the call is still accepted as a Java member")
 	}
 }
