@@ -1159,10 +1159,23 @@ func (s *Server) parseContentWith(fileURI uri.URI, content string, calls bool) *
 
 // parseContentForIndex keeps the cheap signature pass for ordinary files,
 // but managed beans need injected fields and generated getters in the index.
+//
+// A managed bean is parsed as a batch run indexes it (IndexSpec): typed by the
+// configured resolvers, not by what another file's function declares it
+// returns. The document parse did that, so its index entry depended on which
+// files the parallel walk had indexed first, and differed from the scan's:
+// Mura's cfobject.getBean came out returning `$any` in the editor alone, and
+// every call on a bean fetched by a runtime name was then accepted unchecked.
 func (s *Server) parseContentForIndex(fileURI uri.URI, content string) *parser.ParseResult {
 	resolver := s.getResolver()
 	if resolver.SetterLookup(cfpath.FromURI(string(fileURI))) != nil || resolver.ConstructorLookup(cfpath.FromURI(string(fileURI))) != nil {
-		return s.parseContent(fileURI, content)
+		s.ensureBeansLoaded()
+
+		if cfpath.IsBinary(content) {
+			content = ""
+		}
+
+		return resolver.ParseFile(cfpath.FromURI(string(fileURI)), content, resolve.IndexSpec())
 	}
 
 	return resolver.ParseFile(cfpath.FromURI(string(fileURI)), content, resolve.ParseSpec{Shallow: true})

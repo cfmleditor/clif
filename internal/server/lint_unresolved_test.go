@@ -223,3 +223,65 @@ func TestAKeptResolverFollowsItsCallers(t *testing.T) {
 		t.Errorf("after the callers changed: got %+v, want nothing", got)
 	}
 }
+
+// TestAManagedBeanIsIndexedAsTheScanIndexesIt: a component under beanPaths is
+// indexed with its injected dependencies, by a full parse; that parse types a
+// call by the configured resolvers alone, as a batch run's index does
+// (resolve.IndexSpec), and not by what another file's function declares it
+// returns. The document parse did that: Base.getBean was indexed returning
+// `$any` (Factory.make declares `any`), so the editor accepted every call on
+// x, unchecked, where `clif unresolved` reports x.missing. Mura's
+// cfobject.getBean is this shape.
+func TestAManagedBeanIsIndexedAsTheScanIndexesIt(t *testing.T) {
+	dir := t.TempDir()
+	beans := filepath.Join(dir, "beans")
+	worker := filepath.Join(beans, "Worker.cfc")
+	src := []byte(`<cfcomponent extends="Base">
+<cffunction name="run">
+	<cfset var it = "">
+	<cfset var i = "">
+	<cfset var x = "">
+	<cfloop list="a,b" index="i">
+		<cfset it = getBean(i).loadBy(id=1)>
+		<cfset x = it.next()>
+		<cfset x.missing()>
+	</cfloop>
+</cffunction>
+</cfcomponent>
+`)
+
+	if err := os.Mkdir(beans, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, content := range map[string]string{
+		".clif.json":        `{"frameworks": ["mura"], "beanPaths": {"": "beans"}, "componentResolvers": [{"variable": "application.serviceFactory", "resolve": "beans.Factory"}]}`,
+		"beans/Factory.cfc": `component { any function make(name) { return createObject("component", arguments.name); } }`,
+		"beans/Base.cfc":    "component {\n\tfunction getServiceFactory() { return application.serviceFactory; }\n\tfunction getBean(name) {\n\t\tvar b = \"\";\n\t\tb = getServiceFactory().make(arguments.name);\n\t\treturn b;\n\t}\n}\n",
+		"beans/Worker.cfc":  string(src),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.addWorkspaceRoot(dir)
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	// A pending finding (it.next: an accessor on what is not known) is
+	// settled as the lint rule settles it, once the scan is done.
+	var reported []string
+
+	for _, f := range s.unresolvedChecker()(worker, src) {
+		if f.Pending == nil || f.Pending() {
+			reported = append(reported, f.Message)
+		}
+	}
+
+	if len(reported) != 1 || !strings.HasPrefix(reported[0], "x.missing ") {
+		t.Fatalf("got %q, want x.missing alone, as clif unresolved reports it", reported)
+	}
+}
