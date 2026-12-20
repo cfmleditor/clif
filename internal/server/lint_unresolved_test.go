@@ -285,3 +285,51 @@ func TestAManagedBeanIsIndexedAsTheScanIndexesIt(t *testing.T) {
 		t.Fatalf("got %q, want x.missing alone, as clif unresolved reports it", reported)
 	}
 }
+
+// TestAComponentWithPropertiesIsIndexedWithThem: the editor indexes an
+// ordinary component by a shallow parse. That parse now generates what the
+// component's properties do, as a full one does: the accessors of an
+// accessors="true" or persistent component, and the ref a property's
+// injection names, which a subclass calls through. Without them the editor
+// reported every such call (ContentBox's SearchResults, Site, and its
+// BaseEntityMethods' interceptorService), where `clif unresolved`, whose index
+// parses in full, reports none.
+func TestAComponentWithPropertiesIsIndexedWithThem(t *testing.T) {
+	dir := t.TempDir()
+	search := filepath.Join(dir, "Search.cfc")
+	src := []byte("component extends=\"Base\" {\n" +
+		"\tfunction show(required SearchResults results) {\n" +
+		"\t\targuments.results.getTotal();\n" +
+		"\t\targuments.results.missing();\n" +
+		"\t\tinterceptorService.announce();\n" +
+		"\t}\n}\n")
+
+	for name, content := range map[string]string{
+		"SearchResults.cfc": "component accessors=\"true\" {\n\tproperty name=\"total\" type=\"numeric\";\n\tfunction init() { return this; }\n}\n",
+		"Interceptors.cfc":  "component {\n\tfunction announce() {}\n}\n",
+		"Base.cfc":          "component {\n\tproperty name=\"interceptorService\" inject=\"provider:Interceptors\";\n\tfunction helper() {}\n}\n",
+		"Search.cfc":        string(src),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.addWorkspaceRoot(dir)
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	var reported []string
+
+	for _, f := range s.unresolvedChecker()(search, src) {
+		if f.Pending == nil || f.Pending() {
+			reported = append(reported, f.Message)
+		}
+	}
+
+	if len(reported) != 1 || !strings.HasPrefix(reported[0], "arguments.results.missing ") {
+		t.Fatalf("got %q, want arguments.results.missing alone", reported)
+	}
+}

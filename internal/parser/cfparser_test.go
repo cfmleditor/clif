@@ -301,9 +301,11 @@ func TestParseFunctionDefs_InterfaceFile(t *testing.T) {
 }
 
 func TestParseFunctionDefs_PropertyStart(t *testing.T) {
+	// A leading property hides no function, and its accessors are generated
+	// as a full parse generates them.
 	content := "property name=\"id\" type=\"numeric\";\ncomponent {\n\tfunction init() {}\n}"
 	defs := ParseFunctionDefs(testURI, content)
-	assertDefs(t, defs, []string{"init"})
+	assertDefs(t, defs, []string{"init", "getId", "setId"})
 }
 
 func TestParseFunctionDefs_EmptyFile(t *testing.T) {
@@ -4547,5 +4549,48 @@ func TestAComputedEntityNameIsDynamic(t *testing.T) {
 		if len(refs) != 1 || refs[0].Variable != "e" || refs[0].Component != want {
 			t.Errorf("%s: refs %+v, want e = %s", src, refs, want)
 		}
+	}
+}
+
+// TestShallowParseGeneratesWhatPropertiesDo: a shallow parse reads the
+// properties, so it generates what they do as a full parse does: an entity's
+// accessors and relationship methods, and the ref a property's type or
+// injection names. The editor's start-up index is shallow, and lacked them.
+func TestShallowParseGeneratesWhatPropertiesDo(t *testing.T) {
+	content := `component persistent="true" accessors="true" {
+	property name="site" fieldtype="many-to-one" cfc="Site";
+	property name="tags" fieldtype="one-to-many" cfc="Tag";
+	property name="title" type="string";
+	property name="service" inject="provider:SiteService";
+	function getTitle() { return variables.title; }
+}`
+
+	full := ParseWithOptions(testURI, content, &ParseOptions{})
+	shallow := ParseWithOptions(testURI, content, &ParseOptions{Shallow: true})
+
+	names := func(pr *ParseResult) []string {
+		out := make([]string, 0, len(pr.Funcs))
+		for i := range pr.Funcs {
+			out = append(out, pr.Funcs[i].Name)
+		}
+
+		return out
+	}
+
+	refs := func(pr *ParseResult) []string {
+		out := make([]string, 0, len(pr.ComponentRefs))
+		for i := range pr.ComponentRefs {
+			out = append(out, pr.ComponentRefs[i].Variable+"="+pr.ComponentRefs[i].Component)
+		}
+
+		return out
+	}
+
+	if got, want := names(shallow), names(full); !slices.Equal(got, want) {
+		t.Errorf("shallow functions %v, full %v", got, want)
+	}
+
+	if got, want := refs(shallow), refs(full); !slices.Equal(got, want) || len(want) == 0 {
+		t.Errorf("shallow refs %v, full %v", got, want)
 	}
 }

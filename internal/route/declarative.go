@@ -500,6 +500,10 @@ func scanTaffyComponent(filePath, content string) []DeclarativeRoute {
 
 	for i := range funcs {
 		fn := &funcs[i]
+		// A property's generated accessor is no endpoint.
+		if fn.Generated {
+			continue
+		}
 
 		m := strings.ToUpper(fn.Name)
 		switch m {
@@ -603,6 +607,10 @@ func scanNativeRESTComponent(filePath, content string) []DeclarativeRoute {
 
 	for i := range funcs {
 		fn := &funcs[i]
+		if fn.Generated {
+			continue
+		}
+
 		// Inspect the function's declaration header (from fn.Line through the
 		// opening '{' or '>' of the function tag/signature, bounded to 8 lines).
 		fnLine := int(fn.Line)

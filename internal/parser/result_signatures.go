@@ -111,14 +111,25 @@ func (pr *ParseResult) extractSignatures() {
 	pr.markStructReturns(allPendingCalls)
 	pr.discardPrimitiveReturnComponents()
 
-	// Generate synthetic accessor functions for properties (skip if explicit function exists).
 	if pr.shallow {
 		// A shallow parse cannot afford FuncLookup, and a ref typed by the
 		// first call of a longer chain is wrong, so such a ref is dynamic.
 		dropChainRest(pr, dynamicIfTyped)
 
+		// The properties are read already, and what they generate costs a
+		// pass over them: the accessors an accessors="true" or persistent
+		// component has, and the ref each property's type or injection names.
+		// Without them a component indexed shallow (the editor's start-up
+		// walk) had none, and every call to a getter or through an injected
+		// property of a parent was reported unresolved where the scan, whose
+		// index parses in full, found it.
+		pr.generatePropertyAccessors()
+
 		return
 	}
+
+	// Generate synthetic accessor functions for properties (skip if explicit
+	// function exists): settleSignatures, below.
 
 	if pr.bodies.only != nil {
 		pr.settleBody(allPendingCalls)
