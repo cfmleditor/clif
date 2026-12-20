@@ -23,21 +23,31 @@ func TestFollowup_BracketInAStringInAnUnquotedValue(t *testing.T) {
 // eight times the value must not cost far more than eight times as much.
 func TestFollowup_LongUnquotedValueIsLinear(t *testing.T) {
 	// Each size is read until the time is long enough for any clock to
-	// measure: Windows' steps are coarser than one read of the small one.
+	// measure: Windows' steps are coarser than one read of the small one. The
+	// fastest of five windows is the cost: a runner that pauses the test can
+	// only slow a window down, and one 100ms window of the large size, about
+	// ten reads, failed at 41x on macOS and Windows runners when one read was
+	// held up. A read that is not linear is slow in every window.
 	cost := func(entries int) time.Duration {
 		tag := "<cfset data=[" + strings.Repeat(`{"a":"1","b":"2"},`, entries) + "1]>"
-		reads := 0
+		best := time.Duration(1<<63 - 1)
 
-		start := time.Now()
-		for time.Since(start) < 100*time.Millisecond {
-			if got := ReadMarkupTag(tag, len("<cfset"), nil); got != len(tag)-1 {
-				t.Fatalf("ends at %d, want %d", got, len(tag)-1)
+		for range 5 {
+			reads := 0
+
+			start := time.Now()
+			for time.Since(start) < 20*time.Millisecond {
+				if got := ReadMarkupTag(tag, len("<cfset"), nil); got != len(tag)-1 {
+					t.Fatalf("ends at %d, want %d", got, len(tag)-1)
+				}
+
+				reads++
 			}
 
-			reads++
+			best = min(best, time.Since(start)/time.Duration(reads))
 		}
 
-		return time.Since(start) / time.Duration(reads)
+		return best
 	}
 
 	small, large := cost(1000), cost(8000)

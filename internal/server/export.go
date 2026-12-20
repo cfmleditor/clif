@@ -192,16 +192,7 @@ func checkTargets(targets, writeRoots []string) error {
 // unresolvedReports runs the unresolved scan the CLI runs, with this
 // session's settings, and splits it across targets.
 func (s *Server) unresolvedReports(files, targets []string) ([]report, int, error) {
-	// The scan resolves with the session's own settings, read back from its
-	// resolver rather than copied field by field, and infers an untyped
-	// argument from its callers as the CLI's default does: without that the
-	// exported report listed calls `clif unresolved` accepts.
-	opt := unresolved.Options{InferArgs: true, Settings: *s.getResolver().Settings()}
-	// The export scans the folders the session was configured with, not every
-	// root an open document has added.
-	opt.WorkspaceFolders = s.WorkspaceFolders
-
-	rep := unresolved.Scan(s.FS, files, nil, &opt)
+	rep := unresolved.Scan(s.FS, files, nil, s.batchUnresolvedOptions())
 	if rep.Err != nil {
 		return nil, 0, rep.Err
 	}
@@ -262,19 +253,29 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 	return out, left, nil
 }
 
-// batchUnresolvedChecker builds a batch resolver with InferArgs enabled once
-// on first use, so `clif.exportLint` matches `clif lint --write` and
-// `clif.exportUnresolved` on untyped arguments inferred from their callers.
+// batchUnresolvedChecker builds a batch resolver once, on first use, from
+// batchUnresolvedOptions, so `clif.exportLint` reports what
+// `clif.exportUnresolved` does.
 func (s *Server) batchUnresolvedChecker(files []string) lint.UnresolvedChecker {
 	return unresolved.LintChecker(sync.OnceValues(func() (*resolve.Resolver, *unresolved.Options) {
-		opt := &unresolved.Options{
-			InferArgs: true,
-			Settings:  *s.getResolver().Settings(),
-		}
-		opt.WorkspaceFolders = s.WorkspaceFolders
+		opt := s.batchUnresolvedOptions()
 
 		return unresolved.NewResolver(s.FS, files, opt), opt
 	}))
+}
+
+// batchUnresolvedOptions are the options the server's batch scans for
+// unresolved calls run with: the exported report and the export's lint rule
+// UNRESOLVED alike. They resolve with the session's own settings, read back
+// from its resolver rather than copied field by field, and infer an untyped
+// argument from its callers as the CLI's default does: without that the
+// exported report listed calls `clif unresolved` accepts. They scan the folders
+// the session was configured with, not every root an open document has added.
+func (s *Server) batchUnresolvedOptions() *unresolved.Options {
+	opt := &unresolved.Options{InferArgs: true, Settings: *s.getResolver().Settings()}
+	opt.WorkspaceFolders = s.WorkspaceFolders
+
+	return opt
 }
 
 // unresolvedChecker is the lint rule UNRESOLVED's check in the editor: the

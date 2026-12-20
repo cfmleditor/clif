@@ -1,37 +1,13 @@
 package unresolved
 
 import (
-	"cmp"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lint"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 )
-
-// CheckFile reports the unresolved calls in one file's content, as Scan
-// reports them for that file, against resolver, whose index must already hold
-// the workspace. Calls left open by the scan are settled at once against the
-// index as it is. No inline suppression is applied: the lint rule UNRESOLVED
-// (LintChecker) leaves that to the lint engine.
-func CheckFile(resolver *resolve.Resolver, file, content string, opt *Options) []Call {
-	out, _, open := checkContent(resolver, file, content, opt)
-
-	for i := range open {
-		p := &open[i]
-		if verdict, _ := p.pending.Settle(p.resolver); verdict == resolve.Unresolved {
-			out = append(out, p.entry)
-		}
-	}
-
-	slices.SortFunc(out, func(a, b Call) int {
-		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Function, b.Function), cmp.Compare(a.Variable, b.Variable))
-	})
-
-	return out
-}
 
 // LintChecker is the lint rule UNRESOLVED's check (lint.UnresolvedChecker):
 // each unresolved call in a file, its message the known-issues report's

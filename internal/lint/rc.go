@@ -426,13 +426,3 @@ func (c *RCConfig) ApplyConfigOverrides(o ConfigOverrides) (*RCConfig, error) {
 
 	return out, nil
 }
-
-// ApplyRuleOverrides returns a shallow-cloned RCConfig with .clif.json
-// `linting.rules` overrides applied on top. Values of "off"/"false" disable
-// the rule; "on"/"true" enable it with its default severity; any other value
-// enables the rule with that uppercased severity.
-func (c *RCConfig) ApplyRuleOverrides(overrides map[string]string) *RCConfig {
-	out, _ := c.ApplyConfigOverrides(ConfigOverrides{Rules: overrides})
-
-	return out
-}

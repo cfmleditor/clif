@@ -170,12 +170,6 @@ func (c *Config) LintRules() map[string]string { return c.Resolved().LintRules }
 // LintIncludes returns the rule allowlist configured under linting.includes in .clif.json.
 func (c *Config) LintIncludes() []string { return c.Resolved().LintIncludes }
 
-// LintParameters returns rule parameters configured under linting.parameters in .clif.json.
-func (c *Config) LintParameters() map[string]any { return c.Resolved().LintParameters }
-
-// LintExcludeFiles returns file-exclusion regexes configured under linting.excludeFiles in .clif.json.
-func (c *Config) LintExcludeFiles() []string { return c.Resolved().LintExcludeFiles }
-
 // References returns whether textDocument/references is enabled in config.
 func (c *Config) References() bool { return c.Resolved().References }
 
@@ -191,17 +185,6 @@ func (c *Config) PropertyResolvers() []config.PropResolver { return c.Resolved()
 
 // BeanPaths returns the resolved bean namespace → absolute directory mapping.
 func (c *Config) BeanPaths() map[string]string { return c.Resolved().BeanPaths }
-
-// ResolvedCompletions returns the completion settings with defaults applied.
-func (c *Config) ResolvedCompletions() config.ResolvedCompletions {
-	r := c.Resolved()
-
-	return config.ResolvedCompletions{
-		TagSnippets:              r.TagSnippets,
-		FunctionSnippets:         r.FunctionSnippets,
-		GlobalFunctionResolution: r.GlobalFunctionResolution,
-	}
-}
 
 // ResolvedDocBlock returns the doc block settings with defaults applied.
 func (c *Config) ResolvedDocBlock() config.ResolvedDocBlock { return c.Resolved().DocBlock }

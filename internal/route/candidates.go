@@ -180,30 +180,6 @@ func ExpectedControllers(cfg *Config, routeStr string) []ExpectedController {
 	return out
 }
 
-// ViewBaseDirs returns the static root directories referenced by cfg.Views
-// (e.g. "views", "subsystems") for workspace scanning during completion.
-func ViewBaseDirs(cfg *Config) []string {
-	if cfg == nil {
-		return nil
-	}
-
-	seen := map[string]bool{}
-
-	var out []string
-
-	for _, rule := range cfg.Views {
-		dir := staticLeadingDir(rule.Root, rule.Path)
-		if dir == "" || seen[dir] {
-			continue
-		}
-
-		seen[dir] = true
-		out = append(out, dir)
-	}
-
-	return out
-}
-
 // ControllerRulePrefix extracts the static dot-prefix and captured segment
 // count of a simple positional controller rule such as "handlers.${1}" ->
 // ("handlers.", 1) or "handlers.${1}.${2}" -> ("handlers.", 2). ok is false for

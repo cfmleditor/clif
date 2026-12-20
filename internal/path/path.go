@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -647,29 +646,6 @@ func resolveSegmentsCached(baseDir string, segments []string, cache *DirCache) s
 	}
 
 	return dir
-}
-
-// ResolveFrom resolves a path written in a config file: an absolute path is
-// kept as it is, and a relative one is taken from baseDir. Joining an absolute
-// path onto baseDir unconditionally puts it under baseDir, where it names
-// nothing.
-func ResolveFrom(baseDir, p string) string {
-	return abspath.From(baseDir, p)
-}
-
-// ResolveMappings resolves relative paths in a map to absolute using baseDir.
-func ResolveMappings(raw map[string]string, baseDir string) map[string]string {
-	if len(raw) == 0 {
-		return nil
-	}
-
-	out := make(map[string]string, len(raw))
-
-	for k, v := range raw {
-		out[k] = ResolveFrom(baseDir, v)
-	}
-
-	return out
 }
 
 // matchGlobSuffix reports whether the trailing segments of path match the

@@ -218,19 +218,6 @@ func openDefaultCrashFile() *os.File {
 	return f
 }
 
-// CrashFilePath is the file crash records go to, or "" before
-// EnableCrashReports has opened one.
-func CrashFilePath() string {
-	crashMu.Lock()
-	defer crashMu.Unlock()
-
-	if crashFile == nil {
-		return ""
-	}
-
-	return crashFile.Name()
-}
-
 // writeCrashRecord appends one record to the crash file, if there is one.
 //
 // Directly to the file rather than through the logger: a panic means the
