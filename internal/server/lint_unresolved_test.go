@@ -131,3 +131,157 @@ func TestExportLintSeesCFMIncluderVariables(t *testing.T) {
 		t.Fatalf("expected 0 IMPLICIT_SCOPE entries for variables set by .cfm includer, got %+v", reports)
 	}
 }
+
+// TestTheEditorTypesAnArgumentFromItsCallers: once the workspace is indexed,
+// the editor's rule UNRESOLVED types an untyped argument from what its callers
+// pass, as `clif unresolved` does by default, a caller in a .cfm page
+// included: without it every call on such an argument read "has no component
+// ref". A caller saved with another component changes the answer.
+func TestTheEditorTypesAnArgumentFromItsCallers(t *testing.T) {
+	dir := t.TempDir()
+	worker := filepath.Join(dir, "Worker.cfc")
+	page := filepath.Join(dir, "page.cfm")
+	src := []byte("component {\n\tfunction work(svc) {\n\t\targuments.svc.run();\n\t\targuments.svc.missing();\n\t}\n}\n")
+
+	for name, content := range map[string]string{
+		"Service.cfc": `component { function run() {} }`,
+		"Other.cfc":   `component { function run() {} function missing() {} }`,
+		"Worker.cfc":  string(src),
+		"page.cfm":    "<cfset w = new Worker()>\n<cfset w.work(new Service())>\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	check := s.unresolvedChecker()
+
+	got := check(worker, src)
+	if len(got) != 1 || got[0].Message != "arguments.svc.missing (method 'missing' not found in Service)" {
+		t.Fatalf("with the caller passing a Service: got %+v, want only missing, not found in Service", got)
+	}
+
+	if err := os.WriteFile(page, []byte("<cfset w = new Worker()>\n<cfset w.work(new Other())>\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s.invalidateSourceFile(page)
+
+	if got := check(worker, src); len(got) != 0 {
+		t.Errorf("after the caller was saved passing an Other: got %+v, want nothing", got)
+	}
+}
+
+// TestAKeptResolverFollowsItsCallers: a save the resolver survives (its paths
+// dropped, not the resolver: invalidateSourceFile's usual branch) leaves no
+// argument typed by what a caller used to pass, and a file created since the
+// index was built is searched as a caller.
+func TestAKeptResolverFollowsItsCallers(t *testing.T) {
+	dir := t.TempDir()
+	worker := filepath.Join(dir, "Worker.cfc")
+	src := []byte("component {\n\tfunction work(svc) {\n\t\targuments.svc.run();\n\t\targuments.svc.missing();\n\t}\n}\n")
+	write := func(name, content string) string {
+		t.Helper()
+
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+
+	write("Service.cfc", `component { function run() {} }`)
+	write("Other.cfc", `component { function run() {} function missing() {} }`)
+	write("Worker.cfc", string(src))
+	page := write("page.cfm", "<cfset w = new Worker()>\n<cfset w.work(new Service())>\n")
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	check := s.unresolvedChecker()
+	if got := check(worker, src); len(got) != 1 {
+		t.Fatalf("with the caller passing a Service: got %+v, want missing alone", got)
+	}
+
+	// The page no longer calls work; a new one does, with an Other.
+	write("page.cfm", "<cfset w = new Worker()>\n")
+	created := write("page2.cfm", "<cfset w = new Worker()>\n<cfset w.work(new Other())>\n")
+
+	s.getResolver().InvalidatePaths()
+	s.callerFileChanged(page)
+	s.callerFileChanged(created)
+
+	if got := check(worker, src); len(got) != 0 {
+		t.Errorf("after the callers changed: got %+v, want nothing", got)
+	}
+}
+
+// TestAManagedBeanIsIndexedAsTheScanIndexesIt: a component under beanPaths is
+// indexed with its injected dependencies, by a full parse; that parse types a
+// call by the configured resolvers alone, as a batch run's index does
+// (resolve.IndexSpec), and not by what another file's function declares it
+// returns. The document parse did that: Base.getBean was indexed returning
+// `$any` (Factory.make declares `any`), so the editor accepted every call on
+// x, unchecked, where `clif unresolved` reports x.missing. Mura's
+// cfobject.getBean is this shape.
+func TestAManagedBeanIsIndexedAsTheScanIndexesIt(t *testing.T) {
+	dir := t.TempDir()
+	beans := filepath.Join(dir, "beans")
+	worker := filepath.Join(beans, "Worker.cfc")
+	src := []byte(`<cfcomponent extends="Base">
+<cffunction name="run">
+	<cfset var it = "">
+	<cfset var i = "">
+	<cfset var x = "">
+	<cfloop list="a,b" index="i">
+		<cfset it = getBean(i).loadBy(id=1)>
+		<cfset x = it.next()>
+		<cfset x.missing()>
+	</cfloop>
+</cffunction>
+</cfcomponent>
+`)
+
+	if err := os.Mkdir(beans, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, content := range map[string]string{
+		".clif.json":        `{"frameworks": ["mura"], "beanPaths": {"": "beans"}, "componentResolvers": [{"variable": "application.serviceFactory", "resolve": "beans.Factory"}]}`,
+		"beans/Factory.cfc": `component { any function make(name) { return createObject("component", arguments.name); } }`,
+		"beans/Base.cfc":    "component {\n\tfunction getServiceFactory() { return application.serviceFactory; }\n\tfunction getBean(name) {\n\t\tvar b = \"\";\n\t\tb = getServiceFactory().make(arguments.name);\n\t\treturn b;\n\t}\n}\n",
+		"beans/Worker.cfc":  string(src),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.addWorkspaceRoot(dir)
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	// A pending finding (it.next: an accessor on what is not known) is
+	// settled as the lint rule settles it, once the scan is done.
+	var reported []string
+
+	for _, f := range s.unresolvedChecker()(worker, src) {
+		if f.Pending == nil || f.Pending() {
+			reported = append(reported, f.Message)
+		}
+	}
+
+	if len(reported) != 1 || !strings.HasPrefix(reported[0], "x.missing ") {
+		t.Fatalf("got %q, want x.missing alone, as clif unresolved reports it", reported)
+	}
+}

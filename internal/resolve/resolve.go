@@ -83,6 +83,12 @@ type Resolver struct {
 	// struct whole, and a lock held by a build in progress would be replaced
 	// by an unlocked one, which the build's Unlock then aborts on.
 	callerBuild sync.Mutex // held while callerIdx is built; see buildCallerIndexOnce
+	// callerIdx is name → the files calling it, for argumentFromCallers. Outside
+	// pathCaches: a resolver whose files change under it (the editor's) keeps
+	// it current file by file (CallerFileChanged), where a reset at every save
+	// read the whole workspace again at the next inference, and lost the files
+	// created since the resolver was built. Read and written under mu.
+	callerIdx *callerIndex
 	// callerHome is the resolver of the config governing a file, for a batch
 	// scan of several configs (ShareCallerHomes); nil parses a caller under
 	// the resolver asking. Outside pathCaches, as the caller index's sharing is
@@ -143,7 +149,6 @@ type pathCaches struct {
 	includerCache       map[string]string                     // template, name, depth and include generation → includerHeld's answer
 	returnCache         returnCache                           // ReturnComponentOf answers, for one index generation
 	computedIncludes    map[string]computedIncludeFile        // file → its computed includes (computedIncludesOf)
-	callerIdx           *callerIndex                          // name → files calling it, built once for argumentFromCallers
 	argCache            map[string]string                     // an argument → what its callers pass (argumentFromCallers)
 	requestWriterIdx    map[string][]string                   // request key → files writing it (requestWriters)
 	ownedKeys           map[string]string                     // file and function → what its owned-key factory returns (ownedKeyReturn)

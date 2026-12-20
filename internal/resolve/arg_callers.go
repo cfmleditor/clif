@@ -35,8 +35,10 @@ import (
 // a dynamic invoke) are unseen: this is an inference from the code present.
 //
 // It runs only where the resolver was given the files to search
-// (Resolver.InferArgsFiles, set by a batch scan once its index is complete);
-// the editor's per-keystroke paths never pay for the caller index.
+// (Resolver.InferArgsFiles), once its index is complete: a batch scan's, and
+// the editor's once its workspace is indexed, which builds the caller index
+// off the request path (PrepareCallerIndex) and keeps it current as files
+// change (CallerFileChanged).
 
 // callerIndex is, for each name followed by an open parenthesis anywhere in
 // the files, the files it appears in.
@@ -196,6 +198,43 @@ func (r *Resolver) IndexCallerFile(path, content string) {
 
 	idx := r.callerIdx
 	r.mu.Unlock()
+
+	idx.mu.Lock()
+	idx.add(path, seen)
+	idx.mu.Unlock()
+}
+
+// CallerFileChanged records the call-shaped names path now holds, read from
+// disk, in a caller index already built: the editor's, whose files change
+// under it. A file that stopped calling a name stays listed under it, which
+// costs that name's inference one parse that finds no call. With no index yet
+// it does nothing, rather than start one holding this file alone: the first
+// inference builds the whole index from disk, this file included.
+func (r *Resolver) CallerFileChanged(path string) {
+	o := r.owner()
+	if len(o.InferArgsFiles) == 0 {
+		return
+	}
+
+	// A build in progress may have read the file before it changed: wait for
+	// it, so the change is added to what it built rather than lost.
+	o.callerBuild.Lock()
+	defer o.callerBuild.Unlock()
+
+	o.mu.RLock()
+	idx := o.callerIdx
+	o.mu.RUnlock()
+
+	if idx == nil {
+		return
+	}
+
+	text, err := o.readText(path)
+	if err != nil {
+		return
+	}
+
+	seen := callerNames(text)
 
 	idx.mu.Lock()
 	idx.add(path, seen)
@@ -374,6 +413,16 @@ func (r *Resolver) buildCallerIndexOnce() *callerIndex {
 	}
 
 	return r.buildCallerIndex()
+}
+
+// PrepareCallerIndex builds the caller index now, when there is none, rather
+// than in the first request that infers an argument: the editor calls it off
+// the request path once its resolver is built. Unlike ShareCallerIndex it
+// never replaces an index, so a change CallerFileChanged added stays.
+func (r *Resolver) PrepareCallerIndex() {
+	if o := r.owner(); len(o.InferArgsFiles) > 0 {
+		o.buildCallerIndexOnce()
+	}
 }
 
 // ShareCallerIndex builds one caller index over the files the resolvers search

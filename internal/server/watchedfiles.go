@@ -175,6 +175,10 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 			continue
 		}
 
+		if ev.Type != protocol.FileChangeTypeDeleted {
+			s.callerFileChanged(path)
+		}
+
 		application := isApplicationFile(path)
 		if application {
 			appChanged++

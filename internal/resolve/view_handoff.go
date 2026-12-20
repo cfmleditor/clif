@@ -464,7 +464,9 @@ func (r *Resolver) parseHandler(path, key string) (*parser.ParseResult, bool) {
 	}
 
 	r.mu.Lock()
-	if r.handlerCache == nil || len(r.handlerCache) >= 512 && len(r.InferArgsFiles) == 0 {
+	// A batch run inferring arguments keeps every caller it parsed; a resolver
+	// whose files change under it (the editor's) holds 512 at most.
+	if r.handlerCache == nil || len(r.handlerCache) >= 512 && (len(r.InferArgsFiles) == 0 || r.IndexTracksFiles) {
 		r.handlerCache = make(map[string]*parser.ParseResult)
 	}
 

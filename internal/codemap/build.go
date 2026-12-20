@@ -424,6 +424,15 @@ func inferArgsFrom(opts *Options) (restore func()) {
 
 	for _, f := range opts.Files {
 		r := opts.ConfigFor(f).Resolver
+		// A resolver that already infers arguments (the editor's, once its
+		// workspace is indexed) searches the workspace's callers and keeps its
+		// caller index current as files change: swapping the index out for
+		// the run and back lost those changes, and writing InferArgsFiles on
+		// a resolver others are reading is a race.
+		if r != nil && len(r.InferArgsFiles) > 0 {
+			continue
+		}
+
 		if r != nil && !seen[r] {
 			seen[r] = true
 			set = append(set, r)

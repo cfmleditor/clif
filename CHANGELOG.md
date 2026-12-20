@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **The editor's UNRESOLVED diagnostics agree with `clif unresolved`.** The editor never typed an untyped argument from what its callers pass, which the report does by default, so it flagged every call on such an argument: 161 findings on MasaCMS where the report has 89. Once the workspace is indexed, the editor now searches every CFML file for callers, keeps that index current as files are saved, created or changed on disk, and reports 88 of the report's 89. Hover and type definition gain the same types. A large file's lint takes about 40ms more after an edit, and about 200ms more on the first lint after a save.
+- **The editor indexes a managed bean as `clif unresolved` does.** A component under `beanPaths` (every Mura bean, say) was indexed by the editor's document parse, which types a call by what another file's function declares it returns, where the report's index types it by the configured resolvers alone. Mura's `cfobject.getBean` was indexed returning `$any`, and every call on a bean fetched by a runtime name went unchecked; and since that typing read whichever files the parallel walk had indexed first, the editor's count on MasaCMS moved between runs (83 to 88). With `cfobject.cfc` closed, the editor now reports exactly the report's findings in every other file, 87 of 87, run after run. An open file is still indexed from its buffer's parse, so with `cfobject.cfc` open the call at `contentDAO.cfc:1714` still goes unchecked.
+- **A race between a request and the workspace walk.** A request that asked which frameworks the session has (completion, definition, document symbols) read the resolver's discovery state unlocked while the walk dropped the resolver; the race detector caught it in CI.
 - **`clif explain` says which config it used once.** It printed "Using config" itself and again where it built the report's options.
 
 ### Changed

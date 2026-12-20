@@ -159,7 +159,14 @@ type Server struct {
 	beansResolver         *resolve.Resolver // resolver whose bean roots the index contains
 	index                 *index.Index
 	resolver              *resolve.Resolver
-	linter                lint.Engine
+	// inferArgsFiles are the workspace's CFML files, recorded once indexing
+	// completes: the places an untyped argument's callers are searched for
+	// (resolve.Resolver.InferArgsFiles). Guarded by resolverMu; nil until then.
+	inferArgsFiles []string
+	// inferArgsKnown holds inferArgsFiles' paths, so a file created since is
+	// added to it once (callerFileChanged). Guarded by resolverMu.
+	inferArgsKnown map[string]bool
+	linter         lint.Engine
 	// lintConfigPath is the config file that governs this session, and
 	// editorLinting the linting block the editor sent: what reloadLintConfig
 	// re-reads and re-merges when that file changes.
@@ -641,7 +648,7 @@ func (s *Server) getResolver() *resolve.Resolver {
 		}
 
 		s.logPresetSuggestion()
-		frameworks := s.effectiveFrameworks()
+		frameworks := s.effectiveFrameworksLocked()
 
 		// The session's configuration as the batch commands read theirs, with the
 		// frameworks it effectively has (assumed ones when no config names any)
@@ -654,9 +661,45 @@ func (s *Server) getResolver() *resolve.Resolver {
 		s.resolver.Discovery = s.discoveryDependencies
 		// Saves, watched-file events and edits all reach the index.
 		s.resolver.IndexTracksFiles = true
+
+		// Once the workspace is indexed, an untyped argument is typed from what
+		// its callers pass, as `clif unresolved` does by default; without it the
+		// rule UNRESOLVED flagged calls the report resolves. Set before the
+		// resolver is shared, so no reader sees it change, and the callers'
+		// index is built now, off the request path, not by the first request
+		// that needs it.
+		if len(s.inferArgsFiles) > 0 {
+			r := s.resolver
+			r.InferArgsFiles = s.inferArgsFiles
+
+			s.safeGo("callerIndex", r.PrepareCallerIndex)
+		}
 	}
 
 	return s.resolver
+}
+
+// enableCallerInference records the workspace's CFML files as the places an
+// untyped argument's callers are found and rebuilds the resolver with them;
+// see getResolver. It is called once the index is complete, since an
+// inference from a partial index would be cached as the answer.
+func (s *Server) enableCallerInference(files []string) {
+	if len(files) == 0 {
+		return
+	}
+
+	// The list first: a resolver built between the two steps would otherwise
+	// be built without it and kept.
+	known := make(map[string]bool, len(files))
+	for _, f := range files {
+		known[f] = true
+	}
+
+	s.resolverMu.Lock()
+	s.inferArgsFiles, s.inferArgsKnown = files, known
+	s.resolverMu.Unlock()
+
+	s.invalidateResolver()
 }
 
 // logPresetSuggestion logs the framework presets the box.json beside the
@@ -1043,7 +1086,7 @@ func (s *Server) buildResolvers() []parser.Resolver {
 // assumedConfig is the configuration the session runs with when nothing names
 // one: the framework the workspace's source is, read as the batch commands read
 // it (config.Assumed). Nil when a config file or the editor's settings name the
-// frameworks themselves, which then stand.
+// frameworks themselves, which then stand. Callers hold resolverMu.
 func (s *Server) assumedConfig() *config.Resolved {
 	if s.ConfigPath != "" || len(s.Frameworks) > 0 {
 		return nil
@@ -1060,7 +1103,21 @@ func (s *Server) assumedConfig() *config.Resolved {
 
 // effectiveFrameworks are the frameworks the session resolves with: the ones it
 // was configured with, or the ones its source implies.
+//
+// It takes resolverMu, which guards the discovery dependencies assumedConfig
+// records; getResolver, which holds it already, calls effectiveFrameworksLocked.
+// A request reading them unlocked raced a resolver invalidated meanwhile (the
+// workspace walk drops the resolver once the index is complete).
 func (s *Server) effectiveFrameworks() []string {
+	s.resolverMu.Lock()
+	defer s.resolverMu.Unlock()
+
+	return s.effectiveFrameworksLocked()
+}
+
+// effectiveFrameworksLocked is effectiveFrameworks for a caller holding
+// resolverMu.
+func (s *Server) effectiveFrameworksLocked() []string {
 	if assumed := s.assumedConfig(); assumed != nil {
 		return assumed.Frameworks
 	}
@@ -1102,10 +1159,23 @@ func (s *Server) parseContentWith(fileURI uri.URI, content string, calls bool) *
 
 // parseContentForIndex keeps the cheap signature pass for ordinary files,
 // but managed beans need injected fields and generated getters in the index.
+//
+// A managed bean is parsed as a batch run indexes it (IndexSpec): typed by the
+// configured resolvers, not by what another file's function declares it
+// returns. The document parse did that, so its index entry depended on which
+// files the parallel walk had indexed first, and differed from the scan's:
+// Mura's cfobject.getBean came out returning `$any` in the editor alone, and
+// every call on a bean fetched by a runtime name was then accepted unchecked.
 func (s *Server) parseContentForIndex(fileURI uri.URI, content string) *parser.ParseResult {
 	resolver := s.getResolver()
 	if resolver.SetterLookup(cfpath.FromURI(string(fileURI))) != nil || resolver.ConstructorLookup(cfpath.FromURI(string(fileURI))) != nil {
-		return s.parseContent(fileURI, content)
+		s.ensureBeansLoaded()
+
+		if cfpath.IsBinary(content) {
+			content = ""
+		}
+
+		return resolver.ParseFile(cfpath.FromURI(string(fileURI)), content, resolve.IndexSpec())
 	}
 
 	return resolver.ParseFile(cfpath.FromURI(string(fileURI)), content, resolve.ParseSpec{Shallow: true})

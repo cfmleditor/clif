@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -148,9 +149,34 @@ func (s *Server) invalidateSourceFile(file string) {
 	} else {
 		r.InvalidatePaths()
 		s.invalidateRoutes()
+		s.callerFileChanged(file)
 	}
 
 	if cfpath.IsCFMLFile(file) || s.isMappingJSON(file) {
 		cfpath.InvalidateAppMappingsCache()
+	}
+}
+
+// callerFileChanged tells the resolver, when one is built, that file changed
+// on disk, so the callers it searches when typing an argument are the file's
+// current ones (resolve.Resolver.CallerFileChanged). A resolver dropped
+// instead builds its caller index afresh.
+func (s *Server) callerFileChanged(file string) {
+	if !cfpath.IsCFMLFile(file) {
+		return
+	}
+
+	// A file created since indexing is searched by a resolver built later too.
+	// The list is copied, not appended to: a resolver holds the one it was
+	// built with.
+	s.resolverMu.Lock()
+	if s.inferArgsKnown != nil && !s.inferArgsKnown[file] {
+		s.inferArgsKnown[file] = true
+		s.inferArgsFiles = append(slices.Clip(s.inferArgsFiles), file)
+	}
+	s.resolverMu.Unlock()
+
+	if r := s.peekResolver(); r != nil {
+		r.CallerFileChanged(file)
 	}
 }
