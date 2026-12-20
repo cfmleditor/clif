@@ -159,7 +159,14 @@ type Server struct {
 	beansResolver         *resolve.Resolver // resolver whose bean roots the index contains
 	index                 *index.Index
 	resolver              *resolve.Resolver
-	linter                lint.Engine
+	// inferArgsFiles are the workspace's CFML files, recorded once indexing
+	// completes: the places an untyped argument's callers are searched for
+	// (resolve.Resolver.InferArgsFiles). Guarded by resolverMu; nil until then.
+	inferArgsFiles []string
+	// inferArgsKnown holds inferArgsFiles' paths, so a file created since is
+	// added to it once (callerFileChanged). Guarded by resolverMu.
+	inferArgsKnown map[string]bool
+	linter         lint.Engine
 	// lintConfigPath is the config file that governs this session, and
 	// editorLinting the linting block the editor sent: what reloadLintConfig
 	// re-reads and re-merges when that file changes.
@@ -654,9 +661,45 @@ func (s *Server) getResolver() *resolve.Resolver {
 		s.resolver.Discovery = s.discoveryDependencies
 		// Saves, watched-file events and edits all reach the index.
 		s.resolver.IndexTracksFiles = true
+
+		// Once the workspace is indexed, an untyped argument is typed from what
+		// its callers pass, as `clif unresolved` does by default; without it the
+		// rule UNRESOLVED flagged calls the report resolves. Set before the
+		// resolver is shared, so no reader sees it change, and the callers'
+		// index is built now, off the request path, not by the first request
+		// that needs it.
+		if len(s.inferArgsFiles) > 0 {
+			r := s.resolver
+			r.InferArgsFiles = s.inferArgsFiles
+
+			s.safeGo("callerIndex", r.PrepareCallerIndex)
+		}
 	}
 
 	return s.resolver
+}
+
+// enableCallerInference records the workspace's CFML files as the places an
+// untyped argument's callers are found and rebuilds the resolver with them;
+// see getResolver. It is called once the index is complete, since an
+// inference from a partial index would be cached as the answer.
+func (s *Server) enableCallerInference(files []string) {
+	if len(files) == 0 {
+		return
+	}
+
+	// The list first: a resolver built between the two steps would otherwise
+	// be built without it and kept.
+	known := make(map[string]bool, len(files))
+	for _, f := range files {
+		known[f] = true
+	}
+
+	s.resolverMu.Lock()
+	s.inferArgsFiles, s.inferArgsKnown = files, known
+	s.resolverMu.Unlock()
+
+	s.invalidateResolver()
 }
 
 // logPresetSuggestion logs the framework presets the box.json beside the

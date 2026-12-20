@@ -131,3 +131,95 @@ func TestExportLintSeesCFMIncluderVariables(t *testing.T) {
 		t.Fatalf("expected 0 IMPLICIT_SCOPE entries for variables set by .cfm includer, got %+v", reports)
 	}
 }
+
+// TestTheEditorTypesAnArgumentFromItsCallers: once the workspace is indexed,
+// the editor's rule UNRESOLVED types an untyped argument from what its callers
+// pass, as `clif unresolved` does by default, a caller in a .cfm page
+// included: without it every call on such an argument read "has no component
+// ref". A caller saved with another component changes the answer.
+func TestTheEditorTypesAnArgumentFromItsCallers(t *testing.T) {
+	dir := t.TempDir()
+	worker := filepath.Join(dir, "Worker.cfc")
+	page := filepath.Join(dir, "page.cfm")
+	src := []byte("component {\n\tfunction work(svc) {\n\t\targuments.svc.run();\n\t\targuments.svc.missing();\n\t}\n}\n")
+
+	for name, content := range map[string]string{
+		"Service.cfc": `component { function run() {} }`,
+		"Other.cfc":   `component { function run() {} function missing() {} }`,
+		"Worker.cfc":  string(src),
+		"page.cfm":    "<cfset w = new Worker()>\n<cfset w.work(new Service())>\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	check := s.unresolvedChecker()
+
+	got := check(worker, src)
+	if len(got) != 1 || got[0].Message != "arguments.svc.missing (method 'missing' not found in Service)" {
+		t.Fatalf("with the caller passing a Service: got %+v, want only missing, not found in Service", got)
+	}
+
+	if err := os.WriteFile(page, []byte("<cfset w = new Worker()>\n<cfset w.work(new Other())>\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s.invalidateSourceFile(page)
+
+	if got := check(worker, src); len(got) != 0 {
+		t.Errorf("after the caller was saved passing an Other: got %+v, want nothing", got)
+	}
+}
+
+// TestAKeptResolverFollowsItsCallers: a save the resolver survives (its paths
+// dropped, not the resolver: invalidateSourceFile's usual branch) leaves no
+// argument typed by what a caller used to pass, and a file created since the
+// index was built is searched as a caller.
+func TestAKeptResolverFollowsItsCallers(t *testing.T) {
+	dir := t.TempDir()
+	worker := filepath.Join(dir, "Worker.cfc")
+	src := []byte("component {\n\tfunction work(svc) {\n\t\targuments.svc.run();\n\t\targuments.svc.missing();\n\t}\n}\n")
+	write := func(name, content string) string {
+		t.Helper()
+
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		return path
+	}
+
+	write("Service.cfc", `component { function run() {} }`)
+	write("Other.cfc", `component { function run() {} function missing() {} }`)
+	write("Worker.cfc", string(src))
+	page := write("page.cfm", "<cfset w = new Worker()>\n<cfset w.work(new Service())>\n")
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.configureSession(nil)
+	s.indexWorkspace()
+
+	check := s.unresolvedChecker()
+	if got := check(worker, src); len(got) != 1 {
+		t.Fatalf("with the caller passing a Service: got %+v, want missing alone", got)
+	}
+
+	// The page no longer calls work; a new one does, with an Other.
+	write("page.cfm", "<cfset w = new Worker()>\n")
+	created := write("page2.cfm", "<cfset w = new Worker()>\n<cfset w.work(new Other())>\n")
+
+	s.getResolver().InvalidatePaths()
+	s.callerFileChanged(page)
+	s.callerFileChanged(created)
+
+	if got := check(worker, src); len(got) != 0 {
+		t.Errorf("after the callers changed: got %+v, want nothing", got)
+	}
+}

@@ -83,7 +83,9 @@ untyped argument from what every caller passes it (`Resolver.InferArgsFiles`); t
 resolver never set that, so `thing.ping()` in `use( thing )` was an unresolved edge to an
 external node where `unresolved` reported nothing. `clif graph` turns it on (`--no-infer-args`
 opts out); `Build` sets it on each resolver `ConfigFor` hands out for the length of the build
-and restores it, so the editor's `generateCodeMap`, which shares a live resolver, leaves it off.
+and restores it. A resolver that already infers (the editor's, once its workspace is indexed)
+is left as it is: the build shares the live resolver, and swapping its caller index out and
+back lost the changes saved meanwhile, and writing the field raced its readers.
 A caller may be a page, so with it on the fingerprint covers every template's content and
 editing a `.cfm` invalidates the cache, which it otherwise does not.
 `TestTheMapTypesAnArgumentAsUnresolvedDoes`, `TestInferringArgumentsWidensTheFingerprintToPages`.

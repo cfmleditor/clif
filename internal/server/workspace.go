@@ -156,6 +156,10 @@ func (s *Server) indexWorkspace() {
 	// by templates that <cfinclude> a partial (workspaceCFCFiles only indexes
 	// .cfc files).
 	lint.IndexIncludes(s.getResolver(), s.searchRoots())
+
+	// Every CFML file may call a function with an untyped argument, not only
+	// the components indexed above.
+	s.enableCallerInference(cfpath.CollectCFML(s.FS, s.searchRoots()))
 	close(progressDone)
 	<-progressStopped
 

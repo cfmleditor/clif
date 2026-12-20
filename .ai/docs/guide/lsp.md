@@ -663,9 +663,17 @@ the field its literal names (`keyedFieldRe`). The same base file read without a
 leaf still answers the union of its subclasses. `TestAComputedViewAndKeyAreReadPerSubclass`.
 
 **An untyped argument is what every caller passes it** (`argumentFromCallers`,
-`arg_callers.go`), in a batch scan only: `Resolver.InferArgsFiles` is the file set to
-search, set by `unresolved.NewResolver` when `Options.InferArgs` is (the CLI's
-default; `--no-infer-args` turns it off). Every caller that passes it must type
+`arg_callers.go`): `Resolver.InferArgsFiles` is the file set to search, set by
+`unresolved.NewResolver` when `Options.InferArgs` is (the CLI's default;
+`--no-infer-args` turns it off), and by the editor once its workspace is indexed
+(`Server.enableCallerInference`, every CFML file under the search roots, the
+resolver rebuilt with them). Without it the editor's rule UNRESOLVED reported what
+`--no-infer-args` reports: 161 findings on MasaCMS where the report has 89. The
+editor builds the caller index in the background (`PrepareCallerIndex`) and keeps
+it current file by file (`CallerFileChanged`, from a save or a watched change, a
+created file added to the list); it lives outside `pathCaches`, so a save does not
+throw it away. `TestTheEditorTypesAnArgumentFromItsCallers`,
+`TestAKeptResolverFollowsItsCallers`. Every caller that passes it must type
 it, from the argument's tokens (a multi-line call reads), and one that cannot be
 placed or typed leaves it untyped. It is the **last** step of `canResolveCall`:
 inside `receiverComponent` it ran before the dynamic rules and turned accepted
