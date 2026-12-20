@@ -263,7 +263,72 @@ const sharedMemberFiles = 5
 // nothing in the source says which. Unlike a method no component declares, it
 // can be a real call, and the receiver is as untyped as `x = svc.get()` makes it.
 func (r *Resolver) isSharedMemberCall(call *parser.CallSite, reason string) bool {
-	return r.sharedMemberGuard(call, reason) && r.Index.CountFunctions(call.FuncName) >= sharedMemberFiles
+	return r.sharedMemberGuard(call, reason) && r.sharedMemberCount(call.FuncName) >= sharedMemberFiles
+}
+
+// sharedMemberCount is how many declarations of a function name the
+// workspace has: its own source's, in the index, and those of the stubs of
+// the frameworks its configuration names.
+//
+// The index alone will not do: it holds a stub only once something in the run
+// reached it, so a full scan, reaching more of them, counted more than
+// `explain` or the editor did. Wheels' `os.flush()` on an untyped stream was
+// accepted by the scan, which had loaded six java.io stubs declaring flush,
+// and reported by both of the others. So the stubs counted are read from the
+// bundled set, every one of the named frameworks', whatever a run reached; a
+// Java stub, or one of a framework the configuration does not name, counts
+// for nothing, as `isDistinctiveMember` and `hasWorkspaceFunction` count it.
+func (r *Resolver) sharedMemberCount(name string) int {
+	n := r.namedStubFunctions()[strings.ToLower(name)]
+	if r.Index.CountFunctions(name)+n < sharedMemberFiles {
+		return 0
+	}
+
+	for _, d := range r.Index.Lookup(name) {
+		if !frameworkapi.IsStubURI(string(d.URI)) {
+			n++
+		}
+	}
+
+	return n
+}
+
+// namedStubFunctions counts, by lowercased name, the functions the stubs of
+// the configured frameworks declare. A stub whose dot-path the workspace's
+// own source answers is left out: the framework is checked out, and its
+// source, in the index, is what declares the name.
+func (r *Resolver) namedStubFunctions() map[string]int {
+	r.mu.RLock()
+	counts := r.namedStubFuncs
+	epoch := r.pathCacheEpoch
+	r.mu.RUnlock()
+
+	if counts != nil {
+		return counts
+	}
+
+	counts = map[string]int{}
+
+	for _, decl := range r.Stubs.Declarations() {
+		if p := r.ComponentPath(decl.Dotted, ""); p != "" && !frameworkapi.IsStub(p) {
+			continue
+		}
+
+		for _, name := range decl.Funcs {
+			counts[name]++
+		}
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Counted before an invalidation that ran meanwhile: the answer for this
+	// call, but not one to keep.
+	if r.pathCacheEpoch == epoch {
+		r.namedStubFuncs = counts
+	}
+
+	return counts
 }
 
 // sharedMemberGuard is isSharedMemberCall but for how many components declare

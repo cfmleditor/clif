@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -240,5 +241,76 @@ func TestAStubDeclaresNoWorkspaceFunction(t *testing.T) {
 
 	if r.isKnownNativeMember(call, reason) {
 		t.Error("with a workspace component declaring toPath: the call is still accepted as a Java member")
+	}
+}
+
+// A call on an untyped receiver of a name many components declare counts the
+// stubs of the frameworks the configuration names, every one of them, not
+// those the run happened to load into the index; a Java stub counts for
+// nothing; and a framework checked out counts as its source, not twice.
+func TestSharedMemberCountsTheNamedFrameworksStubs(t *testing.T) {
+	stubs := frameworkapi.For([]string{"testbox"})
+
+	counts := map[string]int{}
+	files := map[string][]string{}
+
+	for _, decl := range stubs.Declarations() {
+		for _, name := range decl.Funcs {
+			counts[name]++
+			files[name] = append(files[name], decl.Dotted)
+		}
+	}
+
+	var name string
+
+	for n, c := range counts {
+		if c >= sharedMemberFiles && (name == "" || n < name) {
+			name = n
+		}
+	}
+
+	if name == "" {
+		t.Fatalf("no function is declared by %d testbox stubs", sharedMemberFiles)
+	}
+
+	call := &parser.CallSite{Variable: "x", FuncName: name}
+	reason := "variable 'x' has no component ref"
+
+	if !(&Resolver{FS: vfs.OS{}, Index: index.New(), Stubs: stubs}).isSharedMemberCall(call, reason) {
+		t.Errorf("%s, declared by %d testbox stubs none of which is indexed: not accepted with testbox named", name, counts[name])
+	}
+
+	if (&Resolver{FS: vfs.OS{}, Index: index.New()}).isSharedMemberCall(call, reason) {
+		t.Errorf("%s: accepted with no framework named", name)
+	}
+
+	idx := index.New()
+
+	for i := range sharedMemberFiles {
+		stub := filepath.Join(frameworkapi.Root, "java", "java", "io", fmt.Sprintf("Stream%d.cfc", i))
+		idx.IndexParsed(cfpath.ToURI(stub), "", parser.ParseWithOptions(cfpath.ToURI(stub), "component { function flush() {} }", &parser.ParseOptions{Shallow: true}))
+	}
+
+	flush := &parser.CallSite{Variable: "x", FuncName: "flush"}
+	if (&Resolver{FS: vfs.OS{}, Index: idx}).isSharedMemberCall(flush, reason) {
+		t.Errorf("flush, declared by %d indexed Java stubs: accepted", sharedMemberFiles)
+	}
+
+	dir := t.TempDir()
+
+	for _, dotted := range files[name] {
+		p := filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(strings.TrimPrefix(dotted, "testbox."), ".", "/"))+".cfc")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(p, []byte("component {}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	checkedOut := &Resolver{FS: vfs.OS{}, Index: index.New(), Stubs: stubs, Mappings: map[string]string{"testbox": dir}}
+	if n := checkedOut.namedStubFunctions()[name]; n != 0 {
+		t.Errorf("with testbox checked out: its stubs still declare %s %d times", name, n)
 	}
 }

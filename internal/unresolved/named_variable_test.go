@@ -376,8 +376,8 @@ func TestWildcardImportStillFallsBackToImplicitJavaLang(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := Scan(vfs.OS{}, []string{file}, []string{file}, &Options{WorkspaceFolders: []string{dir}, Confidence: true})
-	if len(got.Calls) != 1 || got.Calls[0].Inference == nil || got.Calls[0].Inference.Target != "java.lang.Double" {
+	got := Scan(vfs.OS{}, []string{file}, []string{file}, &Options{WorkspaceFolders: []string{dir}})
+	if len(got.Calls) != 0 {
 		t.Fatalf("calls=%+v", got.Calls)
 	}
 }

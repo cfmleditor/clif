@@ -14,7 +14,6 @@ func TestJavaImportEvidence(t *testing.T) {
 		{"import org.apache.poi.Version; var x=Version::getVersion();", "org.apache.poi.Version"},
 		{"import 'org.apache.poi.Version'; var x=Version::getVersion();", "org.apache.poi.Version"},
 		{"import java.util.*; var map=new HashMap(); map.size();", "java.util.HashMap"},
-		{"var x=System::setProperty('a','b');", "java.lang.System"},
 		{"import other.System; var x=System::setProperty('a','b');", ""},
 		{"import other.Version; import org.apache.poi.Version; var x=Version::getVersion();", ""},
 		{"/* import org.apache.poi.Version; */var x=Version::getVersion();", ""},
@@ -49,6 +48,44 @@ func TestJavaImportEvidence(t *testing.T) {
 			i := r.Calls[0].Inference
 			if tc.target == "" && i != nil || tc.target != "" && (i == nil || i.Target != tc.target) {
 				t.Fatalf("got %+v, want %q", i, tc.target)
+			}
+		})
+	}
+}
+
+// A bare name no component answers is the Java class the enclosing imports,
+// or java.lang, name, when clif bundles a stub of it: checked against the
+// stub, so a method it lacks is still reported. A class with no stub, an
+// import in a block that has closed, and one an explicit import names
+// elsewhere stay findings (TestJavaImportEvidence).
+func TestAJavaClassWithAStubIsCheckedAgainstIt(t *testing.T) {
+	for _, tc := range []struct {
+		src      string
+		resolved bool
+	}{
+		{"var x=System::setProperty('a','b');", true},
+		{"var x=System::setPropertie('a','b');", false},
+		{"import java.util.*; var x=Double::valueOf('1');", true},
+		{"import other.System; var x=System::setProperty('a','b');", false},
+		{"var c = new component { import java.io.FileOutputStream; function n(){ var o = new FileOutputStream('x'); o.flush(); } };", true},
+		{"var c = new component { import java.io.FileOutputStream; function n(){ var o = new FileOutputStream('x'); o.flushes(); } };", false},
+		{"var c = new component { import java.io.FileOutputStream; }; var o = new FileOutputStream('x'); o.flush();", false},
+		{"if(true){import java.io.FileOutputStream;} var o = new FileOutputStream('x'); o.flush();", false},
+		{"import org.apache.poi.Version; var x=Version::getVersion();", false},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			dir := t.TempDir()
+
+			p := filepath.Join(dir, "Demo.cfc")
+			if err := os.WriteFile(p, []byte("component { function run(){"+tc.src+"} }"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			files := []string{p}
+
+			r := Scan(vfs.OS{}, files, files, &Options{WorkspaceFolders: []string{dir}})
+			if tc.resolved != (len(r.Calls) == 0) {
+				t.Fatalf("calls: %+v, want resolved %v", r.Calls, tc.resolved)
 			}
 		})
 	}
