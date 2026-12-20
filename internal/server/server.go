@@ -648,7 +648,7 @@ func (s *Server) getResolver() *resolve.Resolver {
 		}
 
 		s.logPresetSuggestion()
-		frameworks := s.effectiveFrameworks()
+		frameworks := s.effectiveFrameworksLocked()
 
 		// The session's configuration as the batch commands read theirs, with the
 		// frameworks it effectively has (assumed ones when no config names any)
@@ -1086,7 +1086,7 @@ func (s *Server) buildResolvers() []parser.Resolver {
 // assumedConfig is the configuration the session runs with when nothing names
 // one: the framework the workspace's source is, read as the batch commands read
 // it (config.Assumed). Nil when a config file or the editor's settings name the
-// frameworks themselves, which then stand.
+// frameworks themselves, which then stand. Callers hold resolverMu.
 func (s *Server) assumedConfig() *config.Resolved {
 	if s.ConfigPath != "" || len(s.Frameworks) > 0 {
 		return nil
@@ -1103,7 +1103,21 @@ func (s *Server) assumedConfig() *config.Resolved {
 
 // effectiveFrameworks are the frameworks the session resolves with: the ones it
 // was configured with, or the ones its source implies.
+//
+// It takes resolverMu, which guards the discovery dependencies assumedConfig
+// records; getResolver, which holds it already, calls effectiveFrameworksLocked.
+// A request reading them unlocked raced a resolver invalidated meanwhile (the
+// workspace walk drops the resolver once the index is complete).
 func (s *Server) effectiveFrameworks() []string {
+	s.resolverMu.Lock()
+	defer s.resolverMu.Unlock()
+
+	return s.effectiveFrameworksLocked()
+}
+
+// effectiveFrameworksLocked is effectiveFrameworks for a caller holding
+// resolverMu.
+func (s *Server) effectiveFrameworksLocked() []string {
 	if assumed := s.assumedConfig(); assumed != nil {
 		return assumed.Frameworks
 	}

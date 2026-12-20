@@ -5,6 +5,7 @@
 ### Fixed
 
 - **The editor's UNRESOLVED diagnostics agree with `clif unresolved`.** The editor never typed an untyped argument from what its callers pass, which the report does by default, so it flagged every call on such an argument: 161 findings on MasaCMS where the report has 89. Once the workspace is indexed, the editor now searches every CFML file for callers, keeps that index current as files are saved, created or changed on disk, and reports 88 of the report's 89. Hover and type definition gain the same types. A large file's lint takes about 40ms more after an edit, and about 200ms more on the first lint after a save.
+- **A race between a request and the workspace walk.** A request that asked which frameworks the session has (completion, definition, document symbols) read the resolver's discovery state unlocked while the walk dropped the resolver; the race detector caught it in CI.
 - **`clif explain` says which config it used once.** It printed "Using config" itself and again where it built the report's options.
 
 ### Changed
