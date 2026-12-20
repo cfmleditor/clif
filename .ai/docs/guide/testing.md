@@ -108,3 +108,11 @@ _Fixtures, golangci-lint rules and why, and the gocritic/gofumpt conventions. Mo
   test -short`), `race`, `lint` (`make lint`), `vuln` (`make vuln`), and an informational
   `perf` job that never gates a merge. None of them run `make docs`, since
   `internal/docs/generated_docs.go` is committed.
+
+**A test that wants a panic calls `panic`.** Never provoke one by dereferencing
+nil (`s.index = nil`, a nil receiver): on Windows/amd64, Go recovering from a
+hardware fault can write below the goroutine's stack
+([golang/go#81238](https://github.com/golang/go/issues/81238)), and Go 1.27.5
+aborts the test binary with `exception dispatched below goroutine stack bottom`,
+now and then, naming no test. Two tests did, and crashed Windows CI. A nil map
+write is safe.

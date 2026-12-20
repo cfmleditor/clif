@@ -66,14 +66,15 @@ func TestACodedErrorKeepsItsCode(t *testing.T) {
 }
 
 // A handler that panics answers InternalError, which is what it is, rather
-// than RequestFailed. A server without its index panics on a workspace
-// symbol request.
+// than RequestFailed. A server without its document locks panics on a document
+// request: writing to a nil map, not dereferencing nil, which on Windows can
+// corrupt memory when recovered (golang/go#81238).
 func TestAPanickingHandlerSaysInternalError(t *testing.T) {
-	peer := servePipe(t, func(s *Server) { s.index = nil })
+	peer := servePipe(t, func(s *Server) { s.docLocks = nil })
 
 	writeFrame(t, peer, map[string]any{
-		"jsonrpc": "2.0", "id": 1, "method": protocol.MethodWorkspaceSymbol,
-		"params": map[string]any{"query": "a"},
+		"jsonrpc": "2.0", "id": 1, "method": protocol.MethodTextDocumentDocumentSymbol,
+		"params": map[string]any{"textDocument": map[string]any{"uri": "file:///a.cfc"}},
 	})
 
 	msg := responseTo(t, peer, 1)
