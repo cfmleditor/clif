@@ -108,10 +108,20 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # The cross compilers come from Ubuntu's archive alone. The runner image
+      # also lists Microsoft's package mirror, and apt-get update fails outright
+      # when any source does: v0.9.6's windows build stopped on a 403 from
+      # packages.microsoft.com, and with it the whole release. Those sources
+      # are dropped first, and a failed update is tried twice more.
       - name: Install cross compiler
         if: matrix.apt != ''
         run: |
-          sudo apt-get update
+          { grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null || true; } | xargs -r sudo rm -f
+          for attempt in 1 2 3; do
+            sudo apt-get update && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep 15
+          done
           sudo apt-get install -y --no-install-recommends ${{ matrix.apt }}
 
       - name: Build
