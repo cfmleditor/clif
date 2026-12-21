@@ -25,11 +25,14 @@ The differences were read on FW/1 and TestBox only, plus ColdBox's
 - `VAR_TOO_SHORT`, `VAR_INVALID_NAME`, `VAR_TOO_LONG`: about 92% of what only
   CFLint reports are names native reports elsewhere in the same file.
 
+## Fixed since
+
+- `MISSING_VAR` skipped a variable named after a type (`struct = {…}`).
+- Script `loop … {` was not read as a tag, so its attributes were reported as
+  undeclared variables. The table above predates both fixes.
+
 ## Gaps to settle before removal
 
-- **`MISSING_VAR` skips a variable named after a type.** `struct = {…}`,
-  `array`, `query`, `string` and `xml` in a function are not reported: the
-  names are in the keyword list of `internal/lint/rules_scope.go`. A bug.
 - **`MISSING_VAR` on a member write** (`instance.x = 1` with no `var`): CFLint
   reports 12 in ColdBox's test harness that native does not. Decide.
 - **Style rules that report fewer names**, not looked into further:

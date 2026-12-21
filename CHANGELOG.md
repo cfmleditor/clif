@@ -8,6 +8,9 @@
 
 ### Fixed
 
+- The native lint engine reports an undeclared variable named after a type
+  (`struct = {}`, `query = …`), and no longer reports the attributes of a script
+  `loop array=… item=… {` as undeclared variables.
 - **Two checkouts of one project no longer share a daemon.** The daemon's socket was named from `workspaceName` alone, which is committed in `.clif.json`, so an editor opened on a git worktree or a second clone joined the first one's daemon and its index: go-to-definition on a function only the other checkout has opened that checkout's file, and `workspace/symbol` listed both. The socket now names the config file's path too. Projects in different folders that set the same `workspaceName` in order to share an index no longer do.
 - **A function a Wheels plugin mixes in is found.** Wheels' loader copies the functions of each CFC under `plugins/` into controllers, models and tests, by the function's `mixin` attribute, else `plugin.json`'s `mixins`, else the component's, and a bare call to one was reported as missing. Plugins in script and in tags are read; a call from a kind of component the function is not mixed into is still reported, as is every call outside a Wheels application.
 - **Wheels' Controller calls the methods it integrates.** `Controller.cfc` mixes in the public methods of `wheels/controller/*.cfc` and `wheels/view/*.cfc`, and its own body calls them bare (`$setFlashStorage()`, `$resolveInjectedServices()`), which were reported as not found in its extends chain: only an ancestor was taken for the host, never the file itself. `clif unresolved` drops 3 findings on Wheels.
