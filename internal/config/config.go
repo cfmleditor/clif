@@ -3,6 +3,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -510,6 +511,18 @@ func NormalizeLintEngine(name string) (string, bool) {
 		return n, true
 	default:
 		return n, false
+	}
+}
+
+// LintEngineDeprecation is the notice for a linting.engine value that still
+// works but is going away, or "" for one that stays. Native covers every rule
+// CFLint has, so the engines that run CFLint are to be removed.
+func LintEngineDeprecation(name string) string {
+	switch n, _ := NormalizeLintEngine(name); n {
+	case LintEngineCFLint, LintEngineHybrid:
+		return fmt.Sprintf("the %s lint engine is deprecated and will be removed in a later release; use %s, the default, which reads the same .cflintrc files", n, LintEngineNative)
+	default:
+		return ""
 	}
 }
 

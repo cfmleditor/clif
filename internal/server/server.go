@@ -409,6 +409,10 @@ func (s *Server) initLinter() {
 			cflog.String("expected", "one of FATAL, CRITICAL, ERROR, WARNING, CAUTION, INFO, COSMETIC"))
 	}
 
+	if notice := config.LintEngineDeprecation(s.LintEngine); notice != "" {
+		s.log.Warn(notice)
+	}
+
 	// No request context reaches here: initLinter runs once, in the
 	// background, after initialize. The clients' own timeouts bound it.
 	runner, err := lint.NewEngine(context.Background(), s.LintEngine, s.LintMinSeverity, s.Version)

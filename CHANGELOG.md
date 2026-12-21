@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Deprecated
+
+- **The `cflint` and `hybrid` lint engines.** Setting `linting.engine` or `--engine` to either still works, with a warning, and both will be removed in a later release. The native engine, the default, has every CFLint rule and reads the same `.cflintrc` files and `@CFLintIgnore` comments; `clif lint --compare` shows where its findings differ on a project.
+
 ### Fixed
 
 - **Two checkouts of one project no longer share a daemon.** The daemon's socket was named from `workspaceName` alone, which is committed in `.clif.json`, so an editor opened on a git worktree or a second clone joined the first one's daemon and its index: go-to-definition on a function only the other checkout has opened that checkout's file, and `workspace/symbol` listed both. The socket now names the config file's path too. Projects in different folders that set the same `workspaceName` in order to share an index no longer do.

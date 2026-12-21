@@ -255,6 +255,11 @@ func newMCPLinter(root string) mcp.Linter {
 				wsRoots = report.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
 			}
 
+			// Stderr: stdout is the protocol's.
+			if notice := config.LintEngineDeprecation(engineName); notice != "" {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
+			}
+
 			r, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
 			if err != nil {
 				return nil, fmt.Errorf("linter unavailable: %w", err)
