@@ -783,7 +783,7 @@ func (s *safeVarScope) classifyOccurrence(start, end int) (occKind, string) {
 
 func trailingWord(s string) string {
 	i := len(s)
-	for i > 0 && isIdentChar(s[i-1]) {
+	for i > 0 && lex.IsWord(s[i-1]) {
 		i--
 	}
 
