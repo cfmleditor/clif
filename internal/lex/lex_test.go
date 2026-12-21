@@ -28,6 +28,9 @@ func TestIsIdentMatchesEveryFormerCopy(t *testing.T) {
 		"server.isNameByte": func(b byte) bool {
 			return b == '_' || b == '$' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 		},
+		"lint.isIdentByte (csrf)": func(b byte) bool {
+			return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$'
+		},
 		"server.isWordByte": func(c byte) bool {
 			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
 		},
