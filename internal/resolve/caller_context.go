@@ -29,7 +29,7 @@ func (r *Resolver) forCaller(baseDir string) *Resolver {
 		ExpressionMappings: r.ExpressionMappings, Index: r.Index, IndexTracksFiles: r.IndexTracksFiles, SnapshotScan: r.SnapshotScan,
 		Resolvers: r.Resolvers, ImplicitExtends: r.ImplicitExtends,
 		PropertyResolvers: r.PropertyResolvers, ServicePropertyResolvers: r.ServicePropertyResolvers, InterpolateAllText: r.InterpolateAllText,
-		HelperScope: r.HelperScope, Stubs: r.Stubs, InferArgsFiles: r.InferArgsFiles, CallerInferenceLimits: r.CallerInferenceLimits, stubFS: r.fs(),
+		HelperScope: r.HelperScope, WheelsPlugins: r.WheelsPlugins, Stubs: r.Stubs, InferArgsFiles: r.InferArgsFiles, CallerInferenceLimits: r.CallerInferenceLimits, stubFS: r.fs(),
 		callerApplication: root, callerMappings: r.effectiveMappings(baseDir), indexer: r,
 	}
 	view.mappingsKey = mappingsKey(view.callerMappings)

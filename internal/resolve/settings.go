@@ -35,6 +35,7 @@ type Settings struct {
 	WorkspaceFolders         []string
 	ImplicitExtends          func(path string) string
 	HelperScope              func(path string) bool
+	WheelsPlugins            bool
 	Stubs                    *frameworkapi.Set
 	NativeEngine             string // "", "generic" or "lucee"; empty detects it from the layout
 	// InterpolateAllText is features.outputContextInterpolation turned off.
@@ -67,6 +68,7 @@ func SettingsFromConfig(r *config.Resolved, folders []string) Settings {
 		WorkspaceFolders:         folders,
 		ImplicitExtends:          config.ImplicitExtends(r.Frameworks),
 		HelperScope:              config.HelperScope(r.Frameworks),
+		WheelsPlugins:            config.WheelsPlugins(r.Frameworks),
 		Stubs:                    frameworkapi.For(r.Frameworks),
 		InterpolateAllText:       !r.Features.OutputContextInterpolation,
 	}
@@ -159,6 +161,7 @@ func NewResolver(fsys vfs.FS, idx *index.Index, s *Settings) *Resolver {
 		WorkspaceFolders:      s.WorkspaceFolders,
 		ImplicitExtends:       s.ImplicitExtends,
 		HelperScope:           s.HelperScope,
+		WheelsPlugins:         s.WheelsPlugins,
 		Stubs:                 s.Stubs,
 
 		PropertyResolvers:        s.PropertyResolvers,
@@ -191,6 +194,7 @@ func (r *Resolver) Settings() *Settings {
 		WorkspaceFolders:      r.WorkspaceFolders,
 		ImplicitExtends:       r.ImplicitExtends,
 		HelperScope:           r.HelperScope,
+		WheelsPlugins:         r.WheelsPlugins,
 		Stubs:                 r.Stubs,
 
 		PropertyResolvers:        r.PropertyResolvers,

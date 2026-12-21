@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
-	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -42,7 +41,9 @@ func wheelsMixinClass(file string) string {
 // into the component's variables: the function's own mixin attribute, else
 // plugin.json's mixins, else the component's mixin attribute, else "global".
 // Nothing else is looked at: a function the plugin does not declare, or one
-// mixed into another kind, is still reported.
+// mixed into another kind, is still reported. Other frameworks have a plugins
+// folder too, and none of them mixes it in, so the application has to be a
+// Wheels one (usesWheelsPlugins).
 func (r *Resolver) wheelsPluginMixinFunc(pr *parser.ParseResult, name string) *parser.FunctionDef {
 	if pr == nil || !pr.URI.IsFile() || name == "" {
 		return nil
@@ -59,6 +60,10 @@ func (r *Resolver) wheelsPluginMixinFunc(pr *parser.ParseResult, name string) *p
 	// file with a plugins/ folder in it.
 	for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {
 		if info, err := r.fs().Stat(filepath.Join(dir, "plugins")); err == nil && info.IsDir() {
+			if !r.usesWheelsPlugins(file) {
+				return nil
+			}
+
 			return r.pluginMixinIn(filepath.Join(dir, "plugins"), class, name)
 		}
 
@@ -66,6 +71,14 @@ func (r *Resolver) wheelsPluginMixinFunc(pr *parser.ParseResult, name string) *p
 			return nil
 		}
 	}
+}
+
+// usesWheelsPlugins reports whether file belongs to a Wheels application: the
+// wheels preset is on, or the component is a Wheels model or controller by what
+// it extends, for a project that does not name the preset.
+func (r *Resolver) usesWheelsPlugins(file string) bool {
+	return r.WheelsPlugins || r.isWheelsModel(file) ||
+		r.extendsReaches(file, "wheels.Controller", "/wheels/controller.cfc")
 }
 
 // pluginMixinIn is wheelsPluginMixinFunc over one plugins/ folder.
@@ -102,27 +115,30 @@ func (r *Resolver) pluginMixesIn(folder, cfc, class, name string) bool {
 		return false
 	}
 
-	if m, ok := r.sourceMethods(cfc)[strings.ToLower(name)]; !ok || !m.public {
+	source := r.sourceInfo(cfc)
+	text := source.content
+
+	start, open, ok := parser.ComponentDeclarationSpan(text)
+	if !ok {
 		return false
 	}
 
-	data, err := r.fs().ReadFile(cfc)
-	if err != nil {
-		return false
-	}
-
-	text := string(data)
+	header := text[start:open]
 
 	// The loader skips a ServiceProvider plugin's functions entirely: they go
 	// through the container's register and boot, never into a component.
-	header := wheelsComponentHeader(text)
-	if impl, ok := wheelsMixinAttr(header, "implements"); ok && strings.Contains(strings.ToLower(impl), "wheels.serviceproviderinterface") {
+	if impl, ok := declaredAttribute(header, "implements"); ok && strings.Contains(strings.ToLower(impl), "wheels.serviceproviderinterface") {
+		return false
+	}
+
+	method, ok := parser.FunctionSpanNamed(source.functionSpans(), name)
+	if !ok || !isPluginMethod(method) {
 		return false
 	}
 
 	target := "global"
 
-	if attr, ok := wheelsMixinAttr(header, "mixin"); ok {
+	if attr, ok := declaredAttribute(header, "mixin"); ok {
 		target = attr
 	}
 
@@ -130,18 +146,33 @@ func (r *Resolver) pluginMixesIn(folder, cfc, class, name string) bool {
 		target = manifest
 	}
 
-	if attr, ok := wheelsMixinAttr(wheelsFunctionHeader(text, name), "mixin"); ok {
+	if attr, ok := declaredAttribute(functionAttributes(text, method), "mixin"); ok {
 		target = attr
 	}
 
+	// "global" is the whole value or nothing, as the loader compares it: in a
+	// list it is one more name, and no kind is called that.
+	if strings.EqualFold(target, "global") {
+		return true
+	}
+
 	for t := range strings.SplitSeq(target, ",") {
-		t = strings.TrimSpace(t)
-		if strings.EqualFold(t, "global") || strings.EqualFold(t, class) {
+		if strings.EqualFold(strings.TrimSpace(t), class) {
 			return true
 		}
 	}
 
 	return false
+}
+
+// isPluginMethod reports whether the loader finds the function on the plugin's
+// instance: a method, in script or tag form, that is public or remote.
+func isPluginMethod(s *parser.FunctionSpan) bool {
+	if s.Body < 0 || s.Kind != parser.FunctionDeclared && s.Kind != parser.FunctionTag {
+		return false
+	}
+
+	return s.Access == "" || strings.EqualFold(s.Access, "public") || strings.EqualFold(s.Access, "remote")
 }
 
 // pluginManifestMixins is the mixins field of a plugin's plugin.json, "" for
@@ -163,81 +194,41 @@ func (r *Resolver) pluginManifestMixins(folder string) string {
 	return strings.TrimSpace(manifest.Mixins)
 }
 
-// wheelsComponentHeader is the text of the component's own opening tag or
-// statement: from its keyword to the brace or the tag's close.
-func wheelsComponentHeader(text string) string {
-	start := lex.IndexFold(text, "component")
-	if start < 0 {
+// functionAttributes is the part of a function's declaration in text that holds
+// its attributes: a <cffunction> tag, or what a script function writes between
+// its parameter list and its body.
+func functionAttributes(text string, s *parser.FunctionSpan) string {
+	from := s.Start
+	if s.Kind != parser.FunctionTag {
+		from = s.ParamsEnd
+	}
+
+	if from < 0 || from > s.Body || s.Body > len(text) {
 		return ""
 	}
 
-	return wheelsHeaderFrom(text, start)
+	return text[from:s.Body]
 }
 
-// wheelsFunctionHeader is the declaration of the function name, in script or
-// tag form, or "" when the text declares none.
-func wheelsFunctionHeader(text, name string) string {
-	if at := lex.IndexFold(text, "function "+name+"("); at >= 0 {
-		return wheelsHeaderFrom(text, at)
-	}
+// declaredAttribute is the value of attribute attr in a declaration, tag or
+// script, quoted or bare, and whether it is there at all. The declaration is
+// read as tokens, so a comment or another attribute's value that spells attr is
+// not one.
+func declaredAttribute(declaration, attr string) (string, bool) {
+	tokens := scriptTokens(declaration)
 
-	if at := lex.IndexFold(text, `name="`+name+`"`); at >= 0 {
-		open := strings.LastIndex(text[:at], "<")
-		if open >= 0 {
-			return wheelsHeaderFrom(text, open)
-		}
-	}
-
-	return ""
-}
-
-// wheelsHeaderFrom is the text from at to the first brace or tag close after it.
-func wheelsHeaderFrom(text string, at int) string {
-	end := strings.IndexAny(text[at:], "{>")
-	if end < 0 {
-		return text[at:]
-	}
-
-	return text[at : at+end]
-}
-
-// wheelsMixinAttr is the value of attribute attr in a declaration's header,
-// quoted or bare, and whether it is there at all.
-func wheelsMixinAttr(header, attr string) (string, bool) {
-	for from := 0; ; {
-		at := lex.IndexFoldFrom(header, attr, from)
-		if at < 0 {
-			return "", false
-		}
-
-		from = at + len(attr)
-
-		if at > 0 && !strings.ContainsRune(" \t\r\n\"'", rune(header[at-1])) {
+	for i := 0; i+2 < len(tokens); i++ {
+		if tokens[i].Kind != parser.TokIdent || !strings.EqualFold(tokens[i].Value, attr) || tokens[i+1].Kind != parser.TokEquals {
 			continue
 		}
 
-		rest := strings.TrimLeft(header[from:], " \t\r\n")
-		if !strings.HasPrefix(rest, "=") {
-			continue
+		value := tokens[i+2].Value
+		if tokens[i+2].Kind == parser.TokString && len(value) >= 2 {
+			value = value[1 : len(value)-1]
 		}
 
-		value := strings.TrimLeft(rest[1:], " \t\r\n")
-		if value == "" {
-			return "", false
-		}
-
-		if q := value[0]; q == '"' || q == '\'' {
-			if end := strings.IndexByte(value[1:], q); end >= 0 {
-				return value[1 : 1+end], true
-			}
-
-			return "", false
-		}
-
-		if end := strings.IndexAny(value, " \t\r\n"); end >= 0 {
-			return value[:end], true
-		}
-
-		return value, true
+		return strings.TrimSpace(value), true
 	}
+
+	return "", false
 }
