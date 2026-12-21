@@ -158,7 +158,10 @@ func spanCall(content string, c *parser.CallSite) (parsedCall, bool) {
 		return parsedCall{}, false
 	}
 
-	tokens := make([]parser.Token, 0, 8)
+	// About one token per six bytes of CFScript, and at least the eight a
+	// short call needs: grown from a fixed eight, a long argument list is
+	// copied through every doubling.
+	tokens := make([]parser.Token, 0, max(8, (end-start)/6))
 
 	sc := parser.NewScriptScanner(content[start:end])
 	for tok := sc.NextSkipComments(); tok.Kind != parser.TokEOF; tok = sc.NextSkipComments() {

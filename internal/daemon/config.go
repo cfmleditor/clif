@@ -19,7 +19,7 @@ type configJSON = config.JSON
 // Config represents a .clif.json file.
 type Config struct {
 	Path string // absolute path to the config file itself
-	Name string // project name used to derive the daemon socket
+	Name string // project name; with Path, what the daemon socket is derived from
 }
 
 // FindConfig looks for .clif.json starting from dir and walking up to the

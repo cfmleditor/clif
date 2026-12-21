@@ -567,6 +567,12 @@ func HelperScope(frameworks []string) func(path string) bool {
 	}
 }
 
+// WheelsPlugins reports whether the named frameworks include Wheels, whose
+// loader mixes the functions of the CFCs under plugins/ into its components.
+func WheelsPlugins(frameworks []string) bool {
+	return slices.ContainsFunc(frameworks, func(name string) bool { return strings.EqualFold(name, "wheels") })
+}
+
 // PresetComponents lists the components a preset names — what its
 // resolvers resolve to and the bases it implies — each once, in the order
 // written. The stub generator (cmd/cfstubgen) starts from these, so a

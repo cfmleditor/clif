@@ -268,7 +268,9 @@ func IsScriptSource(content string) bool { return isScriptFile(content) }
 // tokenize is every token of src that a CFScript scanner's NextSkipComments
 // returns (interpolated strings included), ending in TokEOF.
 func tokenize(src string) []Token {
-	return tokenizeInto(nil, src)
+	// About one token per six bytes of CFScript, as resolve's tokenize sizes
+	// it: grown from nil, the list is copied through every doubling.
+	return tokenizeInto(make([]Token, 0, len(src)/6), src)
 }
 
 // tokenizeInto is tokenize appending to toks[:0], whose array it reuses.

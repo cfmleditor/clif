@@ -66,6 +66,10 @@ type Resolver struct {
 	// the file at path: a ColdBox handler, view, layout or interceptor. Nil for
 	// none. See helpers.go and config.HelperScope.
 	HelperScope func(path string) bool
+	// WheelsPlugins says the project is a Wheels application, whose loader
+	// mixes the functions of the CFCs under plugins/ into its components. See
+	// wheels_plugin_mixin.go and config.WheelsPlugins.
+	WheelsPlugins bool
 	// Stubs is the API of the frameworks the configuration names, answering
 	// a framework component nothing on disk does: calls on it are checked,
 	// and completion and hover see its methods. Nil for none. See

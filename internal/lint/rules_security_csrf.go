@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -397,15 +398,11 @@ func receiverBeforeOffsetEndsWith(text string, offset int, suffix string) bool {
 	}
 
 	idx := len(prefix) - len(suffix)
-	if idx > 0 && isIdentByte(prefix[idx-1]) {
+	if idx > 0 && lex.IsIdent(prefix[idx-1]) {
 		return false
 	}
 
 	return true
-}
-
-func isIdentByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$'
 }
 
 func componentHasVerifyCSRF(fc *FileContext, text string) bool {
@@ -877,7 +874,7 @@ func sqlContainsDML(s string) bool {
 			continue
 		}
 
-		if idx == 0 || !isIdentByte(upper[idx-1]) {
+		if idx == 0 || !lex.IsIdent(upper[idx-1]) {
 			return true
 		}
 	}
