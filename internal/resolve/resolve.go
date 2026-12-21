@@ -113,8 +113,10 @@ type Resolver struct {
 	javaImportCache spanCache[javaImportSpan]    // file URI → every script import its current text holds (importedJavaStub)
 	typeGuardCache  spanCache[receiverTypeGuard] // exact builtin checks in current source
 	closureCache    spanCache[closureSpan]       // file URI → every function literal its current text holds (closuresOf)
-	fw1SetViewCache spanCache[fw1SetView]        // file URI → every setView call its current text holds (fw1SetViews)
-	registryCache   spanCache[[]registryFact]    // file URI → every registry recipe its current text holds (registriesOf)
+	// file URI → one element when its current text has closure syntax (mayHoldClosure)
+	closureSyntaxCache spanCache[struct{}]
+	fw1SetViewCache    spanCache[fw1SetView]     // file URI → every setView call its current text holds (fw1SetViews)
+	registryCache      spanCache[[]registryFact] // file URI → every registry recipe its current text holds (registriesOf)
 	pathCaches                                   // what InvalidatePaths clears
 
 	// What follows InvalidatePaths must not replace, as it does pathCaches:
