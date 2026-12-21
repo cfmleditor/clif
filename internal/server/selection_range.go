@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 )
@@ -217,8 +218,8 @@ func wordSpanAt(content string, off int) (start, end int, ok bool) {
 	}
 
 	i := off
-	if i == len(content) || !isWordByte(content[i]) {
-		if i > 0 && isWordByte(content[i-1]) {
+	if i == len(content) || !lex.IsIdent(content[i]) {
+		if i > 0 && lex.IsIdent(content[i-1]) {
 			i--
 		} else {
 			return 0, 0, false
@@ -226,20 +227,16 @@ func wordSpanAt(content string, off int) (start, end int, ok bool) {
 	}
 
 	start = i
-	for start > 0 && isWordByte(content[start-1]) {
+	for start > 0 && lex.IsIdent(content[start-1]) {
 		start--
 	}
 
 	end = i + 1
-	for end < len(content) && isWordByte(content[end]) {
+	for end < len(content) && lex.IsIdent(content[end]) {
 		end++
 	}
 
 	return start, end, end > start
-}
-
-func isWordByte(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
 }
 
 func collectSelectionSpans(content string) []byteSpan {

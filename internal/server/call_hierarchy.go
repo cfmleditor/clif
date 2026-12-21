@@ -489,7 +489,7 @@ func qualifierBeforeOffset(content string, wordStart int) string {
 	end := i - 1
 	start := end
 
-	for start > 0 && (isWordByte(content[start-1]) || content[start-1] == '.') {
+	for start > 0 && (lex.IsIdent(content[start-1]) || content[start-1] == '.') {
 		start--
 	}
 
