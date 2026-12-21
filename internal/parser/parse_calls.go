@@ -142,14 +142,29 @@ func callsInAllCallsOrder(a, b *CallSite) bool {
 // each time copied and sorted every call in the file to keep a few: with n
 // functions called from one file, n² log n.
 func (pr *ParseResult) CallsNamed(names ...string) []CallSite {
+	return pr.callsNamed(0, wholeText, names)
+}
+
+// wholeText is the end of a range that leaves no call out.
+const wholeText = -1
+
+// callWithin reports whether c is written inside the bytes from..to; every
+// call is when to is wholeText, placed or not.
+func callWithin(c *CallSite, from, to int) bool {
+	return to == wholeText || c.HasSpan && int(c.StartByte) >= from && int(c.EndByte) <= to
+}
+
+// callsNamed is CallsNamed for the calls within from..to (callWithin), the
+// others left out before they are copied and sorted.
+func (pr *ParseResult) callsNamed(from, to int, names []string) []CallSite {
 	if !pr.extractCalls {
 		return nil
 	}
 
-	matches := func(name string) bool {
+	matches := func(c *CallSite) bool {
 		for _, n := range names {
-			if strings.EqualFold(name, n) {
-				return true
+			if strings.EqualFold(c.FuncName, n) {
+				return callWithin(c, from, to)
 			}
 		}
 
@@ -161,14 +176,14 @@ func (pr *ParseResult) CallsNamed(names ...string) []CallSite {
 	at := pr.callsAt(names)
 	if at == nil {
 		for i := range pr.Calls {
-			if matches(pr.Calls[i].FuncName) {
+			if matches(&pr.Calls[i]) {
 				out = append(out, pr.Calls[i])
 			}
 		}
 
 		for _, calls := range pr.funcCallsMap {
 			for i := range calls {
-				if matches(calls[i].FuncName) {
+				if matches(&calls[i]) {
 					out = append(out, calls[i])
 				}
 			}
@@ -180,7 +195,7 @@ func (pr *ParseResult) CallsNamed(names ...string) []CallSite {
 				calls = pr.funcCallsMap[a.bucket]
 			}
 
-			if a.i < len(calls) && matches(calls[a.i].FuncName) {
+			if a.i < len(calls) && matches(&calls[a.i]) {
 				out = append(out, calls[a.i])
 			}
 		}
@@ -197,13 +212,29 @@ func (pr *ParseResult) CallsNamed(names ...string) []CallSite {
 // calls (ParseOptions.FindCalls); a name the parse recorded no calls of has
 // none.
 func (pr *ParseResult) CallsWritten(names ...string) []CallSite {
+	return pr.callsWritten(0, wholeText, names)
+}
+
+// CallsWrittenWithin is CallsWritten's answer restricted to the calls that
+// start at or after byte from and end by to. A guard is looked for in one
+// function at a time, and taking every call of the file each time copied and
+// sorted them all to keep a few. A call without a span is in no range.
+func (pr *ParseResult) CallsWrittenWithin(from, to int, names ...string) []CallSite {
+	if to < 0 {
+		return nil
+	}
+
+	return pr.callsWritten(from, to, names)
+}
+
+func (pr *ParseResult) callsWritten(from, to int, names []string) []CallSite {
 	var out []CallSite
 
 	if pr.extractCalls {
-		out = pr.CallsNamed(names...)
+		out = pr.callsNamed(from, to, names)
 	} else {
 		for i := range pr.Calls {
-			if namedIn(names, pr.Calls[i].FuncName) {
+			if namedIn(names, pr.Calls[i].FuncName) && callWithin(&pr.Calls[i], from, to) {
 				out = append(out, pr.Calls[i])
 			}
 		}

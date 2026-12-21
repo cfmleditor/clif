@@ -131,11 +131,19 @@ func parsedCalls(pr *parser.ParseResult, names ...string) []parsedCall {
 		return nil
 	}
 
-	sites := pr.CallsWritten(names...)
+	return parsedCallsAt(pr.Content, pr.CallsWritten(names...))
+}
+
+// parsedCallsAt is each of sites, call sites of content, read from its span.
+func parsedCallsAt(content string, sites []parser.CallSite) []parsedCall {
+	if len(sites) == 0 {
+		return nil
+	}
+
 	out := make([]parsedCall, 0, len(sites))
 
 	for i := range sites {
-		if call, ok := spanCall(pr.Content, &sites[i]); ok {
+		if call, ok := spanCall(content, &sites[i]); ok {
 			out = append(out, call)
 		}
 	}

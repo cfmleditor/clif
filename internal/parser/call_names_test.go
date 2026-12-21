@@ -213,3 +213,46 @@ func TestRecordsCallsOfSaysWhichCallsAParseHolds(t *testing.T) {
 		t.Errorf("the parse asked for structKeyExists recorded %d calls of it, want 1", got)
 	}
 }
+
+// CallsWrittenWithin is CallsWritten less the calls outside the range, in the
+// same order, for a parse of every call and for one of the names alone.
+func TestCallsWrittenWithinIsCallsWrittenInARange(t *testing.T) {
+	src := `component {
+	function a() { if (structKeyExists(x, "m")) { x.m(); } isNull(structKeyExists(y, "n")); }
+	function b() { structKeyExists(z, "o"); ISNULL(z); other(); }
+	structKeyExists(q, "p");
+}`
+
+	for name, opts := range map[string]*ParseOptions{
+		"every call": {ExtractCalls: true},
+		"named":      {FindCalls: []string{"structKeyExists", "isNull"}},
+	} {
+		pr := ParseWithOptions("file:///a.cfc", src, opts)
+		all := pr.CallsWritten("structKeyExists", "isNull")
+
+		if len(all) != 6 {
+			t.Fatalf("%s: %d calls, want 6", name, len(all))
+		}
+
+		for from := 0; from <= len(src); from++ {
+			for to := from; to <= len(src); to++ {
+				var want []CallSite
+
+				for i := range all {
+					if int(all[i].StartByte) >= from && int(all[i].EndByte) <= to {
+						want = append(want, all[i])
+					}
+				}
+
+				got := pr.CallsWrittenWithin(from, to, "structKeyExists", "isNull")
+				if !slices.EqualFunc(got, want, func(a, b CallSite) bool { return a.FuncName == b.FuncName && a.StartByte == b.StartByte }) {
+					t.Fatalf("%s: %d..%d = %v, want %v", name, from, to, got, want)
+				}
+			}
+		}
+
+		if got := pr.CallsWrittenWithin(0, -1, "isNull"); got != nil {
+			t.Errorf("%s: a range that ends before it starts holds %v", name, got)
+		}
+	}
+}
