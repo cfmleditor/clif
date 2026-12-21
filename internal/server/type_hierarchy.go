@@ -174,8 +174,8 @@ func dottedIdentAt(content string, off int) string {
 	}
 
 	i := off
-	if i == len(content) || (!isWordByte(content[i]) && content[i] != '.') {
-		if i > 0 && (isWordByte(content[i-1]) || content[i-1] == '.') {
+	if i == len(content) || (!lex.IsIdent(content[i]) && content[i] != '.') {
+		if i > 0 && (lex.IsIdent(content[i-1]) || content[i-1] == '.') {
 			i--
 		} else {
 			return ""
@@ -183,12 +183,12 @@ func dottedIdentAt(content string, off int) string {
 	}
 
 	start := i
-	for start > 0 && (isWordByte(content[start-1]) || content[start-1] == '.') {
+	for start > 0 && (lex.IsIdent(content[start-1]) || content[start-1] == '.') {
 		start--
 	}
 
 	end := i + 1
-	for end < len(content) && (isWordByte(content[end]) || content[end] == '.') {
+	for end < len(content) && (lex.IsIdent(content[end]) || content[end] == '.') {
 		end++
 	}
 
