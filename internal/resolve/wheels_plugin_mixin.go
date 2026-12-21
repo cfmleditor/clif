@@ -113,9 +113,16 @@ func (r *Resolver) pluginMixesIn(folder, cfc, class, name string) bool {
 
 	text := string(data)
 
+	// The loader skips a ServiceProvider plugin's functions entirely: they go
+	// through the container's register and boot, never into a component.
+	header := wheelsComponentHeader(text)
+	if impl, ok := wheelsMixinAttr(header, "implements"); ok && strings.Contains(strings.ToLower(impl), "wheels.serviceproviderinterface") {
+		return false
+	}
+
 	target := "global"
 
-	if attr, ok := wheelsMixinAttr(wheelsComponentHeader(text), "mixin"); ok {
+	if attr, ok := wheelsMixinAttr(header, "mixin"); ok {
 		target = attr
 	}
 
