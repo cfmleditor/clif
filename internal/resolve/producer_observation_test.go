@@ -1,6 +1,12 @@
 package resolve
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/cfmleditor/clif/internal/index"
+	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/vfs"
+)
 
 func TestProducerOnlyTracksIntermediateStatesForCatch(t *testing.T) {
 	budget := 100
@@ -29,5 +35,29 @@ func TestProducerOnlyTracksIntermediateStatesForCatch(t *testing.T) {
 	got := e.branches(node, initial)
 	if len(got.returns) != 1 || !got.returns[0].primitive || got.returns[0].unknown || got.returns[0].literalKnown {
 		t.Fatalf("catch lost intermediate states: %+v", got.returns)
+	}
+}
+
+// A branch may be handed the environment itself rather than a copy only when
+// nothing reads it again. When both branches of a condition stop, what is left
+// is the environment from before them, and a catch around it reads that: x is
+// "old" there, whatever either branch gave it.
+func TestProducerBranchesThatBothStopLeaveTheEnvironmentTheyFound(t *testing.T) {
+	budget := 100
+	e := &producerEvaluation{resolver: &Resolver{FS: vfs.OS{}, Index: index.New()}, fd: &parser.FunctionDef{URI: "file:///app/A.cfc"}, budget: &budget}
+	env := producerEnvironment{"x": {primitive: true, literalKnown: true, literal: "old"}}
+	arm := func(value string) []producerNode {
+		return []producerNode{{kind: "set", target: "x", expression: value}, {kind: "stop"}}
+	}
+
+	got := e.branches(&producerNode{kind: "if", expression: "isNull( y )", body: arm("'yes'"), alternative: arm("'no'")}, env)
+	if !got.stopped || got.environment["x"].literal != "old" {
+		t.Errorf("stopped %v with x = %q, want \"old\"", got.stopped, got.environment["x"].literal)
+	}
+
+	// One arm with no body cannot stop, so the other's writes are what is lost.
+	got = e.branches(&producerNode{kind: "if", expression: "isNull( y )", body: arm("'yes'")}, env)
+	if got.stopped || got.environment["x"].literal != "old" {
+		t.Errorf("stopped %v with x = %q, want \"old\"", got.stopped, got.environment["x"].literal)
 	}
 }

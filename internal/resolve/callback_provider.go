@@ -180,12 +180,25 @@ func hasClosureSyntax(content string) bool {
 	return lex.IndexFold(content, "=>") >= 0 || lex.IndexFold(content, "function(") >= 0 || lex.IndexFold(content, "function (") >= 0
 }
 
+// mayHoldClosure is hasClosureSyntax of pr's text, remembered: it is asked for
+// every bare call about to be reported, and searching the whole file for each
+// was a sixth of an unresolved scan of MasaCMS.
+func (r *Resolver) mayHoldClosure(pr *parser.ParseResult) bool {
+	return len(r.closureSyntaxCache.get(&r.mu, pr, func() []struct{} {
+		if hasClosureSyntax(pr.Content) {
+			return make([]struct{}, 1)
+		}
+
+		return nil
+	})) > 0
+}
+
 // closureDeclaresParameter reports whether a closure holding the byte at start
 // has a parameter called name.
 func (r *Resolver) closureDeclaresParameter(pr *parser.ParseResult, start int, name string) bool {
 	// A file with no closure syntax has no closure: tokenizing it to find
 	// out is most of what the check would cost on a file of plain functions.
-	if !hasClosureSyntax(pr.Content) {
+	if !r.mayHoldClosure(pr) {
 		return false
 	}
 

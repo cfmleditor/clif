@@ -9,10 +9,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
@@ -151,6 +153,33 @@ func isLintableExt(filePath string) bool {
 	return ext == ".cfm" || ext == ".cfc"
 }
 
+// notSource reports whether content is a binary file, whatever it is called:
+// MasaCMS keeps a zip archive as theme.zip.cfm, which gave 33,304 findings. A
+// NUL alone does not make it one here, as it does for the other commands:
+// INVALID_SOURCE_CHARACTER is there to report one in source. At least a quarter
+// of a binary's first bytes are control characters or not UTF-8 (55% and up in
+// the archives, images and encrypted templates measured), where source in
+// UTF-8 has next to none.
+func notSource(content []byte) bool {
+	if !cfpath.IsBinary(content) {
+		return false
+	}
+
+	head := content[:min(len(content), 8000)]
+	odd := 0
+
+	for i := 0; i < len(head); {
+		c, size := utf8.DecodeRune(head[i:])
+		if c == utf8.RuneError && size == 1 || c < ' ' && !strings.ContainsRune("\t\n\f\r", c) {
+			odd++
+		}
+
+		i += size
+	}
+
+	return odd >= (len(head)+3)/4
+}
+
 // LintContent runs native rules over in-memory sources in parallel across
 // available CPU cores, returning deterministically sorted findings.
 func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source) (*report.Run, error) {
@@ -197,15 +226,20 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 		pendingFiles []*pendingLintFile
 	)
 
+	fail := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+
 	for range workers {
 		wg.Go(func() {
 			for idx := range jobs {
 				if err := ctx.Err(); err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					mu.Unlock()
+					fail(err)
 
 					return
 				}
@@ -217,11 +251,7 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 
 				rc, err := rcCache.forFile(file)
 				if err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					mu.Unlock()
+					fail(err)
 
 					return
 				}
@@ -232,13 +262,13 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 
 				raw, err := read(idx)
 				if err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					mu.Unlock()
+					fail(err)
 
 					return
+				}
+
+				if notSource(raw) {
+					continue
 				}
 
 				issues, pf, lines := n.lintFile(file, raw, rc, rules, res)

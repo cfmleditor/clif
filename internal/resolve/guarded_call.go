@@ -48,15 +48,7 @@ func (r *Resolver) guardCalls(pr *parser.ParseResult, from, to int, names ...str
 		}
 	}
 
-	var out []parsedCall
-
-	for _, c := range parsedCalls(pr, names...) {
-		if int(c.site.StartByte) >= from && int(c.site.EndByte) <= to {
-			out = append(out, c)
-		}
-	}
-
-	return out
+	return parsedCallsAt(pr.Content, pr.CallsWrittenWithin(from, to, names...))
 }
 
 // guardedByExistsCheck reports whether the call to funcName on variable at
