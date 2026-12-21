@@ -31,7 +31,7 @@ func (r *Resolver) builtStructMapElement(fd *parser.FunctionDef, depth int) stri
 		return ""
 	}
 
-	body, _, ok := scriptFunction(allTokens(info.content), fd.Name, int(fd.Line))
+	body, _, ok := scriptFunction(rawTokens(info.content), fd.Name, int(fd.Line))
 	if !ok {
 		return ""
 	}

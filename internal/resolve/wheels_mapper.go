@@ -527,10 +527,10 @@ func (s *sourceInfo) withoutComments() string {
 // counted once per source (countVariablesReferences).
 func (s *sourceInfo) variablesReferences() variablesReferences {
 	if s.derived == nil {
-		return countVariablesReferences(allTokens(s.content))
+		return countVariablesReferences(rawTokens(s.content))
 	}
 
-	s.derived.fieldsOnce.Do(func() { s.derived.fields = countVariablesReferences(allTokens(s.content)) })
+	s.derived.fieldsOnce.Do(func() { s.derived.fields = countVariablesReferences(rawTokens(s.content)) })
 
 	return s.derived.fields
 }

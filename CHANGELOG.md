@@ -22,7 +22,7 @@
 
 ### Changed
 
-- **`clif unresolved` does less work on a large project.** It parsed calls it then discarded, copied a method's variables where nothing read the copy, and searched a whole file for closures at each bare call it could not resolve. MasaCMS takes about 2.9 seconds where it took 4.5, with the same findings.
+- **`clif unresolved` does less work on a large project.** It tokenized the same files again for different questions, parsed calls it then discarded, copied a method's variables where nothing read the copy, and searched a whole file for closures at each bare call it could not resolve. MasaCMS takes about 2.9 seconds where it took 4.5, with the same findings.
 - **The lint rule UNRESOLVED and `clif unresolved` are built by one function.** `clif lint`, `clif check` and the MCP lint tool each built the rule's workspace, config and options with a copy of the report's setup; they now share it, and a test holds the rule to the report finding for finding, an argument typed only from its callers included. Over seven open-source projects (702 findings) the two already agreed; the copy was free to drift. The editor's exports (`clif.exportLint`, `clif.exportUnresolved`) share one set of options likewise. Functions nothing called (about 150 lines) are removed.
 
 ## [0.9.7]

@@ -355,7 +355,7 @@ func allTokens(content string) []parser.Token {
 		return tokens
 	}
 
-	tokens = slices.Clip(tokenize(content))
+	tokens = tokenize(content)
 
 	tokenMemo.mu.Lock()
 	tokenMemo.store(content, tokens)
@@ -424,21 +424,41 @@ func (g *tokenGenerations) put(content string, tokens []parser.Token) {
 	g.held += len(tokens)
 }
 
+// maxScratchTokens is the longest buffer tokenizeScratch keeps, 2 MB of tokens.
+const maxScratchTokens = 1 << 16
+
+// tokenizeScratch holds the buffers tokenize reads into. How many tokens a
+// text has is known only once it is read: a buffer sized by guessing was mostly
+// spare on a file of markup or comments, and was kept or copied again.
+var tokenizeScratch sync.Pool
+
+// tokenize is content's tokens, comments skipped, in a slice of just their
+// number.
 func tokenize(content string) []parser.Token {
-	sc := parser.NewSourceScanner(content)
-
-	// About one token per six bytes of CFML: sized up front, a file's tokens
-	// are not copied through every doubling on the way.
-	tokens := make([]parser.Token, 0, len(content)/6)
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			return tokens
-		}
-
-		tokens = append(tokens, tok)
+	buf, ok := tokenizeScratch.Get().(*[]parser.Token)
+	if !ok {
+		buf = new([]parser.Token)
 	}
+
+	scratch := (*buf)[:0]
+
+	sc := parser.NewSourceScanner(content)
+	for tok := sc.NextSkipComments(); tok.Kind != parser.TokEOF; tok = sc.NextSkipComments() {
+		scratch = append(scratch, tok)
+	}
+
+	tokens := make([]parser.Token, len(scratch))
+	copy(tokens, scratch)
+
+	if cap(scratch) <= maxScratchTokens {
+		// A token left in the buffer would keep its text alive.
+		clear(scratch)
+
+		*buf = scratch
+		tokenizeScratch.Put(buf)
+	}
+
+	return tokens
 }
 
 // elementOf is the component each element of the collection expression holds,

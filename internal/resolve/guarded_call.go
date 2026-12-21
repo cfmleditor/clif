@@ -410,7 +410,7 @@ func (c *textCache[T]) evictFrom(k, keep, budget int) {
 
 		if k != keep && c.slots[k].set {
 			c.held -= c.slots[k].bytes
-			c.slots[k].content, c.slots[k].value, c.slots[k].bytes, c.slots[k].set = "", zero, 0, false
+			c.slots[k].content, c.slots[k].value, c.slots[k].bytes, c.slots[k].set, c.slots[k].used = "", zero, 0, false, false
 		}
 
 		k = (k + 1) % textCacheSlots
@@ -446,6 +446,7 @@ type textCache[T any] struct {
 		value   T
 		bytes   int
 		set     bool
+		used    bool // asked for since it was stored or last passed over
 	}
 }
 
@@ -455,6 +456,7 @@ func (c *textCache[T]) of(content string, build func(string) T) T {
 	for i := range c.slots {
 		if s := &c.slots[i]; s.set && len(s.content) == len(content) && s.content == content {
 			v := s.value
+			s.used = true
 			c.mu.Unlock()
 
 			return v
@@ -479,6 +481,14 @@ func (c *textCache[T]) of(content string, build func(string) T) T {
 		if s := &c.slots[i]; s.set && len(s.content) == len(content) && s.content == content {
 			return s.value
 		}
+	}
+
+	// The oldest text gives up its slot, but one asked for since it was last
+	// passed over is passed over once more: by age alone, a file still being
+	// asked about was dropped after 64 others and read again.
+	for c.slots[c.next].used {
+		c.slots[c.next].used = false
+		c.next = (c.next + 1) % textCacheSlots
 	}
 
 	at := c.next
