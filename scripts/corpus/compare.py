@@ -17,16 +17,56 @@ def findings(report, root):
     return unresolved, strict
 
 
-def compare(name, root, before, after):
+ACCEPTED = "accepted-additions.txt"
+
+
+def accepted_additions(here):
+    """The findings a PR may add, each `project<TAB>file:line<TAB>caller<TAB>receiver.method`
+    (the key compare prints, tab-separated), read from the tree being compared.
+
+    The file is part of the PR's own diff, so an entry is reviewed where a new
+    finding is: a line in it accepts that one finding and nothing else. A
+    line whose finding no longer appears is reported, not failed, so it can
+    be cleared at leisure.
+    """
+    path = here / ACCEPTED
+    if not path.exists():
+        return set()
+
+    out = set()
+    for raw in path.read_text().splitlines():
+        line = raw.split("#", 1)[0].rstrip(" \t\r\n")
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        if len(fields) != 4:
+            raise SystemExit(f"{path}: want 4 tab-separated fields, got {line!r}")
+        out.add(tuple(fields))
+    return out
+
+
+def compare(name, root, before, after, accepted):
     old, strict_old = findings(before, root)
     new, strict_new = findings(after, root)
     added = (new - old) | (strict_new - strict_old)
     print(f"{name}: unresolved {old.total()} -> {new.total()}, "
           f"strict {strict_old.total()} -> {strict_new.total()}, "
           f"indexed {before['indexed']} -> {after['indexed']}")
+    unaccepted = 0
     for (file, line, caller, receiver, method), count in sorted(added.items()):
+        key = (name, f"{file}:{line}", caller, f"{receiver}.{method}")
+        if key in accepted:
+            print(f"  accepted +{count} {file}:{line} {caller} {receiver}.{method}")
+            continue
+        unaccepted += 1
         print(f"  +{count} {file}:{line} {caller} {receiver}.{method}")
-    return bool(added) or after["indexed"] < before["indexed"]
+    for entry in sorted(accepted):
+        if entry[0] == name and not any(
+            (name, f"{f}:{l}", c, f"{r}.{m}") == entry
+            for (f, l, c, r, m) in added
+        ):
+            print(f"  note: accepted addition not found, clear it: {'  '.join(entry[1:])}")
+    return unaccepted > 0 or after["indexed"] < before["indexed"]
 
 
 def scan(binary, paths):
@@ -37,6 +77,7 @@ def scan(binary, paths):
 def run(before, after):
     here = Path(__file__).resolve().parent
     projects = json.loads((here / "projects.json").read_text())
+    accepted = accepted_additions(here)
     failed = False
     for name, (repo, sha, frameworks) in projects.items():
         with TemporaryDirectory() as tmp:
@@ -54,7 +95,7 @@ def run(before, after):
             paths = [root]
             if name == "wheels":
                 paths.append(root / "vendor/wheels")
-            failed |= compare(name, root, scan(before, paths), scan(after, paths))
+            failed |= compare(name, root, scan(before, paths), scan(after, paths), accepted)
     return failed
 
 

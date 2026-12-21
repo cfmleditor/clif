@@ -1,0 +1,9 @@
+# Findings a PR may add to the corpus comparison (scripts/corpus/compare.py),
+# one per line, tab-separated:
+#
+#   project<TAB>file:line<TAB>caller<TAB>receiver.method   # why it is accepted
+#
+# The key is the one compare prints, with the caller empty for a top-level
+# call. A line accepts that one finding in that project. Keep the reason
+# specific: which call it is, and why the scan is right to add it. A line
+# whose finding no longer appears is reported as stale, not failed; delete it.
