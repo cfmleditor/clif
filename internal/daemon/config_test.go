@@ -140,6 +140,47 @@ func TestSocketPathIsStableForOneProject(t *testing.T) {
 	}
 }
 
+// TestSocketPathTellsCheckoutsApart: workspaceName is committed with the
+// project, so a second clone or a git worktree has the same one, and must not
+// join the first one's daemon and index.
+func TestSocketPathTellsCheckoutsApart(t *testing.T) {
+	find := func(dir string) *Config {
+		t.Helper()
+
+		cfg, err := FindConfig(dir)
+		if err != nil || cfg == nil {
+			t.Fatalf("FindConfig(%s) = %v, %v", dir, cfg, err)
+		}
+
+		return cfg
+	}
+
+	root := t.TempDir()
+	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+
+	writeConfig(t, first, `{"workspaceName":"myproject"}`)
+	writeConfig(t, second, `{"workspaceName":"myproject"}`)
+
+	a, b := find(first), find(second)
+	if a.SocketPath() == b.SocketPath() {
+		t.Errorf("two checkouts of one project share a socket: %s", a.SocketPath())
+	}
+
+	if slices.Contains(b.RunningSocketPaths(), a.SocketPath()) {
+		t.Error("one checkout lists the other's daemon as its own")
+	}
+
+	// One checkout reached through a symlink is one project.
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(first, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	if got := find(link).SocketPath(); got != a.SocketPath() {
+		t.Errorf("a symlink to the checkout has a socket of its own: %s, want %s", got, a.SocketPath())
+	}
+}
+
 func TestSocketPathDerivedFromName(t *testing.T) {
 	a := &Config{Name: "alpha"}
 	b := &Config{Name: "beta"}

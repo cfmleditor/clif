@@ -283,7 +283,8 @@ An LSP server for CFML/ColdFusion written in Go, backed by the `tree-sitter-cfml
 `.clif.json` (walking from the current directory up to the filesystem root):
 
 - **Daemon mode** — the first LSP client becomes the daemon: it listens on a Unix socket (path
-  derived from `workspaceName`) *and* serves that first client over stdio, sharing one
+  derived from `workspaceName` and the config file's resolved path, so two checkouts of one
+  project never share an index) *and* serves that first client over stdio, sharing one
   `index.Index`. Later clients `daemon.Proxy()` into the socket. A `ConnTracker` shuts the
   daemon down when the last client disconnects.
 - **Standalone mode** — no config file; a single self-contained session with its own index.
@@ -396,7 +397,7 @@ the user-facing view and all `formatting` defaults.
 
 | Field | Purpose |
 |---|---|
-| `workspaceName` | Required for daemon mode; derives the socket path |
+| `workspaceName` | Required for daemon mode; derives the socket path, with the config file's own path |
 | `cfmlEngine` | `adobe` or `lucee` (aliases coldfusion/acf/railo); engine-specific tools (`clif debug`) take it as declared and refuse the other engine's server |
 | `debugger` | `remoteRoot` (where this directory is on the server) and `pathMappings` (further server roots) for `clif debug`'s breakpoints and source; see [`debugger.md`](.ai/docs/guide/debugger.md) |
 | `workspacePaths`, `workspaceIndexGlobs` | Which roots / `.cfc` files to index |

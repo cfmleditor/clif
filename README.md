@@ -985,7 +985,7 @@ The same settings can also be supplied by your editor as LSP `initializationOpti
 
 | Field | Required | Description |
 |---|---|---|
-| `workspaceName` | Yes | Unique project name. Used to derive the daemon socket path so multiple projects don't collide. |
+| `workspaceName` | Yes | Project name. The daemon's socket is derived from it and the config file's location, so neither two projects nor two checkouts of one share a daemon. |
 | `workspacePaths` | No | Relative paths to folders the LSP should treat as workspace roots. Resolved relative to the config file location. |
 | `workspaceIndexGlobs` | No | Glob patterns to filter which `.cfc` files are indexed. |
 | `mappings` | No | Component path mappings. Keys are the first segment of a dot-path, values are directory paths (absolute or relative to config). A workspace folder already implies a mapping of its own name; see [Mappings](#mappings). |
@@ -1062,7 +1062,7 @@ The other presets, named alongside it as a project uses them:
 | `commandbox` | `print` (the print buffer); what `command()` returns; a `.cfc` under `commands/` is a `BaseCommand`, and `task.cfc` or a `.cfc` under `build/` a `BaseTask` |
 | `cfmigrations` | a migration's `schema`, `qb`/`query`, and the `table` a schema callback is handed, as qb's builders. Common names, so name it only where cfmigrations is used |
 | `contentbox` | the `cb` helper; `prc.oCurrentAuthor`, `prc.oCurrentSite`, and `prc.oContent` as any kind of content. Use with `coldbox` |
-| `wheels` | `application.wo`; `model( "User" )` is the `User` model, found by file name nearest the calling file, so a test's own models come before the application's; a view or layout runs inside its controller, with every view and controller mixin Wheels integrates, so `linkTo()` and `startFormTag()` are found |
+| `wheels` | `application.wo`; `model( "User" )` is the `User` model, found by file name nearest the calling file, so a test's own models come before the application's; a view or layout runs inside its controller, with every view and controller mixin Wheels integrates, so `linkTo()` and `startFormTag()` are found; a controller's, model's or test's bare call to a function a CFC under `plugins/` mixes into that kind of component is found there |
 | `fw1` | `fw`/`framework`, `beanFactory`; views and layouts run inside `framework.one`, so `buildURL()` is found; `getBean( "userService" )` is the bean DI/1 registers under that name (below) |
 
 With a framework's source in the workspace (a mapping, or a checkout of it),
@@ -2019,7 +2019,7 @@ On macOS and Linux a config file is read only when it is owned by you or by root
 
 Without a config file the server runs in standalone mode — a single session with its own index. Standalone sessions look for a config the same way, walking upwards from each workspace folder the editor reports, so the same file is picked up in either mode; what they do not do is join a daemon.
 
-That is deliberate. The socket is derived from `workspaceName`, so an index is only ever shared between sessions that named the same project. With no config there is no name to key on, and the alternative — falling back to the working directory — is not one: it groups whatever happens to share a folder name, and an editor that starts the server without setting a working directory (the IntelliJ plugin does not) gives every project on the machine the same one. A shared index means one project's symbols answering another's go-to-definition and workspace-symbol queries. Add a `.clif.json` with a `workspaceName` to get the sharing.
+That is deliberate. The socket is derived from `workspaceName` and the path of the config file that sets it, so an index is only ever shared between sessions of one checkout of one project: a git worktree or a second clone, whose committed config has the same name, runs a daemon of its own. With no config there is no name to key on, and the alternative — falling back to the working directory — is not one: it groups whatever happens to share a folder name, and an editor that starts the server without setting a working directory (the IntelliJ plugin does not) gives every project on the machine the same one. A shared index means one project's symbols answering another's go-to-definition and workspace-symbol queries. Add a `.clif.json` with a `workspaceName` to get the sharing.
 
 ### Indexing behaviour
 

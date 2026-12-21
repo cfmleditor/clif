@@ -35,8 +35,25 @@ func (c *Config) socketPathFor(key string) string {
 
 // socketPrefix is the part of every socket name this project's daemons share,
 // whatever build serves them.
+//
+// It names the config file as well as workspaceName. The name is in a file
+// that is committed, so two checkouts of a project (a git worktree, a second
+// clone) have the same one: keyed on it alone they shared a daemon and its
+// index, and go-to-definition in one opened the other's files. The path is the
+// resolved one, so a project opened through a symlink is still one project.
 func (c *Config) socketPrefix() string {
-	h := sha256.Sum256([]byte(c.Name))
+	key := c.Name
+
+	if c.Path != "" {
+		path := c.Path
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			path = resolved
+		}
+
+		key += "\x00" + path
+	}
+
+	h := sha256.Sum256([]byte(key))
 
 	return fmt.Sprintf("cfmleditor-%x", h[:8])
 }
