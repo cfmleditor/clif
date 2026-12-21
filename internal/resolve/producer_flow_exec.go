@@ -62,7 +62,7 @@ func (e *producerEvaluation) executeOwned(nodes []producerNode, environment prod
 				result.stopped = true
 			}
 
-			child := e.execute(node.body, env)
+			child := e.executeOwned(node.body, env, false)
 			result.environment = child.environment
 			result.returns = append(result.returns, child.returns...)
 			result.stopped = result.stopped || child.stopped
@@ -73,7 +73,7 @@ func (e *producerEvaluation) executeOwned(nodes []producerNode, environment prod
 		case "effect":
 			e.effect(node.expression, env)
 		case "block":
-			child := e.execute(node.body, env)
+			child := e.executeOwned(node.body, env, false)
 			result.environment = child.environment
 			result.returns = append(result.returns, child.returns...)
 			result.stopped = child.stopped
@@ -96,7 +96,7 @@ func (e *producerEvaluation) executeOwned(nodes []producerNode, environment prod
 		}
 
 		if observe {
-			result.observed = mergeProducerEnvironments(result.observed, result.environment)
+			mergeIntoProducerEnvironment(result.observed, result.environment)
 		}
 
 		if result.stopped {
@@ -107,6 +107,7 @@ func (e *producerEvaluation) executeOwned(nodes []producerNode, environment prod
 	return result
 }
 
+// switchBranch writes to env, which the caller hands over.
 func (e *producerEvaluation) switchBranch(node *producerNode, env producerEnvironment) producerResult {
 	invalidateProducerInstances(env)
 
@@ -162,7 +163,7 @@ func (e *producerEvaluation) switchBranch(node *producerNode, env producerEnviro
 		}
 	}
 
-	return e.execute(body, env)
+	return e.executeOwned(body, env, false)
 }
 
 // This rule proves textual dispatch; numeric and boolean coercion is outside
@@ -185,11 +186,38 @@ func normalizeProducerPath(path string) string {
 	return strings.TrimPrefix(strings.ToLower(path), "local.")
 }
 
-func (e *producerEvaluation) condition(expression string, env producerEnvironment) (yes, no producerEnvironment, choice int) {
-	yes, no = maps.Clone(env), maps.Clone(env)
+// forkProducerEnvironment is the environment each branch of a condition starts
+// from: nil for the one choice rules out, which is never run. The caller has
+// handed env over, so the only branch run has it as it is. With both to run,
+// spare says env is not read again, and one of them has it rather than a copy.
+func forkProducerEnvironment(env producerEnvironment, choice int, spare bool) (yes, no producerEnvironment) {
+	switch {
+	case choice > 0:
+		return env, nil
+	case choice < 0:
+		return nil, env
+	case spare:
+		return env, maps.Clone(env)
+	default:
+		return maps.Clone(env), maps.Clone(env)
+	}
+}
 
+// set records value at path, in an environment that may be a branch not run
+// (forkProducerEnvironment).
+func (env producerEnvironment) set(path string, value producerValue) {
+	if env != nil {
+		env[path] = value
+	}
+}
+
+// condition is the environments expression's branches start from, and which
+// one runs when that is known: 1 for yes, -1 for no, 0 for either. It is
+// handed env, and copies it only as forkProducerEnvironment says.
+func (e *producerEvaluation) condition(expression string, env producerEnvironment, spare bool) (yes, no producerEnvironment, choice int) {
 	tokens := producerTokens(expression)
 	if producerConditionMutation(tokens) {
+		yes, no = forkProducerEnvironment(env, 0, spare)
 		for key := range yes {
 			yes[key] = producerUnknown()
 			no[key] = producerUnknown()
@@ -216,15 +244,18 @@ func (e *producerEvaluation) condition(expression string, env producerEnvironmen
 				choice = -choice
 			}
 
+			yes, no = forkProducerEnvironment(env, choice, spare)
+
 			return yes, no, choice
 		}
 	}
 
-	if specialYes, specialNo, specialChoice, ok := e.specialCondition(tokens, env, negate); ok {
+	if specialYes, specialNo, specialChoice, ok := e.specialCondition(tokens, env, negate, spare); ok {
 		return specialYes, specialNo, specialChoice
 	}
 
 	if len(tokens) < 4 || !strings.EqualFold(tokens[0].Value, "isObject") || tokens[1].Kind != parser.TokLParen || tokens[len(tokens)-1].Kind != parser.TokRParen || e.resolver.ResolveFunc(e.methodOwner(), "isObject", e.baseDir) != nil {
+		yes, no = forkProducerEnvironment(env, 0, spare)
 		e.effect(expression, yes)
 		e.effect(expression, no)
 
@@ -233,6 +264,8 @@ func (e *producerEvaluation) condition(expression string, env producerEnvironmen
 
 	path := producerPath(tokens[2 : len(tokens)-1])
 	if path == "" {
+		yes, no = forkProducerEnvironment(env, 0, spare)
+
 		return yes, no, 0
 	}
 
@@ -255,9 +288,11 @@ func (e *producerEvaluation) condition(expression string, env producerEnvironmen
 
 	object, primitive := value, producerValue{primitive: true}
 	object.primitive = false
-	yes[normalizeProducerPath(path)] = object
 
-	no[normalizeProducerPath(path)] = primitive
+	yes, no = forkProducerEnvironment(env, choice, spare)
+	yes.set(normalizeProducerPath(path), object)
+	no.set(normalizeProducerPath(path), primitive)
+
 	if negate {
 		return no, yes, -choice
 	}
@@ -265,13 +300,10 @@ func (e *producerEvaluation) condition(expression string, env producerEnvironmen
 	return yes, no, choice
 }
 
-// specialCondition copies env for the two branches only once a condition it
-// handles is found: most conditions are none of them, and copying first was a
-// third of the producer's environment copies.
-func (e *producerEvaluation) specialCondition(tokens []parser.Token, env producerEnvironment, negate bool) (yes, no producerEnvironment, choice int, ok bool) {
+// specialCondition is condition for the guards that say something about one
+// path; ok is false, and env untouched, for any other.
+func (e *producerEvaluation) specialCondition(tokens []parser.Token, env producerEnvironment, negate, spare bool) (yes, no producerEnvironment, choice int, ok bool) {
 	if path, matched := e.structKeyCondition(tokens, env); matched {
-		yes, no = maps.Clone(env), maps.Clone(env)
-
 		value, known := env[path]
 		if e.guardedField(path) {
 			value = e.sharedFieldContract(path, false)
@@ -293,12 +325,14 @@ func (e *producerEvaluation) specialCondition(tokens []parser.Token, env produce
 			}
 		}
 
+		yes, no = forkProducerEnvironment(env, choice, spare)
+
 		if known {
 			present := value
 			present.presenceKnown = true
 			present.absent = false
-			yes[path] = present
-			no[path] = producerValue{unknown: true, absent: true, presenceKnown: true}
+			yes.set(path, present)
+			no.set(path, producerValue{unknown: true, absent: true, presenceKnown: true})
 		}
 
 		if negate {
@@ -309,8 +343,6 @@ func (e *producerEvaluation) specialCondition(tokens []parser.Token, env produce
 	}
 
 	if path, matched := e.unaryGuardCondition(tokens, "isSimpleValue"); matched {
-		yes, no = maps.Clone(env), maps.Clone(env)
-
 		value := e.read(path, env)
 		if strings.HasPrefix(path, "variables.") || strings.HasPrefix(path, "this.") {
 			value = e.sharedFieldContract(path, true)
@@ -319,6 +351,8 @@ func (e *producerEvaluation) specialCondition(tokens []parser.Token, env produce
 		object := value
 		object.primitive = false
 		primitive := producerValue{primitive: true}
+
+		yes, no = forkProducerEnvironment(env, 0, spare)
 		yes[normalizeProducerPath(path)] = primitive
 		no[normalizeProducerPath(path)] = object
 
@@ -330,8 +364,6 @@ func (e *producerEvaluation) specialCondition(tokens []parser.Token, env produce
 	}
 
 	if path, matched := e.unaryGuardCondition(tokens, "isNull"); matched {
-		yes, no = maps.Clone(env), maps.Clone(env)
-
 		value := e.read(path, env)
 		if strings.HasPrefix(path, "variables.") || strings.HasPrefix(path, "this.") {
 			value = e.sharedFieldContract(path, false)
@@ -340,6 +372,8 @@ func (e *producerEvaluation) specialCondition(tokens []parser.Token, env produce
 		missing := producerValue{unknown: true, absent: true, presenceKnown: true}
 		value.presenceKnown = true
 		value.absent = false
+
+		yes, no = forkProducerEnvironment(env, 0, spare)
 		yes[normalizeProducerPath(path)] = missing
 		no[normalizeProducerPath(path)] = value
 

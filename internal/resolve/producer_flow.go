@@ -58,24 +58,32 @@ func (v producerValue) component() string {
 
 type producerEnvironment map[string]producerValue
 
+// mergeProducerEnvironments is what holds after either of two paths that left
+// a and b, as an environment of its own.
 func mergeProducerEnvironments(a, b producerEnvironment) producerEnvironment {
 	result := maps.Clone(a)
+	mergeIntoProducerEnvironment(result, b)
+
+	return result
+}
+
+// mergeIntoProducerEnvironment is mergeProducerEnvironments written to into, for
+// an environment nothing else reads as it was.
+func mergeIntoProducerEnvironment(into, b producerEnvironment) {
 	for key, value := range b {
-		before, ok := a[key]
+		before, ok := into[key]
 		if !ok {
 			before = producerUnknown()
 		}
 
-		result[key] = producerMerge(before, value)
+		into[key] = producerMerge(before, value)
 	}
 
-	for key := range a {
+	for key := range into {
 		if _, ok := b[key]; !ok {
-			result[key] = producerUnknown()
+			into[key] = producerUnknown()
 		}
 	}
-
-	return result
 }
 
 type producerEvaluation struct {
@@ -309,7 +317,7 @@ func (e *producerEvaluation) executeBoundCall(fd *parser.FunctionDef, method *pr
 		maps.Copy(env, e.instance.values)
 	}
 
-	result := e.execute(method.body, env)
+	result := e.executeOwned(method.body, env, false)
 	if !result.stopped || len(result.returns) == 0 {
 		if forwarding {
 			e.instance.valid = false

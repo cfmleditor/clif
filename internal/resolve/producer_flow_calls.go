@@ -15,14 +15,14 @@ import (
 func (e *producerEvaluation) loop(node *producerNode, environment producerEnvironment) producerResult {
 	invalidateProducerInstances(environment)
 
-	result := producerResult{environment: maps.Clone(environment)}
+	result := producerResult{environment: environment}
 	for range 16 {
 		input := maps.Clone(result.environment)
 		if node.target != "" {
 			input[normalizeProducerPath(node.target)] = producerUnknown()
 		}
 
-		child := e.execute(node.body, input)
+		child := e.executeOwned(node.body, input, false)
 
 		result.returns = append(result.returns, child.returns...)
 		if child.stopped {
@@ -352,17 +352,18 @@ func (e *producerEvaluation) branches(node *producerNode, env producerEnvironmen
 	invalidateProducerInstances(env)
 	result := producerResult{environment: env}
 
-	// yes and no are fresh copies whichever way they are made (condition,
-	// maps.Clone, mergeProducerEnvironments), so the branches own them.
+	// The branches own yes and no, which may be env itself (condition). env is
+	// read again only by a try's catch path, and as what is left when both
+	// branches stop, which a branch with no body never does.
 	var (
 		yes, no producerEnvironment
 		choice  int
 	)
 
 	if node.kind == "if" {
-		yes, no, choice = e.condition(node.expression, env)
+		yes, no, choice = e.condition(node.expression, env, len(node.body) == 0 || len(node.alternative) == 0)
 	} else {
-		yes, no = maps.Clone(env), maps.Clone(env)
+		yes = maps.Clone(env)
 	}
 
 	a, b := producerResult{environment: env}, producerResult{environment: env}
@@ -395,7 +396,8 @@ func (e *producerEvaluation) branches(node *producerNode, env producerEnvironmen
 	case b.stopped:
 		result.environment = a.environment
 	default:
-		result.environment = mergeProducerEnvironments(a.environment, b.environment)
+		mergeIntoProducerEnvironment(a.environment, b.environment)
+		result.environment = a.environment
 	}
 
 	return result
