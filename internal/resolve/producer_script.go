@@ -75,7 +75,9 @@ func functionBodyTokens(content string, spans []parser.FunctionSpan) [][]parser.
 
 // scriptTokens is text's tokens, read as CFScript.
 func scriptTokens(text string) []parser.Token {
-	var tokens []parser.Token
+	// About one token per six bytes of CFScript: sized up front, the list is
+	// not copied through every doubling.
+	tokens := make([]parser.Token, 0, len(text)/6)
 
 	scanner := parser.NewScriptScanner(text)
 	for tok := scanner.NextSkipComments(); tok.Kind != parser.TokEOF; tok = scanner.NextSkipComments() {
