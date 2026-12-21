@@ -59,6 +59,16 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 		}
 	}
 
+	// Nor a function a Wheels plugin mixes into this kind of component: a
+	// controller's, model's or test's bare call to `authenticateThis()`, which
+	// the loader copies into the component when the request runs.
+	if def := r.wheelsPluginMixinFunc(pr, funcName); def != nil {
+		tr.hit(TargetExtends, "", def)
+		tr.addf("found %q on a Wheels plugin that mixes it into this kind of component", funcName)
+
+		return ""
+	}
+
 	// Nor a closure's parameter, checked only here, where the call would be
 	// reported: a file's closures are read in full, and most bare calls
 	// resolve before this.
