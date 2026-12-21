@@ -119,3 +119,17 @@ func TestAPluginsLifecycleHooksAreNotMixedIn(t *testing.T) {
 		t.Error("init resolved through a plugin")
 	}
 }
+
+// A ServiceProvider plugin is skipped by the loader: its functions are never
+// mixed in, whatever the target.
+func TestAServiceProviderPluginMixesNothingIn(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, pluginApp(`implements="wheels.ServiceProviderInterface"`, ``))
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "app/models/User.cfc"), map[string]string{
+		"signIn": "not found in extends chain",
+	})
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "app/controllers/Users.cfc"), map[string]string{
+		"signIn": "not found in extends chain",
+	})
+}
