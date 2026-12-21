@@ -13,14 +13,17 @@ func TestJavaImportEvidence(t *testing.T) {
 	for _, tc := range []struct{ src, target string }{
 		{"import org.apache.poi.Version; var x=Version::getVersion();", "org.apache.poi.Version"},
 		{"import 'org.apache.poi.Version'; var x=Version::getVersion();", "org.apache.poi.Version"},
-		{"import java.util.*; var map=new HashMap(); map.size();", "java.util.HashMap"},
+		{"import java.util.*; var map=new LinkedHashMap(); map.size();", ""},
 		{"import other.System; var x=System::setProperty('a','b');", ""},
 		{"import other.Version; import org.apache.poi.Version; var x=Version::getVersion();", ""},
 		{"/* import org.apache.poi.Version; */var x=Version::getVersion();", ""},
 		{"if(true){import org.apache.poi.Version;} var x=Version::getVersion();", ""},
 		{"import org.apache.poi.Version; var x=Version::getVersions();", ""},
 		{"import org.apache.poi.Version; var v=new Version(); v.getVersion();", ""},
-		{"import java.util.*; var x=HashMap::size();", ""},
+		{"import java.util.*; var x=LinkedHashMap::size();", ""},
+		// HashMap has a bundled stub that declares size, so that call resolves; an
+		// undeclared method on it is a finding with no Java evidence.
+		{"import java.util.*; var map=new HashMap(); map.frobnicate();", ""},
 		// Any Java object's getClass() names its class; Lucee's tests do this
 		// in an inline component's own import scope.
 		{"var c = new component { import com.x.Categories; function n(){ return new Categories().getClass().getName(); } };", "com.x.Categories"},

@@ -12,7 +12,6 @@ import (
 var javaMembers = map[string]string{ //nolint:gosec // Java method names only.
 	"java.lang.System":                                            "::setProperty",
 	"java.lang.Double":                                            "::valueOf",
-	"java.util.HashMap":                                           ".size",
 	"java.io.FileOutputStream":                                    ".flush",
 	"lucee.runtime.util.AstUtil":                                  ".astFromString",
 	"lucee.runtime.type.StructImpl":                               ".size",
