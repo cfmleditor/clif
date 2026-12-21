@@ -39,7 +39,7 @@ func main() {
 }
 
 func runMain() int {
-	stopProfiling := startProfiling()
+	stopProfiling = sync.OnceFunc(startProfiling())
 	defer stopProfiling()
 
 	reportUntrustedConfigs()
@@ -349,14 +349,14 @@ func runStandalone(log cflog.Logger) {
 		// A supervisor closes the stream as soon as it has passed exit on,
 		// which can end it before OnExit runs: the code is still exit's.
 		if code, ok := srv.ExitCode(); ok {
-			os.Exit(code)
+			exit(code)
 		}
 	case code := <-exited:
 		srv.StopDiagnostics()
-		os.Exit(code)
+		exit(code)
 	case <-reload:
 		srv.StopDiagnostics()
-		os.Exit(supervise.ExitReload)
+		exit(supervise.ExitReload)
 	}
 }
 
@@ -476,7 +476,7 @@ func cmdFormat(args []string) {
 	}
 
 	if failed {
-		os.Exit(1)
+		exit(1)
 	}
 }
 

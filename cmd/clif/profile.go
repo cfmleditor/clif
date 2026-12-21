@@ -10,6 +10,19 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 )
 
+// stopProfiling ends what startProfiling started, once however often it is
+// called.
+var stopProfiling = func() {}
+
+// exit is os.Exit for a run that did its work and has a status to report:
+// findings, a file that would not format, the server's own exit. os.Exit runs
+// no deferred call, so a profiled clif lint that found anything left an empty
+// CPU profile and no heap profile.
+func exit(code int) {
+	stopProfiling()
+	os.Exit(code)
+}
+
 // startProfiling writes a CPU profile to CLIF_CPUPROFILE, a heap profile to
 // CLIF_MEMPROFILE and an execution trace to CLIF_TRACE when they are set, and
 // starts a localhost net/http/pprof endpoint when CLIF_PPROF is set, so a

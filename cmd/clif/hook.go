@@ -127,7 +127,7 @@ func cmdHook(args []string) {
 
 		switch args[1] {
 		case "pre-commit":
-			os.Exit(hookPreCommit(args[2:]))
+			exit(hookPreCommit(args[2:]))
 		case "post-commit":
 			hookPostCommit(args[2:])
 		default:

@@ -134,7 +134,7 @@ func cmdSuppressions(args []string) {
 	}
 
 	if ratchetSuppressions(&fl, baseline, counts) {
-		os.Exit(exitCFLintFindings)
+		exit(exitCFLintFindings)
 	}
 }
 

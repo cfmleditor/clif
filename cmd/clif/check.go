@@ -231,7 +231,7 @@ func cmdCheck(args []string) {
 	}
 
 	if code := checkExitCode(results); code != 0 {
-		os.Exit(code)
+		exit(code)
 	}
 }
 

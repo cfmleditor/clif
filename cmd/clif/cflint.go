@@ -423,7 +423,7 @@ func cmdCFLint(args []string) {
 	}
 
 	if code := cflintExitCode(len(run.Issues), fl.regenerating()); code != 0 {
-		os.Exit(code)
+		exit(code)
 	}
 }
 
