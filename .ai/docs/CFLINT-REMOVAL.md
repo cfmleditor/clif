@@ -14,8 +14,11 @@ first. The counts are `clif lint --compare` on each project, every rule on.
 | MasaCMS | 36,929 | 1,841 | 5,919 | 8,726 | 1.5 s | 137 s |
 | Wheels | 12,897 | 1,285 | 9,173 | 3,726 | 0.9 s | 105 s |
 
-The differences were read on FW/1 and TestBox only, plus ColdBox's
-`MISSING_VAR`; the other projects have totals alone.
+The differences were first read on FW/1 and TestBox, plus ColdBox's
+`MISSING_VAR`. MasaCMS, Wheels and ContentBox were compared again on 22 December
+2026: findings that differ only in their line were set aside, and the rest
+sampled rule by rule. The faults that found are under "Fixed since", and the
+table above predates those fixes.
 
 ## Where native is right
 
@@ -25,7 +28,29 @@ The differences were read on FW/1 and TestBox only, plus ColdBox's
 - `VAR_TOO_SHORT`, `VAR_INVALID_NAME`, `VAR_TOO_LONG`: about 92% of what only
   CFLint reports are names native reports elsewhere in the same file.
 
+- `CFQUERYPARAM_REQ` on MasaCMS (274 only from CFLint): no gap in 32 read of the
+  values a caller supplies. They are in commented-out code, `<cfloop list>` and
+  `<cfswitch>` attributes, or are reported by native a line or so away. Others
+  are names only ever given a literal, loop counters and dates.
+- `EXCESSIVE_FUNCTION_LENGTH`: CFLint counts lines of its own rewriting of the
+  code (108 for a function of 81).
+- `FUNCTION_TOO_COMPLEX`: CFLint reports whole templates, as a function with no
+  name, and counts every `else` and `default`. Native counts decisions.
+
 ## Fixed since
+
+- Script statements for tags (`include`, `zipparam`, `httpparam`, `queryparam`,
+  Lucee's `admin`, any other documented tag) had their attributes read as
+  variables: about 1,840 false findings in Lucee's source, across `MISSING_VAR`,
+  `IMPLICIT_SCOPE` and `ARG_VAR_CONFLICT`.
+- A `#` in a CFML comment or a link mispaired the `#...#` after it, so
+  `UNUSED_METHOD_ARGUMENT` and `UNUSED_LOCAL_VARIABLE` reported names in use and
+  counted uses in comments.
+- `MISSING_VAR` skipped every write in a query loop. It now skips only a name
+  some query in the file has in its SQL. CFLint's own fixture asks for that.
+- `MISSING_VAR` did not know the variables `cfzip`, `cfexecute`, `cfdbinfo`,
+  `cfobject`, `cfdocument` and `cfprocparam` write.
+- `QUERYNEW_DATATYPE` read only script, `<cfset>` and `<cfreturn>`.
 
 - `MISSING_VAR` skipped a variable named after a type (`struct = {…}`).
 - Script `loop … {` was not read as a tag, so its attributes were reported as
