@@ -38,6 +38,7 @@
 - **`clif explain` says which config it used once**, not twice.
 - **An arrow function's parameter hides an outer variable of the same name when the body is an expression.** After `var item = new Product()`, `list.each( ( item ) => item.x() )` checked `x` on `Product`. An arrow with a `{ }` body was already right.
 - **Of several assignments to a variable on one line, a call reads the last one before it**, in script and in tags. `x = new Product(); x = new Other(); x.save();` on one line checked `save` on `Product`, and so did calls on later lines.
+- **A call on another function's local variable says so.** When `run()` declares `var details` and another function calls `details.error()`, the finding, in the editor, `clif unresolved`, `clif lint` and `clif explain`, adds "note: it is a local variable of run(), not visible here". `--json` has it as `note`; `reason` is unchanged, and existing baselines still match.
 
 #### Lint
 

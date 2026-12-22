@@ -83,6 +83,10 @@ func (r *Resolver) WriteExplanation(w io.Writer, file string, line int, calls []
 			_, _ = fmt.Fprintf(w, "  => resolved\n")
 		} else {
 			_, _ = fmt.Fprintf(w, "  => unresolved: %s\n", reason)
+
+			if owner := LocalElsewhere(pr, call); owner != "" && strings.HasPrefix(reason, "variable '") {
+				_, _ = fmt.Fprintf(w, "     note: it is a local variable of %s(), not visible here\n", owner)
+			}
 		}
 
 		// What the report does with the call: the same classification

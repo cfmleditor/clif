@@ -51,7 +51,7 @@ func writeConfidence(out, summary io.Writer, rep *unresolved.Report, jsonOutput 
 
 	for i := range audit.Calls {
 		c := &audit.Calls[i]
-		if _, err := fmt.Fprintf(out, "[unresolved] %s:%d: %s (%s)\n", c.File, c.Line+1, c.CallText(), c.Reason); err != nil {
+		if _, err := fmt.Fprintf(out, "[unresolved] %s:%d: %s (%s)\n", c.File, c.Line+1, c.CallText(), c.Explanation()); err != nil {
 			return err
 		}
 

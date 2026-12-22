@@ -586,7 +586,7 @@ func (env *checkEnv) runUnresolved(res *checkResult, rule *config.ResolvedCheckR
 		res.Findings = append(res.Findings, checkFinding{
 			File:    c.File,
 			Line:    int(c.Line) + 1,
-			Message: unresolvedEntryText(c.CallText(), c.Reason),
+			Message: unresolvedEntryText(c.CallText(), c.Explanation()),
 		})
 	}
 

@@ -262,6 +262,20 @@ func Compare(baseline, s *Suppressions) (rose, fell []Change) {
 	return rose, fell
 }
 
+// NoteMark comes before a hint at the cause in an UNRESOLVED finding's message:
+// `x.f (variable 'x' has no component ref; note: …)`. A baseline ignores the
+// hint, so one written before a finding had it still lists that finding.
+const NoteMark = "; note: "
+
+func withoutNote(message string) string {
+	before, _, found := strings.Cut(message, NoteMark)
+	if !found {
+		return message
+	}
+
+	return before + ")"
+}
+
 // baselineKey matches a finding to a baseline entry: the file, the rule and
 // the message, not the line, so an edit above a finding does not make it new.
 type baselineKey struct {
@@ -286,7 +300,7 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 
 	for i := range baseline {
 		e := &baseline[i]
-		k := baselineKey{filepath.Clean(e.Path), e.Code, e.Message}
+		k := baselineKey{filepath.Clean(e.Path), e.Code, withoutNote(e.Message)}
 		entries[k] = append(entries[k], i)
 	}
 
@@ -294,7 +308,7 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 
 	for i := range run.Issues {
 		loc := FirstLocation(&run.Issues[i].Issue)
-		k := baselineKey{filepath.Clean(loc.File), run.Issues[i].ID, loc.Message}
+		k := baselineKey{filepath.Clean(loc.File), run.Issues[i].ID, withoutNote(loc.Message)}
 		issues[k] = append(issues[k], i)
 	}
 
