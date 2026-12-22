@@ -1,6 +1,6 @@
 # Execution context and resolution evidence follow-up
 
-Subsequent user-authorized experiment: [Speculative connections](RESOLUTION-SPECULATIVE-CONNECTIONS.md)
+Subsequent user-authorized experiment: [Speculative connections](../../RESOLUTION-SPECULATIVE-CONNECTIONS.md)
 measures unreliable caller and candidate links. Its strongest isolated scenario
 reduces diagnostic entries by 36.93%, with demonstrated counterexamples. It does
 not change the production baseline or validate those connections.

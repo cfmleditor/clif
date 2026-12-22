@@ -2,9 +2,9 @@
 
 Research checkpoint, 2026-10-10. Historical audit; the native contract batch
 implements the bounded session/factory producer and result rules described in
-[the native follow-up](RESOLUTION-NATIVE-TYPE-RESEARCH.md#implementation-follow-up-and-compatibility-assumptions).
+[the native follow-up](../../RESOLUTION-NATIVE-TYPE-RESEARCH.md#implementation-follow-up-and-compatibility-assumptions).
 
-The subsequent [native type audit](RESOLUTION-NATIVE-TYPE-RESEARCH.md) examines
+The subsequent [native type audit](../../RESOLUTION-NATIVE-TYPE-RESEARCH.md) examines
 Object methods, collection/JDBC chains and report filtering that can hide gaps.
 
 Engine-provided objects explain real unresolved calls. A CFC-only search cannot

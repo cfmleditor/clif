@@ -7,7 +7,7 @@ resolution batches and one discovery-cache correction were implemented.
 The same seven corpora now report **10,740** unresolved findings, down from
 12,570: **1,830 fewer net (14.6%)**, or 74.2% below the original 41,707 baseline.
 Coverage stays at 8,151 files. Preset assumptions and override options are detailed
-in [PROJECT-ASSUMPTIONS.md](PROJECT-ASSUMPTIONS.md).
+in [PROJECT-ASSUMPTIONS.md](../../PROJECT-ASSUMPTIONS.md).
 
 | Pass | Question or action | Result |
 | --- | --- | --- |

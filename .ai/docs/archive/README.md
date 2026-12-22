@@ -15,5 +15,7 @@ things work now, read [the guide](../guide/).
 | [PROJECT-REVIEW-2026-11-19.md](PROJECT-REVIEW-2026-11-19.md) | Project review | All five defects fixed, re-checked in the next review |
 | [PROJECT-REVIEW-2026-11-24.md](PROJECT-REVIEW-2026-11-24.md) | Project review | All findings fixed |
 
+[resolution/](resolution/README.md) holds the research notes on resolving calls.
+
 To archive another: move it here, add a row, and update what links to it
 (`git grep <name>`). `CHANGELOG.md` is history and keeps the old paths.

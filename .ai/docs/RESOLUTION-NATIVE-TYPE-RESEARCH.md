@@ -1,7 +1,7 @@
 # Native object and type methods
 
 Research checkpoint, 2026-10-10; implementation follow-up below. Extends
-[engine ORM research](RESOLUTION-ENGINE-ORM-RESEARCH.md) and informs future
+[engine ORM research](archive/resolution/RESOLUTION-ENGINE-ORM-RESEARCH.md) and informs future
 [opt-in connection policies](RESOLUTION-SPECULATIVE-CONNECTIONS.md).
 
 ## What toString reveals
@@ -200,7 +200,7 @@ because overloads return different types. Public clone is limited to the known
 HashMap family, and protected Object clone/finalize are rejected. Generic element
 propagation through arbitrary loops, HQL entity selection, Field/Group narrowing
 and Mura iterator instance state remain open; native terminology does not close
-them. See the [completion ledger](RESOLUTION-COMPLETION-AUDIT.md).
+them. See the [completion ledger](archive/resolution/RESOLUTION-COMPLETION-AUDIT.md).
 
 Validation includes source overrides, wrong-family results, protected methods,
 family ambiguity, incomplete groups, reversible flags and declared-source
@@ -227,5 +227,5 @@ to select a family. Existing CFC precedence, known receiver checks and off flags
 retain their behavior. The implementation shares the bounded method/result
 catalog; no global builtin-report filter or primitive-return promotion changes.
 See [policy and boundaries](RESOLUTION-SPECULATIVE-CONNECTIONS.md#delivered-primitive-family-fallback-checkpoint-34)
-and checkpoint 34 of [implementation status](RESOLUTION-IMPLEMENTATION-STATUS.md)
+and checkpoint 34 of [implementation status](archive/resolution/RESOLUTION-IMPLEMENTATION-STATUS.md)
 for production corpus comparisons and validation.

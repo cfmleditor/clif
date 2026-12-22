@@ -131,7 +131,7 @@ an incorrect connection can make a diagnostic vanish.
 
 Receiver guesses and candidate promotion can reach components with
 onMissingMethod. Existing resolution then accepts dynamic dispatch without
-proving the requested method succeeds. The [execution-context audit](RESOLUTION-CONTEXT-AUDIT.md)
+proving the requested method succeeds. The [execution-context audit](archive/resolution/RESOLUTION-CONTEXT-AUDIT.md)
 already demonstrates this distinction. We have not classified every speculative
 removal into declaration-backed, native/member or dynamic acceptance.
 
@@ -283,14 +283,14 @@ cannot repair that origin error. Existing caller-veto relaxation and hardcoded
 framework-origin overlays remain research only.
 
 See [native assumptions](RESOLUTION-NATIVE-TYPE-RESEARCH.md#implementation-follow-up-and-compatibility-assumptions),
-[the completion ledger](RESOLUTION-COMPLETION-AUDIT.md), and checkpoint 32 in
+[the completion ledger](archive/resolution/RESOLUTION-COMPLETION-AUDIT.md), and checkpoint 32 in
 `RESOLUTION-IMPLEMENTATION-STATUS.md` for final comparisons. Reports, per-entry
 diffs and connection inventories are under `target/resolution/native-contracts/`.
 
 
 ## Checkpoint-33 follow-up: ten shortcut research passes
 
-See [the current ten-pass shortcut review](RESOLUTION-SHORTCUT-TEN-PASS.md).
+See [the current ten-pass shortcut review](archive/resolution/RESOLUTION-SHORTCUT-TEN-PASS.md).
 Production policies remain unchanged. Forty-two overlay scans test complete
 candidate intersections, unique rank winners, truncated intersections and
 primitive-family extensions. Strongest measured policy preserves existing
@@ -334,12 +334,12 @@ is bounded; unsupported methods can prevent otherwise plausible groups.
 Candidate intersection/ranking, truncated uniqueness, caller-veto relaxation and
 iterative promotion remain research-only. They are not implicitly enabled by
 this native-family extension. Corpus comparison and validation are recorded in
-checkpoint 34 of [implementation status](RESOLUTION-IMPLEMENTATION-STATUS.md).
+checkpoint 34 of [implementation status](archive/resolution/RESOLUTION-IMPLEMENTATION-STATUS.md).
 
 
 ## Research after checkpoint 34
 
-[The follow-up review](RESOLUTION-SHORTCUT-FOLLOWUP.md) measures ranking with
+[The follow-up review](archive/resolution/RESOLUTION-SHORTCUT-FOLLOWUP.md) measures ranking with
 staged primitive fallback, complete candidate sets, chain-group withholding,
 caller relaxation and acceptance classes. Forty-two successful overlay scans
 produce a strongest unreliable total of 7,733 (842 fewer than delivered both-mode
@@ -352,7 +352,7 @@ policies is delivered by this research batch.
 
 ## Receiver-role research follow-up
 
-[The receiver-role study](RESOLUTION-RECEIVER-ROLE-RESEARCH.md) completes 14
+[The receiver-role study](archive/resolution/RESOLUTION-RECEIVER-ROLE-RESEARCH.md) completes 14
 additional corpus scans. Separating original receivers from returned objects
 leaves 7,593 experimental findings (1,060 removed / 78 added against delivered
 both-mode 8,575), preserving coverage. A new numeric-supplier probe still exposes
@@ -365,7 +365,7 @@ research overlays.
 
 ## Twenty-idea research follow-up
 
-[The twenty-idea review](RESOLUTION-TWENTY-IDEA-RESEARCH.md) completes 49 corpus
+[The twenty-idea review](archive/resolution/RESOLUTION-TWENTY-IDEA-RESEARCH.md) completes 49 corpus
 scans and 112 paired structural probe scans. Proximity leaves 6,824 experimental
 findings, but selects Probe for explicitly constructed RateLimiter receivers
 in 36 removed corpus entries. Role + caller relaxation leaves 7,315. The study

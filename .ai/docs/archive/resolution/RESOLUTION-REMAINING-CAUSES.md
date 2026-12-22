@@ -355,7 +355,7 @@ Each group below was traced to its root and left reported on purpose: the fix
 would need a guess, or a guard that protects other cases. Counts are from the
 scans of that date. The Mura iterator element and cfwheels' JDBC chain are in
 [MURA-TEMPLATE-PARAMS-RESEARCH.md](MURA-TEMPLATE-PARAMS-RESEARCH.md) step 3 and
-[RESOLUTION-NATIVE-TYPE-RESEARCH.md](RESOLUTION-NATIVE-TYPE-RESEARCH.md).
+[RESOLUTION-NATIVE-TYPE-RESEARCH.md](../../RESOLUTION-NATIVE-TYPE-RESEARCH.md).
 
 - **cfwheels `ssh` (49) and `variables.sshPool` (23)**, in the deploy CLI.
   `ssh` is a callback parameter: `variables.sshPool.onEach( hosts,

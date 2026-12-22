@@ -46,7 +46,7 @@ This accessor follow-up does not reclassify any entry or change the 295 total. c
 
 ## Evidence and limits
 
-[Committed classification summary](resolution-candidates/remaining-295-summary.json) and [committed per-project corpus comparison](resolution-candidates/method-shortcuts-summary.json) preserve the totals independently of the local ignored artifacts. The per-entry Markdown review is committed; full JSON/source caches and absolute corpus links refer to the local research environment.
+[Committed classification summary](../../resolution-candidates/remaining-295-summary.json) and [committed per-project corpus comparison](../../resolution-candidates/method-shortcuts-summary.json) preserve the totals independently of the local ignored artifacts. The per-entry Markdown review is committed; full JSON/source caches and absolute corpus links refer to the local research environment.
 
 - Input SHA-256: `5bd0f30b1e8c427269a92c4b64a3661fabbb2c092b7d0f695d93639487bc90a2`.
 - Same coverage as the prior method-shortcut audit: 8,151 files / 189,154 count records; Wheels vendor/wheels was scanned explicitly. This review does not perform a new scan or reduce the unresolved count.
