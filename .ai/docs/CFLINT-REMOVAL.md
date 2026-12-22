@@ -31,15 +31,33 @@ The differences were read on FW/1 and TestBox only, plus ColdBox's
 - Script `loop … {` was not read as a tag, so its attributes were reported as
   undeclared variables. The table above predates both fixes.
 
+- `STRUCT_ARRAY_NOTATION` was checked only inside functions, `GLOBAL_VAR` not in
+  a template's functions, and `FUNCTION_HINT_MISSING` not on a function with no
+  body (an interface's, an abstract one).
+
+## Style rules left reporting less than CFLint
+
+Every finding of these rules that only CFLint makes on FW/1, TestBox and ColdBox
+was classified:
+
+- `FUNCTION_HINT_MISSING`, `ARG_HINT_MISSING_SCRIPT`: the hint is there, in a
+  doc comment CFLint does not read (`@name.hint`, one above a blank line).
+- `GLOBAL_VAR`: all on `this`, a component's own scope, not a shared one.
+- `IMPLICIT_SCOPE`: mostly functions passed by name; the rest are a framework's
+  `rc`, or set by a `property`, `cfparam` or `savecontent`, or elsewhere.
+- `STRUCT_ARRAY_NOTATION`: a key already in brackets, whose container CFLint
+  reports (`this.mappings["x"] = 1`); `cfparam`; and `s.n += 1`, which needs the
+  key to exist and so does not choose its case.
+- `LOCAL_LITERAL_VALUE_USED_TOO_OFTEN`: CFLint counts a literal over the whole
+  file, native within a function; `GLOBAL_LITERAL_VALUE_USED_TOO_OFTEN` is the
+  rule for the file.
+- `MISSING_SEMI`: CFLint reported 4 of 8 missing semicolons in a test file.
+  Native reports only a bare name on its own line, by design.
+
 ## Gaps to settle before removal
 
 - **`MISSING_VAR` on a member write** (`instance.x = 1` with no `var`): CFLint
   reports 12 in ColdBox's test harness that native does not. Decide.
-- **Style rules that report fewer names**, not looked into further:
-  `LOCAL_LITERAL_VALUE_USED_TOO_OFTEN` (381 on FW/1 and TestBox),
-  `STRUCT_ARRAY_NOTATION` (124), `ARG_HINT_MISSING_SCRIPT` (107), `GLOBAL_VAR`
-  (78, see LINT-DECISIONS.md), `FUNCTION_HINT_MISSING` (54),
-  `IMPLICIT_SCOPE` (49) and `MISSING_SEMI` (26).
 - **`COMPONENT_TOO_LONG`** (47): native allows a name of 20 characters by
   default, CFLint 15.
 

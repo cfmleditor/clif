@@ -119,7 +119,7 @@ type identUse struct {
 }
 
 var scriptTagOutputAttrs = map[string]map[string]bool{
-	"cfloop":        {"index": true, "item": true},
+	"cfloop":        {"index": true, "item": true, "key": true, "value": true}, // key and value are Lucee's
 	"cfquery":       {"name": true, "result": true},
 	"cfhttp":        {"result": true, "name": true},
 	"cffile":        {"variable": true, "result": true},
@@ -423,6 +423,43 @@ const (
 	braceClosure
 )
 
+// blockStack is the braces open around a token.
+type blockStack struct {
+	kinds []braceKind
+	// parenBase is how many parens were open where each block that is not a
+	// struct literal began, after a 0 for the text itself: a statement in a
+	// closure passed to a call is inside that call's paren, and is a statement
+	// still.
+	parenBase []int
+}
+
+func (b *blockStack) push(kind braceKind, parens int) {
+	b.kinds = append(b.kinds, kind)
+
+	if kind != braceStruct {
+		b.parenBase = append(b.parenBase, parens)
+	}
+}
+
+// pop removes the innermost brace; ok is false when none is open.
+func (b *blockStack) pop() (kind braceKind, ok bool) {
+	if len(b.kinds) == 0 {
+		return braceBlock, false
+	}
+
+	kind = b.kinds[len(b.kinds)-1]
+	b.kinds = b.kinds[:len(b.kinds)-1]
+
+	if kind != braceStruct {
+		b.parenBase = b.parenBase[:len(b.parenBase)-1]
+	}
+
+	return kind, true
+}
+
+// base is how many parens were open where the block being read began.
+func (b *blockStack) base() int { return b.parenBase[len(b.parenBase)-1] }
+
 var controlParenKeywords = map[string]bool{
 	"if": true, "elseif": true, "while": true, "switch": true, "catch": true, "for": true, "function": true,
 }
@@ -451,7 +488,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 	toks := scanCFMLScriptTokens(text)
 
 	var (
-		braceKinds          []braceKind
+		blocks              = blockStack{parenBase: []int{0}}
 		parens              []parenFrame
 		tagStmtName         string // non-empty inside `lock type="exclusive" name="..." {`
 		closureDepth        = initClosureDepth
@@ -478,7 +515,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 
 		switch cur.Kind {
 		case parser.TokSemicolon:
-			if len(parens) == 0 {
+			if len(parens) == blocks.base() {
 				tagStmtName = ""
 				pendingClosureBrace = false
 
@@ -501,7 +538,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 			tagStmtName = ""
 
 			kind := classifyScriptLBrace(prev, pendingClosureBrace)
-			if kind == braceStruct && prev.Kind == parser.TokColon && isCaseLabelColon(toks, i-1, braceKinds) {
+			if kind == braceStruct && prev.Kind == parser.TokColon && isCaseLabelColon(toks, i-1, blocks.kinds) {
 				kind = braceBlock
 			}
 
@@ -510,14 +547,15 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 				closureDepth++
 			}
 
-			braceKinds = append(braceKinds, kind)
+			blocks.push(kind, len(parens))
 		case parser.TokRBrace:
-			if len(braceKinds) > 0 {
-				if braceKinds[len(braceKinds)-1] == braceClosure && closureDepth > initClosureDepth {
-					closureDepth--
-				}
+			kind, ok := blocks.pop()
+			if ok && kind == braceClosure && closureDepth > initClosureDepth {
+				closureDepth--
+			}
 
-				braceKinds = braceKinds[:len(braceKinds)-1]
+			if ok && kind != braceStruct {
+				tagStmtName = "" // the block's last statement needs no `;`
 			}
 		case parser.TokLParen:
 			parens = append(parens, classifyScriptLParen(toks, i, prev2, prev, arrowLParens[i], a))
@@ -545,7 +583,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 				continue
 			}
 
-			if handleScriptIdentToken(toks, i, baseOffset, prev2, prev, cur, next, braceKinds, parens, &tagStmtName, closureDepth > 0, a) {
+			if handleScriptIdentToken(toks, i, baseOffset, prev2, prev, cur, next, blocks.kinds, parens, blocks.base(), &tagStmtName, closureDepth > 0, a) {
 				continue
 			}
 		default:
@@ -553,7 +591,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 	}
 }
 
-func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, braceKinds []braceKind, parens []parenFrame, tagStmtName *string, inClosure bool, a *funcScopeAnalysis) bool {
+func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, braceKinds []braceKind, parens []parenFrame, parenBase int, tagStmtName *string, inClosure bool, a *funcScopeAnalysis) bool {
 	// Single-parameter arrow closure `item => ...`.
 	if next.Kind == parser.TokEquals && tokAt(toks, idx+2).Kind == parser.TokGT && tokAt(toks, idx+2).Offset == next.Offset+1 {
 		a.catchVars[strings.ToLower(cur.Value)] = true
@@ -563,7 +601,7 @@ func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, pre
 
 	// Detect script-tag statement header: `lock type="..." name="..." {` or
 	// `application action="update" ...;`.
-	if len(parens) == 0 && *tagStmtName == "" && prev.Kind != parser.TokDot &&
+	if len(parens) == parenBase && *tagStmtName == "" && prev.Kind != parser.TokDot &&
 		next.Kind == parser.TokIdent && tokAt(toks, idx+2).Kind == parser.TokEquals {
 		if low := strings.ToLower(cur.Value); scriptTagStmtKeywords[low] {
 			*tagStmtName = "cf" + low

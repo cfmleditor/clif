@@ -8,6 +8,11 @@
 
 ### Fixed
 
+- The native lint engine checks `STRUCT_ARRAY_NOTATION` outside functions too,
+  `GLOBAL_VAR` in a template's functions, and `FUNCTION_HINT_MISSING` on
+  interface and abstract functions. Script tags inside a function passed to a
+  call (`it( "…", function(){ loop … { } } )`) are read as tags. Expect new
+  findings, mostly `STRUCT_ARRAY_NOTATION` in templates.
 - The native lint engine reports an undeclared variable named after a type
   (`struct = {}`, `query = …`), and no longer reports the attributes of a script
   `loop array=… item=… {` as undeclared variables.

@@ -320,11 +320,22 @@ func checkFunctionHintMissing(fc *FileContext) []report.Issue {
 
 	for i := range spans {
 		sp := &spans[i]
-		if sp.Name == "" || sp.Start < 0 || sp.Body <= sp.Start {
+		if sp.Name == "" || sp.Start < 0 {
 			continue
 		}
 
-		header := src[sp.Start:sp.Body]
+		// An interface's or an abstract function has no body: its header is
+		// the whole declaration.
+		end := sp.Body
+		if end < 0 {
+			end = sp.End
+		}
+
+		if end <= sp.Start || end > len(src) {
+			continue
+		}
+
+		header := src[sp.Start:end]
 		hasHint := false
 
 		if sp.Params < 0 {
