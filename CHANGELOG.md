@@ -10,8 +10,8 @@
 
 - **Two checkouts of one project no longer share a daemon.** The daemon's socket was named from `workspaceName` alone, so an editor opened on a git worktree or a second clone joined the first one's daemon, and go-to-definition could open the other checkout's file. The socket now names the config file's path too. Projects in different folders that set the same `workspaceName` in order to share an index no longer do.
 - **The native lint engine reports more of what CFLint does.** `STRUCT_ARRAY_NOTATION` is checked outside functions too, `GLOBAL_VAR` in a template's functions, and `FUNCTION_HINT_MISSING` on interface and abstract functions. An undeclared variable named after a type (`struct = {}`, `query = …`) is reported, and script tags inside a function passed to a call (`it( "…", function(){ loop … { } } )`) are read as tags. Expect new findings, mostly `STRUCT_ARRAY_NOTATION` in templates.
-- **`clif unresolved` does less work on a large project.** MasaCMS takes about 2.9 seconds where it took 4.5, with the same findings.
-- **`clif lint` analyses a base component once**, not again for every component extending it. MasaCMS takes about 2.2 seconds where it took 2.6, with the same findings.
+- **`clif unresolved` does less work on a large project.** MasaCMS takes about 4% less time than in 0.9.7; Wheels takes the same.
+- **`clif lint` analyses a base component once**, not again for every component extending it. The rules also share one reading of each script, which pays for `PARSE_ERROR` now covering CFScript. Wheels takes about 8% less time than in 0.9.7; MasaCMS takes 2.8 seconds where it took 8, mostly from skipping one binary file (below).
 - **The lint rule `UNRESOLVED` and `clif unresolved` are built by one function**, and a test holds them to the same findings. The two already agreed on seven open-source projects.
 
 ### Fixed
