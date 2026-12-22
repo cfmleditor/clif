@@ -5,10 +5,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/parser"
-	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
+
+	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 )
 
 const maxSymbolNestDepth = 16
@@ -179,28 +180,6 @@ func tokenEndOffset(tok parser.Token) int {
 	return tok.Offset + max(len(tok.Value), 1)
 }
 
-func unquoteSymbolToken(tok parser.Token) (string, bool) {
-	if tok.Kind == parser.TokIdent {
-		return tok.Value, true
-	}
-
-	if tok.Kind == parser.TokString && len(tok.Value) >= 2 {
-		q := tok.Value[0]
-		if q == '"' || q == '\'' {
-			inner := tok.Value[1 : len(tok.Value)-1]
-			if q == '"' {
-				inner = strings.ReplaceAll(inner, `""`, `"`)
-			} else {
-				inner = strings.ReplaceAll(inner, `''`, `'`)
-			}
-
-			return inner, true
-		}
-	}
-
-	return "", false
-}
-
 func unquoteBounds(tok parser.Token) (start, end int) {
 	start = tok.Offset
 	end = tokenEndOffset(tok)
@@ -262,7 +241,7 @@ func (sc *fwSymbolScanner) parseCallArgs(openParen, limit int) (args []parsedCal
 		if arg.start < arg.end {
 			arg.valTok = sc.toks[arg.start]
 			if arg.end == arg.start+1 && arg.valTok.Kind == parser.TokString {
-				if v, ok := unquoteSymbolToken(arg.valTok); ok {
+				if v, ok := unquoteToken(arg.valTok); ok {
 					arg.hasStr = true
 					arg.strVal = v
 				}
@@ -608,11 +587,11 @@ func (sc *fwSymbolScanner) findStructFieldString(openBrace, limit int, field str
 			continue
 		}
 
-		key, ok := unquoteSymbolToken(sc.toks[i])
+		key, ok := unquoteToken(sc.toks[i])
 		if ok && strings.EqualFold(key, field) &&
 			(sc.toks[i+1].Kind == parser.TokColon || sc.toks[i+1].Kind == parser.TokEquals) &&
 			sc.toks[i+2].Kind == parser.TokString {
-			if val, ok := unquoteSymbolToken(sc.toks[i+2]); ok {
+			if val, ok := unquoteToken(sc.toks[i+2]); ok {
 				return val, sc.toks[i+2], true
 			}
 		}
@@ -842,7 +821,7 @@ func (sc *fwSymbolScanner) scanStructKeySymbols(openBrace, limit int, detail str
 
 		keyTok := sc.toks[i]
 
-		key, ok := unquoteSymbolToken(keyTok)
+		key, ok := unquoteToken(keyTok)
 		if !ok || i+1 >= closeBrace || (sc.toks[i+1].Kind != parser.TokColon && sc.toks[i+1].Kind != parser.TokEquals) {
 			break
 		}

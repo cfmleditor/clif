@@ -9,9 +9,10 @@ import (
 	"sync"
 	"unsafe"
 
+	"go.lsp.dev/uri"
+
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
-	"go.lsp.dev/uri"
 )
 
 // Argument represents a parameter of a user-defined function.
@@ -108,19 +109,6 @@ type FunctionDef struct {
 // HasNameRange reports whether def carries the declared identifier's range.
 func (def *FunctionDef) HasNameRange() bool {
 	return def != nil && def.NameEndCol > def.NameCol
-}
-
-// nameRangeAt locates name at byte offset in src on the given 0-based line,
-// returning UTF-16 start and end columns on that line.
-func nameRangeAt(src string, offset, line int, name string) (nameLine, nameCol, nameEndCol uint32) {
-	if offset < 0 || offset > len(src) || name == "" || strings.IndexByte(name, '\n') >= 0 {
-		return 0, 0, 0
-	}
-
-	lineStart := strings.LastIndexByte(src[:offset], '\n') + 1
-	col := lex.UTF16Len(src[lineStart:offset])
-
-	return conv.Uint32(line), conv.Uint32(col), conv.Uint32(col + lex.UTF16Len(name))
 }
 
 // linePrefixUTF16 is the UTF-16 column where offset sits on its line, or 0
@@ -684,19 +672,6 @@ func newResolverMemo(shards int) *resolverMemo {
 }
 
 var resolverMemoSeed = maphash.MakeSeed()
-
-// size is how many answers the memo holds.
-func (m *resolverMemo) size() int {
-	n := 0
-
-	for i := range m.shards {
-		m.shards[i].mu.RLock()
-		n += len(m.shards[i].answers)
-		m.shards[i].mu.RUnlock()
-	}
-
-	return n
-}
 
 // shard is the part of the memo that holds expr. A single shard is not
 // hashed for: the map lookup that follows hashes expr anyway.

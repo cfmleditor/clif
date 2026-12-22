@@ -3,6 +3,7 @@ package frameworkapi
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,7 +98,7 @@ func TestAStubReturnsWhatItsDocSays(t *testing.T) {
 // properties or a known stub base, and a base named with the framework's own prefix is a stub
 // too, so an inherited method is found through the chain.
 func TestStubsParseAndTheirBasesResolve(t *testing.T) {
-	all := For(Frameworks())
+	all := For(everyFramework())
 
 	err := fs.WalkDir(stubs, "stubs", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".cfc") {
@@ -366,3 +367,6 @@ func TestJavaStubLookup(t *testing.T) {
 		t.Errorf("JavaStub(coldbox) = %q, want empty", got)
 	}
 }
+
+// everyFramework is each framework that has stubs.
+func everyFramework() []string { return slices.Sorted(maps.Keys(index())) }

@@ -10,13 +10,14 @@ import (
 	"slices"
 	"strings"
 
+	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
+
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-	"go.lsp.dev/protocol"
-	"go.lsp.dev/uri"
 )
 
 // The symbol picker sends each prefix while the user types. Keep those broad,
@@ -48,10 +49,6 @@ func (s *Server) handleDocumentSymbol(_ context.Context, rawParams []byte) (any,
 	}
 
 	return buildDocumentSymbolsWithFrameworks(docURI, pr, s.effectiveFrameworks()), nil
-}
-
-func buildDocumentSymbols(docURI uri.URI, pr *parser.ParseResult) []protocol.DocumentSymbol {
-	return buildDocumentSymbolsWithFrameworks(docURI, pr, nil)
 }
 
 func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, frameworks []string) []protocol.DocumentSymbol {

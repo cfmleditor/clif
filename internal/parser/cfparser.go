@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 
@@ -23,15 +22,6 @@ import (
 // shallow parse's Funcs.
 func ParseFunctionDefs(fileURI uri.URI, content string) []FunctionDef {
 	return ParseWithOptions(fileURI, content, &ParseOptions{Shallow: true}).Funcs
-}
-
-// ParseComponentRefs extracts component references from source content: a
-// shallow parse's ComponentRefs, in line order.
-func ParseComponentRefs(fileURI uri.URI, content string) []ComponentRef {
-	refs := ParseWithOptions(fileURI, content, &ParseOptions{Shallow: true}).ComponentRefs
-	slices.SortStableFunc(refs, func(a, b ComponentRef) int { return cmp.Compare(a.Line, b.Line) })
-
-	return refs
 }
 
 // ParseVars extracts variable declarations from content: AllVars of a
@@ -91,33 +81,6 @@ func varDefs(found [][]VarDef, scopes []FuncScope) []VarDef {
 	return defs
 }
 
-// GlobalVars returns this.x and variables.x names declared outside any function.
-func GlobalVars(content string) []string {
-	allVars := ParseVars(content)
-	seen := make(map[string]bool)
-
-	var names []string
-
-	for _, v := range allVars {
-		if v.FuncStart != -1 {
-			continue
-		}
-
-		switch v.Scope {
-		case ScopeVariables, ScopeThis:
-			if !seen[v.Name] {
-				seen[v.Name] = true
-
-				names = append(names, v.Name)
-			}
-		default:
-			// Every other scope is not a file-level name.
-		}
-	}
-
-	return names
-}
-
 // VarsInFunc returns local/arguments variable names within the function spanning [funcStart, funcEnd].
 func VarsInFunc(content string, funcStart, funcEnd int) []string {
 	allVars := ParseVars(content)
@@ -143,12 +106,6 @@ func VarsInFunc(content string, funcStart, funcEnd int) []string {
 	}
 
 	return names
-}
-
-// FindFuncScopes returns function line ranges in the content: the Scopes of
-// a shallow parse that reads nothing else (ParseOptions.ScopesOnly).
-func FindFuncScopes(content string) []FuncScope {
-	return ParseWithOptions("", content, &ParseOptions{Shallow: true, ScopesOnly: true}).Scopes
 }
 
 // skipFunctionAttrs consumes the attributes a script function declaration may

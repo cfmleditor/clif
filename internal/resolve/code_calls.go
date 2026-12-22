@@ -224,15 +224,6 @@ func (c codeCall) pieces() [][]parser.Token {
 	return producerSplit(c.args())
 }
 
-// before is the token n before the called name, or one of kind EOF.
-func (c codeCall) before(n int) parser.Token {
-	if c.at-n >= 0 {
-		return c.tokens[c.at-n]
-	}
-
-	return parser.Token{Kind: parser.TokEOF}
-}
-
 // end is the offset just past the closing parenthesis.
 func (c codeCall) end() int { return c.tokens[c.closing].Offset + 1 }
 

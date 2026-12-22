@@ -59,12 +59,12 @@ func TestTheCommandLineReadsAConfigAsTheEditorDoes(t *testing.T) {
 		t.Errorf("Resolved differs from config.ResolveFile:\n got  %+v\n want %+v", got, want)
 	}
 
-	if got := c.Mappings()["myapp"]; got != dir {
+	if got := c.Resolved().Mappings["myapp"]; got != dir {
 		t.Errorf("the folder holding the config should map under its own name, got %q", got)
 	}
 
-	if !c.Linting() || !c.ResolvedFeatures().Folding || !reflect.DeepEqual(c.Frameworks(), []string{"coldbox"}) {
-		t.Errorf("accessors do not read the file: linting %v folding %v frameworks %v", c.Linting(), c.ResolvedFeatures().Folding, c.Frameworks())
+	if !c.Resolved().Linting || !c.Resolved().Features.Folding || !reflect.DeepEqual(c.Frameworks(), []string{"coldbox"}) {
+		t.Errorf("accessors do not read the file: linting %v folding %v frameworks %v", c.Resolved().Linting, c.Resolved().Features.Folding, c.Frameworks())
 	}
 }
 

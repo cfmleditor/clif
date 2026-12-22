@@ -158,10 +158,6 @@ type reference struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-func mcpFindRefs(root, target string, paths []string, limit int) (any, error) {
-	return mcpFindRefsWithWorkspace(nil, root, target, paths, limit)
-}
-
 func mcpFindRefsWithWorkspace(ws *mcpWorkspace, root, target string, paths []string, limit int) (any, error) {
 	abs, err := absPaths(root, paths)
 	if err != nil {

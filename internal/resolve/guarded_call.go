@@ -51,13 +51,6 @@ func (r *Resolver) guardCalls(pr *parser.ParseResult, from, to int, names ...str
 	return parsedCallsAt(pr.Content, pr.CallsWrittenWithin(from, to, names...))
 }
 
-// guardedByExistsCheck reports whether the call to funcName on variable at
-// line (0-based) is made only after its containing code checked that the
-// method exists.
-func (r *Resolver) guardedByExistsCheck(pr *parser.ParseResult, variable, funcName string, line int) bool {
-	return r.existsCheckGuarding(pr, variable, funcName, line) != ""
-}
-
 // existsCheckGuarding describes the check that guards the call to funcName on
 // variable at line (0-based), for the explain trace, or is "" when none does:
 // one whose block holds the call, or a negated one whose if leaves the
@@ -478,14 +471,6 @@ func (c *textCache[T]) empty(k int) {
 	c.slots[k].content, c.slots[k].value, c.slots[k].bytes, c.slots[k].set, c.slots[k].used = "", zero, 0, false, false
 }
 
-// budgetNow is the budget an insert would be held to, for tests.
-func (c *textCache[T]) budgetNow() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.effectiveBudget()
-}
-
 func (c *textCache[T]) setBudget(bytes int) (prev int) {
 	c.mu.Lock()
 	prev, c.budget = c.budget, bytes
@@ -571,7 +556,7 @@ func (c *textCache[T]) of(content string, build func(string) T) T {
 // "mura.MuraScope" )>` Mura's pluginManager calls arguments.event.event(),
 // which the MuraScope declares and the event it is otherwise handed does not.
 // isInstanceOf() and Mura's utility.checkForInstanceOf() are read, under the
-// rules guardedByExistsCheck applies.
+// rules existsCheckGuarding applies.
 func (r *Resolver) guardedInstanceOf(pr *parser.ParseResult, variable, funcName string, line int) []string {
 	text, start, ok := guardText(pr, variable, funcName, line)
 	if !ok {

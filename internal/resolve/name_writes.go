@@ -59,11 +59,6 @@ func fileCode(pr *parser.ParseResult) [][]parser.Token {
 	return textCode(pr.Content)
 }
 
-// adjacent reports whether b is written straight after a.
-func adjacent(a, b parser.Token) bool {
-	return a.Offset+len(a.Value) == b.Offset
-}
-
 // spells reports whether tokens are text as written without spaces between
 // them, ignoring case: arguments . event for arguments.event.
 func spells(tokens []parser.Token, text string) bool {
@@ -82,25 +77,6 @@ func spells(tokens []parser.Token, text string) bool {
 	}
 
 	return rest == ""
-}
-
-// spelledBefore is the index of the first of the tokens ending just before
-// list[end] that spell text, as spells reads it.
-func spelledBefore(list []parser.Token, end int, text string) (int, bool) {
-	rest := text
-
-	for k := end - 1; k >= 0 && rest != ""; k-- {
-		v := list[k].Value
-		if len(v) > len(rest) || !strings.EqualFold(rest[len(rest)-len(v):], v) {
-			return 0, false
-		}
-
-		if rest = rest[:len(rest)-len(v)]; rest == "" {
-			return k, true
-		}
-	}
-
-	return 0, false
 }
 
 // soleStringIs reports whether the argument is one string holding text,

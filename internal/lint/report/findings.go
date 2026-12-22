@@ -1,6 +1,7 @@
 package report
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -53,7 +54,7 @@ func Findings(found map[string][]protocol.Diagnostic) []Finding {
 			return a.Col - b.Col
 		}
 
-		return strings.Compare(a.Rule, b.Rule)
+		return cmp.Or(strings.Compare(a.Rule, b.Rule), strings.Compare(a.Message, b.Message))
 	})
 
 	return out

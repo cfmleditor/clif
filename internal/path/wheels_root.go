@@ -99,27 +99,6 @@ func outerRootStatementPair(content string) bool {
 	}
 }
 
-func rootTokens(content string) string {
-	sc := parser.NewSourceScanner(content)
-
-	var out strings.Builder
-
-	for {
-		t := sc.NextSkipComments()
-		if t.Kind == parser.TokEOF {
-			return out.String()
-		}
-
-		value := t.Value
-		if t.Kind == parser.TokString && len(value) > 1 {
-			value = `"` + value[1:len(value)-1] + `"`
-		}
-
-		out.WriteString(strings.ToLower(value))
-		out.WriteByte('\t')
-	}
-}
-
 func bootstrapMappings(appDir string, initial map[string]string, read func(string) ([]byte, error)) map[string]string {
 	out := loadServerMappings(appDir)
 	for key, value := range AssumedProjectMappings(appDir, read) {
@@ -155,4 +134,8 @@ func bootstrapMappings(appDir string, initial map[string]string, read func(strin
 	}
 
 	return out
+}
+
+func rootTokens(content string) string {
+	return parser.NewSourceScanner(content).FoldedText('\t')
 }

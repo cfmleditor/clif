@@ -7,13 +7,14 @@ import (
 	"sort"
 	"strings"
 
+	"go.lsp.dev/protocol"
+
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	routepkg "github.com/cfmleditor/clif/internal/route"
-	"go.lsp.dev/protocol"
 )
 
 type routeCompMode uint8
@@ -143,7 +144,7 @@ func routeFunctionCallContext(content string, line, char int, cfg *routepkg.Conf
 
 	argsText := textBefore[openParen+1:]
 
-	prefix, ok := openStringArgPrefix(argsText)
+	prefix, ok := openQuotePrefix(argsText)
 	if !ok || strings.ContainsRune(prefix, '#') {
 		return routeCompCtx{}
 	}
@@ -213,7 +214,7 @@ func routeAttrOrQueryContext(content string, line, char int, cfg *routepkg.Confi
 
 	afterOpen := textBefore[lastOpen:]
 
-	prefix, ok := openAttrQuotePrefix(afterOpen)
+	prefix, ok := openQuotePrefix(afterOpen)
 	if !ok || strings.ContainsRune(prefix, '#') {
 		return routeCompCtx{}
 	}
@@ -314,43 +315,6 @@ func findUnclosedParen(s string) int {
 	}
 
 	return stack[len(stack)-1]
-}
-
-// openStringArgPrefix walks forward over argsText and returns the unclosed
-// trailing string literal prefix if the cursor is currently inside quotes.
-func openStringArgPrefix(argsText string) (string, bool) {
-	var quote byte
-
-	openIdx := -1
-
-	for i := 0; i < len(argsText); i++ {
-		ch := argsText[i]
-		if quote == 0 {
-			if ch == '"' || ch == '\'' {
-				quote = ch
-				openIdx = i
-			}
-
-			continue
-		}
-
-		if ch == quote {
-			if i+1 < len(argsText) && argsText[i+1] == quote {
-				i++
-
-				continue
-			}
-
-			quote = 0
-			openIdx = -1
-		}
-	}
-
-	if quote == 0 || openIdx < 0 {
-		return "", false
-	}
-
-	return argsText[openIdx+1:], true
 }
 
 func identBeforeIndex(s string, idx int) string {

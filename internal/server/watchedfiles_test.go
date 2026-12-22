@@ -191,10 +191,10 @@ func TestARenamedEntityIsNotKeptUnderItsOldName(t *testing.T) {
 }
 
 // TestTheEditorsEntityWritersAgree: an open buffer's reparse
-// (reindexFromParseResult) and its save (reindexIfCFC, through IndexParsed)
+// (reindexFromParseResult) and the workspace walk (applyIndexResult)
 // both record the file's entity. The reparse registered one only inside the
 // Application's cfcLocation and, once it could drop as well as add, dropped
-// what the save had just registered, so a persistent component outside that
+// what the walk had just registered, so a persistent component outside that
 // location came and went with the order the two ran in. It must also replace
 // a renamed entity and never file the file's own name as a declared one.
 func TestTheEditorsEntityWritersAgree(t *testing.T) {
@@ -215,11 +215,11 @@ func TestTheEditorsEntityWritersAgree(t *testing.T) {
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
 
-	srv.reindexIfCFC(docURI, text)
+	srv.applyIndexResult(docURI, srv.parseContentForIndex(docURI, text))
 	srv.reindexFromParseResult(docURI, parser.Parse(docURI, text))
 
 	if got := srv.index.NamedEntities("Author"); len(got) != 1 {
-		t.Fatalf("after a save and a reparse, Author is declared by %v, want Writer.cfc", got)
+		t.Fatalf("after the walk and a reparse, Author is declared by %v, want Writer.cfc", got)
 	}
 
 	if got := srv.index.NamedEntities("Writer"); len(got) != 0 {
@@ -239,8 +239,8 @@ func TestTheEditorsEntityWritersAgree(t *testing.T) {
 }
 
 // TestABufferOutsideTheWorkspaceDeclaresNoEntity: a component opened from
-// another project is not indexed on save (reindexIfCFC), and its reparse must
-// not register its entity in the shared index either.
+// another project is not in the workspace, so its reparse must not register its
+// entity in the shared index.
 func TestABufferOutsideTheWorkspaceDeclaresNoEntity(t *testing.T) {
 	workspace, elsewhere := t.TempDir(), t.TempDir()
 
@@ -289,7 +289,7 @@ func TestWatchedFileChangeSkipsOpenDocuments(t *testing.T) {
 
 	docURI := uri.File(path)
 	srv.setDocument(docURI, "component {\n\tfunction inTheBuffer() {}\n}\n")
-	srv.reindexIfCFC(docURI, "component {\n\tfunction inTheBuffer() {}\n}\n")
+	srv.reparseDocument(docURI, "component {\n\tfunction inTheBuffer() {}\n}\n")
 
 	srv.applyWatchedFileChanges([]protocol.FileEvent{fileEvent(path, protocol.FileChangeTypeChanged)})
 
@@ -409,7 +409,7 @@ func TestOpenBufferDiskMetadataFollowsSaveAndWatcherEvents(t *testing.T) {
 // TestWatchedFileDeleteAppliesToOpenDocuments is the deliberate exception to
 // the rule above. Content is the editor's to report; existence is not. An entry
 // pointing at a path that is gone resolves go-to-definition to nothing and has
-// no way back, whereas re-saving the buffer re-indexes it through didSave.
+// no way back; TestAnOpenDocumentIsIndexedAgainOnceItsFileIsBack has the return.
 func TestWatchedFileDeleteAppliesToOpenDocuments(t *testing.T) {
 	dir := t.TempDir()
 
@@ -422,7 +422,7 @@ func TestWatchedFileDeleteAppliesToOpenDocuments(t *testing.T) {
 
 	docURI := uri.File(path)
 	srv.setDocument(docURI, src)
-	srv.reindexIfCFC(docURI, src)
+	srv.reparseDocument(docURI, src)
 
 	if got := indexedCount(t, srv, "stillOpen"); got != 1 {
 		t.Fatalf("precondition: stillOpen indexed %d times, want 1", got)
@@ -571,5 +571,59 @@ func TestWatchedMappingIncludesAndSelectedCFConfigRefresh(t *testing.T) {
 
 	if got := after.EffectiveMappings(dir); got["app"] != filepath.Join(dir, "changed") || got["server"] != filepath.Join(dir, "changed") {
 		t.Fatalf("stale mappings=%v", got)
+	}
+}
+
+// TestAnOpenDocumentIsIndexedAgainOnceItsFileIsBack: switching to a branch
+// without a file and back deletes and creates it while its document is open.
+// The deletion took its functions out of the index, and neither the watcher's
+// report of the new file nor a save put them back, only an edit did.
+func TestAnOpenDocumentIsIndexedAgainOnceItsFileIsBack(t *testing.T) {
+	const src = "component {\n\tfunction stillOpen() {}\n}\n"
+
+	for name, back := range map[string]func(*testing.T, *Server, string){
+		"watcher": func(_ *testing.T, srv *Server, path string) {
+			srv.applyWatchedFileChanges([]protocol.FileEvent{fileEvent(path, protocol.FileChangeTypeCreated)})
+		},
+		"save": func(t *testing.T, srv *Server, path string) {
+			t.Helper()
+
+			_, err := srv.handleDidSave(t.Context(), mustJSON(t, protocol.DidSaveTextDocumentParams{
+				TextDocument: protocol.TextDocumentIdentifier{URI: uri.File(path)},
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "Branch.cfc")
+			writeCFC(t, path, src)
+
+			srv := newTestServer()
+			srv.WorkspaceFolders = []string{dir}
+
+			docURI := uri.File(path)
+			srv.setDocument(docURI, src)
+			srv.reparseDocument(docURI, src)
+
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+
+			srv.applyWatchedFileChanges([]protocol.FileEvent{fileEvent(path, protocol.FileChangeTypeDeleted)})
+
+			if got := indexedCount(t, srv, "stillOpen"); got != 0 {
+				t.Fatalf("precondition: indexed %d times once deleted, want 0", got)
+			}
+
+			writeCFC(t, path, src)
+			back(t, srv, path)
+
+			if got := indexedCount(t, srv, "stillOpen"); got != 1 {
+				t.Errorf("indexed %d times once its file was back, want 1", got)
+			}
+		})
 	}
 }

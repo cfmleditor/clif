@@ -739,20 +739,6 @@ func sourceText(content string, from, to int) string {
 	return content[begin : end-1]
 }
 
-// contentBeforeLine is strings.Join(strings.Split(content, "\n")[:n], "\n").
-func contentBeforeLine(content string, n int) string {
-	at, ok := lineOffset(content, n)
-	if !ok {
-		return content
-	}
-
-	if at == 0 {
-		return ""
-	}
-
-	return content[:at-1]
-}
-
 func isScopeWord(s string) bool {
 	switch strings.ToLower(s) {
 	case "local", "variables", "this", "arguments", "prc", "rc", "session", "application", "request":

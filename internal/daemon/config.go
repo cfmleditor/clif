@@ -91,8 +91,8 @@ func (c *Config) raw() *configJSON {
 // Resolved is the configuration the file at c.Path describes, read once.
 //
 // It is [config.ResolveFile] over the file as it is now, so the command line
-// reads a .clif.json exactly as the standalone editor does. The accessors below
-// each re-derived their setting from the raw file, a second reading of one
+// reads a .clif.json exactly as the standalone editor does. The accessors that
+// were below each re-derived their setting from the raw file, a second reading of one
 // schema, and the two had drifted apart on the folder-name mapping and on an
 // absent formatting block. A file that cannot be read resolves like an empty
 // one (and gets no implied mapping, having no folder to name).
@@ -108,10 +108,6 @@ func (c *Config) Resolved() *config.Resolved {
 // WorkspaceFolders returns the resolved absolute paths of the project folders.
 func (c *Config) WorkspaceFolders() []string { return c.Resolved().WorkspaceFolders }
 
-// IndexGlobs returns absolute glob patterns for workspace indexing, the
-// config's workspaceIndexGlobs resolved against its workspace folders.
-func (c *Config) IndexGlobs() []string { return c.Resolved().IndexGlobs }
-
 // Debug returns whether debug logging is enabled in config.
 func (c *Config) Debug() bool {
 	raw := c.raw()
@@ -122,22 +118,6 @@ func (c *Config) Debug() bool {
 // The accessors below are the resolved configuration, one setting at a time, for
 // the callers that want one. They re-read the file on each call, as they always
 // have; a caller that wants several calls Resolved once.
-
-// Mappings returns component path mappings with values resolved to absolute
-// paths, plus the one the folder holding the config implies.
-func (c *Config) Mappings() map[string]string { return c.Resolved().Mappings }
-
-// StartupFiles returns the configured startup templates as absolute paths.
-func (c *Config) StartupFiles() []string { return c.Resolved().StartupFiles }
-
-// ExpressionMappings returns expression-to-value substitutions from config.
-func (c *Config) ExpressionMappings() map[string]string { return c.Resolved().ExpressionMappings }
-
-// ServicePropertyResolvers returns the "@serviceproperty" annotation kind →
-// dot-path template map from config.
-func (c *Config) ServicePropertyResolvers() map[string]string {
-	return c.Resolved().ServicePropertyResolvers
-}
 
 // Routes returns the framework routing convention from config.
 func (c *Config) Routes() route.Config { return c.Resolved().Routes }
@@ -152,26 +132,11 @@ func (c *Config) KnownIssues() []config.KnownIssues { return c.Resolved().KnownI
 // ResolvedCheck returns what `clif check` runs, with its defaults applied.
 func (c *Config) ResolvedCheck() config.ResolvedCheck { return c.Resolved().Check }
 
-// ResolvedFeatures returns the feature switches with their defaults applied.
-func (c *Config) ResolvedFeatures() config.ResolvedFeatures { return c.Resolved().Features }
-
-// Linting returns whether linting (cflint) is enabled in config.
-func (c *Config) Linting() bool { return c.Resolved().Linting }
-
 // LintMinSeverity returns the configured CFLint severity floor, or "" for none.
 func (c *Config) LintMinSeverity() string { return c.Resolved().LintMinSeverity }
 
 // LintEngine returns the configured lint backend ("cflint", "native", "hybrid", or "").
 func (c *Config) LintEngine() string { return c.Resolved().LintEngine }
-
-// LintRules returns per-rule overrides configured under linting.rules in .clif.json.
-func (c *Config) LintRules() map[string]string { return c.Resolved().LintRules }
-
-// LintIncludes returns the rule allowlist configured under linting.includes in .clif.json.
-func (c *Config) LintIncludes() []string { return c.Resolved().LintIncludes }
-
-// References returns whether textDocument/references is enabled in config.
-func (c *Config) References() bool { return c.Resolved().References }
 
 // ComponentResolvers returns the configured component resolvers, then the Java
 // stub resolver and the frameworks' presets.
@@ -180,23 +145,9 @@ func (c *Config) ComponentResolvers() []config.Resolver { return c.Resolved().Co
 // Frameworks returns the framework presets the config names.
 func (c *Config) Frameworks() []string { return c.Resolved().Frameworks }
 
-// PropertyResolvers returns the configured property resolvers.
-func (c *Config) PropertyResolvers() []config.PropResolver { return c.Resolved().PropertyResolvers }
-
-// BeanPaths returns the resolved bean namespace → absolute directory mapping.
-func (c *Config) BeanPaths() map[string]string { return c.Resolved().BeanPaths }
-
-// ResolvedDocBlock returns the doc block settings with defaults applied.
-func (c *Config) ResolvedDocBlock() config.ResolvedDocBlock { return c.Resolved().DocBlock }
-
 // ResolvedFormatting returns the formatting settings with defaults applied, for
 // the daemon startup path and the `format` subcommand.
 func (c *Config) ResolvedFormatting() config.ResolvedFormatting { return c.Resolved().Formatting }
-
-// CallerInferenceLimits returns the optional batch caller inference policy.
-func (c *Config) CallerInferenceLimits() config.CallerInferenceLimits {
-	return c.Resolved().CallerInferenceLimits
-}
 
 // SettingsFrom builds the per-session settings for every daemon session from a
 // config.

@@ -477,28 +477,6 @@ func tokenColRange(lines parser.LineTable, tok parser.Token) (line, col, endCol 
 	return line, col, endCol
 }
 
-func unquoteSettingToken(tok parser.Token) (string, bool) {
-	if tok.Kind == parser.TokIdent {
-		return tok.Value, true
-	}
-
-	if tok.Kind == parser.TokString && len(tok.Value) >= 2 {
-		q := tok.Value[0]
-		if q == '"' || q == '\'' {
-			inner := tok.Value[1 : len(tok.Value)-1]
-			if q == '"' {
-				inner = strings.ReplaceAll(inner, `""`, `"`)
-			} else {
-				inner = strings.ReplaceAll(inner, `''`, `'`)
-			}
-
-			return inner, true
-		}
-	}
-
-	return "", false
-}
-
 func settingKeyRange(lines parser.LineTable, tok parser.Token) (line, col, endCol int) {
 	line, col, endCol = tokenColRange(lines, tok)
 	if tok.Kind == parser.TokString && endCol-col >= 2 {
@@ -555,7 +533,7 @@ func (c *coldBoxScanCtx) scanModuleMetadata(mod *frameworkModuleDecl) {
 			c.toks[i+1].Kind == parser.TokDot &&
 			c.toks[i+2].Kind == parser.TokIdent && strings.EqualFold(c.toks[i+2].Value, "title") &&
 			c.toks[i+3].Kind == parser.TokEquals && i+4 < n {
-			if val, ok := unquoteSettingToken(c.toks[i+4]); ok && c.toks[i+4].Kind == parser.TokString {
+			if val, ok := unquoteToken(c.toks[i+4]); ok && c.toks[i+4].Kind == parser.TokString {
 				mod.Title = val
 			}
 		}
@@ -715,7 +693,7 @@ func (c *coldBoxScanCtx) parseSettingsTarget(start int) (settingsTarget, int, bo
 		}
 
 		if c.toks[i].Kind == parser.TokLBracket && i+2 < n && c.toks[i+2].Kind == parser.TokRBracket {
-			if key, ok := unquoteSettingToken(c.toks[i+1]); ok && c.toks[i+1].Kind == parser.TokString && key != "" {
+			if key, ok := unquoteToken(c.toks[i+1]); ok && c.toks[i+1].Kind == parser.TokString && key != "" {
 				t.prefix = append(t.prefix, key)
 				t.keyTok = c.toks[i+1]
 				t.hasKey = true
@@ -790,7 +768,7 @@ func (c *coldBoxScanCtx) scanStructLiteral(openBrace int, target *settingsTarget
 
 		keyTok := c.toks[i]
 
-		key, ok := unquoteSettingToken(keyTok)
+		key, ok := unquoteToken(keyTok)
 		if !ok || i+1 >= n || (c.toks[i+1].Kind != parser.TokColon && c.toks[i+1].Kind != parser.TokEquals) {
 			// Unexpected construct; jump to closing brace of this struct.
 			return findMatchingBrace(c.toks, openBrace)
@@ -1097,7 +1075,7 @@ func extractNewComponentPath(toks []parser.Token) string {
 	}
 
 	if toks[0].Kind == parser.TokString {
-		if s, ok := unquoteSettingToken(toks[0]); ok {
+		if s, ok := unquoteToken(toks[0]); ok {
 			return s
 		}
 
@@ -1240,4 +1218,28 @@ func scanWheelsSetCall(idx *frameworkSettingsIndex, file, src string, lines pars
 	}
 
 	return n - 1
+}
+
+// unquoteToken is the name or string a token spells: an identifier as written,
+// a string without its quotes and with a doubled quote read as one.
+func unquoteToken(tok parser.Token) (string, bool) {
+	if tok.Kind == parser.TokIdent {
+		return tok.Value, true
+	}
+
+	if tok.Kind == parser.TokString && len(tok.Value) >= 2 {
+		q := tok.Value[0]
+		if q == '"' || q == '\'' {
+			inner := tok.Value[1 : len(tok.Value)-1]
+			if q == '"' {
+				inner = strings.ReplaceAll(inner, `""`, `"`)
+			} else {
+				inner = strings.ReplaceAll(inner, `''`, `'`)
+			}
+
+			return inner, true
+		}
+	}
+
+	return "", false
 }

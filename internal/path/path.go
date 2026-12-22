@@ -4,7 +4,6 @@ package path
 import (
 	"errors"
 	"maps"
-	"net/url"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -70,11 +68,6 @@ func probeRead(path string) ([]byte, error) {
 	return data, err
 }
 
-// ParseApplicationMappings delegates to parser.ParseApplicationMappings.
-func ParseApplicationMappings(content string, appDir string) map[string]string {
-	return parser.ParseApplicationMappings(content, appDir)
-}
-
 // readApplicationFile reads Application.cfc or Application.cfm from appDir.
 func readApplicationFile(appDir string) []byte {
 	for _, name := range []string{"Application.cfc", "Application.cfm"} {
@@ -85,12 +78,6 @@ func readApplicationFile(appDir string) []byte {
 	}
 
 	return nil
-}
-
-// LoadAppMappings returns cached Application.cfc mappings for appDir,
-// loading and parsing them on first access.
-func LoadAppMappings(appDir string) map[string]string {
-	return LoadAppMappingsWithInitial(appDir, nil)
 }
 
 // LoadAppMappingsWithInitial resolves parent constructors from frozen server
@@ -226,11 +213,6 @@ func InvalidateAppMappingsCache() {
 	serverFactsCache.Clear()
 	probeReads.Clear()
 	appFacts.Clear()
-}
-
-// ParseAppBeanPaths delegates to parser.ParseAppBeanPaths.
-func ParseAppBeanPaths(content string, appDir string) map[string]string {
-	return parser.ParseAppBeanPaths(content, appDir)
 }
 
 // LoadAppBeanPaths returns cached Application.cfc bean paths for appDir.
@@ -1007,18 +989,6 @@ func cleaned(p string) string {
 	}
 
 	return filepath.Clean(p)
-}
-
-// CfcNameFromURI extracts the CFC filename without extension from a URI.
-func CfcNameFromURI(fileURI string) string {
-	path := FromURI(fileURI)
-	if decoded, err := url.PathUnescape(path); err == nil && !strings.HasPrefix(fileURI, fileuri.Scheme) {
-		path = decoded
-	}
-
-	base := filepath.Base(path)
-
-	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
 // Under reports whether path lies beneath dir, and its path from dir,

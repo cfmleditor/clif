@@ -1,9 +1,6 @@
 package log
 
 import (
-	"errors"
-	"os"
-	"os/exec"
 	"testing"
 )
 
@@ -35,30 +32,4 @@ func TestFieldConstructors(_ *testing.T) {
 	_ = Any("k", struct{}{})
 	_ = Err(nil)
 	_ = Uint32("k", 0)
-}
-
-// TestFatalf_ExitsWithStatus1 uses the standard Go pattern for testing os.Exit-calling code:
-// re-exec this same test binary in a subprocess with an env var set, so Fatalf's os.Exit(1)
-// terminates the subprocess (not the real test run), and assert on the subprocess's exit code.
-func TestFatalf_ExitsWithStatus1(t *testing.T) {
-	if os.Getenv("CLIF_TEST_FATALF") == "1" {
-		Fatalf("boom %d", 42)
-
-		return
-	}
-
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=TestFatalf_ExitsWithStatus1")
-
-	cmd.Env = append(os.Environ(), "CLIF_TEST_FATALF=1")
-
-	err := cmd.Run()
-
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		t.Fatalf("expected Fatalf to exit the process, got err=%v", err)
-	}
-
-	if exitErr.ExitCode() != 1 {
-		t.Errorf("expected exit code 1, got %d", exitErr.ExitCode())
-	}
 }

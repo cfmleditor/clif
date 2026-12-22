@@ -6,11 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
+
 	"github.com/cfmleditor/clif/internal/conv"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/textdiff"
-	"go.lsp.dev/protocol"
-	"go.lsp.dev/uri"
 )
 
 // handleRangeFormatting answers textDocument/rangeFormatting — the editor's
@@ -129,20 +130,6 @@ func lineSpan(r protocol.Range) (first, last int) {
 	}
 
 	return first, last
-}
-
-// rangeEdits returns the edits that bring lines [first,last] of content into
-// line with formatted, and no others.
-//
-// Lines are matched on their trimmed text. Matching raw lines would be simpler
-// and much worse: re-indenting a block changes every raw line in it, leaving no
-// common line for the diff to anchor on, and the whole block would come back as
-// one hunk that a partial selection could only over-apply. Trimmed, a
-// re-indented line still matches itself, the diff sees only the lines the
-// formatter genuinely added or removed, and the indentation change is emitted
-// per line.
-func rangeEdits(content, formatted string, first, last int) []protocol.TextEdit {
-	return rangesEdits(content, formatted, []lineRange{{first, last}})
 }
 
 // lineRange is an inclusive span of lines a client asked to have formatted.

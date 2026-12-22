@@ -7,20 +7,6 @@ import (
 	"github.com/cfmleditor/clif/internal/abspath"
 )
 
-// ParseApplicationMappings extracts this.mappings from Application.cfc content.
-// appDir is the directory containing Application.cfc, used to resolve relative paths.
-// Returns a map of mapping key (without leading /) to absolute directory path.
-func ParseApplicationMappings(content string, appDir string) map[string]string {
-	s := &mappingSourceState{mappings: map[string]string{}, env: map[string]string{}, base: filepath.Join(appDir, "Application.cfc")}
-	s.content(content, s.base, 0)
-
-	if len(s.mappings) == 0 {
-		return nil
-	}
-
-	return s.mappings
-}
-
 // envName is how a variable is remembered: lowercased, without the local. or
 // variables. that CFML lets a component's pseudo-constructor leave off.
 func envName(name string) string {

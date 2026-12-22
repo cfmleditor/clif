@@ -6,17 +6,6 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
-// scriptProducerMethods plans each script function the parse found in
-// content (spans): the functions declared as statements and the named ones
-// nested in their bodies, each with a body. Tag functions are planned from
-// their tags, and a function assigned to a name has no plan. A nested
-// function does not displace a declared one of its name, which is often the
-// method of an inline component inside it. Individual method plans stay
-// bounded even in large classes.
-func scriptProducerMethods(content string, spans []parser.FunctionSpan, methods map[string]*producerMethod) {
-	scriptProducerMethodsFrom(content, spans, nil, methods)
-}
-
 // scriptProducerMethodsFrom is scriptProducerMethods with bodies, each
 // span's body tokens (functionBodyTokens), or nil to read them here.
 func scriptProducerMethodsFrom(content string, spans []parser.FunctionSpan, bodies [][]parser.Token, methods map[string]*producerMethod) {

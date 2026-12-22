@@ -5,11 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.lsp.dev/protocol"
+
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
-	"go.lsp.dev/protocol"
 )
 
 type settingCompMode uint8
@@ -597,7 +598,7 @@ func parsePropertyNameAndInject(toks []parser.Token, start int) (name, inject st
 
 		if k == parser.TokIdent && i+2 < n && toks[i+1].Kind == parser.TokEquals {
 			attr := toks[i].Value
-			if val, ok := unquoteSettingToken(toks[i+2]); ok {
+			if val, ok := unquoteToken(toks[i+2]); ok {
 				if strings.EqualFold(attr, "name") {
 					name = val
 				} else if strings.EqualFold(attr, "inject") {

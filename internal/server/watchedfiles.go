@@ -7,10 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	cflog "github.com/cfmleditor/clif/internal/log"
-	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
+
+	cflog "github.com/cfmleditor/clif/internal/log"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 )
 
 // watchedFilesRegistrationID is the id the server registers its file watchers
@@ -271,9 +272,9 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 
 	// A deletion is honoured whether or not the file is open. An open buffer
 	// keeps its own content, but an index entry pointing at a path that no
-	// longer exists resolves go-to-definition to nothing and cannot recover on
-	// its own; re-saving the buffer re-indexes it through didSave. Content, by
-	// contrast, is the editor's to report — see below.
+	// longer exists resolves go-to-definition to nothing. The buffer is indexed
+	// again once the file is back (restoreOpenDocument). Content, by contrast,
+	// is the editor's to report — see below.
 	if kind == protocol.FileChangeTypeDeleted {
 		return s.removeWatchedFile(fileURI)
 	}
@@ -284,11 +285,12 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 	// time at best, and overwrite newer buffer content at worst. The event
 	// still invalidates resolver caches that describe the saved source.
 	if _, open := s.getDocument(fileURI); open {
+		s.restoreOpenDocument(fileURI)
+
 		return watchedOpenChanged
 	}
 
-	// The gate reindexIfCFC applies to editor writes, applied here for the same
-	// reason: a workspace that has narrowed indexing to certain roots does not
+	// As the workspace walk does: a workspace that has narrowed indexing to certain roots does not
 	// want a file outside them indexed just because it changed.
 	if cfpath.IsCFCFile(path) && len(s.WorkspaceFolders) > 0 && !s.isIncludedPath(string(fileURI)) {
 		return watchedSkipped
