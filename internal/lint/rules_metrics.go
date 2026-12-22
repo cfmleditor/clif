@@ -492,11 +492,11 @@ func checkStructArrayNotation(fc *FileContext) []report.Issue {
 		}
 
 		if sp.Params >= 0 {
-			out = append(out, scanStructDotAssign(fc, body, sp.Body, sp.Name)...)
+			out = append(out, scanStructDotAssign(fc, body, sp.Body, sp.Name, nil)...)
 		} else {
 			for _, r := range regionsAt(body, sp.Body) {
 				if r.Kind == parser.RegionScript {
-					out = append(out, scanStructDotAssign(fc, r.Text, r.Offset, sp.Name)...)
+					out = append(out, scanStructDotAssign(fc, r.Text, r.Offset, sp.Name, nil)...)
 				}
 			}
 
@@ -511,15 +511,41 @@ func checkStructArrayNotation(fc *FileContext) []report.Issue {
 				}
 
 				innerStart := len(tag.Name) + 1
-				out = append(out, scanStructDotAssign(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, sp.Name)...)
+				out = append(out, scanStructDotAssign(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, sp.Name, nil)...)
 			}
+		}
+	}
+
+	return append(out, structDotAssignsOutsideFunctions(fc)...)
+}
+
+// structDotAssignsOutsideFunctions is checkStructArrayNotation for a template's
+// own code and a component's body.
+func structDotAssignsOutsideFunctions(fc *FileContext) []report.Issue {
+	var out []report.Issue
+
+	inBody := fc.functionBodies().inBody
+
+	for _, r := range fc.Regions() {
+		if r.Kind == parser.RegionScript {
+			out = append(out, scanStructDotAssign(fc, r.Text, r.Offset, "", inBody)...)
+		}
+	}
+
+	for _, tag := range fc.Tags("cfset") {
+		inner := len(tag.Name) + 1
+
+		if txt := tag.Text(); !tag.Close && len(txt) > inner+1 && !inBody(tag.Start) {
+			out = append(out, scanStructDotAssign(fc, txt[inner:len(txt)-1], tag.Start+inner, "", nil)...)
 		}
 	}
 
 	return out
 }
 
-func scanStructDotAssign(fc *FileContext, text string, baseOffset int, funcName string) []report.Issue {
+// scanStructDotAssign reports the `s.key = ...` writes in text. skip, when not
+// nil, is asked whether to pass over an offset in the file.
+func scanStructDotAssign(fc *FileContext, text string, baseOffset int, funcName string, skip func(int) bool) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -540,7 +566,7 @@ func scanStructDotAssign(fc *FileContext, text string, baseOffset int, funcName 
 			continue
 		}
 
-		if !isDirectAssignLHS(toks, i) {
+		if !isDirectAssignLHS(toks, i) || skip != nil && skip(baseOffset+toks[i].Offset) {
 			continue
 		}
 

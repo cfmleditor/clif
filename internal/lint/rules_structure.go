@@ -800,22 +800,20 @@ var globalScopes = map[string]bool{
 // inside a component's top-level body or inside each function at most once per
 // scope per function.
 func checkGlobalVar(fc *FileContext) []report.Issue {
-	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
-		return nil
-	}
-
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 	bodies := fc.functionBodies()
+	isComponent := strings.EqualFold(filepath.Ext(fc.Path), ".cfc")
 
 	var (
 		out         []report.Issue
 		topReported = map[string]bool{}
 	)
 
-	// Scan component top-level script outside any function body.
+	// Scan component top-level script outside any function body. A template's
+	// own code is where url and form belong, so there only functions count.
 	for _, r := range fc.Regions() {
-		if r.Kind != parser.RegionScript {
+		if r.Kind != parser.RegionScript || !isComponent {
 			continue
 		}
 
