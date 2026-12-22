@@ -23,13 +23,7 @@ func (r *Resolver) callbackParameterShadows(variable string, ref *parser.Compone
 
 	var owner *closureSpan
 
-	spans := r.closuresOf(pr)
-	for i := range spans {
-		s := &spans[i]
-		if int(call.StartByte) < s.from || int(call.StartByte) >= s.to {
-			continue
-		}
-
+	for s := range r.closuresHolding(pr, int(call.StartByte)) {
 		for _, parameter := range s.params {
 			if strings.EqualFold(parameter, name) && (owner == nil || s.to-s.from < owner.to-owner.from) {
 				owner = s
@@ -150,11 +144,8 @@ func (r *Resolver) callbackParameterComponent(variable string, pr *parser.ParseR
 // position of the parameter called name in it; a nil closure when the byte is
 // in none or the closure has no such parameter.
 func (r *Resolver) closureParameter(pr *parser.ParseResult, start int, name string) (closure *closureSpan, parameter int) {
-	spans := r.closuresOf(pr)
-
-	for i := range spans {
-		s := &spans[i]
-		if start >= s.from && start < s.to && (closure == nil || s.to-s.from < closure.to-closure.from) {
+	for s := range r.closuresHolding(pr, start) {
+		if closure == nil || s.to-s.from < closure.to-closure.from {
 			closure = s
 		}
 	}
@@ -246,8 +237,8 @@ func (r *Resolver) closureDeclaresParameter(pr *parser.ParseResult, start int, n
 
 	name = strings.ToLower(name)
 
-	for _, s := range r.closuresOf(pr) {
-		if start >= s.from && start < s.to && slices.Contains(s.params, name) {
+	for s := range r.closuresHolding(pr, start) {
+		if slices.Contains(s.params, name) {
 			return true
 		}
 	}

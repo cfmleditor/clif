@@ -247,7 +247,7 @@ func (r *Resolver) superOverrideReturn(fd *parser.FunctionDef, depth int, budget
 	cfcPath := fileuri.Path(fd.URI)
 
 	info := r.sourceInfo(cfcPath)
-	if info.content == "" || !mentions(info.content, "super") {
+	if info.content == "" || !info.mentionsSuper() {
 		return ""
 	}
 

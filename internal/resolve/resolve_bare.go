@@ -98,13 +98,19 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 }
 
 func sameFileFunction(pr *parser.ParseResult, funcName string) *parser.FunctionDef {
-	for i := range pr.Funcs {
-		if strings.EqualFold(pr.Funcs[i].Name, funcName) {
-			return &pr.Funcs[i]
+	return pr.FuncNamed(funcName)
+}
+
+// anyTakesArgument reports whether a function of the file called caller takes
+// an argument called name.
+func anyTakesArgument(pr *parser.ParseResult, caller, name string) bool {
+	for f := range pr.FuncsNamed(caller) {
+		if slices.ContainsFunc(f.Arguments, func(a parser.Argument) bool { return strings.EqualFold(a.Name, name) }) {
+			return true
 		}
 	}
 
-	return nil
+	return false
 }
 
 // bareCallInComponent reports whether an unqualified call is to a function the
@@ -144,11 +150,7 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	// declares (FuncDeclares reads `var` locals and <cfargument> tags), so
 	// `function apply( fn, v ) { return fn( v ); }` was reported as a call to a
 	// function called fn. It is a call through the argument's value.
-	if call.Caller != "" && pr != nil &&
-		slices.ContainsFunc(pr.Funcs, func(f parser.FunctionDef) bool {
-			return strings.EqualFold(f.Name, call.Caller) &&
-				slices.ContainsFunc(f.Arguments, func(a parser.Argument) bool { return strings.EqualFold(a.Name, funcName) })
-		}) {
+	if call.Caller != "" && anyTakesArgument(pr, call.Caller, funcName) {
 		tr.addf("%q is an argument of the enclosing function %q — treating as a call through a function-reference value, not a missing function", funcName, call.Caller)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -401,10 +403,8 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 // function, one its extends chain declares, or one a file it includes or is
 // included by declares.
 func (r *Resolver) bareFunc(name string, pr *parser.ParseResult, baseDir string, caller ...string) *parser.FunctionDef {
-	for i := range pr.Funcs {
-		if strings.EqualFold(pr.Funcs[i].Name, name) {
-			return &pr.Funcs[i]
-		}
+	if def := pr.FuncNamed(name); def != nil {
+		return def
 	}
 
 	if r.fileExtends(pr) != "" {

@@ -154,12 +154,9 @@ func (s *sourceInfo) collectionFields() collectionFields {
 // declaresInFunction reports whether the function holding line declares name
 // as a local of its own.
 func declaresInFunction(pr *parser.ParseResult, line uint32, name string) bool {
-	scope := parser.FindFuncScopeAt(int(line), pr.Scopes)
-	if scope.Start == -1 {
-		return false
-	}
+	scope := pr.FuncScopeAt(int(line))
 
-	return slices.ContainsFunc(pr.FuncVars(scope.Start, scope.End), func(v string) bool { return strings.EqualFold(v, name) })
+	return scope.Start != -1 && pr.FuncDeclares(scope.Start, scope.End, name)
 }
 
 // variablesFamily is the file at path, the components above it and the

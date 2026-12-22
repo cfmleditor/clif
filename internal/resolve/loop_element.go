@@ -86,22 +86,7 @@ func (r *Resolver) loopElementD(call *parser.CallSite, pr *parser.ParseResult, b
 
 // enclosingScope is the innermost function scope holding line.
 func enclosingScope(pr *parser.ParseResult, line uint32) (parser.FuncScope, bool) {
-	var (
-		best  parser.FuncScope
-		found bool
-	)
-
-	for _, scope := range pr.Scopes {
-		if int(line) < scope.Start || int(line) > scope.End {
-			continue
-		}
-
-		if !found || scope.End-scope.Start < best.End-best.Start {
-			best, found = scope, true
-		}
-	}
-
-	return best, found
+	return pr.InnermostScopeAt(int(line))
 }
 
 type loopSpan struct {

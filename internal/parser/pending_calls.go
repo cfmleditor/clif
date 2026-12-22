@@ -157,20 +157,8 @@ func (pr *ParseResult) pendingCallComponent(c *pendingCall, funcReturns map[stri
 	}
 
 	// Native globals are typed only after declared functions have had priority.
-	if comp == "" && c.baseVar == "" && pr.BuiltinReturnLookup != nil {
-		declared := false
-
-		for i := range pr.Funcs {
-			if strings.EqualFold(pr.Funcs[i].Name, c.funcName) {
-				declared = true
-
-				break
-			}
-		}
-
-		if !declared {
-			comp = pr.BuiltinReturnLookup(c.funcName)
-		}
+	if comp == "" && c.baseVar == "" && pr.BuiltinReturnLookup != nil && pr.FuncNamed(c.funcName) == nil {
+		comp = pr.BuiltinReturnLookup(c.funcName)
 	}
 
 	// A mock made through the MockBox a spec holds,
@@ -230,6 +218,10 @@ func chainedMock(rest []string) (mock string, after []string, ok bool) {
 // A callable argument is source-owned, even when its name matches a builtin.
 // Enclosing named-function arguments also remain visible inside callbacks.
 func (pr *ParseResult) pendingArgumentShadows(c *pendingCall) bool {
+	if !pr.mayBeArgument(c.funcName) {
+		return false
+	}
+
 	for _, scope := range pr.Scopes {
 		if int(c.line) < scope.Start || int(c.line) > scope.End {
 			continue

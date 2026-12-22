@@ -81,6 +81,42 @@ func (pr *ParseResult) AllCalls() []CallSite {
 	return all
 }
 
+// callSpan is a call with a source span, and the furthest any call that starts
+// no later ends.
+type callSpan struct {
+	call  *CallSite
+	reach uint32
+}
+
+// callSpans are the file's calls with a span, in the order they start.
+func (pr *ParseResult) callSpans() []callSpan {
+	var spans []callSpan
+
+	add := func(calls []CallSite) {
+		for i := range calls {
+			if calls[i].HasSpan {
+				spans = append(spans, callSpan{call: &calls[i]})
+			}
+		}
+	}
+
+	add(pr.Calls)
+
+	for _, calls := range pr.funcCallsMap {
+		add(calls)
+	}
+
+	sort.Slice(spans, func(i, j int) bool { return spans[i].call.StartByte < spans[j].call.StartByte })
+
+	reach := uint32(0)
+	for i := range spans {
+		reach = max(reach, spans[i].call.EndByte)
+		spans[i].reach = reach
+	}
+
+	return spans
+}
+
 // InnermostCallAround is the call with the shortest source span that starts
 // before functionFrom and ends at or after to: the call a callback written in
 // that range is an argument of. It is what a walk of AllCalls for the shortest
@@ -92,26 +128,26 @@ func (pr *ParseResult) InnermostCallAround(functionFrom, to int) *CallSite {
 		return nil
 	}
 
+	spans, _ := pr.Memo("callSpans", func() any { return pr.callSpans() }).([]callSpan)
+
 	var best *CallSite
 
-	consider := func(calls []CallSite) {
-		for i := range calls {
-			c := &calls[i]
-			if !c.HasSpan || int(c.StartByte) >= functionFrom || int(c.EndByte) < to {
-				continue
-			}
-
-			if best == nil || c.EndByte-c.StartByte < best.EndByte-best.StartByte ||
-				c.EndByte-c.StartByte == best.EndByte-best.StartByte && callsInAllCallsOrder(c, best) {
-				best = c
-			}
+	// From the last call to start before the callback, back to where no call
+	// ends late enough, or a call would be longer than the one found.
+	for i := sort.Search(len(spans), func(i int) bool { return int(spans[i].call.StartByte) >= functionFrom }) - 1; i >= 0 && int(spans[i].reach) >= to; i-- {
+		c := spans[i].call
+		if best != nil && int64(to)-int64(c.StartByte) > int64(best.EndByte-best.StartByte) {
+			break
 		}
-	}
 
-	consider(pr.Calls)
+		if int(c.EndByte) < to {
+			continue
+		}
 
-	for _, calls := range pr.funcCallsMap {
-		consider(calls)
+		if best == nil || c.EndByte-c.StartByte < best.EndByte-best.StartByte ||
+			c.EndByte-c.StartByte == best.EndByte-best.StartByte && callsInAllCallsOrder(c, best) {
+			best = c
+		}
 	}
 
 	if best == nil {

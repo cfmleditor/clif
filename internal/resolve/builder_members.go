@@ -1,7 +1,10 @@
 package resolve
 
 import (
+	"iter"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
@@ -51,20 +54,21 @@ func (r *Resolver) closureParamBuilder(name string, line uint32, pr *parser.Pars
 
 	var best *closureSpan
 
+	consider := func(s *closureSpan) {
+		if int(line) >= s.start && int(line) <= s.end && (best == nil || s.to-s.from < best.to-best.from) {
+			best = s
+		}
+	}
+
 	spans := r.closuresOf(pr)
 
-	for i := range spans {
-		s := &spans[i]
-		if int(line) < s.start || int(line) > s.end {
-			continue
+	if call != nil && call.HasSpan {
+		for s := range r.closuresHolding(pr, int(call.StartByte)) {
+			consider(s)
 		}
-
-		if call != nil && call.HasSpan && (int(call.StartByte) < s.from || int(call.StartByte) >= s.to) {
-			continue
-		}
-
-		if best == nil || s.to-s.from < best.to-best.from {
-			best = s
+	} else {
+		for i := range spans {
+			consider(&spans[i])
 		}
 	}
 	// A line-only request cannot identify sibling or nested same-line closures.
@@ -121,6 +125,44 @@ func (r *Resolver) closuresOf(pr *parser.ParseResult) []closureSpan {
 
 		return r.findClosures(pr, r.fileTokens(pr))
 	})
+}
+
+// closureReach is a closure and the furthest any closure whose body starts no
+// later ends.
+type closureReach struct {
+	closure *closureSpan
+	reach   int
+}
+
+// closuresHolding yields the closures whose body holds the byte at, those that
+// start last first: a file of callbacks was read through whole for every call.
+func (r *Resolver) closuresHolding(pr *parser.ParseResult, at int) iter.Seq[*closureSpan] {
+	spans, _ := pr.Memo("closureReach", func() any {
+		closures := r.closuresOf(pr)
+		out := make([]closureReach, len(closures))
+
+		for i := range closures {
+			out[i].closure = &closures[i]
+		}
+
+		slices.SortStableFunc(out, func(a, b closureReach) int { return a.closure.from - b.closure.from })
+
+		reach := 0
+		for i := range out {
+			reach = max(reach, out[i].closure.to)
+			out[i].reach = reach
+		}
+
+		return out
+	}).([]closureReach)
+
+	return func(yield func(*closureSpan) bool) {
+		for i := sort.Search(len(spans), func(i int) bool { return spans[i].closure.from > at }) - 1; i >= 0 && spans[i].reach > at; i-- {
+			if s := spans[i].closure; at < s.to && !yield(s) {
+				return
+			}
+		}
+	}
 }
 
 func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) []closureSpan {
