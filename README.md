@@ -1902,25 +1902,25 @@ its lint results. Closing a file clears its CFLint and parse diagnostics and its
 ### Checks for CI
 
 `clif check` runs the checks a project chooses and fails the build when one
-finds more than it allows. With no configuration it runs CFLint, exactly as
-`clif cflint` does (the pinned CFLint, `.cflintrc`, `linting.minSeverity`):
+finds more than it allows. With no configuration it lints, exactly as
+`clif lint` does (`linting.engine`, `.cflintrc`, `linting.minSeverity`):
 
 ```sh
-clif check .                                        # CFLint
-clif check --checks cflint,unresolved,format .      # choose on the command line
+clif check .                                        # lint
+clif check --checks lint,unresolved,format .        # choose on the command line
 clif check --format github .                        # GitHub Actions annotations
 clif check --format json . > check.json             # one document for other tools
 ```
 
-The checks are `cflint`, `unresolved` (calls clif cannot resolve, as
+The checks are `lint`, `unresolved` (calls clif cannot resolve, as
 `clif unresolved` reports them), `scan` (files the grammar cannot parse) and
 `format` (files `clif format -w` would change; a file the formatter refuses is
 listed and not counted). They run in the order named. Each prints its
 findings, then a summary line:
 
 ```
-page.cfm:12:5: [cflint MISSING_VAR] Variable x is not declared with a var statement.
-cflint      FAIL   1 findings in 240 files
+page.cfm:12:5: [lint MISSING_VAR] Variable x is not declared with a var statement.
+lint        FAIL   1 findings in 240 files
 format      pass   0 findings in 240 files
 check failed
 ```
@@ -1929,8 +1929,8 @@ The `check` block says what runs and what fails it, every key optional:
 
 ```json
 "check": {
-  "checks": ["cflint", "unresolved", "format"],
-  "cflint": { "minSeverity": "WARNING" },
+  "checks": ["lint", "unresolved", "format"],
+  "lint": { "minSeverity": "WARNING" },
   "unresolved": { "maxFindings": 25 },
   "format": { "maxFindings": 0 }
 }
@@ -1938,15 +1938,18 @@ The `check` block says what runs and what fails it, every key optional:
 
 | Key | Default | |
 |---|---|---|
-| `checks` | `["cflint"]` | The checks to run. `--checks` replaces it. |
+| `checks` | `["lint"]` | The checks to run. `--checks` replaces it. |
 | `<check>.maxFindings` | `0` | How many findings the check may have and still pass. |
-| `<check>.baseline` | the generated reports | `cflint` and `unresolved`: a known-issues file, relative to the config, whose entries are not counted. Without one, the reports the config's `knownIssues` entries generate for that check (what `clif cflint --write` and `clif unresolved --write` keep current) are the baseline, so committing them gates CI on new findings only. `"none"`, or `--no-baseline`, counts everything. A finding matches an entry by file and message, not line. |
-| `cflint.minSeverity` | `linting.minSeverity` | The least severe CFLint level counted. `--min-severity` replaces it. |
+| `<check>.baseline` | the generated reports | `lint` and `unresolved`: a known-issues file, relative to the config, whose entries are not counted. Without one, the reports the config's `knownIssues` entries generate for that check (what `clif lint --write` and `clif unresolved --write` keep current) are the baseline, so committing them gates CI on new findings only. `"none"`, or `--no-baseline`, counts everything. A finding matches an entry by file and message, not line. |
+| `lint.minSeverity` | `linting.minSeverity` | The least severe lint level counted. `--min-severity` replaces it. |
+
+The lint check was called `cflint`. That name still works, in `checks`, as the
+block's key and in `--checks`; output always says `lint`.
 
 A child config's block merges into its parent's key by key, so a child naming
 only a threshold keeps the parent's checks. Exit status is 0 when every check
 passes, 1 when one found more than it allows, and 2 when one could not run
-(CFLint unavailable, a `.cflintrc` CFLint cannot parse, a baseline that does
+(the linter unavailable, a `.cflintrc` that does not parse, a baseline that does
 not exist) or the command was used wrongly.
 
 ### References

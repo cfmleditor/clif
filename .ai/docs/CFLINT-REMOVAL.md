@@ -71,5 +71,5 @@ was classified:
 `internal/cflint`, `internal/lint/hybrid.go`, `--compare`, `CLIF_CFLINT` and
 `CLIF_CFLINT_DIR`, `scripts/fetch-cflint.sh`, the `cflint_embed` build tag and
 its CI steps. `cflint.CheckConfigs`, which validates `.cflintrc` files, has to
-move first. `clif check` calls its lint check `cflint`: add `lint` and keep the
-old name. `.cflintrc` files and `@CFLintIgnore` comments stay.
+move first. `clif check`'s lint check is already `lint`; its old name `cflint`
+keeps working. `.cflintrc` files and `@CFLintIgnore` comments stay.
