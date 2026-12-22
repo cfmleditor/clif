@@ -862,10 +862,15 @@ func (s *Server) getDocument(docURI uri.URI) (string, bool) {
 
 func (s *Server) setDocument(docURI uri.URI, content string) {
 	s.mu.Lock()
+	replaced := s.documents[docURI]
 	s.documents[docURI] = content
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
 	s.mu.Unlock()
+
+	if replaced != content {
+		resolve.ForgetText(replaced)
+	}
 
 	if isFrameworkSettingsFile(cfpath.FromURI(string(docURI))) {
 		s.invalidateFrameworkSettings()
@@ -915,8 +920,11 @@ func (s *Server) removeDocument(docURI uri.URI) {
 	s.setCROnly(docURI, false)
 
 	s.mu.Lock()
+	closed := s.documents[docURI]
 	delete(s.documents, docURI)
 	s.mu.Unlock()
+
+	resolve.ForgetText(closed)
 
 	if isFrameworkSettingsFile(cfpath.FromURI(string(docURI))) {
 		s.invalidateFrameworkSettings()

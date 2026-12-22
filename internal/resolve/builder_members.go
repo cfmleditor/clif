@@ -125,17 +125,19 @@ func (r *Resolver) closuresOf(pr *parser.ParseResult) []closureSpan {
 func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) []closureSpan {
 	var out []closureSpan
 
+	ends := groupEnds(tokens)
+
 	for i := 0; i+2 < len(tokens); i++ {
 		body, paramsFrom, paramsTo := -1, -1, -1
 
 		switch {
 		case strings.EqualFold(tokens[i].Value, "function") && tokens[i+1].Kind == parser.TokLParen:
-			endParams := producerGroupEnd(tokens, i+1, parser.TokLParen, parser.TokRParen)
+			endParams := int(ends[i+1])
 			if endParams >= 0 && endParams+1 < len(tokens) && tokens[endParams+1].Kind == parser.TokLBrace {
 				body, paramsFrom, paramsTo = endParams+1, i+2, endParams
 			}
 		case tokens[i].Kind == parser.TokLParen:
-			endParams := producerGroupEnd(tokens, i, parser.TokLParen, parser.TokRParen)
+			endParams := int(ends[i])
 			if endParams >= 0 && endParams+3 < len(tokens) && tokens[endParams+1].Kind == parser.TokEquals && tokens[endParams+2].Kind == parser.TokGT && tokens[endParams+3].Kind == parser.TokLBrace {
 				body, paramsFrom, paramsTo = endParams+3, i+1, endParams
 			}
@@ -149,7 +151,7 @@ func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) [
 			continue
 		}
 
-		closeBrace := producerGroupEnd(tokens, body, parser.TokLBrace, parser.TokRBrace)
+		closeBrace := int(ends[body])
 		if closeBrace < 0 {
 			continue
 		}
@@ -162,6 +164,44 @@ func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) [
 	}
 
 	return out
+}
+
+// groupEnds is, at the index of each `(` and `{`, the index producerGroupEnd
+// finds for it, -1 for one never closed, and 0 at any other token. One pass
+// finds them all: asked bracket by bracket, a file of functions nested in
+// calls was read once more for each level.
+func groupEnds(tokens []parser.Token) []int32 {
+	var parens, braces []int32
+
+	ends := make([]int32, len(tokens))
+
+	open := func(stack *[]int32, i int) {
+		ends[i] = -1
+		*stack = append(*stack, conv.Int32(i))
+	}
+
+	closing := func(stack *[]int32, i int) {
+		if n := len(*stack); n > 0 {
+			ends[(*stack)[n-1]] = conv.Int32(i)
+			*stack = (*stack)[:n-1]
+		}
+	}
+
+	for i := range tokens {
+		switch tokens[i].Kind {
+		case parser.TokLParen:
+			open(&parens, i)
+		case parser.TokRParen:
+			closing(&parens, i)
+		case parser.TokLBrace:
+			open(&braces, i)
+		case parser.TokRBrace:
+			closing(&braces, i)
+		default:
+		}
+	}
+
+	return ends
 }
 
 // paramNames are the parameter names of a function's parameter list: in each
