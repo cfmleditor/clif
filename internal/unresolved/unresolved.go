@@ -403,12 +403,12 @@ func scanFile(fsys vfs.FS, resolver *resolve.Resolver, file string, opt *Options
 }
 
 // callNote is the hint a finding carries beside its reason, or "".
-func callNote(call *parser.CallSite, reason string, pr *parser.ParseResult) string {
+func callNote(call *parser.CallSite, reason string, hints *resolve.LocalHints) string {
 	if Category(reason) != CategoryVariable {
 		return ""
 	}
 
-	owner := resolve.LocalElsewhere(pr, call)
+	owner := hints.Owner(call)
 	if owner == "" {
 		return ""
 	}
@@ -439,6 +439,8 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 	// component whose chain breaks.
 	var bases baseGroups
 
+	hints := resolve.NewLocalHints(pr)
+
 	for i := range calls {
 		call := &calls[i]
 
@@ -457,7 +459,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 					Function: strings.Clone(call.FuncName),
 					Reason:   c.Reason,
 					Text:     strings.Clone(call.Text),
-					Note:     strings.Clone(callNote(call, c.Reason, pr)),
+					Note:     strings.Clone(callNote(call, c.Reason, hints)),
 				},
 			})
 
@@ -503,7 +505,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 			Function: call.FuncName,
 			Reason:   reason,
 			Text:     call.Text,
-			Note:     callNote(call, reason, pr),
+			Note:     callNote(call, reason, hints),
 		}
 
 		out = append(out, entry)

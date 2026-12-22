@@ -104,18 +104,18 @@ func (r *Resolver) collectionFieldKindUncached(path, name string) string {
 			return ""
 		}
 
-		text, err := r.readText(file)
-		if err != nil {
+		source := r.sourceInfo(file)
+		if source.derived == nil {
 			return ""
 		}
 
-		tokens := allTokens(text)
-		if countVariablesReferences(tokens).escapes {
+		fields := source.collectionFields()
+		if fields.escapes {
 			return ""
 		}
 
-		k, read := fieldWrites(tokens, name)
-		if !read || k != "" && kind != "" && k != kind {
+		k := fields.kinds[strings.ToLower(name)]
+		if k == notACollection || k != "" && kind != "" && k != kind {
 			return ""
 		}
 
@@ -125,6 +125,30 @@ func (r *Resolver) collectionFieldKindUncached(path, name string) string {
 	}
 
 	return kind
+}
+
+// collectionFields is what a source writes to the fields of its variables
+// scope: the kind of collection every direct write to each name, lowercased,
+// assigns, or notACollection; and whether the scope is ever used in a way that
+// hides which field is meant.
+type collectionFields struct {
+	kinds   map[string]string
+	escapes bool
+}
+
+// notACollection marks a field written something other than an empty
+// collection, or two kinds of one.
+const notACollection = "-"
+
+// collectionFields is read once per source: it is asked for every untyped
+// receiver in the file.
+func (s *sourceInfo) collectionFields() collectionFields {
+	s.derived.collectionOnce.Do(func() {
+		tokens := allTokens(s.content)
+		s.derived.collection = collectionFields{kinds: fieldKinds(tokens), escapes: countVariablesReferences(tokens).escapes}
+	})
+
+	return s.derived.collection
 }
 
 // declaresInFunction reports whether the function holding line declares name
@@ -184,14 +208,19 @@ func (r *Resolver) variablesFamily(path string) (family []string, ok bool) {
 	return family, true
 }
 
-// fieldWrites reads the direct writes to the variable name in tokens: the
-// kind of empty collection they all assign ("struct" or "array"), "" when
-// there are none, and read false when one assigns something else, or two
-// kinds. A local declaration of the name (`var name =`) is not a write to it.
-func fieldWrites(tokens []parser.Token, name string) (kind string, read bool) {
+// fieldKinds reads the direct writes in tokens to each variable, lowercased:
+// the kind of empty collection they all assign ("struct" or "array"), or
+// notACollection when one assigns something else, or two kinds. A local
+// declaration of the name (`var name =`) is not a write to it.
+func fieldKinds(tokens []parser.Token) map[string]string {
+	kinds := map[string]string{}
+
 	for i := range tokens {
-		t := tokens[i]
-		if t.Kind != parser.TokIdent || !strings.EqualFold(t.Value, name) || !variablesReference(tokens, i) {
+		if i+1 >= len(tokens) || tokens[i+1].Kind != parser.TokEquals || i+2 < len(tokens) && tokens[i+2].Kind == parser.TokEquals {
+			continue
+		}
+
+		if tokens[i].Kind != parser.TokIdent || !variablesReference(tokens, i) {
 			continue
 		}
 
@@ -199,19 +228,22 @@ func fieldWrites(tokens []parser.Token, name string) (kind string, read bool) {
 			continue
 		}
 
-		if i+1 >= len(tokens) || tokens[i+1].Kind != parser.TokEquals || i+2 < len(tokens) && tokens[i+2].Kind == parser.TokEquals {
+		name := strings.ToLower(tokens[i].Value)
+
+		held := kinds[name]
+		if held == notACollection {
 			continue
 		}
 
-		k := emptyCollectionAt(tokens, i+2)
-		if k == "" || kind != "" && k != kind {
-			return "", false
+		kind := emptyCollectionAt(tokens, i+2)
+		if kind == "" || held != "" && kind != held {
+			kind = notACollection
 		}
 
-		kind = k
+		kinds[name] = kind
 	}
 
-	return kind, true
+	return kinds
 }
 
 // emptyCollectionAt is the kind of empty collection the expression at

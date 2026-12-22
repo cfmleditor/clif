@@ -49,6 +49,25 @@ func TestAScanScalesWithTheLengthOfAFunction(t *testing.T) {
 
 			return fmt.Sprintf("    var o%d = createObject('component','M');\n    o%d.run();\n", i, i)
 		})},
+		"calls on another function's locals": {"T.cfc", func(n int) string {
+			var b strings.Builder
+
+			b.WriteString("component {\n  function f(a) {\n")
+
+			for i := range n {
+				fmt.Fprintf(&b, "    var v%d = a;\n", i)
+			}
+
+			b.WriteString("  }\n  function g(a) {\n")
+
+			for i := range n {
+				fmt.Fprintf(&b, "    v%d.get%d(a);\n", i, i)
+			}
+
+			b.WriteString("  }\n}\n")
+
+			return b.String()
+		}},
 		"tag statements on one line": {"T.cfm", func(n int) string {
 			var b strings.Builder
 

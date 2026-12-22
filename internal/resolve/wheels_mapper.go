@@ -318,6 +318,8 @@ type sourceDerived struct {
 	startupOnce     sync.Once
 	startup         []parser.StartupVariableAssignment
 	fieldsOnce      sync.Once
+	collectionOnce  sync.Once
+	collection      collectionFields
 	fields          variablesReferences
 	fieldProofs     sync.Map // variables root → bool, fieldTextProved's answer for it
 	methodsOnce     sync.Once

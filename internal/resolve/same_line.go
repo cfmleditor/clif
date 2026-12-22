@@ -19,7 +19,11 @@ func lineColumn(pr *parser.ParseResult, line uint32, call *parser.CallSite) uint
 	start, ok := lineOffset(pr.Content, int(line))
 	at := int(call.StartByte)
 
-	if !ok || at < start || at > len(pr.Content) || strings.IndexByte(pr.Content[start:at], '\n') >= 0 {
+	if !ok || at < start || at > len(pr.Content) {
+		return math.MaxUint32
+	}
+
+	if next, more := lineOffset(pr.Content, int(line)+1); more && at >= next {
 		return math.MaxUint32
 	}
 
