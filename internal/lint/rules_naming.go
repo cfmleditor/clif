@@ -638,7 +638,7 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 
 	// 2. Script regions & `<cfset>` / `<cfif>` / `<cfreturn>` expressions.
 	scan := func(text string, baseOffset int) {
-		sites = append(sites, scanScriptVarNameSites(text, baseOffset, fc.functionBodies())...)
+		sites = append(sites, scanScriptVarNameSites(&fc.tokens, text, baseOffset, fc.functionBodies())...)
 	}
 
 	for _, r := range fc.Regions() {
@@ -717,19 +717,8 @@ func extractHashRootIdents(s string) []string {
 	return out
 }
 
-func scanScriptVarNameSites(text string, baseOffset int, bodies *spanIndex) []varNameSite {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			break
-		}
-
-		toks = append(toks, tok)
-	}
+func scanScriptVarNameSites(tokens *tokenCache, text string, baseOffset int, bodies *spanIndex) []varNameSite {
+	toks := tokens.of(text)
 
 	sc2 := varNameScan{toks: toks, baseOffset: baseOffset, bodies: bodies}
 

@@ -4,8 +4,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/language"
 	sitter "github.com/tree-sitter/go-tree-sitter"
+
+	"github.com/cfmleditor/clif/internal/language"
 )
 
 // byteSpan is a half-open range of offsets into a file.
@@ -48,11 +49,10 @@ func findCertainSpans(fc *FileContext) certainSpans {
 	var out certainSpans
 
 	if fc.IsScript() {
-		tree := language.Parse(language.CFScript, fc.Content, nil)
+		tree := fc.ScriptTree()
 		if tree == nil {
 			return nil
 		}
-		defer tree.Close()
 
 		walkCertain(tree.RootNode(), fc.Content, 0, false, &out)
 

@@ -38,6 +38,7 @@ type unusedFuncAnalysis struct {
 	used        map[string]bool
 	usesAllArgs bool
 	paramNames  map[string]bool
+	tokens      *tokenCache // nil reads each text itself
 }
 
 func checkUnusedLocalVariable(fc *FileContext) []report.Issue {
@@ -78,8 +79,9 @@ func checkUnusedMethodArgument(fc *FileContext) []report.Issue {
 	return out
 }
 
-func analyzeFuncUnused(src string, sp *parser.FunctionSpan) *unusedFuncAnalysis {
+func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) *unusedFuncAnalysis {
 	a := &unusedFuncAnalysis{
+		tokens:     tokens,
 		funcName:   sp.Name,
 		localSeen:  map[string]bool{},
 		used:       map[string]bool{},
@@ -252,18 +254,7 @@ func scanTagsForUnused(body string, baseOffset int, a *unusedFuncAnalysis) {
 }
 
 func scanScriptForUnused(text string, baseOffset int, a *unusedFuncAnalysis) {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			break
-		}
-
-		toks = append(toks, tok)
-	}
+	toks := a.tokens.of(text)
 
 	scanTokensForUnused(toks, baseOffset, a)
 }

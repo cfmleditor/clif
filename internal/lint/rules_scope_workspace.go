@@ -72,12 +72,7 @@ func callerWritesIn(path, text string) []string {
 	}
 
 	scan := func(code string) {
-		sc := parser.NewSourceScanner(code)
-
-		var toks []parser.Token
-		for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; t = sc.NextSkipComments() {
-			toks = append(toks, t)
-		}
+		toks := sourceTokens(code)
 
 		for i := range toks {
 			if toks[i].Kind != parser.TokIdent || !strings.EqualFold(toks[i].Value, "caller") || (i > 0 && toks[i-1].Kind == parser.TokDot) {

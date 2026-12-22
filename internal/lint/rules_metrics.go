@@ -422,18 +422,7 @@ func checkUnquotedStructKey(fc *FileContext) []report.Issue {
 }
 
 func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int) []report.Issue {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			break
-		}
-
-		toks = append(toks, tok)
-	}
+	toks := fc.tokens.of(text)
 
 	// Track whether each `{` brace level is a struct literal (true) or a code block (false).
 	var braceStack []bool
@@ -546,18 +535,7 @@ func structDotAssignsOutsideFunctions(fc *FileContext) []report.Issue {
 // scanStructDotAssign reports the `s.key = ...` writes in text. skip, when not
 // nil, is asked whether to pass over an offset in the file.
 func scanStructDotAssign(fc *FileContext, text string, baseOffset int, funcName string, skip func(int) bool) []report.Issue {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			break
-		}
-
-		toks = append(toks, tok)
-	}
+	toks := fc.tokens.of(text)
 
 	var out []report.Issue
 

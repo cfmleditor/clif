@@ -639,18 +639,7 @@ func scanExplicitBooleanText(fc *FileContext, text string, baseOffset int) []rep
 		return nil
 	}
 
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			break
-		}
-
-		toks = append(toks, tok)
-	}
+	toks := fc.tokens.of(text)
 
 	var out []report.Issue
 
@@ -771,18 +760,7 @@ func scanComplexBooleanScript(fc *FileContext, text string, baseOffset, maxOps i
 }
 
 func countBoolOps(expr string) int {
-	sc := parser.NewSourceScanner(expr)
-
-	var toks []parser.Token
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			break
-		}
-
-		toks = append(toks, tok)
-	}
+	toks := sourceTokens(expr)
 
 	return countBoolOpsTokens(toks)
 }
@@ -825,18 +803,7 @@ func checkPointlessCheck(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		sc := parser.NewSourceScanner(r.Text)
-
-		var toks []parser.Token
-
-		for {
-			tok := sc.NextSkipComments()
-			if tok.Kind == parser.TokEOF {
-				break
-			}
-
-			toks = append(toks, tok)
-		}
+		toks := fc.tokens.of(r.Text)
 
 		for i := range toks {
 			if toks[i].Kind != parser.TokIdent || !strings.EqualFold(toks[i].Value, "if") {

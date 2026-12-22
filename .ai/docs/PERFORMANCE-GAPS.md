@@ -905,3 +905,19 @@ and time of `unresolved`, mean of three interleaved runs per setting:
 It saves 3-10% of the memory (2-32 MB) for 0-14% more time, which is the trade
 `cmd/clif/batch_memory.go` already describes and declines at this size: the
 default stays, and a user who wants less memory sets `GOGC` or `GOMEMLIMIT`.
+
+**A heap floor for batch runs: measured, decided against (2026-12).** Small
+heaps collect often (about 60 times in a lint of 700 to 900 files). Holding
+ballast so that nothing is collected below a floor, medians of three runs on
+four cores:
+
+| run | no floor | 64MB | 128MB |
+|---|---|---|---|
+| `lint` Wheels | 1.60 s, 163MB | 1.65 s, 220MB | 1.42 s, 295MB |
+| `lint` MasaCMS | 2.87 s, 255MB | 2.54 s, 334MB | 2.53 s, 380MB |
+| `unresolved` ColdBox | 0.98 s, 150MB | 0.93 s, 193MB | 0.86 s, 235MB |
+| `unresolved` ContentBox | 1.08 s, 142MB | 1.03 s, 190MB | 0.93 s, 223MB |
+
+The project keeps memory low rather than buy speed with it, so none was added.
+Allocating less comes first: sharing one token list among the lint rules
+(`tokenCache`) took a fifth off Wheels' lint for about 20MB.

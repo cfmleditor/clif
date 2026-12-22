@@ -1,7 +1,6 @@
 package lint
 
 import (
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -20,27 +19,14 @@ import (
 // writes, fails the grammar in a page that runs. So a page that fails is
 // parsed again with its HTML blanked, and only what fails then is reported.
 func checkParseError(fc *FileContext) []report.Issue {
-	tree := fc.Tree()
-	if tree == nil {
-		return nil
-	}
+	var errs []int
 
-	errs := parseErrorOffsets(tree, fc.Content)
-
-	// A stray control character is the usual cause of an error the grammar
-	// places far from it (a NUL in a JavaScript string fails the <script>
-	// that holds it), so such a file keeps the error whatever it is in.
-	if len(errs) > 0 && !fc.IsScript() && lex.StrayControlHint(fc.Content) == "" {
-		if again := language.Parse(language.CFML, []byte(blankHTML(fc)), nil); again != nil {
-			defer again.Close()
-
-			tree, errs = again, parseErrorOffsets(again, fc.Content)
+	if fc.IsScript() {
+		if tree := fc.ScriptTree(); tree != nil {
+			errs = parseErrorOffsets(tree, fc.Content)
 		}
-	}
-
-	// Tree has already parsed a .cfs file as CFScript.
-	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfs") {
-		errs = append(errs, scriptErrorOffsets(tree, fc.Content)...)
+	} else {
+		errs = append(tagErrorOffsets(fc), scriptErrorOffsets(fc)...)
 	}
 
 	if len(errs) == 0 {
@@ -63,33 +49,55 @@ func checkParseError(fc *FileContext) []report.Issue {
 	return out
 }
 
-// scriptErrorOffsets is where each error starts in the CFScript in tree, which
-// the CFML grammar holds as plain text: a <cfscript> body, a script component.
-func scriptErrorOffsets(tree *sitter.Tree, content []byte) []int {
+// tagErrorOffsets is where each error in a tag file starts, its CFScript aside.
+func tagErrorOffsets(fc *FileContext) []int {
+	tree := fc.Tree()
+	if tree == nil {
+		return nil
+	}
+
+	errs := parseErrorOffsets(tree, fc.Content)
+
+	// A stray control character is the usual cause of an error the grammar
+	// places far from it (a NUL in a JavaScript string fails the <script>
+	// that holds it), so such a file keeps the error whatever it is in.
+	if len(errs) == 0 || lex.StrayControlHint(fc.Content) != "" {
+		return errs
+	}
+
+	again := language.Parse(language.CFML, []byte(blankHTML(fc)), nil)
+	if again == nil {
+		return errs
+	}
+	defer again.Close()
+
+	return parseErrorOffsets(again, fc.Content)
+}
+
+// scriptErrorOffsets is where each error starts in a tag file's <cfscript>
+// bodies, which the CFML grammar holds as plain text.
+func scriptErrorOffsets(fc *FileContext) []int {
 	var out []int
 
-	for _, inj := range language.FindInjections(tree, content) {
-		if language.GrammarForLanguage(inj.Language) != language.CFScript {
+	tags := fc.Tags()
+	for i, tag := range tags {
+		// One that never closes is the CFML grammar's error to report.
+		if tag.Name != "cfscript" || tag.Close || i+1 == len(tags) || tags[i+1].Name != "cfscript" || !tags[i+1].Close {
 			continue
 		}
 
-		start, end := int(inj.Node.StartByte()), int(inj.Node.EndByte())
-		if start < 0 || start > end || end > len(content) {
+		script := fc.Content[tag.End:tags[i+1].Start]
+
+		tree := language.Parse(language.CFScript, script, nil)
+		if tree == nil {
 			continue
 		}
 
-		script := content[start:end]
-
-		sub := language.Parse(language.CFScript, script, nil)
-		if sub == nil {
-			continue
+		for _, off := range parseErrorOffsets(tree, script) {
+			out = append(out, tag.End+off)
 		}
 
-		for _, off := range parseErrorOffsets(sub, script) {
-			out = append(out, start+off)
-		}
-
-		sub.Close()
+		tree.Close()
 	}
 
 	return out

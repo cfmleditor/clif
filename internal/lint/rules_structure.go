@@ -380,12 +380,7 @@ func checkNoDefaultInsideSwitch(fc *FileContext) []report.Issue {
 }
 
 func checkScriptSwitchDefault(fc *FileContext, text string, baseOffset int) []report.Issue {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-	for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; t = sc.NextSkipComments() {
-		toks = append(toks, t)
-	}
+	toks := fc.tokens.of(text)
 
 	type switchFrame struct {
 		offset     int
@@ -491,12 +486,7 @@ func checkCompareInsteadOfAssign(fc *FileContext) []report.Issue {
 }
 
 func scanCompareInsteadOfAssign(fc *FileContext, text string, baseOffset int) []report.Issue {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-	for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; t = sc.NextSkipComments() {
-		toks = append(toks, t)
-	}
+	toks := fc.tokens.of(text)
 
 	var out []report.Issue
 

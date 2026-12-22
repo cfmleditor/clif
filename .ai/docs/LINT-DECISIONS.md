@@ -334,7 +334,8 @@ as `clif scan` does.
 script component was reported by CFLint and not natively. On MasaCMS,
 ContentBox, Wheels, FW/1, ColdBox and TestBox it adds errors in two files
 only (a missing comma, and a code template with placeholders). It costs a
-second parse of the script, about 0.1 to 0.5 s over one of those projects.
+parse of the script by the CFScript grammar (`FileContext.ScriptTree`, shared
+with the taint rules), a fifth of a lint's CPU over four of them.
 
 **Test:** `TestParseErrorReadsScript`.
 
