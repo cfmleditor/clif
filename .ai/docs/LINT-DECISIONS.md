@@ -309,6 +309,21 @@ It is not Experimental, so an includes list naming it turns it on too.
 
 **Test:** `TestInvalidSourceCharacter`, `TestInvalidSourceCharacterIsReliability`.
 
+## PARSE_ERROR ignores the HTML
+
+**Decision:** a tag file that fails the grammar is parsed again with its HTML
+blanked (`blankHTML`), and only what fails then is reported. CF tags, custom
+tags of an imported prefix, comments and the `#...#` the engine evaluates stay.
+A file holding a stray control character keeps its first errors (below).
+`clif scan` reports the grammar's errors as they are.
+
+**Why:** the grammar reads HTML, which neither engine does. All 36 findings on
+MasaCMS were in pages that run: JavaScript with no `<script>` tag, `<#tag()#>`,
+a quote closed in a `<cfif>`, typos such as `cl<ass=`. Only a file that fails
+is parsed twice.
+
+**Test:** `TestParseErrorIgnoresHTML`.
+
 ## PARSE_ERROR names a stray control character
 
 **Decision:** when a file with a parse error holds a NUL or another stray
