@@ -94,7 +94,8 @@ Severity:
 Engine:
   --engine <e>        lint backend: native (default, pure-Go in-process),
                       cflint (external CFLint binary), or hybrid (native rules
-                      + cflint fallback for uncovered rules).
+                      + cflint fallback for uncovered rules). cflint and
+                      hybrid are deprecated and will be removed.
                       Overrides linting.engine in the config
   --compare           run both native and cflint over the selection and print a
                       per-rule parity and timing comparison
@@ -369,6 +370,10 @@ func cmdCFLint(args []string) {
 				cflintFailf("--rules %s: no such native rule\n", c)
 			}
 		}
+	}
+
+	if notice := config.LintEngineDeprecation(engineName); notice != "" {
+		logf("warning: %s\n", notice)
 	}
 
 	runner := buildLintEngine(engineName, minSeverity)

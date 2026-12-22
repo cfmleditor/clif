@@ -64,6 +64,30 @@ var cfmlKeywords = map[string]bool{
 	"array": true, "query": true, "void": true, "date": true, "binary": true, "xml": true,
 }
 
+// cfmlTypeNames are the cfmlKeywords that are only words for a type. CFML
+// reserves none of them, so each is an ordinary variable name too: `struct =
+// {}` in a function writes a variable, undeclared like any other.
+var cfmlTypeNames = map[string]bool{
+	"any": true, "string": true, "numeric": true, "boolean": true, "struct": true,
+	"array": true, "query": true, "void": true, "date": true, "binary": true, "xml": true,
+}
+
+// reservedName reports whether low, a lowercased name given as a variable's,
+// cannot be one of its own: a scope, or a word of the language.
+func reservedName(low string) bool {
+	return cfmlScopes[low] || cfmlKeywords[low] && !cfmlTypeNames[low]
+}
+
+// namesVariable reports whether toks[idx], a type's name, is written where only
+// a variable's can be: declared with var, assigned, or a for-in loop's.
+func namesVariable(toks []parser.Token, idx int, isFor bool) bool {
+	prev, next := tokAt(toks, idx-1), tokAt(toks, idx+1)
+
+	return prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "var") ||
+		isFor && next.Kind == parser.TokIdent && strings.EqualFold(next.Value, "in") ||
+		isAssignLHS(toks, idx)
+}
+
 type funcScopeAnalysis struct {
 	funcName        string
 	localModeModern bool
@@ -280,14 +304,14 @@ func recordOutputVarName(raw string, offset int, a *funcScopeAnalysis) {
 			a.bareWrites = append(a.bareWrites, identUse{name: val[len(prefix)+1 : len(prefix)+1+len(root)], offset: offset})
 		}
 
-		if !cfmlScopes[prefix] && !cfmlKeywords[prefix] {
+		if !reservedName(prefix) {
 			a.bareWrites = append(a.bareWrites, identUse{name: val[:len(prefix)], offset: offset})
 		}
 
 		return
 	}
 
-	if cfmlScopes[low] || cfmlKeywords[low] {
+	if reservedName(low) {
 		return
 	}
 
@@ -416,7 +440,7 @@ var scriptTagStmtKeywords = map[string]bool{
 	"objectcache": true, "silent": true, "timer": true, "login": true,
 	"loginuser": true, "logout": true, "registry": true, "index": true,
 	"collection": true, "search": true, "exchange": true, "chart": true,
-	"report": true, "print": true, "presentation": true, "sharepoint": true,
+	"report": true, "print": true, "presentation": true, "sharepoint": true, "loop": true,
 }
 
 func scanScriptBodyScope(text string, baseOffset int, a *funcScopeAnalysis) {
@@ -657,7 +681,7 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 		return
 	}
 
-	if cfmlKeywords[low] || cfmlScopes[low] {
+	if reservedName(low) || cfmlTypeNames[low] && !namesVariable(toks, idx, topParen.isFor) {
 		return
 	}
 

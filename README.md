@@ -1432,10 +1432,17 @@ must carry [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) with it:
   honors `.cflintrc` inheritance/parameters and inline `@CFLintIgnore` /
   `// cflint ignore:` suppressions, and provides live debounced diagnostics as
   you type without waiting for save).
-- `"hybrid"` — runs native rules first and falls back to `cflint` only when a
+- `"hybrid"` (deprecated) — runs native rules first and falls back to `cflint` only when a
   file's `.cflintrc` enables rules not yet implemented natively. If CFLint
   cannot be had, hybrid lints with the native rules alone.
-- `"cflint"` — runs the pinned `cfmleditor/cflint` subprocess on save.
+- `"cflint"` (deprecated) — runs the pinned `cfmleditor/cflint` subprocess on save.
+
+`"cflint"` and `"hybrid"` still work, with a warning, and will be removed in a
+later release. The native engine has every CFLint rule, so to move over, remove
+`engine` (or set it to `"native"`); `.cflintrc` files and `@CFLintIgnore`
+comments keep working. The two do not agree on every finding in real code:
+`clif lint --compare <path>` lists where they differ, and a known-issues report
+CFLint wrote needs regenerating with `clif lint --write`.
 
 Any other value is an error: linting stays off and the server logs why, and
 `clif lint` and `clif check` fail naming it, rather than quietly running CFLint.

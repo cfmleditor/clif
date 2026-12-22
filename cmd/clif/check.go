@@ -436,6 +436,10 @@ func (env *checkEnv) lintEngineFor(rule *config.ResolvedCheckRule, configured st
 			}
 		}
 
+		if notice := config.LintEngineDeprecation(configured); notice != "" {
+			env.warnf("lint: %s\n", notice)
+		}
+
 		return configured
 	}
 
@@ -445,7 +449,7 @@ func (env *checkEnv) lintEngineFor(rule *config.ResolvedCheckRule, configured st
 	}
 
 	env.warnf("lint: the baseline was written by the %s engine, so check lints with %s to match it; "+
-		"regenerate the baseline (%s) to move to the native default\n", be, be, report.RegenerateHint)
+		"that engine is deprecated, so regenerate the baseline (%s) to move to the native default\n", be, be, report.RegenerateHint)
 
 	return be
 }
