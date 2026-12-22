@@ -1,8 +1,8 @@
 # Resolution gaps
 
-For the current post-PR #190 baseline, measured failure groups, coverage and
-prioritized proposed fixes, see [Remaining resolver gaps](RESOLUTION-GAPS-PLAN.md).
-The sections below retain the investigation and implementation history.
+For what is open now, see [what is outstanding](RESOLUTION-OUTSTANDING.md); counts below
+are from when each section was written. This file keeps how to measure, and the cause of
+each gap already investigated.
 
 What `unresolved` still reports over the six-project corpus after PR #184, what
 is behind each large group, and where a fix would go. Each item says how it was
@@ -1366,7 +1366,7 @@ No timing thresholds or route code were changed. Exact published-head CI is
 reported in the PR separately. Session reports, per-entry diffs, added-source
 audits, raw captures and test logs are under `/workspace/producer-validation`.
 
-See the wrap-up section of [RESOLUTION-GAPS-PLAN.md](RESOLUTION-GAPS-PLAN.md)
+See the wrap-up section of [RESOLUTION-GAPS-PLAN.md](archive/resolution/RESOLUTION-GAPS-PLAN.md)
 for the remaining categories, concrete lazy-cache fixtures, unsupported inference
 boundaries and performance/environment follow-up. This batch closes specific
 producer shapes; cross-request flow, callbacks, automatic DI ownership and

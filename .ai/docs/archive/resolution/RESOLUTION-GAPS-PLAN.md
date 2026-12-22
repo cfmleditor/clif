@@ -53,7 +53,7 @@ remaining work is per family, source-proven, and small per family. Nothing here 
 The code-to-code replay of the seven candidate-list scans (a binary at the
 lists' commit `6ebe727` against `main`, same checkouts and configs) clears
 **121 unresolved call sites with none added**; the presets canon of
-[RESOLUTION-GAPS.md](RESOLUTION-GAPS.md#measuring) measures **7,243** with
+[RESOLUTION-GAPS.md](../../RESOLUTION-GAPS.md#measuring) measures **7,243** with
 presets and **16,428** without. The checkouts are git-pin-less snapshots, so
 older tables are not directly comparable to new ones.
 
@@ -86,7 +86,7 @@ Other project figures below are the final PR-head corpus captures, reused becaus
 the merge has an identical tree; they were not rescanned for this document.
 
 Masa is pinned to `696383140578f8dea3ece26f80cd7bfb370ddf0f` (7.6.1).
-“Configured” uses [masacms.json](../../scripts/corpus/masacms.json). “Automatic mappings”
+“Configured” uses [masacms.json](../../../../scripts/corpus/masacms.json). “Automatic mappings”
 removes **only** its manual mappings: bean paths, startup files and component
 resolver configuration remain supplied. This is not a zero-configuration scan.
 Wheels vendor coverage uses the previously pinned `ef04365` source.
@@ -132,7 +132,7 @@ public property hops resolve when their source contracts are provable.
 These features are partial contracts, not blanket typing by framework name.
 Ordinary saves now retain immutable bean/DI discovery while relevant dependency
 changes refresh it. That review work changes performance, not corpus findings.
-See [RESOLUTION-GAPS.md](RESOLUTION-GAPS.md) for implementation history and proofs.
+See [RESOLUTION-GAPS.md](../../RESOLUTION-GAPS.md) for implementation history and proofs.
 
 ## Measured diagnostic classification
 
@@ -440,7 +440,7 @@ remain identical. Configured Masa preserves 60,921 raw calls per entry.
 Categories 3 and 4 gain these specific source shapes. Request/event propagation,
 untyped callbacks and polymorphic producers remain unresolved; this is not a
 blanket MuraScope or contentBean contract. See the final batch in
-[RESOLUTION-GAPS.md](RESOLUTION-GAPS.md) for boundaries and evidence. Session
+[RESOLUTION-GAPS.md](../../RESOLUTION-GAPS.md) for boundaries and evidence. Session
 validation is in `/workspace/receiver-validation`.
 
 ## Second implementation batch (PR #192)
@@ -452,7 +452,7 @@ Configured Masa is **11,842 unresolved / 24,709 accepted**; automatic mappings
 are **13,020 / 20,131**, retaining 897 indexed/scanned files. This batch removes
 39 findings in each mode, exposing eight missing component paths in automatic
 mode. Fourteen other comparisons remain identical per entry, and Masa's 60,921
-raw calls are unchanged. See [RESOLUTION-GAPS.md](RESOLUTION-GAPS.md) for the
+raw calls are unchanged. See [RESOLUTION-GAPS.md](../../RESOLUTION-GAPS.md) for the
 contract, rejection cases and remaining producers. Session evidence is under
 `/workspace/optional-return-validation`.
 
@@ -3767,7 +3767,7 @@ invalidation. Strict total is 13,346 (361 fewer); only Mura changes. Same files 
 checked-record coverage. Experimental composed totals are 10,322 CFC, 12,656 native
 and 9,686 both, with fresh Mura scans and six reused checkpoint-32 experimental
 reports. See checkpoint 33 in [implementation status](RESOLUTION-IMPLEMENTATION-STATUS.md)
-and [the documented assumption](PROJECT-ASSUMPTIONS.md#embedded-mura-admin-rendering-owner-checkpoint-33).
+and [the documented assumption](../../PROJECT-ASSUMPTIONS.md#embedded-mura-admin-rendering-owner-checkpoint-33).
 Custom execution/template selection and mutable factory/iterator/record identities
 remain open; no full-programme closure is claimed.
 
@@ -3794,7 +3794,7 @@ are enabled. Known origins and incomplete groups retain their boundaries.
 Strict behavior is unchanged; candidate ranking/intersection and caller relaxation
 remain research-only. See checkpoint 34 in
 [implementation status](RESOLUTION-IMPLEMENTATION-STATUS.md) for final corpus
-results and tests, and [policy boundaries](RESOLUTION-SPECULATIVE-CONNECTIONS.md#delivered-primitive-family-fallback-checkpoint-34).
+results and tests, and [policy boundaries](../../RESOLUTION-SPECULATIVE-CONNECTIONS.md#delivered-primitive-family-fallback-checkpoint-34).
 
 
 ## Further shortcut research after checkpoint 34

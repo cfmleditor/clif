@@ -9,7 +9,7 @@ relocation. It is not a new exhaustive line-by-line audit of all 331 files.
 ## Findings and limitations
 
 1. **The current implementation summary is stale.**
-   [Current checkpoint](RESOLUTION-IMPLEMENTATION-STATUS.md#current-checkpoint)
+   [Current checkpoint](archive/resolution/RESOLUTION-IMPLEMENTATION-STATUS.md#current-checkpoint)
    still presents 12,355 strict / 295 liberal findings and 5,095 provisional
    method links. The latest saved per-entry comparisons give 12,348 / 289 and
    5,094 links. Historical milestone reports can retain their original figures,

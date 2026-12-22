@@ -361,7 +361,7 @@ generic disables that engine-specific producer. These tables assume the
 documented Java 17/Hibernate 5.6 interfaces and compatible runtime bridges.
 See [native contracts and limitations](.ai/docs/RESOLUTION-NATIVE-TYPE-RESEARCH.md).
 
-For closure of earlier research, see the [implementation completion audit](.ai/docs/RESOLUTION-COMPLETION-AUDIT.md).
+For what the resolver still cannot follow, see [what is outstanding](.ai/docs/RESOLUTION-OUTSTANDING.md).
 
 Batch scans infer untyped arguments from their indexed callers. This search has
 no file or call-site limits by default. To bound it, add an optional policy to

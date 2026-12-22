@@ -9,7 +9,7 @@ not describe the whole research programme as complete.
 
 The latest validated seven-project checkpoint is **12,210 strict findings**
 and **285 remaining liberal findings**, after the
-[application validation fixes](RESOLUTION-GAPS.md#application-validation-acmeweb-and-nine-apps).
+[application validation fixes](../../RESOLUTION-GAPS.md#application-validation-acmeweb-and-nine-apps).
 The assumption and connection ledgers were last measured at the preceding
 checkpoint (12,348 / 289): **2,024 runtime assumptions**, **1,884 speculative
 receiver connections**, and **5,094 provisional method connections**.
@@ -17,8 +17,8 @@ Coverage is 8,151 indexed files. Provisional links and runtime
 assumptions are not proven strict resolutions, and receiver connections are
 receiver groups rather than a count of resolved calls.
 
-The [PR review fixes](RESOLUTION-GAPS.md#pr-244-review-ordered-struct-literals)
-and [performance measurements](PERFORMANCE-GAPS.md) record the changes since
+The [PR review fixes](../../RESOLUTION-GAPS.md#pr-244-review-ordered-struct-literals)
+and [performance measurements](../../PERFORMANCE-GAPS.md) record the changes since
 the milestones below. Performance-only changes must preserve these entries
 and their evidence, not merely the headline totals.
 
@@ -969,7 +969,7 @@ Supersedes checkpoint 13's future-root note: the user explicitly authorized
 documented best guesses, with configuration overrides. Standard layout and
 framework context now work without adding corpus configs.
 
-[PROJECT-ASSUMPTIONS.md](PROJECT-ASSUMPTIONS.md) records detection evidence,
+[PROJECT-ASSUMPTIONS.md](../../PROJECT-ASSUMPTIONS.md) records detection evidence,
 precedence, opt-out behavior and failure modes. Wheels receives an assumed public
 root before Application ancestry; five source-declared library namespace profiles
 provide context to nested components. Exactly one recognized project owner enables
@@ -1609,7 +1609,7 @@ deliberately records that limitation. Ambiguous candidates, incomplete groups,
 and known receiver types retain their ordinary checks. No caller-veto relaxation
 or hard-coded project receiver maps were added.
 
-See [policy, assumptions and validation](RESOLUTION-SPECULATIVE-CONNECTIONS.md).
+See [policy, assumptions and validation](../../RESOLUTION-SPECULATIVE-CONNECTIONS.md).
 Review artifacts are under target/resolution/speculative-cli, including an
 explicitly unproven connections.json and per-entry differences. Build, vet,
 full short suite, focused race tests, lint and whitespace checks pass. No new
@@ -1642,7 +1642,7 @@ controls the batch Lucee producer profile. These methods assume compatible Java
 17/Hibernate 5.6/CFML runtime interfaces and bridges; they are not runtime
 execution, overload/argument or installed-extension checks. Version configuration
 and generic element propagation through arbitrary loops remain open. See the
-[native compatibility boundaries](RESOLUTION-NATIVE-TYPE-RESEARCH.md#implementation-follow-up-and-compatibility-assumptions).
+[native compatibility boundaries](../../RESOLUTION-NATIVE-TYPE-RESEARCH.md#implementation-follow-up-and-compatibility-assumptions).
 
 The earlier native research found that the unresolved reporter hid qualified
 failures whenever the final name was a global builtin. Filtering is now limited
@@ -1718,7 +1718,7 @@ standard-layout assumption. Otherwise-unbased admin views/layouts inherit their
 nearest governing Application only when recognized Mura mappings/layout and the
 actual embedded framework's inherited renderer methods, public dispatch and live
 parameter includes match. Existing implicit bases retain priority. No extra FW/1
-preset is enabled. See [the assumption and its boundaries](PROJECT-ASSUMPTIONS.md#embedded-mura-admin-rendering-owner-checkpoint-33).
+preset is enabled. See [the assumption and its boundaries](../../PROJECT-ASSUMPTIONS.md#embedded-mura-admin-rendering-owner-checkpoint-33).
 
 Regressions cover views/layouts, disabled framework context, unrelated directories,
 nearer Applications, missing markers, mapping and renderer overrides, changed or
@@ -1823,15 +1823,15 @@ all reports/logs/per-entry differences, run.py and review.py.
 Candidate intersections/ranking, truncated-list promotion and caller-veto
 relaxation remain research-only. Primitive origin, argument/bridge compatibility,
 reassignment identity and original-versus-return-hop role remain open. See
-[the delivered policy assumptions](RESOLUTION-SPECULATIVE-CONNECTIONS.md#delivered-primitive-family-fallback-checkpoint-34).
+[the delivered policy assumptions](../../RESOLUTION-SPECULATIVE-CONNECTIONS.md#delivered-primitive-family-fallback-checkpoint-34).
 
 ## Checkpoint 35: mass status refresh after #267–#270
 
 Cut on 2026-10-18 after merging #267, #268, #269 and #270. The seven
 candidate-list scans were re-measured on `main` (presets-on configs restored
-from [RESOLUTION-GAPS.md](RESOLUTION-GAPS.md#measuring), masa-c under
+from [RESOLUTION-GAPS.md](../../RESOLUTION-GAPS.md#measuring), masa-c under
 `scripts/corpus/masacms.json`) and the lists under
-[candidate lists](resolution-candidates/README.md) re-cut from those
+[candidate lists](../../resolution-candidates/README.md) re-cut from those
 JSONs. Totals: cb-p 1,683; cw-p 2,492 (vendor included); cx-p 1,616; fw-p 358;
 lucee 1,985; masa-c 3,484; tb-p 380; 11,998 findings, 2,613 with a
 high-confidence candidate. Because the checkout snapshots carry no git pins,
@@ -1866,7 +1866,7 @@ and `formatBaseN` returning strings. Measured against `after-slice2c`
 six other corpora identical; candidate lists re-cut from the same run.
 Totals: eleven and a half thousand findings on the seven scans is now
 11,904 with 2,608 carrying a high-confidence candidate
-([summary](resolution-candidates/summary.md)); per-entry scan baselines live
+([summary](../../resolution-candidates/summary.md)); per-entry scan baselines live
 in `target/resolution/after-num/` (after-slice2c retains the previous run for
 replay). The presets canon of RESOLUTION-GAPS.md is unaffected (its
 measurement modes replay unchanged binary-neutral scopes). Next on this
@@ -1900,7 +1900,7 @@ bases declare `getClass`/`getLabel`/the bundle accessors in tag form; the
 keys and labels the pages hash and print are honest) — and the six other
 corpora byte-identical. Candidate lists re-cut with the same run: 11,740
 findings on the seven scans, 2,608 with a high-confidence candidate
-([summary](resolution-candidates/summary.md)). Baseline directory
+([summary](../../resolution-candidates/summary.md)). Baseline directory
 `target/resolution/after-slice4/`.
 
 Still open on this entry, in seam order: the 36 `field` element rows (the
@@ -1937,7 +1937,7 @@ added) — the 6 member-file rows and the 36 remaining consumer `field`
 rows of `server.logging.create.cfm` — and the six other corpora
 byte-identical. Candidate lists re-cut with the same run: 11,698 findings
 on the seven scans, 2,608 with a high-confidence candidate
-([summary](resolution-candidates/summary.md)). Baseline directory
+([summary](../../resolution-candidates/summary.md)). Baseline directory
 `target/resolution/after-membercopy/`.
 
 Still open on this entry: 4 `_driver` rows, 3 factory internals, then the
@@ -1967,7 +1967,7 @@ added) — the 19 dbdriver `field` rows (every one checked against
 — and masa-c 3,484 → 3,483 (`kid=variables.kids[i]` then `kid.save`). The
 five other corpora byte-identical. Candidate lists re-cut with the same
 run: 11,676 findings on the seven scans, 2,608 with a high-confidence
-candidate ([summary](resolution-candidates/summary.md)). Baseline
+candidate ([summary](../../resolution-candidates/summary.md)). Baseline
 directory `target/resolution/after-dbdriver/`.
 
 Still open on the family stack: the logging leftovers (4 `_driver` rows,

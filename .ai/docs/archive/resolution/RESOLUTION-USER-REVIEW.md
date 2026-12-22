@@ -79,7 +79,7 @@
 > **Current default update (checkpoint 14):** 28,093 findings over the same
 > 8,151 files, down from 41,490 at checkpoint 12/13. Automatic project assumptions
 > account for much of the improvement; they can be overridden through config.
-> See [PROJECT-ASSUMPTIONS.md](PROJECT-ASSUMPTIONS.md). There are 14,417 removed
+> See [PROJECT-ASSUMPTIONS.md](../../PROJECT-ASSUMPTIONS.md). There are 14,417 removed
 > diagnostics and 1,020 added, mostly deeper return/DI gaps. The examples and
 > inventory below remain historical review material, not a current total.
 
