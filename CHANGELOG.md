@@ -8,6 +8,11 @@
 
 ### Fixed
 
+- The editor server lets go of a document's old text when an edit replaces it or
+  the document is closed. It kept a copy per edit, up to a limit: 44MB after
+  7,800 edits to four large files.
+- `clif unresolved` and the editor no longer slow down sharply on functions
+  nested many levels deep (16,000 levels: 4.6s to 0.2s).
 - The native lint engine checks `STRUCT_ARRAY_NOTATION` outside functions too,
   `GLOBAL_VAR` in a template's functions, and `FUNCTION_HINT_MISSING` on
   interface and abstract functions. Script tags inside a function passed to a

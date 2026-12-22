@@ -321,7 +321,8 @@ const (
 // budgets it replaced.
 func LimitTextCaches(bytes int) (restore func()) {
 	prevLines, prevDecls, prevCode := lineStarts.setBudget(bytes), declaredNames.setBudget(bytes), codeMemo.setBudget(bytes)
-	prevIncludes := includePaths.setBudget(bytes)
+	prevIncludes, prevBraces := includePaths.setBudget(bytes), braces.setBudget(bytes)
+	prevAssigned := [2]int{assignmentMemo[0].setBudget(bytes), assignmentMemo[1].setBudget(bytes)}
 	prevTokens := longLivedTokenBytes.Swap(int64(bytes))
 
 	// The parser's shared token lists are bounded with the rest, unless a
@@ -335,11 +336,29 @@ func LimitTextCaches(bytes int) (restore func()) {
 		declaredNames.setBudget(prevDecls)
 		codeMemo.setBudget(prevCode)
 		includePaths.setBudget(prevIncludes)
+		braces.setBudget(prevBraces)
+		assignmentMemo[0].setBudget(prevAssigned[0])
+		assignmentMemo[1].setBudget(prevAssigned[1])
 		longLivedTokenBytes.Store(prevTokens)
 
 		if batchesRunning.Load() == 0 {
 			parser.SetSharedTokenLimit(tokenLimitNow())
 		}
+	}
+}
+
+// ForgetText drops what the process's text caches hold for text, a version of
+// an open document an edit has just replaced. Nothing asks about it again, and
+// it would otherwise stay until as many later versions had pushed it out.
+func ForgetText(text string) {
+	lineStarts.forget(text)
+	declaredNames.forget(text)
+	codeMemo.forget(text)
+	includePaths.forget(text)
+	braces.forget(text)
+
+	for _, c := range assignmentMemo {
+		c.forget(text)
 	}
 }
 
@@ -374,6 +393,9 @@ func BatchTextCaches() (done func()) {
 			declaredNames.trim()
 			codeMemo.trim()
 			includePaths.trim()
+			braces.trim()
+			assignmentMemo[0].trim()
+			assignmentMemo[1].trim()
 		}
 	}
 }
@@ -401,20 +423,59 @@ func (c *textCache[T]) trim() {
 // evictFrom drops texts oldest first, from slot k, until held fits budget,
 // never dropping slot keep. c.mu is held.
 func (c *textCache[T]) evictFrom(k, keep, budget int) {
-	var zero T
-
 	for range textCacheSlots {
 		if c.held <= budget {
 			return
 		}
 
 		if k != keep && c.slots[k].set {
-			c.held -= c.slots[k].bytes
-			c.slots[k].content, c.slots[k].value, c.slots[k].bytes, c.slots[k].set, c.slots[k].used = "", zero, 0, false, false
+			c.empty(k)
 		}
 
 		k = (k + 1) % textCacheSlots
 	}
+}
+
+// HoldsText reports whether any cache ForgetText clears holds text, for tests.
+func HoldsText(text string) bool {
+	return lineStarts.holds(text) || declaredNames.holds(text) || codeMemo.holds(text) ||
+		includePaths.holds(text) || braces.holds(text) ||
+		assignmentMemo[0].holds(text) || assignmentMemo[1].holds(text)
+}
+
+func (c *textCache[T]) holds(text string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for i := range c.slots {
+		if s := &c.slots[i]; s.set && s.content == text {
+			return true
+		}
+	}
+
+	return false
+}
+
+// forget drops text and its value, if held.
+func (c *textCache[T]) forget(text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for i := range c.slots {
+		if s := &c.slots[i]; s.set && len(s.content) == len(text) && s.content == text {
+			c.empty(i)
+
+			return
+		}
+	}
+}
+
+// empty clears slot k. c.mu is held.
+func (c *textCache[T]) empty(k int) {
+	var zero T
+
+	c.held -= c.slots[k].bytes
+	c.slots[k].content, c.slots[k].value, c.slots[k].bytes, c.slots[k].set, c.slots[k].used = "", zero, 0, false, false
 }
 
 // budgetNow is the budget an insert would be held to, for tests.
