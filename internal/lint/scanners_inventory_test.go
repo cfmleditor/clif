@@ -10,7 +10,7 @@ import (
 // These tests record what each hand-written scanner answers today for shared
 // input, so that merging them (issue #635) changes an answer only on purpose.
 // A recorded answer is not necessarily a correct one. The inventory is
-// .ai/docs/LINT-SCANNERS.md.
+// .ai/docs/archive/LINT-SCANNERS.md.
 
 // reader is one implementation of a job, its answer written as a string.
 type reader struct {

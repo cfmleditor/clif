@@ -195,7 +195,7 @@ func TestOneScanGivesEachScopeWhatItsOwnScanDid(t *testing.T) {
 }
 
 // What a component declares outside its functions, read as the tree-sitter
-// grammar reads it (.ai/docs/SCANNER-CONSOLIDATION.md). A member assignment
+// grammar reads it (.ai/docs/archive/SCANNER-CONSOLIDATION.md). A member assignment
 // sets a key of another struct, a == compares, a struct literal's keys and a
 // call's named arguments assign nothing, and a statement may end with its
 // line, a literal value included; a bare assignment and a for-in target

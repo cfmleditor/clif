@@ -202,7 +202,7 @@ func (p *scriptParser) checkAssignRef(tok Token) {
 	// A name = inside a call's arguments is a named argument, and inside a
 	// struct literal a key: neither assigns. Judged against the tree-sitter
 	// grammar over the corpus, reading them as assignments declared 769
-	// variables that were none (.ai/docs/SCANNER-CONSOLIDATION.md). The loop
+	// variables that were none (.ai/docs/archive/SCANNER-CONSOLIDATION.md). The loop
 	// reads on through them as through any expression.
 	if !p.atStatementLevel() {
 		return

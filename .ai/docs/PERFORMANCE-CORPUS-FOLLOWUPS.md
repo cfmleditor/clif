@@ -160,7 +160,7 @@ Things worth reading off it that the synthetic files cannot say:
   component it is 4% faster, against 20% for a script component, because the
   tag parser finds tags by string search and the scanner work does not reach it);
 - the folding request's **p99** on the largest files, to decide the
-  `features.folding` default (see [FOLDING-PLAN.md](FOLDING-PLAN.md) section 5).
+  `features.folding` default (see [FOLDING-PLAN.md](archive/FOLDING-PLAN.md) section 5).
 
 ## 4. Method traps that cost time here
 
@@ -291,7 +291,7 @@ corpus shows scanning is still a leading cost.
 
 `features.folding` is opt-in because it was once expensive. With the changes
 above it is about twice as fast on tag pages, and the span pass reproduces
-93.9% of the old tree-sitter folds (see [FOLDING-PLAN.md](FOLDING-PLAN.md)
+93.9% of the old tree-sitter folds (see [FOLDING-PLAN.md](archive/FOLDING-PLAN.md)
 section 5). With `BenchmarkCorpusStructure` and the per-request p99 from
 section 3, the question of switching the default can be answered with
 numbers.

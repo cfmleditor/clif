@@ -606,7 +606,7 @@ type References struct {
 // `folding` defaults on. It was opt-in while it cost a tree-sitter parse per
 // request; the parser's span pass replaced that, reproduces 93.9% of the
 // tree-sitter folds, and folds the whole corpus at 273 MB/s
-// (.ai/docs/FOLDING-PLAN.md §5). An editor given folding ranges uses them in
+// (.ai/docs/archive/FOLDING-PLAN.md §5). An editor given folding ranges uses them in
 // place of its own indentation folding, so `{"features": {"folding": false}}`
 // is the way back to that.
 type Features struct {
