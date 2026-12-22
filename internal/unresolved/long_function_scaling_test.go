@@ -119,14 +119,13 @@ func TestAScanScalesWithTheLengthOfAFunction(t *testing.T) {
 				return quickest
 			}
 
-			// Linear code measures 1 to 5 here, and code that is quadratic in one
-			// cheap step 7 to 12: at 9 such a step passed on some machines. Three
-			// shapes measure more on a busy machine, and 12 or more when quadratic.
-			limit := 6.5
-
-			switch name {
-			case "guarded calls", "calls in callbacks", "calls in many functions":
-				limit = 9
+			// Linear code measures 1 to 5 here, up to 8 while the rest of the
+			// suite runs, and quadratic code 12 or more. The tag statements
+			// measure steadily, and one cheap quadratic step in them 7 to 12: at
+			// 9 it passed on some machines.
+			limit := 9.0
+			if name == "tag statements on one line" {
+				limit = 7
 			}
 
 			testutil.AssertCostRatio(t, "4x the input", limit, func() (small, large float64) {
