@@ -50,14 +50,7 @@ are not recorded (`maxColumnSearch`) and the first assignment on the line is rea
 
 ## Outstanding: types that could be inferred
 
-All reproduced in a small file; none is a large group in the corpus.
-
-| Gap | Example |
-|---|---|
-| What `map()` returns | `[ 1 ].map( function( n ){ return new Other(); } )[ 1 ].x()` |
-| What `reduce()` returns | the initial value's component |
-| Elements after `filter()` | `list.filter( f ).each( function( y ){ y.x(); } )` |
-| A negative guard | `if ( !isInstanceOf( v, "Other" ) ) return; v.x();` |
+The four small-file gaps previously listed here (`map()` return elements, `reduce()` initial-value return and accumulator/item callback types, array-literal elements preserved across `filter()`, and negative `isInstanceOf` early-exit/`else` guards) are now inferred (`internal/resolve/inference_gaps_test.go`).
 
 Small groups in the corpus, each needing its own look:
 

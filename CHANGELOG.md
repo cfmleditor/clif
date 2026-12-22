@@ -42,6 +42,8 @@
 - **An inline cborm query's results are typed.** In `newCriteria()….list().each( function( item ){ … } )`, on the service itself or one it uses, `item` is the entity the service is bound to, unless the query asks for structs, a projection, a query or a stream.
 - **The `target` of a cbvalidation `udf` constraint is the component that declares it.** Calls on it in `this.constraints` were reported as made on an unknown variable.
 - **Scanning very long files is faster.** The time a scan took grew with the square of a file's length where the file held thousands of `structKeyExists` guards, callbacks or functions: 6,000 guarded calls took over 25 seconds, and now take under half a second.
+- **Calls after a negative `isInstanceOf` guard are checked against the guarded component.** Early exits such as `if ( !isInstanceOf( v, "Other" ) ) return; v.x();` (script and `<cfif>` tags, including `throw`/`continue`/`break`/`abort` and `else`/`<cfelse>` branches) now establish the receiver's component for the rest of the enclosing block.
+- **Array literals, `filter()`, `map()`, and `reduce()` propagate element and accumulator component types.** Elements of homogeneous array literals (`[ new Other() ]`) survive `.filter()` and indexed reads, `.map()` / `arrayMap()` infer element types from closure, arrow, and named callbacks (including direct indexed calls like `[ 1 ].map( … )[ 1 ].x()`), and `.reduce()` / `arrayReduce()` infer both the accumulator parameter and the return component from the initial value.
 
 #### Lint
 

@@ -46,11 +46,16 @@ type lookupCtx struct {
 // assignedKeyedElement is the element an assignment of a keyed read proves:
 // `field = fields[idx]` is the element of the collection the read indexes,
 // whose contract elementOf answers — or "" when the read is not one.
-func (r *Resolver) assignedKeyedElement(variable, rhs string, line uint32, caller string, pr *parser.ParseResult, baseDir string, tr *callTrace, depth int, leaf string) string {
+func (r *Resolver) assignedKeyedElement(variable, rhs string, line uint32, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, tr *callTrace, depth int, leaf string) string {
+	start := 0
+	if scope, ok := enclosingScope(pr, line); ok {
+		start = scope.Start
+	}
+
 	// An element of what a call returns: `rc.order.getOrderDeliveries()[ i ]`
 	// is an element of the relationship the getter returns.
 	if m := chainKeyedRead(rhs); m != nil {
-		comp := r.elementOf(m[1], int(line), 0, caller, pr, baseDir, depth+1, leaf)
+		comp := r.elementOfAt(m[1], int(line), start, beforeByte, caller, pr, baseDir, depth+1, leaf)
 		if comp != "" && !strings.HasPrefix(comp, "$") {
 			tr.addf("resolved %q to %q: it is assigned an element of %q, whose elements are %q", variable, comp, m[1], comp)
 
@@ -61,6 +66,15 @@ func (r *Resolver) assignedKeyedElement(variable, rhs string, line uint32, calle
 	}
 
 	if !isExactKeyedRead(rhs) {
+		if target, ok := subscriptTarget(rhs); ok {
+			comp := r.elementOfAt(target, int(line), start, beforeByte, caller, pr, baseDir, depth+1, leaf)
+			if comp != "" && !strings.HasPrefix(comp, "$") {
+				tr.addf("resolved %q to %q: it is assigned an element of %q, whose elements are %q", variable, comp, target, comp)
+
+				return comp
+			}
+		}
+
 		return ""
 	}
 
@@ -69,7 +83,7 @@ func (r *Resolver) assignedKeyedElement(variable, rhs string, line uint32, calle
 		return ""
 	}
 
-	comp := r.elementOf(rhs, int(line), 0, caller, pr, baseDir, depth+1, leaf)
+	comp := r.elementOfAt(rhs, int(line), start, beforeByte, caller, pr, baseDir, depth+1, leaf)
 
 	if comp == "" {
 		// An element of a value that is itself dynamic is dynamic:
@@ -136,6 +150,7 @@ type foundAssignment struct {
 	rhs        string
 	evalCaller string
 	at         int
+	atByte     int
 	evalLine   uint32
 }
 
@@ -143,7 +158,7 @@ type foundAssignment struct {
 // container (prc, rc, arguments) written in the enclosing function, a local,
 // or the component's variable some other function set. Where the assignment
 // was made in another function, it is typed there, not at the lookup's line.
-func (r *Resolver) lastAssignment(variable, name, container string, scoped bool, line uint32, caller string, start int, pr *parser.ParseResult) (foundAssignment, bool) {
+func (r *Resolver) lastAssignment(variable, name, container string, scoped bool, line uint32, beforeByte int, caller string, start int, pr *parser.ParseResult) (foundAssignment, bool) {
 	f := foundAssignment{evalLine: line, evalCaller: caller}
 
 	var ok bool
@@ -158,7 +173,7 @@ func (r *Resolver) lastAssignment(variable, name, container string, scoped bool,
 		return f, ok
 	}
 
-	f.rhs, f.at, ok = r.localAssignmentAt(pr, name, start, int(line))
+	f.rhs, f.at, f.atByte, _, ok = r.localAssignmentBefore(pr, name, start, int(line), beforeByte)
 	if ok && scoped && lineDeclaresLocal(lineOfContent(pr.Content, f.at)) {
 		// `var x = …` is a local, not the variables.x asked about.
 		ok = false
@@ -196,7 +211,12 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 		start = scope.Start
 	}
 
-	found, ok := r.lastAssignment(variable, name, container, scoped, line, caller, start, pr)
+	beforeByte := 0
+	if ctx.call != nil && ctx.call.HasSpan {
+		beforeByte = int(ctx.call.StartByte)
+	}
+
+	found, ok := r.lastAssignment(variable, name, container, scoped, line, beforeByte, caller, start, pr)
 	if !ok {
 		return ""
 	}
@@ -211,7 +231,7 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 		shapeLine = conv.Uint32(at)
 	}
 
-	if comp := r.assignedShape(variable, rhs, line, shapeLine, evalCaller, pr, baseDir, tr, ctx); comp != "" {
+	if comp := r.assignedShape(variable, rhs, line, shapeLine, found.atByte, evalCaller, pr, baseDir, tr, ctx); comp != "" {
 		return comp
 	}
 
@@ -226,7 +246,7 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 		return r.aliasedComponent(variable, rhs, evalLine, evalCaller, pr, baseDir, tr, lookupCtx{depth: depth + 1, leaf: ctx.leaf, callers: ctx.callers})
 	}
 
-	recv, calls, isCall := callChain(rhs)
+	recv, calls, isCall := collectionCallChain(rhs)
 	if !isCall || recv == "" && isScopeWord(calls[0].name) {
 		return ""
 	}
@@ -245,7 +265,17 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 		return ""
 	}
 
-	answer := r.typeCallExpr(rhs, at32, evalCaller, pr, baseDir, ctx, true)
+	callCtx := ctx
+	if found.atByte > 0 {
+		callCtx.call = &parser.CallSite{
+			Line:      at32,
+			Caller:    evalCaller,
+			StartByte: conv.Uint32(found.atByte),
+			HasSpan:   true,
+		}
+	}
+
+	answer := r.typeCallExpr(rhs, at32, evalCaller, pr, baseDir, callCtx, true)
 
 	if placeholderOverwritten(variable, rhs, answer, ctx.call, tr) {
 		return ""
@@ -262,7 +292,7 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 // conditional, the union of its branches; an element of a registry a
 // component registry recipe fills; or an element read under a key the
 // assignment spells. "" when it is none of them, or holds nothing known.
-func (r *Resolver) assignedShape(variable, rhs string, line, evalLine uint32, evalCaller string, pr *parser.ParseResult, baseDir string, tr *callTrace, ctx lookupCtx) string {
+func (r *Resolver) assignedShape(variable, rhs string, line, evalLine uint32, beforeByte int, evalCaller string, pr *parser.ParseResult, baseDir string, tr *callTrace, ctx lookupCtx) string {
 	// `copy = duplicate( orig )` is a copy of orig, an instance of the same
 	// component: it is typed as orig is at the line.
 	if m := duplicateCall(rhs); m != nil && !strings.EqualFold(m[1], variable) && !strings.EqualFold(m[1], strings.TrimPrefix(strings.ToLower(variable), "local.")) {
@@ -316,7 +346,7 @@ func (r *Resolver) assignedShape(variable, rhs string, line, evalLine uint32, ev
 	// indexes, whose contract elementOf answers. Only a read that is a
 	// keyed element and nothing else: a chain that starts at one runs on
 	// the element, and the chain's own hops answer for the read.
-	return r.assignedKeyedElement(variable, rhs, line, evalCaller, pr, baseDir, tr, ctx.depth, ctx.leaf)
+	return r.assignedKeyedElement(variable, rhs, line, beforeByte, evalCaller, pr, baseDir, tr, ctx.depth, ctx.leaf)
 }
 
 // typeCallExpr is the component(s) the single call rhs (`receiver.method( … )`)
@@ -328,18 +358,29 @@ func (r *Resolver) assignedShape(variable, rhs string, line, evalLine uint32, ev
 // document.createParagraph()` on acmeweb's resolver-typed document, whose
 // createParagraph returns a string or one of three paragraph kinds.
 func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *parser.ParseResult, baseDir string, ctx lookupCtx, dynamic bool) string {
-	receiver, calls, ok := callChain(rhs)
+	receiver, calls, ok := collectionCallChain(rhs)
 	if !ok {
 		return ""
+	}
+
+	beforeByte := 0
+	if ctx.call != nil && ctx.call.HasSpan {
+		beforeByte = int(ctx.call.StartByte)
 	}
 
 	var comp string
 
 	if receiver == "" {
-		comp = r.typeBareCallExpr(calls[0].name, calls[0].args, line, caller, pr, baseDir)
+		comp = r.typeBareCallExpr(calls[0].name, calls[0].args, line, beforeByte, caller, pr, baseDir)
 		calls = calls[1:]
-	} else {
-		comp, _ = r.receiverComponentD(receiver, line, caller, calls[0].name, pr, baseDir, nil, lookupCtx{depth: ctx.depth + 1, leaf: ctx.leaf, callers: ctx.callers})
+	} else if !strings.HasPrefix(receiver, "[") {
+		var member bool
+
+		comp, member = r.receiverComponentD(receiver, line, caller, calls[0].name, pr, baseDir, nil, lookupCtx{depth: ctx.depth + 1, leaf: ctx.leaf, callers: ctx.callers})
+		if member && isReduceMethod(calls[0].name) {
+			comp = ""
+		}
+
 		if comp == "" {
 			// A receiver only a configured resolver names (a preset's
 			// application.wo), as ComponentOf reads it.
@@ -353,6 +394,14 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 	// registry family is a receiver the walk itself answers: the chain past
 	// it runs on the element the family proves, dynamic as it is.
 	for i, c := range calls {
+		if isReduceMethod(c.name) && !r.isCustomComponentMethod(comp, c.name, baseDir) {
+			if initComp := r.reduceInitialComponent(c.args, 1, line, beforeByte, caller, pr, baseDir, ctx.depth); initComp != "" {
+				comp = initComp
+
+				continue
+			}
+		}
+
 		// A call on a dynamic value returns a dynamic value.
 		if dynamic && comp == "$any" {
 			return "$any"
@@ -451,13 +500,25 @@ func hopReturns(lookup func(string, string) string, comp string, c chainCall, dy
 // `pluginObj = $pluginObj( config )`, whose wrapper hands config to Wheels'
 // $createObjectFromRoot. A struct literal held in an argument's local is
 // written into the call in its place (inlineStructArg).
-func (r *Resolver) typeBareCallExpr(method, args string, line uint32, caller string, pr *parser.ParseResult, baseDir string) string {
+func (r *Resolver) typeBareCallExpr(method, args string, line uint32, beforeByte int, caller string, pr *parser.ParseResult, baseDir string) string {
 	if r.builtinCallShadowed(method, line, caller, pr) {
 		return r.localFactory(pr, method, line)
 	}
 
 	def := r.bareFunc(method, pr, baseDir, caller)
 	if def == nil {
+		if strings.EqualFold(method, "createObject") {
+			if comp := r.createObjectComponent(args, baseDir); comp != "" {
+				return comp
+			}
+		}
+
+		if isGlobalReduceBuiltin(method) {
+			if comp := r.reduceInitialComponent(args, 2, line, beforeByte, caller, pr, baseDir, 0); comp != "" {
+				return comp
+			}
+		}
+
 		// A component registry recipe's listing read names the construction:
 		// createObject("component", drivernames[dbdriver]) — the recipes
 		// that walk the listing create exactly this per key and guard what

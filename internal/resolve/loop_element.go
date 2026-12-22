@@ -449,11 +449,22 @@ func tokenize(content string) []parser.Token {
 // elementOf is the component each element of the collection expression holds,
 // as written on line header of the function between start and header, or "".
 func (r *Resolver) elementOf(expression string, header, start int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
+	return r.elementOfAt(expression, header, start, 0, caller, pr, baseDir, depth, leaf)
+}
+
+func (r *Resolver) elementOfAt(expression string, header, start, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
 	expression = strings.TrimSpace(producerText(producerTokens(expression)))
 	expression = strings.ReplaceAll(strings.ReplaceAll(expression, " . ", "."), " (", "(")
 
 	if depth > maxElementHops || expression == "" {
 		return ""
+	}
+
+	// An inline array literal: `[ new Other(), new Other() ]`.
+	if strings.HasPrefix(expression, "[") && strings.HasSuffix(expression, "]") {
+		if comp := r.arrayLiteralElement(expression, header, caller, pr, baseDir, depth); comp != "" {
+			return comp
+		}
 	}
 
 	// A registry's own element read: a struct a ComponentListPackageAsStruct
@@ -466,8 +477,8 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 
 	self := fileuri.Path(pr.URI)
 
-	if receiver, calls, ok := callChain(expression); ok {
-		return r.chainElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
+	if receiver, calls, ok := collectionCallChain(expression); ok {
+		return r.chainElementAt(receiver, calls, header, start, beforeByte, caller, pr, baseDir, depth, leaf)
 	}
 
 	// A view's prc.X is what the handler action rendering the view assigns,
@@ -486,7 +497,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 
 	// A field of the struct a local's call returned: results.comments.
 	if f := structField(expression); f != nil && !isScopeWord(f[1]) {
-		if rhs, ok := r.localAssignmentIn(pr, f[1], start, header); ok {
+		if rhs, _, _, _, ok := r.localAssignmentBefore(pr, f[1], start, header, beforeByte); ok {
 			return r.fieldElement(rhs, f[2], header, caller, pr, baseDir, leaf)
 		}
 
@@ -501,7 +512,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 			return ""
 		}
 
-		if rhs, ok := r.localAssignmentIn(pr, f[1], start, header); ok {
+		if rhs, _, _, _, ok := r.localAssignmentBefore(pr, f[1], start, header, beforeByte); ok {
 			return r.fieldElement(rhs, key, header, caller, pr, baseDir, leaf)
 		}
 
@@ -515,7 +526,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 		// the read's own brackets name no chain and no member. Only what
 		// the collection proves answers; a dynamic guess is no answer.
 		if k := indexedRead(expression); k != nil && !isScopeWord(k[1]) {
-			comp := r.elementOf(k[1], header, start, caller, pr, baseDir, depth+1, leaf)
+			comp := r.elementOfAt(k[1], header, start, beforeByte, caller, pr, baseDir, depth+1, leaf)
 			if comp != "" && (!strings.HasPrefix(comp, "$") || strings.HasPrefix(comp, familyPrefix)) {
 				return comp
 			}
@@ -535,23 +546,8 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 	scope, name := strings.ToLower(m[1]), m[2]
 
 	if scope == "" || scope == "local" {
-		if rhs, ok := r.localAssignmentIn(pr, name, start, header); ok {
-			// A registry read under a name no recipe spells: the container's
-			// name a list-loop item's concatenation makes, whose turns each
-			// name one of the template's own containers.
-			if comp := r.indirectRegistryPickup(rhs, header, pr); comp != "" {
-				return comp
-			}
-
-			// A member's own getter that copies its own fields —
-			// `var fields=duplicate(variables.fields)` in an overridden
-			// getCustomFields — walks the member's own literal of it, and
-			// the loop over the copy reads as the getter's element proves.
-			if comp := r.memberCopyElement(pr, rhs, name, header, self); comp != "" {
-				return comp
-			}
-
-			return r.elementOf(rhs, header, start, caller, pr, baseDir, depth+1, leaf)
+		if elem, ok := r.localElementOf(name, self, header, start, beforeByte, caller, pr, baseDir, depth, leaf); ok {
+			return elem
 		}
 
 		if scope == "local" {
@@ -574,6 +570,41 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 
 	// The component's own property, read through the variable it fills.
 	return r.methodElement(self, "get"+name, "", baseDir, depth)
+}
+
+func (r *Resolver) localElementOf(name, self string, header, start, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) (string, bool) {
+	rhs, assignedLine, assignedAt, assignedEnd, ok := r.localAssignmentBefore(pr, name, start, header, beforeByte)
+	if !ok {
+		return "", false
+	}
+
+	// A registry read under a name no recipe spells: the container's
+	// name a list-loop item's concatenation makes, whose turns each
+	// name one of the template's own containers.
+	if comp := r.indirectRegistryPickup(rhs, header, pr); comp != "" {
+		return comp, true
+	}
+
+	// A member's own getter that copies its own fields —
+	// `var fields=duplicate(variables.fields)` in an overridden
+	// getCustomFields — walks the member's own literal of it, and
+	// the loop over the copy reads as the getter's element proves.
+	if comp := r.memberCopyElement(pr, rhs, name, header, self); comp != "" {
+		return comp, true
+	}
+
+	useLimit := beforeByte
+	if useLimit <= 0 {
+		if off, hasLine := lineOffset(pr.Content, header); hasLine {
+			useLimit = off
+		}
+	}
+
+	if strings.HasPrefix(strings.TrimSpace(rhs), "[") && arrayMutatedBetween(pr.Content, name, assignedEnd, useLimit) {
+		return "", true
+	}
+
+	return r.elementOfAt(rhs, assignedLine, start, assignedAt, caller, pr, baseDir, depth+1, leaf), true
 }
 
 // memberCopyElement is the element the member's own getter proves for a
