@@ -117,7 +117,7 @@ func mcpUnresolved(root string, paths []string, globalDefs bool, limit int) (any
 
 		calls = append(calls, unresolvedCall{
 			File: c.File, Line: c.Line + 1, Caller: c.Caller,
-			Call: c.CallText(), Reason: c.Reason, Unchecked: c.Unchecked,
+			Call: c.CallText(), Reason: c.Explanation(), Unchecked: c.Unchecked,
 		})
 	}
 

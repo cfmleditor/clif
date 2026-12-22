@@ -33,7 +33,9 @@ checkout: a scan skips `vendor` otherwise, which leaves most of Wheels unmeasure
 | A base component that does not resolve | 16 | 14 |
 
 Many are true: the function, method or component is not in the project. Only the
-first row is mostly missing inference, and its largest group is 12 findings.
+first row is mostly missing inference, but its largest group, 12 findings on `details` in
+the Wheels CLI's `generate/route.cfc`, is a bug there: `details` is a local of `run()`, and
+two other functions use it. The report now says so (`internal/resolve/local_elsewhere.go`).
 
 ## Outstanding: wrong answers
 
@@ -59,7 +61,6 @@ Small groups in the corpus, each needing its own look:
 
 - **ContentBox, 16:** `arguments.content`, `arguments.target`, `item`, `menuItem`. Callers
   pass more than one kind of entity.
-- **Wheels CLI, 12:** `details` in `generate/route.cfc`.
 - **TestBox, 8:** `controller` in the old ColdBox copy its tests carry.
 - **ColdBox, 1:** `ehBean` in `HandlerService`, once the largest open ColdBox item.
 - **Galaxie Blog:** not measured here; see [GALAXIE-REMAINING.md](GALAXIE-REMAINING.md).

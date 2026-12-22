@@ -21,6 +21,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/knownissues"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -38,6 +39,9 @@ type Call struct {
 	Function string `json:"function"`
 	Reason   string `json:"reason"`
 	Text     string `json:"text"`
+	// Note is a hint at the cause, printed after the reason. It is a field of
+	// its own because baselines and comparisons match on the reason's text.
+	Note string `json:"note,omitempty"`
 	// Unchecked is, on the one entry for a file whose extends chain breaks,
 	// how many inherited calls that leaves unchecked. Function holds the
 	// base that does not resolve.
@@ -398,6 +402,29 @@ func scanFile(fsys vfs.FS, resolver *resolve.Resolver, file string, opt *Options
 	return out, resolved, open, nil
 }
 
+// callNote is the hint a finding carries beside its reason, or "".
+func callNote(call *parser.CallSite, reason string, pr *parser.ParseResult) string {
+	if Category(reason) != CategoryVariable {
+		return ""
+	}
+
+	owner := resolve.LocalElsewhere(pr, call)
+	if owner == "" {
+		return ""
+	}
+
+	return "it is a local variable of " + owner + "(), not visible here"
+}
+
+// Explanation is the finding's reason with its note.
+func (c *Call) Explanation() string {
+	if c.Note == "" {
+		return c.Reason
+	}
+
+	return c.Reason + report.NoteMark + c.Note
+}
+
 // checkContent classifies every call in one file's content: the unresolved
 // ones, how many resolved, and the ones left open until the index is
 // complete (settlePending). scanFile reads the file; LintChecker is handed it.
@@ -430,6 +457,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 					Function: strings.Clone(call.FuncName),
 					Reason:   c.Reason,
 					Text:     strings.Clone(call.Text),
+					Note:     strings.Clone(callNote(call, c.Reason, pr)),
 				},
 			})
 
@@ -475,6 +503,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 			Function: call.FuncName,
 			Reason:   reason,
 			Text:     call.Text,
+			Note:     callNote(call, reason, pr),
 		}
 
 		out = append(out, entry)

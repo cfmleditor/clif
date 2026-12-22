@@ -50,7 +50,7 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 			out = append(out, lint.UnresolvedFinding{
 				Line:     int(c.Line) + 1,
 				Column:   callColumn(lines, c),
-				Message:  c.CallText() + " (" + c.Reason + ")",
+				Message:  c.CallText() + " (" + c.Explanation() + ")",
 				Function: c.Caller,
 			})
 		}
@@ -61,7 +61,7 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 			out = append(out, lint.UnresolvedFinding{
 				Line:     int(c.Line) + 1,
 				Column:   callColumn(lines, c),
-				Message:  c.CallText() + " (" + c.Reason + ")",
+				Message:  c.CallText() + " (" + c.Explanation() + ")",
 				Function: c.Caller,
 				Pending: func() bool {
 					verdict, _ := p.pending.Settle(p.resolver)

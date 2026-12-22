@@ -481,7 +481,7 @@ func writeUnresolved(results []unresolved.Call, cfg *daemon.Config, args []strin
 		for i := range results {
 			r := &results[i]
 
-			fmt.Printf("%s:%d: %s (%s)\n", r.File, r.Line+1, r.CallText(), r.Reason)
+			fmt.Printf("%s:%d: %s (%s)\n", r.File, r.Line+1, r.CallText(), r.Explanation())
 
 			if err := writePossibleTargets(os.Stdout, r); err != nil {
 				fmt.Fprintf(os.Stderr, "writing possible targets: %v\n", err)
