@@ -54,17 +54,22 @@ was classified:
 - `MISSING_SEMI`: CFLint reported 4 of 8 missing semicolons in a test file.
   Native reports only a bare name on its own line, by design.
 
-## Gaps to settle before removal
+## Decided, and left as they are
 
-- **`MISSING_VAR` on a member write** (`instance.x = 1` with no `var`): CFLint
-  reports 12 in ColdBox's test harness that native does not. Decide.
+- **`MISSING_VAR` on a write to a component's own variable** (`instance.x = 1`,
+  `plain = 1`). Native reports it when the file declares the name nowhere, and
+  not when it is declared as `variables.instance`: the write then goes to a
+  variable the component has. CFLint reports both, unless it is a `property`.
+  Copying it would add 438 findings on seven projects, 409 of them in Lucee's
+  source, where many sampled are attributes of a script `admin` tag.
 - **`COMPONENT_TOO_LONG`** (47): native allows a name of 20 characters by
-  default, CFLint 15.
+  default, CFLint 15, which reports names like `DisableLayoutTest`. Kept at 20;
+  `ComponentNameChecker.maxLength` in a `.cflintrc` sets it.
 
 ## What removal takes out
 
 `internal/cflint`, `internal/lint/hybrid.go`, `--compare`, `CLIF_CFLINT` and
 `CLIF_CFLINT_DIR`, `scripts/fetch-cflint.sh`, the `cflint_embed` build tag and
 its CI steps. `cflint.CheckConfigs`, which validates `.cflintrc` files, has to
-move first. `clif check` calls its lint check `cflint`: add `lint` and keep the
-old name. `.cflintrc` files and `@CFLintIgnore` comments stay.
+move first. `clif check`'s lint check is already `lint`; its old name `cflint`
+keeps working. `.cflintrc` files and `@CFLintIgnore` comments stay.

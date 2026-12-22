@@ -74,7 +74,7 @@ Exit status:
      cannot be read), a path that does not exist, or a usage error
 `
 
-// clif check's exit statuses, as clif cflint's: 1 is the code's findings, 2 a
+// clif check's exit statuses, as clif lint's: 1 is the code's findings, 2 a
 // run that cannot be trusted, so a broken check never passes for a clean one.
 const (
 	exitCheckFailed = 1
@@ -200,7 +200,7 @@ func parseCheckFlags(args []string) checkFlags {
 
 	if fl.minSeverity != "" {
 		if _, ok := report.MinSeverityRank(fl.minSeverity); !ok {
-			checkFailf("--min-severity %q is not a CFLint level\n\n%s", fl.minSeverity, checkUsage)
+			checkFailf("--min-severity %q is not a lint level\n\n%s", fl.minSeverity, checkUsage)
 		}
 	}
 
@@ -470,7 +470,7 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 		minSeverity = env.fl.minSeverity
 	case rule.MinSeverity != "":
 		if _, ok := report.MinSeverityRank(rule.MinSeverity); !ok {
-			return fmt.Errorf("check.cflint.minSeverity %q is not a CFLint level", rule.MinSeverity)
+			return fmt.Errorf("check.lint.minSeverity %q is not a lint level", rule.MinSeverity)
 		}
 
 		minSeverity = rule.MinSeverity

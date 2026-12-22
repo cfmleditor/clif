@@ -127,3 +127,35 @@ func TestUnknownChecks(t *testing.T) {
 		t.Errorf("UnknownChecks = %v, want [bogus]", got)
 	}
 }
+
+// TestTheLintChecksOldNameStillWorks: the check was called cflint, and a config
+// or a command line that says so means lint, whichever name a parent used.
+func TestTheLintChecksOldNameStillWorks(t *testing.T) {
+	parse := func(src string) *Check {
+		t.Helper()
+
+		var c Check
+		if err := json.Unmarshal([]byte(src), &c); err != nil {
+			t.Fatal(err)
+		}
+
+		return &c
+	}
+
+	oldKey := parse(`{"checks": ["CFLint", "lint", "scan"], "cflint": {"maxFindings": 5}}`)
+	newKey := parse(`{"lint": {"maxFindings": 2, "minSeverity": "ERROR"}}`)
+
+	r := ResolveCheck(oldKey, "/w")
+	if want := []string{CheckLint, CheckScan}; !slices.Equal(r.Checks, want) || r.Lint.MaxFindings != 5 {
+		t.Errorf("checks %v allowing %d, want %v allowing 5", r.Checks, r.Lint.MaxFindings, want)
+	}
+
+	r = ResolveCheck(mergeCheck(newKey, oldKey), "/w")
+	if r.Lint.MaxFindings != 5 || r.Lint.MinSeverity != "ERROR" {
+		t.Errorf("a child's cflint over a parent's lint = %+v, want 5 allowed at ERROR", r.Lint)
+	}
+
+	if r = ResolveCheck(mergeCheck(oldKey, newKey), "/w"); r.Lint.MaxFindings != 2 {
+		t.Errorf("a child's lint over a parent's cflint allows %d, want 2", r.Lint.MaxFindings)
+	}
+}
