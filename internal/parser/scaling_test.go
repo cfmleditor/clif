@@ -44,28 +44,9 @@ func bytesToParse(u uri.URI, src string) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// nsToParse is the best of several rounds of the time one parse of src takes,
-// each round repeating the parse for long enough to time. The minimum is the
-// run least disturbed by whatever else the machine was doing.
+// nsToParse is the time one parse of src takes.
 func nsToParse(u uri.URI, src string) float64 {
-	best := 0.0
-
-	for range 5 {
-		n := 0
-		start := time.Now()
-
-		for n == 0 || time.Since(start) < 20*time.Millisecond {
-			_ = parseAllCalls(u, src)
-			n++
-		}
-
-		perOp := float64(time.Since(start).Nanoseconds()) / float64(n)
-		if best == 0 || perOp < best {
-			best = perOp
-		}
-	}
-
-	return best
+	return testutil.NsPerRun(func() { _ = parseAllCalls(u, src) })
 }
 
 // assertScalesLinearly fails when 8x the input costs more than three times 8x.
@@ -466,7 +447,7 @@ func TestRepeatedConstructsParseInLinearTime(t *testing.T) {
 
 				s := scopes[len(scopes)/2]
 
-				return nsToParse(shape.u, src) + nsToRun(func() {
+				return nsToParse(shape.u, src) + testutil.NsPerRun(func() {
 					pr := Parse(shape.u, src)
 					_ = pr.FuncVars(s.Start, s.End)
 					_, _ = pr.FuncRefs(s.Start, s.End)
@@ -480,28 +461,6 @@ func TestRepeatedConstructsParseInLinearTime(t *testing.T) {
 			}
 		})
 	}
-}
-
-// nsToRun is nsToParse for any function.
-func nsToRun(f func()) float64 {
-	best := 0.0
-
-	for range 5 {
-		n := 0
-		start := time.Now()
-
-		for n == 0 || time.Since(start) < 20*time.Millisecond {
-			f()
-
-			n++
-		}
-
-		if perOp := float64(time.Since(start).Nanoseconds()) / float64(n); best == 0 || perOp < best {
-			best = perOp
-		}
-	}
-
-	return best
 }
 
 // scopeIndex answers as the scans it replaced do, past the size where it

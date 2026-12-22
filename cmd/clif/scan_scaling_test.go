@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cfmleditor/clif/internal/testutil"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
 
 	"github.com/cfmleditor/clif/internal/language"
 )
@@ -44,42 +45,14 @@ func TestLineAtStartsExactAndFast(t *testing.T) {
 	largeTree := language.Parse(language.CFScript, largeSrc, nil)
 	defer largeTree.Close()
 
-	runOnce := func(run func() int) time.Duration {
-		start := time.Now()
-		n := run()
-		dur := time.Since(start)
-
-		if n == 0 {
+	run := func(tree *sitter.Tree, src []byte) {
+		if len(collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), src, 0)) == 0 {
 			t.Fatalf("expected parse errors on malformed input")
 		}
-
-		return dur
 	}
 
-	smallFn := func() int {
-		return len(collectErrorNodes(nil, "bad.cfc", "cfscript", smallTree.RootNode(), smallSrc, 0))
-	}
-	largeFn := func() int {
-		return len(collectErrorNodes(nil, "bad.cfc", "cfscript", largeTree.RootNode(), largeSrc, 0))
-	}
-
-	// Warm up both sizes.
-	_ = runOnce(smallFn)
-	_ = runOnce(largeFn)
-
-	// The fastest of three interleaved pairs.
 	testutil.AssertCostRatio(t, "collectErrorNodes, 8x the input", 24, func() (small, large float64) {
-		for range 3 {
-			if d := float64(runOnce(smallFn)); small == 0 || d < small {
-				small = d
-			}
-
-			if d := float64(runOnce(largeFn)); large == 0 || d < large {
-				large = d
-			}
-		}
-
-		return small, large
+		return testutil.NsPerRun(func() { run(smallTree, smallSrc) }), testutil.NsPerRun(func() { run(largeTree, largeSrc) })
 	})
 }
 

@@ -3,7 +3,6 @@ package resolve
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cfmleditor/clif/internal/testutil"
 
@@ -52,33 +51,15 @@ func TestProducerUnwrapLinearAndExact(t *testing.T) {
 	smallToks := tokenize(strings.Repeat("(", 500) + "x" + strings.Repeat(")", 500))
 	largeToks := tokenize(strings.Repeat("(", 4000) + "x" + strings.Repeat(")", 4000))
 
-	runOnce := func(toks []parser.Token) time.Duration {
-		start := time.Now()
+	run := func(toks []parser.Token) {
 		got := producerUnwrap(toks)
-		dur := time.Since(start)
 
 		if len(got) != 1 || got[0].Value != "x" {
 			t.Fatalf("producerUnwrap = %v, want [x]", got)
 		}
-
-		return dur
 	}
 
-	_ = runOnce(smallToks)
-	_ = runOnce(largeToks)
-
-	// The fastest of three interleaved pairs.
 	testutil.AssertCostRatio(t, "producerUnwrap, 8x the input", 24, func() (small, large float64) {
-		for range 3 {
-			if d := float64(runOnce(smallToks)); small == 0 || d < small {
-				small = d
-			}
-
-			if d := float64(runOnce(largeToks)); large == 0 || d < large {
-				large = d
-			}
-		}
-
-		return small, large
+		return testutil.NsPerRun(func() { run(smallToks) }), testutil.NsPerRun(func() { run(largeToks) })
 	})
 }

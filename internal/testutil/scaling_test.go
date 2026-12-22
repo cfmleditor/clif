@@ -50,3 +50,12 @@ func TestAssertCostRatioFailsOnlyWhenEveryAttemptIsOver(t *testing.T) {
 		})
 	}
 }
+
+// A call quicker than a clock step still has a cost.
+func TestNsPerRunTimesAQuickCall(t *testing.T) {
+	calls := 0
+
+	if ns := NsPerRun(func() { calls++ }); ns <= 0 || calls < 5 {
+		t.Errorf("%.3fns over %d calls", ns, calls)
+	}
+}

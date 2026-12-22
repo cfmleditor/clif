@@ -3,7 +3,6 @@ package parser
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cfmleditor/clif/internal/testutil"
 )
@@ -51,33 +50,15 @@ func TestStripOuterParensLinearAndExact(t *testing.T) {
 	smallToks := tokenize(strings.Repeat("(", 500) + "x" + strings.Repeat(")", 500))
 	largeToks := tokenize(strings.Repeat("(", 4000) + "x" + strings.Repeat(")", 4000))
 
-	runOnce := func(toks []Token) time.Duration {
-		start := time.Now()
+	run := func(toks []Token) {
 		got := stripOuterParens(toks)
-		dur := time.Since(start)
 
 		if len(got) != 1 || got[0].Value != "x" {
 			t.Fatalf("stripOuterParens = %v, want [x]", got)
 		}
-
-		return dur
 	}
 
-	_ = runOnce(smallToks)
-	_ = runOnce(largeToks)
-
-	// The fastest of three interleaved pairs.
 	testutil.AssertCostRatio(t, "stripOuterParens, 8x the input", 24, func() (small, large float64) {
-		for range 3 {
-			if d := float64(runOnce(smallToks)); small == 0 || d < small {
-				small = d
-			}
-
-			if d := float64(runOnce(largeToks)); large == 0 || d < large {
-				large = d
-			}
-		}
-
-		return small, large
+		return testutil.NsPerRun(func() { run(smallToks) }), testutil.NsPerRun(func() { run(largeToks) })
 	})
 }

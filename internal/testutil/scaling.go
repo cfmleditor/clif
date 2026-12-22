@@ -55,3 +55,28 @@ func assertCostRatio(tb testing.TB, what string, limit float64, pause time.Durat
 		time.Sleep(time.Duration(attempt) * pause)
 	}
 }
+
+// NsPerRun is the time one call of run takes, in nanoseconds: the best of five
+// rounds, each repeating it for long enough to time. A clock can step by more
+// than a quick call takes (Windows' does), and timing one call then reads zero.
+// The best round is the one least disturbed by whatever else was running.
+func NsPerRun(run func()) float64 {
+	best := 0.0
+
+	for range 5 {
+		n := 0
+		start := time.Now()
+
+		for n == 0 || time.Since(start) < 20*time.Millisecond {
+			run()
+
+			n++
+		}
+
+		if ns := float64(time.Since(start).Nanoseconds()) / float64(n); best == 0 || ns < best {
+			best = ns
+		}
+	}
+
+	return best
+}
