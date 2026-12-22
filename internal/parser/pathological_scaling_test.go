@@ -46,14 +46,35 @@ func TestNestedCommentEndScalesLinearly(t *testing.T) {
 }
 
 // Each call in a <cfset> with no span was found by rescanning the whole
-// expression, so thousands of unclosed interpolations were quadratic and hung
-// the parse; maxOriginScan bounds it.
+// expression, so an expression of thousands of them was quadratic and hung the
+// parse; maxOriginScan bounds it. A comment between a name and its parenthesis
+// is what leaves a call without one, and the names differ because a rescan
+// stops at the second call of the name it looks for. Without the bound the
+// large page takes seconds. The unclosed interpolations are what hung it first;
+// the nesting limit stops those now.
 func TestATagExpressionOfManyCallsScalesLinearly(t *testing.T) {
-	page := func(n int) string { return `<cfset x = "` + strings.Repeat(`#a(""`, n) + `">` }
+	for name, page := range map[string]func(n int) string{
+		"unclosed interpolations": func(n int) string { return `<cfset x = "` + strings.Repeat(`#a(""`, n) + `">` },
+		"calls with no span": func(n int) string {
+			var b strings.Builder
 
-	scalesLinearly(t, page(2000), page(16000), func(s string) {
-		_ = ParseWithOptions(uri.File("/x/p.cfm"), s, &ParseOptions{ExtractCalls: true, ScanAllScopes: true})
-	})
+			b.WriteString("<cfset x = [")
+
+			for i := range n {
+				fmt.Fprintf(&b, "a%d/**/(1), ", i)
+			}
+
+			b.WriteString("1]>")
+
+			return b.String()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scalesLinearly(t, page(1000), page(8000), func(s string) {
+				_ = ParseWithOptions(uri.File("/x/p.cfm"), s, &ParseOptions{ExtractCalls: true, ScanAllScopes: true})
+			})
+		})
+	}
 }
 
 // The Application.cfc walk skips each method the parse finds by stepping its

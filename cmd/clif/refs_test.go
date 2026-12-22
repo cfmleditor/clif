@@ -71,3 +71,26 @@ func TestRefsRefusesADirectoryItCannotSearch(t *testing.T) {
 		}
 	}
 }
+
+// deps, graph and routes answered from the directories that exist and left out
+// the mistyped one without a word.
+func TestAMissingDirectoryIsAnErrorBesideAGoodOne(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing")
+
+	if err := os.WriteFile(filepath.Join(dir, "a.cfc"), []byte("component { function f() { new b(); } }"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range []string{"deps", "graph", "routes"} {
+		if out, code := runClif(t, dir, command, dir); code != 0 {
+			t.Errorf("clif %s on a good directory: exit %d; output:\n%s", command, code, out)
+		}
+
+		for _, args := range [][]string{{command, dir, missing}, {command, missing}} {
+			if out, code := runClif(t, dir, args...); code != 1 || !strings.Contains(out, "cannot search "+missing) {
+				t.Errorf("clif %s: exit %d, want 1 naming the directory; output:\n%s", strings.Join(args, " "), code, out)
+			}
+		}
+	}
+}

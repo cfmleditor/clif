@@ -54,16 +54,9 @@ func cmdRefs(args []string) {
 		os.Exit(1)
 	}
 
-	fsys := vfs.OS{}
+	requirePaths(dirs)
 
-	// A mistyped directory would otherwise be searched as an empty one, and
-	// {"refs": null} with a zero exit reads as "nothing uses this".
-	for _, d := range dirs {
-		if _, err := os.Stat(d); err != nil {
-			fmt.Fprintf(os.Stderr, "error: cannot search %s: %v\n", d, err)
-			os.Exit(1)
-		}
-	}
+	fsys := vfs.OS{}
 
 	files := cfpath.CollectCFML(fsys, dirs)
 	if len(files) == 0 {
@@ -97,6 +90,18 @@ func cmdRefs(args []string) {
 		printMermaidRefs(target, entries)
 	default:
 		writeJSONOrExit(result)
+	}
+}
+
+// requirePaths ends the command when a path it was given does not exist. The
+// walk skips what it cannot read, so a mistyped directory was searched as an
+// empty one: alone it read as "nothing found", and beside a good one the
+// answer was silently partial.
+func requirePaths(paths []string) {
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			fatalf("error: cannot search %s: %v\n", p, err)
+		}
 	}
 }
 

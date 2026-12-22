@@ -47,7 +47,7 @@
 
 #### Command line
 
-- **`clif refs` fails on a folder it cannot search.** A mistyped folder, or one with no CFML in it, was reported as no references, with a zero exit status.
+- **`clif refs`, `deps`, `graph` and `routes` fail on a folder that does not exist.** `refs` reported no references, with a zero exit status, and the others left out a mistyped folder given beside a good one. `refs` also fails when there is no CFML to search.
 
 ## [0.9.7]
 
