@@ -340,7 +340,7 @@ func (r *Resolver) elementValue(elem, rhs string, line uint32, caller string, pr
 
 	// A conditional, a duplicate, a keyed read: the shapes a plain
 	// assignment's right-hand side is read for.
-	return r.assignedShape(elem, rhs, line, line, caller, pr, baseDir, tr, lookupCtx{depth: ctx.depth + 1, leaf: ctx.leaf, callers: ctx.callers})
+	return r.assignedShape(elem, rhs, line, line, 0, caller, pr, baseDir, tr, lookupCtx{depth: ctx.depth + 1, leaf: ctx.leaf, callers: ctx.callers})
 }
 
 // elementWrites are the plain writes (`=`) of base[ key ] on lines before

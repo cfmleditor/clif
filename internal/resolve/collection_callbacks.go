@@ -93,12 +93,16 @@ func (r *Resolver) queriedEntityElement(arguments, baseDir string) string {
 // from a callback method name alone. Erased array items and struct values remain
 // unknown; ORM element metadata can establish an array item independently.
 func (r *Resolver) collectionCallbackElement(provider *parser.CallSite, closure *closureSpan, parameter int, pr *parser.ParseResult, baseDir string, ctx lookupCtx) string {
-	if provider.Variable == "" && len(provider.Chain) == 0 {
+	if provider.Variable == "" && len(provider.Chain) == 0 && provider.Component != "$any" {
 		return r.globalCollectionCallbackElement(provider, closure, parameter, pr, baseDir)
 	}
 
+	reduce := false
+
 	switch strings.ToLower(provider.FuncName) {
 	case "each", "filter", "map", "some", "every":
+	case "reduce", "reduceright":
+		reduce = true
 	default:
 		return ""
 	}
@@ -113,15 +117,45 @@ func (r *Resolver) collectionCallbackElement(provider *parser.CallSite, closure 
 		return ""
 	}
 
-	if parameter == 0 || parameter == 1 {
+	expression := ""
+	if provider.HasSpan {
+		expression = receiverExprBeforeDot(r.owner().fileTokens(pr), pr.Content, int(provider.StartByte))
+	}
+
+	if expression == "" && provider.Variable != "" {
+		expression = callbackCollectionExpression(provider)
+	}
+
+	beforeByte := 0
+	if provider.HasSpan {
+		beforeByte = int(provider.StartByte)
+	}
+
+	if reduce {
+		if expression != "" && r.isCustomCollectionMethod(expression, provider.FuncName, int(provider.Line), provider.Caller, pr, baseDir, "", ctx.depth) {
+			return ""
+		}
+
+		if parameter == 0 {
+			return r.reduceInitialFromPieces(pieces, 1, provider.Line, beforeByte, provider.Caller, pr, baseDir, ctx.depth)
+		}
+	}
+
+	// In reduce(cb, init), parameter 0 is the accumulator, shifting the
+	// collection item/key/value/index/collection parameters right by one.
+	elemParam := parameter
+	if reduce {
+		elemParam = parameter - 1
+	}
+
+	if (elemParam == 0 || elemParam == 1) && expression != "" {
 		start := 0
 		if scope, ok := enclosingScope(pr, provider.Line); ok {
 			start = scope.Start
 		}
 
-		expression := callbackCollectionExpression(provider)
-		if parameter == 0 {
-			if element := r.elementOf(expression, int(provider.Line), start, provider.Caller, pr, baseDir, 0, ""); element != "" {
+		if elemParam == 0 {
+			if element := r.elementOfAt(expression, int(provider.Line), start, beforeByte, provider.Caller, pr, baseDir, 0, ""); element != "" {
 				return element
 			}
 		} else if value := r.structCollectionValue(expression, int(provider.Line), start, provider.Caller, pr, baseDir, 0, ""); value != "" {
@@ -129,6 +163,10 @@ func (r *Resolver) collectionCallbackElement(provider *parser.CallSite, closure 
 		} else if value := r.localStructMapElement(expression, provider.Caller, pr, baseDir, 0); value != "" {
 			return value
 		}
+	}
+
+	if provider.Variable == "" {
+		return ""
 	}
 
 	// A guessed collection family cannot establish callback ownership: a guessed
@@ -149,7 +187,7 @@ func (r *Resolver) collectionCallbackElement(provider *parser.CallSite, closure 
 		return ""
 	}
 
-	return nativeCallbackParameter(component, parameter)
+	return nativeCallbackParameter(component, elemParam)
 }
 
 func nativeCallbackParameter(component string, parameter int) string {
@@ -191,7 +229,9 @@ func (r *Resolver) globalCollectionCallbackElement(provider *parser.CallSite, cl
 	}
 
 	family := collectionBuiltin(provider.FuncName)
-	if family == "" {
+	reduce := isGlobalReduceBuiltin(provider.FuncName)
+
+	if family == "" && !reduce {
 		return ""
 	}
 
@@ -205,16 +245,30 @@ func (r *Resolver) globalCollectionCallbackElement(provider *parser.CallSite, cl
 		return ""
 	}
 
-	if family == "array" && parameter == 0 {
+	beforeByte := 0
+	if provider.HasSpan {
+		beforeByte = int(provider.StartByte)
+	}
+
+	if reduce && parameter == 0 {
+		return r.reduceInitialFromPieces(pieces, 2, provider.Line, beforeByte, provider.Caller, pr, baseDir, 0)
+	}
+
+	elemParam := parameter
+	if reduce {
+		elemParam = parameter - 1
+	}
+
+	if family == "array" && elemParam == 0 {
 		start := 0
 		if scope, ok := enclosingScope(pr, provider.Line); ok {
 			start = scope.Start
 		}
 
-		return r.elementOf(producerText(pieces[0]), int(provider.Line), start, provider.Caller, pr, baseDir, 0, "")
+		return r.elementOfAt(producerText(pieces[0]), int(provider.Line), start, beforeByte, provider.Caller, pr, baseDir, 0, "")
 	}
 
-	if family == "struct" && parameter == 1 {
+	if family == "struct" && elemParam == 1 {
 		start := 0
 		if scope, ok := enclosingScope(pr, provider.Line); ok {
 			start = scope.Start
@@ -223,7 +277,11 @@ func (r *Resolver) globalCollectionCallbackElement(provider *parser.CallSite, cl
 		return r.structCollectionValue(producerText(pieces[0]), int(provider.Line), start, provider.Caller, pr, baseDir, 0, "")
 	}
 
-	return nativeCallbackParameter(nativetype.Type(family), parameter)
+	if family == "" {
+		return ""
+	}
+
+	return nativeCallbackParameter(nativetype.Type(family), elemParam)
 }
 
 func collectionBuiltin(name string) string {
@@ -231,7 +289,7 @@ func collectionBuiltin(name string) string {
 	for _, family := range []string{"array", "struct", "query"} {
 		if method, ok := strings.CutPrefix(name, family); ok {
 			switch method {
-			case "each", "filter", "map", "some", "every":
+			case "each", "filter", "map", "some", "every", "reduce", "reduceright":
 				return family
 			}
 		}

@@ -170,6 +170,34 @@ func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSi
 		return unresolved, true
 	}
 
+	if isGlobalReduceBuiltin(first) {
+		beforeByte := 0
+		if call.HasSpan {
+			beforeByte = int(call.StartByte)
+		}
+
+		args := ""
+		if _, parsed, ok := callChain(expression); ok && len(parsed) == 1 {
+			args = parsed[0].args
+		} else if call.HasSpan {
+			if recvExpr := receiverExprBeforeDot(r.owner().fileTokens(pr), pr.Content, int(call.StartByte)); recvExpr != "" {
+				if _, parsed, ok := callChain(recvExpr); ok && len(parsed) >= 1 && strings.EqualFold(parsed[0].name, first) {
+					args = parsed[0].args
+				}
+			}
+		}
+
+		if ret := r.reduceInitialComponent(args, 2, call.Line, beforeByte, call.Caller, pr, baseDir, 0); ret != "" {
+			tr.addf("%q returns %q from its initial value", first, ret)
+
+			rest := *call
+			rest.Chain = call.Chain[1:]
+			rest.Component = ret
+
+			return r.canResolveCall(&rest, pr, baseDir, tr), true
+		}
+	}
+
 	if docs.IsBuiltinFunction(first) {
 		tr.addf("%q is a built-in function — the chain on what it returns is dynamic", first)
 		tr.hit(TargetDynamic, "", nil)

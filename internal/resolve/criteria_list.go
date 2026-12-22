@@ -137,14 +137,14 @@ func lastCallOpen(expr []parser.Token) int {
 // something other than the entity: structs, a projection's columns, a stream.
 var criteriaReshapes = []string{"asStruct", "asStream", "projection", "createSubcriteria"}
 
-// chainElement is what each element of a chain of calls holds: a criteria
+// chainElementAt is what each element of a chain of calls holds: a criteria
 // query's entity, else what the chain's own collection holds.
-func (r *Resolver) chainElement(receiver string, calls []chainCall, header, start int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
+func (r *Resolver) chainElementAt(receiver string, calls []chainCall, header, start, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
 	if comp := r.criteriaChainElement(receiver, calls, header, caller, pr, baseDir, depth, leaf); comp != "" {
 		return comp
 	}
 
-	return r.collectionExpressionElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
+	return r.collectionExpressionElementAt(receiver, calls, header, start, beforeByte, caller, pr, baseDir, depth, leaf)
 }
 
 // criteriaChainElement is the entity each element of an inline criteria query

@@ -118,3 +118,74 @@ func (r *Resolver) localAssignmentIn(pr *parser.ParseResult, name string, start,
 
 	return rhs, ok
 }
+
+// localAssignmentBefore finds the last assignment to name from line start up to
+// beforeByte (when beforeByte > 0, including earlier statements on line header),
+// or before line header when beforeByte <= 0. It returns the RHS, assignment
+// line, assignment start byte, assignment value end byte, and ok.
+func (r *Resolver) localAssignmentBefore(pr *parser.ParseResult, name string, start, header, beforeByte int) (rhs string, line, atByte, valueEnd int, ok bool) {
+	if beforeByte <= 0 {
+		a, val, found := lastAssignmentNamed(pr, name, start, header)
+		if !found {
+			return "", 0, 0, 0, false
+		}
+
+		return val, a.Line, a.At, a.Value[1], true
+	}
+
+	as := pr.Assignments()
+	start = max(start, 0)
+	after := sort.Search(len(as), func(i int) bool { return as[i].Line > header })
+
+	naming := assignmentsNaming(pr, name)
+	n, _ := slices.BinarySearch(naming, after)
+
+	for _, i := range slices.Backward(naming[:n]) {
+		a := &as[i]
+		if a.Line < start {
+			break
+		}
+
+		if a.Line == header && (a.At >= beforeByte || a.Value[1] > beforeByte) {
+			continue
+		}
+
+		if !assignsName(a, pr.Content, name) {
+			continue
+		}
+
+		if a.Local && r.assignmentEscapesClosure(pr, a.At, beforeByte) {
+			continue
+		}
+
+		if a.Line == header {
+			val := a.ValueLine(pr.Content, beforeByte)
+			if parens, _, _ := parser.OpenGroups(val); parens != 0 {
+				return "", 0, 0, 0, false
+			}
+
+			return val, a.Line, a.At, a.Value[1], true
+		}
+
+		_, val, found := assignmentValue(a, pr.Content, header)
+		if !found {
+			return "", 0, 0, 0, false
+		}
+
+		return val, a.Line, a.At, a.Value[1], true
+	}
+
+	return "", 0, 0, 0, false
+}
+
+// assignmentEscapesClosure reports whether assignAt sits inside a closure that
+// does not contain useAt.
+func (r *Resolver) assignmentEscapesClosure(pr *parser.ParseResult, assignAt, useAt int) bool {
+	for c := range r.closuresHolding(pr, assignAt) {
+		if useAt < c.from || useAt >= c.to {
+			return true
+		}
+	}
+
+	return false
+}

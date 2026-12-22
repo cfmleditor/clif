@@ -45,6 +45,10 @@ func (r *Resolver) guardedReceiver(variable string, pr *parser.ParseResult, base
 			continue
 		}
 
+		if guard.condTo > guard.condFrom && !guardValueStable(pr.Content, guard.condFrom, guard.condTo, name) {
+			continue
+		}
+
 		if r.bareFunc("isInstanceOf", pr, baseDir, ctx.call.Caller) != nil {
 			return ""
 		}
@@ -116,6 +120,7 @@ func guardValueStableDepth(content string, from, to int, name string, depth int)
 type receiverTypeGuard struct {
 	variable, component string
 	from, to            int
+	condFrom, condTo    int
 }
 
 func receiverTypeGuards(tokens []parser.Token) []receiverTypeGuard {
@@ -160,7 +165,9 @@ func receiverTypeGuards(tokens []parser.Token) []receiverTypeGuard {
 		}
 
 		end, checks := positiveGuardConjuncts(tokens, start, delimiter)
-		if end < 0 {
+		if end < 0 || len(checks) == 0 {
+			result = append(result, negativeReceiverTypeGuards(tokens, i, start, delimiter, script)...)
+
 			continue
 		}
 
@@ -187,7 +194,7 @@ func receiverTypeGuards(tokens []parser.Token) []receiverTypeGuard {
 
 			from := tokens[checkEnd-1].Offset + 1
 			if to > from {
-				result = append(result, receiverTypeGuard{variable, comp, from, to})
+				result = append(result, receiverTypeGuard{variable: variable, component: comp, from: from, to: to})
 			}
 		}
 	}

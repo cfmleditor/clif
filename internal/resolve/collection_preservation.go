@@ -12,7 +12,7 @@ import (
 // Preservation follows the complete expression, never a regex prefix. The
 // source must already have a collection element contract. Map, erased returns,
 // properties, and unrecognized operations do not preserve that contract.
-func (r *Resolver) collectionExpressionElement(receiver string, calls []chainCall, header, start int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
+func (r *Resolver) collectionExpressionElementAt(receiver string, calls []chainCall, header, start, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
 	last := calls[len(calls)-1]
 	if strings.EqualFold(last.name, "valueArray") && strings.TrimSpace(last.args) == "" {
 		return r.structCollectionValue(collectionExpression(receiver, calls[:len(calls)-1]), header, start, caller, pr, baseDir, depth+1, leaf)
@@ -23,7 +23,18 @@ func (r *Resolver) collectionExpressionElement(receiver string, calls []chainCal
 	}
 
 	if preservesArrayElements(last.name) && (receiver != "" || len(calls) > 1) {
-		return r.elementOf(collectionExpression(receiver, calls[:len(calls)-1]), header, start, caller, pr, baseDir, depth+1, leaf)
+		return r.elementOfAt(collectionExpression(receiver, calls[:len(calls)-1]), header, start, beforeByte, caller, pr, baseDir, depth+1, leaf)
+	}
+
+	if strings.EqualFold(last.name, "map") && (receiver != "" || len(calls) > 1) {
+		prefix := collectionExpression(receiver, calls[:len(calls)-1])
+		if !r.isCustomCollectionMethod(prefix, "map", header, caller, pr, baseDir, leaf, depth) {
+			if r.isKnownStructReceiver(prefix, header, caller, pr, baseDir, leaf, depth) {
+				return ""
+			}
+
+			return r.mapCallbackElement(last.args, 0, header, caller, pr, baseDir, depth)
+		}
 	}
 
 	// A chain the receiver runs — receiver.hop1().hop2() — walks its earlier
@@ -56,30 +67,8 @@ func (r *Resolver) collectionExpressionElement(receiver string, calls []chainCal
 
 	self := fileuri.Path(pr.URI)
 	if receiver == "" && !pr.Declares(last.name) && r.ResolveFunc(self, last.name, baseDir) == nil {
-		if strings.EqualFold(last.name, "structValueArray") {
-			pieces := producerSplit(producerTokens(last.args))
-			if len(pieces) == 1 {
-				return r.structCollectionValue(producerText(pieces[0]), header, start, caller, pr, baseDir, depth+1, leaf)
-			}
-		}
-
-		if strings.EqualFold(last.name, "structKeyArray") && strings.TrimSpace(last.args) != "" && len(producerSplit(producerTokens(last.args))) == 1 {
-			return nativetype.Type("string")
-		}
-
-		if strings.EqualFold(last.name, "entityLoad") {
-			return r.loadedEntityElement(last.args, baseDir)
-		}
-
-		if strings.EqualFold(last.name, "ormExecuteQuery") {
-			return r.queriedEntityElement(last.args, baseDir)
-		}
-
-		if globalPreservesArrayElements(last.name) {
-			pieces := producerSplit(producerTokens(last.args))
-			if len(pieces) > 0 {
-				return r.elementOf(producerText(pieces[0]), header, start, caller, pr, baseDir, depth+1, leaf)
-			}
+		if elem, handled := r.globalCollectionElement(last, header, start, beforeByte, caller, pr, baseDir, depth, leaf); handled {
+			return elem
 		}
 	}
 
@@ -114,6 +103,35 @@ func (r *Resolver) collectionExpressionElement(receiver string, calls []chainCal
 	return r.methodElement(target, last.name, last.args, baseDir, depth)
 }
 
+func (r *Resolver) globalCollectionElement(last chainCall, header, start, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) (string, bool) {
+	switch strings.ToLower(last.name) {
+	case "structvaluearray":
+		pieces := producerSplit(producerTokens(last.args))
+		if len(pieces) == 1 {
+			return r.structCollectionValue(producerText(pieces[0]), header, start, caller, pr, baseDir, depth+1, leaf), true
+		}
+	case "structkeyarray":
+		if strings.TrimSpace(last.args) != "" && len(producerSplit(producerTokens(last.args))) == 1 {
+			return nativetype.Type("string"), true
+		}
+	case "entityload":
+		return r.loadedEntityElement(last.args, baseDir), true
+	case "ormexecutequery":
+		return r.queriedEntityElement(last.args, baseDir), true
+	case "arraymap":
+		return r.mapCallbackElement(last.args, 1, header, caller, pr, baseDir, depth), true
+	default:
+		if globalPreservesArrayElements(last.name) {
+			pieces := producerSplit(producerTokens(last.args))
+			if len(pieces) > 0 {
+				return r.elementOfAt(producerText(pieces[0]), header, start, beforeByte, caller, pr, baseDir, depth+1, leaf), true
+			}
+		}
+	}
+
+	return "", false
+}
+
 func (r *Resolver) structCollectionValue(expression string, header, start int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
 	if depth > maxElementHops || expression == "" {
 		return ""
@@ -134,9 +152,34 @@ func (r *Resolver) structCollectionValue(expression string, header, start int, c
 		return ""
 	}
 
+	last := calls[len(calls)-1]
+	if preservesStructValues(last.name) && (receiver != "" || len(calls) > 1) {
+		return r.structCollectionValue(collectionExpression(receiver, calls[:len(calls)-1]), header, start, caller, pr, baseDir, depth+1, leaf)
+	}
+
+	if strings.EqualFold(last.name, "map") && (receiver != "" || len(calls) > 1) {
+		prefix := collectionExpression(receiver, calls[:len(calls)-1])
+		if r.isKnownStructReceiver(prefix, header, caller, pr, baseDir, leaf, depth) {
+			return r.mapCallbackElement(last.args, 0, header, caller, pr, baseDir, depth)
+		}
+	}
+
+	if receiver == "" && len(calls) == 1 && !pr.Declares(last.name) && r.ResolveFunc(fileuri.Path(pr.URI), last.name, baseDir) == nil {
+		if strings.EqualFold(last.name, "structMap") {
+			return r.mapCallbackElement(last.args, 1, header, caller, pr, baseDir, depth)
+		}
+
+		if globalPreservesStructValues(last.name) {
+			pieces := producerSplit(producerTokens(last.args))
+			if len(pieces) > 0 {
+				return r.structCollectionValue(producerText(pieces[0]), header, start, caller, pr, baseDir, depth+1, leaf)
+			}
+		}
+	}
+
 	comp := r.collectionExpressionComponent(receiver, calls[:len(calls)-1], header, caller, pr, baseDir, leaf)
 
-	fd := r.ResolveFunc(comp, calls[len(calls)-1].name, baseDir)
+	fd := r.ResolveFunc(comp, last.name, baseDir)
 	if fd == nil || fd.CollectionValues == nil {
 		return ""
 	}

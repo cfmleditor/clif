@@ -514,6 +514,12 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 	// resolution; the parse records its own (ParseResult.IsSoftComponent).
 	softComp := ""
 
+	if comp == "$any" && variable == "" && call.HasSpan {
+		if refined := r.literalCallReceiverComponent(call, pr, baseDir, tr); refined != "" {
+			comp = refined
+		}
+	}
+
 	if comp != "" {
 		tr.addf("call.Component already set to %q (resolved earlier via chained new/createObject)", comp)
 	}
@@ -581,6 +587,12 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 	// call (e.g. "kpg.generateKeyPair().getPublic().getParams()" — comp here is
 	// kpg's own component; call.Chain lists "generateKeyPair", "getPublic", each
 	// needing its own declared return type applied before checking funcName below).
+	if comp == "" && len(call.Chain) > 0 && call.HasSpan {
+		if reason, handled := r.resolveReduceChain(call, pr, baseDir, tr); handled {
+			return reason
+		}
+	}
+
 	if comp != "" && comp != "$any" {
 		var (
 			reason string

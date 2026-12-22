@@ -3,7 +3,6 @@ package resolve
 import (
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
@@ -294,13 +293,12 @@ func (r *Resolver) walkHops(comp, softComp string, call *parser.CallSite, pr *pa
 		}
 
 		if strings.HasPrefix(comp, "$builtin.") {
-			ret, ok := docs.LookupBuiltinMethodReturn(comp, hop)
-			if !ok {
-				return comp, softComp, "method '" + hop + "' not found on builtin " + comp[9:] + " (chain to '" + funcName + "')", true
+			next, reason, done := r.builtinHopReturn(comp, hop, i, call, pr, baseDir, tr)
+			if done {
+				return comp, softComp, reason, true
 			}
 
-			tr.addf("native chain hop %q on %q returns %q", hop, comp, ret)
-			comp = ret
+			comp = next
 
 			continue
 		}
