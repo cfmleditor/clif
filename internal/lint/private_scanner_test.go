@@ -55,6 +55,7 @@ var readsSource = map[string]string{
 	"splitStructEntry":           "Not yet moved: its own reading of the strings in one expression.",
 	"blankCFML":                  "Only asks whether there is a comment to blank.",
 	"blankHTMLBetween":           "Only asks whether a comment starts here; the parser reads where it ends.",
+	"hashed":                     "Only asks whether the text holds a comment or a #.",
 	"opaqueOver":                 "Asks whether a quote of a markup line opens a string, which the parser leaves to its caller.",
 }
 

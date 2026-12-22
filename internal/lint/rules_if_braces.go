@@ -28,7 +28,7 @@ func checkIfWithoutBraces(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		toks := scanCFMLScriptTokens(r.Text)
+		toks := fc.tokens.hashed(r.Text)
 
 		for i := range toks {
 			kw := toks[i]

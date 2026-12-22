@@ -10,13 +10,14 @@ import (
 	"strings"
 	"sync"
 
+	sitter "github.com/tree-sitter/go-tree-sitter"
+	"go.lsp.dev/protocol"
+
 	"github.com/cfmleditor/clif/internal/language"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
-	sitter "github.com/tree-sitter/go-tree-sitter"
-	"go.lsp.dev/protocol"
 )
 
 // Engine is a lint backend capable of linting files on disk, in-memory staged
@@ -143,6 +144,8 @@ type FileContext struct {
 	deferPending      bool
 	pendingUnresolved []UnresolvedFinding
 
+	tokens tokenCache
+
 	textOnce sync.Once
 	text     string
 
@@ -192,6 +195,9 @@ type FileContext struct {
 
 	treeOnce sync.Once
 	tree     *sitter.Tree
+
+	scriptTreeOnce sync.Once
+	scriptTree     *sitter.Tree
 }
 
 // CodeCall is one function or method call in CFScript, tag expressions
@@ -224,7 +230,7 @@ func (fc *FileContext) functionScopes() []*funcScopeAnalysis {
 		out := make([]*funcScopeAnalysis, len(spans))
 
 		for i := range spans {
-			out[i] = analyzeFunctionScope(src, &spans[i])
+			out[i] = analyzeFunctionScope(&fc.tokens, src, &spans[i])
 		}
 
 		fc.scopes = out
@@ -247,7 +253,7 @@ func (fc *FileContext) unusedAnalyses() []*unusedFuncAnalysis {
 				continue
 			}
 
-			out = append(out, analyzeFuncUnused(src, sp))
+			out = append(out, analyzeFuncUnused(&fc.tokens, src, sp))
 		}
 
 		fc.unused = out
@@ -290,7 +296,9 @@ func (fc *FileContext) querySyntaxAnalysis() *querySyntaxAnalysis {
 // the result (including FunctionSpans) for rules that inspect function scopes.
 func (fc *FileContext) ParseResult() *parser.ParseResult {
 	fc.parseOnce.Do(func() {
-		fc.parsed = parser.Parse(cfpath.ToURI(fc.Path), fc.Text())
+		// KeepVars: several rules read AllVars, which parses the file again
+		// when the first parse did not keep them.
+		fc.parsed = parser.ParseWithOptions(cfpath.ToURI(fc.Path), fc.Text(), &parser.ParseOptions{KeepVars: true})
 	})
 
 	return fc.parsed
@@ -456,11 +464,27 @@ func (fc *FileContext) Tree() *sitter.Tree {
 	return fc.tree
 }
 
+// ScriptTree is Content parsed as CFScript throughout, for a file IsScript says
+// is script: the CFML grammar holds one as a single piece of text. Callers must
+// not Close it, as with Tree.
+func (fc *FileContext) ScriptTree() *sitter.Tree {
+	fc.scriptTreeOnce.Do(func() {
+		fc.scriptTree = language.Parse(language.CFScript, fc.Content, nil)
+	})
+
+	return fc.scriptTree
+}
+
 // Close releases any native resources held by the FileContext (such as the
 // tree-sitter CST).
 func (fc *FileContext) Close() {
 	if fc.tree != nil {
 		fc.tree.Close()
 		fc.tree = nil
+	}
+
+	if fc.scriptTree != nil {
+		fc.scriptTree.Close()
+		fc.scriptTree = nil
 	}
 }

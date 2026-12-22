@@ -1156,7 +1156,7 @@ func scriptBlockSegments(fc *FileContext) segments {
 
 		var opens []int
 
-		for _, t := range scanCFMLScriptTokens(r.Text) {
+		for _, t := range fc.tokens.hashed(r.Text) {
 			switch t.Kind {
 			case parser.TokLBrace:
 				opens = append(opens, r.Offset+t.Offset)

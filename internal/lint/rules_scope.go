@@ -90,6 +90,7 @@ func namesVariable(toks []parser.Token, idx int, isFor bool) bool {
 }
 
 type funcScopeAnalysis struct {
+	tokens          *tokenCache // nil reads each text itself
 	funcName        string
 	localModeModern bool
 	params          map[string]bool
@@ -193,8 +194,9 @@ func isIdentChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-func analyzeFunctionScope(content string, span *parser.FunctionSpan) *funcScopeAnalysis {
+func analyzeFunctionScope(tokens *tokenCache, content string, span *parser.FunctionSpan) *funcScopeAnalysis {
 	a := &funcScopeAnalysis{
+		tokens:          tokens,
 		funcName:        span.Name,
 		localModeModern: span.Start >= 0 && span.Body > span.Start && hasModernLocalMode(content[span.Start:span.Body]),
 		params:          make(map[string]bool),
@@ -513,7 +515,7 @@ func scanScriptBodyScope(text string, baseOffset int, a *funcScopeAnalysis) {
 }
 
 func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis, initClosureDepth int) {
-	toks := scanCFMLScriptTokens(text)
+	toks := a.tokens.hashed(text)
 
 	var (
 		blocks              = blockStack{parenBase: []int{0}}
@@ -876,14 +878,7 @@ func tokAt(toks []parser.Token, i int) parser.Token {
 // (e.g. `"#result[i]["item#j#_desc"]#"`) as single TokString tokens.
 func scanCFMLScriptTokens(text string) []parser.Token {
 	if !strings.ContainsRune(text, '#') && !strings.Contains(text, "<!---") {
-		sc := parser.NewSourceScanner(text)
-
-		var toks []parser.Token
-		for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; t = sc.NextSkipComments() {
-			toks = append(toks, t)
-		}
-
-		return toks
+		return sourceTokens(text)
 	}
 
 	var toks []parser.Token
@@ -1395,6 +1390,7 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 	src := fc.Text()
 	a := &funcScopeAnalysis{
+		tokens:      &fc.tokens,
 		tagPrefixes: importedTagPrefixes(fc, src),
 		params:      make(map[string]bool),
 		vars:        make(map[string]int),

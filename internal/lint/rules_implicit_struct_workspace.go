@@ -164,8 +164,8 @@ func collectTemplateInitVars(fc *FileContext) map[string]bool {
 	}
 
 	for _, pc := range pieces {
-		collectScopeAssigns(pc.text, out)
-		collectBareAssigns(pc.text, out)
+		collectScopeAssigns(&fc.tokens, pc.text, out)
+		collectBareAssigns(&fc.tokens, pc.text, out)
 	}
 
 	return out
@@ -174,13 +174,8 @@ func collectTemplateInitVars(fc *FileContext) map[string]bool {
 // collectBareAssigns records each name text assigns directly and unscoped
 // (`x = ...`, `var x = ...`), which a template's code puts in the scope of
 // whatever includes it.
-func collectBareAssigns(text string, dst map[string]bool) {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-	for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; t = sc.NextSkipComments() {
-		toks = append(toks, t)
-	}
+func collectBareAssigns(tokens *tokenCache, text string, dst map[string]bool) {
+	toks := tokens.of(text)
 
 	for i := range toks {
 		if toks[i].Kind != parser.TokIdent || (i > 0 && toks[i-1].Kind == parser.TokDot) {

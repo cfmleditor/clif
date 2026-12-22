@@ -324,6 +324,21 @@ is parsed twice.
 
 **Test:** `TestParseErrorIgnoresHTML`.
 
+## PARSE_ERROR reads CFScript
+
+**Decision:** each CFScript part of a file (a `<cfscript>` body, a script
+component) is parsed with the CFScript grammar and its errors are reported,
+as `clif scan` does.
+
+**Why:** the CFML grammar holds script as plain text, so `x = = 1;` in a
+script component was reported by CFLint and not natively. On MasaCMS,
+ContentBox, Wheels, FW/1, ColdBox and TestBox it adds errors in two files
+only (a missing comma, and a code template with placeholders). It costs a
+parse of the script by the CFScript grammar (`FileContext.ScriptTree`, shared
+with the taint rules), a fifth of a lint's CPU over four of them.
+
+**Test:** `TestParseErrorReadsScript`.
+
 ## PARSE_ERROR names a stray control character
 
 **Decision:** when a file with a parse error holds a NUL or another stray

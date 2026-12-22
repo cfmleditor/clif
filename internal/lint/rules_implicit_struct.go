@@ -209,7 +209,7 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 		copiesArgs := false
 
 		for _, pc := range pieces {
-			if collectScopeAssigns(pc.text, vars) {
+			if collectScopeAssigns(&fc.tokens, pc.text, vars) {
 				copiesArgs = true
 			}
 		}
@@ -238,14 +238,8 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 // variables or this scope (`variables.x = ...`, not `variables.x.y = ...`),
 // and reports whether text copies the arguments scope into the variables
 // scope: `variables[k] = arguments[k]` or `structAppend(variables, arguments)`.
-func collectScopeAssigns(text string, dst map[string]bool) (copiesArgs bool) {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-
-	for tok := sc.NextSkipComments(); tok.Kind != parser.TokEOF; tok = sc.NextSkipComments() {
-		toks = append(toks, tok)
-	}
+func collectScopeAssigns(tokens *tokenCache, text string, dst map[string]bool) (copiesArgs bool) {
+	toks := tokens.of(text)
 
 	is := func(i int, kind parser.TokenKind, word string) bool {
 		return i < len(toks) && toks[i].Kind == kind && (word == "" || strings.EqualFold(toks[i].Value, word))
@@ -348,18 +342,7 @@ func recordParamRoot(raw string, dst map[string]bool) {
 }
 
 func scanImplicitStructScript(fc *FileContext, text string, baseOffset int, funcName string, initialized, reported map[string]bool) []report.Issue {
-	sc := parser.NewSourceScanner(text)
-
-	var toks []parser.Token
-
-	for {
-		tok := sc.NextSkipComments()
-		if tok.Kind == parser.TokEOF {
-			break
-		}
-
-		toks = append(toks, tok)
-	}
+	toks := fc.tokens.of(text)
 
 	var out []report.Issue
 

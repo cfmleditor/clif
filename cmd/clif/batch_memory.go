@@ -24,6 +24,13 @@ import (
 // paying only where the memory is short. GOGC or GOMEMLIMIT, when set, say
 // what the user wants instead.
 //
+// Nor is the target raised for a small heap. Under the default, a lint of 700
+// to 900 files collects 60 times, and a floor under which nothing is collected
+// (64MB or 128MB of ballast) saved 5 to 20% of its time and of an `unresolved`
+// scan's, for 40 to 130MB more peak memory on runs that otherwise peak at 140
+// to 260MB. Not done, by decision: memory is kept low, and speed is looked for
+// in allocating less (lint's tokenCache), which costs far less of it.
+//
 // The batch file cache is sized the same way (vfs.SetContentBudget): a
 // sixty-fourth of the machine's memory, from 64MB to 256MB, so 16GB and up
 // holds the whole of acmeweb's 141MB of source.

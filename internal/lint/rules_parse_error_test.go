@@ -52,3 +52,35 @@ func TestParseErrorIgnoresHTML(t *testing.T) {
 		}
 	}
 }
+
+// CFScript is text to the CFML grammar, so a mistake in it was not reported.
+func TestParseErrorReadsScript(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, src string
+		line            int // 0 for none
+	}{
+		{"a script component", "a.cfc", "component {\n\tfunction a() {\n\t\tx = = 1;\n\t}\n}\n", 3},
+		{"a cfscript block", "a.cfm", "<p>a</p>\n<cfscript>\nx = 1;\nif (a { b(; }\n</cfscript>\n", 4},
+		{"beside HTML that fails", "a.cfm", "<p cl<ass=\"x\">\n<cfscript>\nx = = 1;\n</cfscript>\n", 3},
+		{"a tag component's method", "a.cfc", "<cfcomponent>\n<cffunction name=\"a\">\n<cfscript>\nreturn (;\n</cfscript>\n</cffunction>\n</cfcomponent>\n", 4},
+		{"in a comment", "a.cfc", "component {\n\t// x = = 1;\n\t/* y = = 2; */\n}\n", 0},
+		{"a comparison", "a.cfm", "<cfscript>\nif (a < b && c > d) { x = \"<p cl<ass>\"; }\n</cfscript>\n", 0},
+	} {
+		got := runNativeRuleIssues(t, tc.path, "PARSE_ERROR", tc.src)
+
+		switch {
+		case tc.line == 0 && len(got) != 0:
+			t.Errorf("%s: %v, want none", tc.name, got)
+		case tc.line > 0 && (len(got) == 0 || got[0].Locations[0].Line != tc.line):
+			t.Errorf("%s: %v, want an error on line %d", tc.name, got, tc.line)
+		}
+	}
+
+	// The runner skips .cfs files; the rule reads one as the script it is.
+	fc := &FileContext{Path: "a.cfs", Content: []byte("x = 1;\ny = = 2;\n")}
+	defer fc.Close()
+
+	if got := checkParseError(fc); len(got) != 1 || got[0].Locations[0].Line != 2 {
+		t.Errorf("a .cfs file: %v, want one error on line 2", got)
+	}
+}
