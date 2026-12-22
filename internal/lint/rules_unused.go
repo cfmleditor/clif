@@ -124,7 +124,9 @@ func analyzeFuncUnused(src string, sp *parser.FunctionSpan) *unusedFuncAnalysis 
 			if r.Kind == parser.RegionScript {
 				scanScriptForUnused(r.Text, r.Offset, a)
 			} else {
-				scanHashInterpolationsForUnused(r.Text, a)
+				forEachMarkupPart(r.Text, func(part string, _ int) {
+					scanHashInterpolationsForUnused(part, a)
+				})
 			}
 		}
 
@@ -210,8 +212,8 @@ func collectUnusedScriptParams(paramsText string, baseOffset int, a *unusedFuncA
 
 func (a *unusedFuncAnalysis) addLocal(name string, offset int) {
 	low := strings.ToLower(name)
-	if low == "" || low == "local" || a.localSeen[low] {
-		return
+	if low == "" || low == "local" || strings.Contains(low, "#") || a.localSeen[low] {
+		return // a name with #...# in it is only known when it runs
 	}
 
 	a.localSeen[low] = true
@@ -404,6 +406,22 @@ func scanScriptTagCallForUnused(toks []parser.Token, startIdx, baseOffset int, a
 		default:
 		}
 	}
+}
+
+// forEachMarkupPart gives fn the markup in text in parts, comments blanked,
+// each starting at a tag whose body the engine reads #...# in, or at its end.
+// A # is only a character elsewhere (`<a href="#top">`), and in a comment, so
+// one there must not pair with the first # of an expression further on.
+func forEachMarkupPart(text string, fn func(part string, off int)) {
+	text = parser.BlankCFMLComments(text)
+	start := 0
+
+	for _, tag := range parser.CFTags(text, "cfoutput", "cfquery", "cfmail") {
+		fn(text[start:tag.Start], start)
+		start = tag.Start
+	}
+
+	fn(text[start:], start)
 }
 
 func scanHashInterpolationsForUnused(text string, a *unusedFuncAnalysis) {

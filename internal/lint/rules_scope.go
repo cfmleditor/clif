@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
@@ -138,7 +139,12 @@ var scriptTagOutputAttrs = map[string]map[string]bool{
 	"cfpop":         {"name": true},
 	"cfimap":        {"name": true},
 	"cfregistry":    {"variable": true, "name": true},
-	"cfzip":         {"name": true},
+	"cfzip":         {"name": true, "variable": true},
+	"cfexecute":     {"variable": true, "errorvariable": true},
+	"cfdbinfo":      {"name": true},
+	"cfobject":      {"name": true},
+	"cfdocument":    {"name": true},
+	"cfprocparam":   {"variable": true},
 	"cfspreadsheet": {"query": true, "name": true},
 	"cfcollection":  {"name": true},
 }
@@ -148,6 +154,7 @@ var outputBindingTagNames = []string{
 	"cfdirectory", "cfprocresult", "cfstoredproc", "cfinvoke",
 	"cfwddx", "cfxml", "cfpdf", "cfimage", "cfldap", "cfsearch",
 	"cfpop", "cfimap", "cfregistry", "cfzip", "cfspreadsheet", "cfcollection",
+	"cfexecute", "cfdbinfo", "cfobject", "cfdocument", "cfprocparam",
 }
 
 func hasModernLocalMode(header string) bool {
@@ -480,6 +487,27 @@ var scriptTagStmtKeywords = map[string]bool{
 	"report": true, "print": true, "presentation": true, "sharepoint": true, "loop": true,
 }
 
+// opensScriptTagStmt reports whether low, a word followed by a name and an
+// equals sign, opens a tag written as a statement: `include template="x"`,
+// `zipparam source="y"`. Any documented tag does where a statement starts,
+// which keeps `x = table` with no semicolon, above `n = 1`, two assignments.
+func opensScriptTagStmt(low string, prev parser.Token) bool {
+	if scriptTagStmtKeywords[low] {
+		return true
+	}
+
+	switch prev.Kind {
+	case parser.TokEOF, parser.TokSemicolon, parser.TokLBrace, parser.TokRBrace,
+		parser.TokRParen: // `if (x) httpparam name="a";`
+	default:
+		if !strings.EqualFold(prev.Value, "else") {
+			return false
+		}
+	}
+
+	return low == "include" || !cfmlKeywords[low] && isScriptTagStatement(low)
+}
+
 func scanScriptBodyScope(text string, baseOffset int, a *funcScopeAnalysis) {
 	scanScriptBodyScopeDepth(text, baseOffset, a, 0)
 }
@@ -603,7 +631,7 @@ func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, pre
 	// `application action="update" ...;`.
 	if len(parens) == parenBase && *tagStmtName == "" && prev.Kind != parser.TokDot &&
 		next.Kind == parser.TokIdent && tokAt(toks, idx+2).Kind == parser.TokEquals {
-		if low := strings.ToLower(cur.Value); scriptTagStmtKeywords[low] {
+		if low := strings.ToLower(cur.Value); opensScriptTagStmt(low, prev) {
 			*tagStmtName = "cf" + low
 
 			return true
@@ -1144,7 +1172,12 @@ func skipBracketGroup(toks []parser.Token, start int) int {
 	return -1
 }
 
+// checkMissingVar reports a write to a name the function never declares. One
+// inside a query loop counts too, unless a query in the file names it in its
+// SQL: it may then be the column.
 func checkMissingVar(fc *FileContext) []report.Issue {
+	var columns map[string]bool
+
 	qSpans := queryLoopSpans(fc.Text())
 
 	return checkUnscopedUses(fc, func(a *funcScopeAnalysis) []identUse {
@@ -1157,14 +1190,56 @@ func checkMissingVar(fc *FileContext) []report.Issue {
 		}
 
 		filtered := make([]identUse, 0, len(a.bareWrites))
+
 		for _, u := range a.bareWrites {
-			if !offsetInAnyRange(u.offset, qSpans) {
-				filtered = append(filtered, u)
+			if offsetInAnyRange(u.offset, qSpans) {
+				if columns == nil {
+					columns = sqlWords(fc)
+				}
+
+				if columns[strings.ToLower(u.name)] {
+					continue
+				}
 			}
+
+			filtered = append(filtered, u)
 		}
 
 		return filtered
 	}, "Variable %s is not declared with a var statement.")
+}
+
+// sqlWords is every word, lowercased, in the SQL of the file's <cfquery> tags:
+// their bodies without the CF tags in them.
+func sqlWords(fc *FileContext) map[string]bool {
+	words := make(map[string]bool)
+	start, depth := 0, 0
+
+	add := func(sql string) {
+		for _, w := range strings.FieldsFunc(sql, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
+			words[strings.ToLower(w)] = true
+		}
+	}
+
+	src := fc.BlankedText()
+
+	for _, tag := range fc.Tags() {
+		if depth > 0 && tag.Start > start {
+			add(src[start:tag.Start])
+		}
+
+		start = tag.Start + len(tag.Text())
+
+		if strings.EqualFold(tag.Name, "cfquery") {
+			if tag.Close {
+				depth = 0
+			} else {
+				depth = 1
+			}
+		}
+	}
+
+	return words
 }
 
 func issueInFunc(fc *FileContext, offset int, msg, variable, funcName string) report.Issue {

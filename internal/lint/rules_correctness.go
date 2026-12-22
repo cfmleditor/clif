@@ -467,6 +467,8 @@ func checkQueryNewDatatype(fc *FileContext) []report.Issue {
 
 	var out []report.Issue
 
+	seen := make(map[int]bool) // an expression tag's own #...# is read twice
+
 	scan := func(text string, baseOffset int) {
 		if parser.IndexFold(text, "querynew") < 0 {
 			return
@@ -482,8 +484,9 @@ func checkQueryNewDatatype(fc *FileContext) []report.Issue {
 
 			if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, "querynew") &&
 				prev.Kind != parser.TokDot && next.Kind == parser.TokLParen {
-				if !hasSecondCallArg(sc) {
-					out = append(out, fc.IssueAt(baseOffset+cur.Offset, "QueryNew() should specify column data types as a second argument.", "queryNew"))
+				if off := baseOffset + cur.Offset; !hasSecondCallArg(sc) && !seen[off] {
+					seen[off] = true
+					out = append(out, fc.IssueAt(off, "QueryNew() should specify column data types as a second argument.", "queryNew"))
 				}
 			}
 
@@ -495,10 +498,20 @@ func checkQueryNewDatatype(fc *FileContext) []report.Issue {
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
 			scan(r.Text, r.Offset)
+
+			continue
 		}
+
+		if r.Kind != parser.RegionTag || parser.IndexFold(r.Text, "querynew") < 0 {
+			continue
+		}
+
+		forEachMarkupPart(r.Text, func(part string, partOff int) {
+			forEachHashExpr(part, func(expr string, off int) { scan(expr, r.Offset+partOff+off) })
+		})
 	}
 
-	for _, tag := range fc.Tags("cfset", "cfreturn") {
+	for _, tag := range fc.Tags("cfset", "cfreturn", "cfif", "cfelseif") {
 		if tag.Close {
 			continue
 		}

@@ -40,7 +40,10 @@
 #### Lint
 
 - **`clif lint` skips a binary file.** A zip archive or other binary named `.cfm` or `.cfc` was linted as source: MasaCMS's `theme.zip.cfm` gave 33,304 of its 77,652 findings and more than half of the run's time. A file with a stray NUL byte is still linted, and the NUL reported.
-- **The attributes of a script `loop array=… item=… {` are not reported** as undeclared variables.
+- **The attributes of a tag written as a script statement are not reported** as undeclared variables: `loop array=… item=… {`, `include template=…`, `zipparam`, `httpparam`, `queryparam`, Lucee's `admin` and the rest. Lucee's own source had about 1,840 such findings.
+- **`UNUSED_METHOD_ARGUMENT` and `UNUSED_LOCAL_VARIABLE` are not misled by a stray `#`** in a comment (`<!--- …/page.html#anchor --->`) or a link, which made them report names in use. A name used only in a comment is now reported.
+- **`MISSING_VAR` reports a write inside a query loop**, unless a query in the file names it in its SQL, and the variables `cfzip`, `cfexecute`, `cfdbinfo`, `cfobject`, `cfdocument` and `cfprocparam` write.
+- **`QUERYNEW_DATATYPE` checks every tag**, `<cfparam default="#queryNew('id')#">` among them, not only `<cfset>`, `<cfreturn>` and script.
 - **The query parameter check sees a write through an uppercase scope name** (`VARIABLES.x = …`), which it took for a read.
 - **`clif lint` lists findings in the same order every run.** Findings of one rule at one place could swap, so two reports of the same project differed as text.
 - **A profile of a command that reports findings is written.** With `CLIF_CPUPROFILE`, `CLIF_MEMPROFILE` or `CLIF_TRACE` set, `clif lint`, `check` and others that exit non-zero after finding something, and the server, ended before saving it.
