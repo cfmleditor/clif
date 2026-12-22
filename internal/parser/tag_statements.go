@@ -693,7 +693,7 @@ func (p *tagParser) checkSetRHSStr(rhs, varName string, line int) {
 		if plainName(rhs) && !strings.EqualFold(rhs, varName) {
 			p.pendingCalls = append(p.pendingCalls, pendingCall{
 				varName: varName, baseVar: rhs, alias: true,
-				line: conv.Uint32(line), funcKey: p.inFunc,
+				line: conv.Uint32(line), funcKey: p.inFunc, col: p.column(),
 				refThis: p.refThis, global: p.forceGlobal,
 				baseScope: ReceiverRefScope(rhs),
 				baseLocal: readThroughLocal(rhs) || p.inFunc.in && (p.isVarDeclaredLocal(rootName(rhs)) || p.isArgument(rootName(rhs))),
@@ -978,6 +978,7 @@ func (p *tagParser) methodCallRHS(rhs, baseVar, varName string, line int) {
 		expression: callExpressionAt(NewScanner(rhs[strings.IndexByte(rhs, '('):]), methodForPending),
 		baseVar:    baseVar,
 		line:       conv.Uint32(line),
+		col:        p.column(),
 		funcKey:    p.inFunc,
 		rest:       trailingCalls(rhs),
 		refThis:    p.refThis,
@@ -1026,6 +1027,7 @@ func (p *tagParser) funcCallRHS(rhs string, paren int, varName string, line int)
 		funcName:   funcName,
 		expression: callExpressionAt(NewScanner(rhs[paren:]), funcName),
 		line:       conv.Uint32(line),
+		col:        p.column(),
 		funcKey:    p.inFunc,
 		rest:       trailingCalls(rhs),
 		refThis:    p.refThis,

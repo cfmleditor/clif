@@ -75,7 +75,7 @@ func (r *Resolver) threadAttributeComponent(pr *parser.ParseResult, variable str
 		return ref.Component
 	}
 
-	if ref := fileRefAfterDefault(pr, threadLine, rhs, lookupVar, scope, "", nil); ref != nil {
+	if ref := fileRefAfterDefault(pr, threadLine, rhs, lookupVar, scope, "", nil, nil); ref != nil {
 		return ref.Component
 	}
 

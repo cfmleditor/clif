@@ -350,6 +350,12 @@ type ComponentRef struct {
 	// New factory chains require a concrete result, not dynamic acceptance
 	// when a suffix method has an unknown return.
 	strictChain bool
+	// Col places the assignment on its line: a 1-based byte column past its
+	// target and no later than its statement's end, so of several on one line
+	// the order, and which come before a call, are known. 0 when it is not
+	// known. It is a column, not an offset, so an edit elsewhere
+	// in the file leaves it right.
+	Col uint32
 
 	// ChainBase and ChainMethod record the receiver.method() shape that produced
 	// this ref (e.g. "var x = jss.getInstance()" → ChainBase "jss", ChainMethod

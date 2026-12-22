@@ -62,7 +62,7 @@ func (pr *ParseResult) hasTagRegion() bool {
 	return false
 }
 
-// newlineEndsStatement reports whether t, the token after prev, starts a new
+// NewlineEndsStatement reports whether t, the token after prev, starts a new
 // statement because a line ends between them: CFScript does not need the
 // ";", and ColdBox and cfwheels leave it out throughout, so
 // `services.h = new H( this )` ran on to the next `;` or `}` and its value
@@ -70,7 +70,7 @@ func (pr *ParseResult) hasTagRegion() bool {
 // last token could end an expression and the next line starts with a word
 // that is not an operator. A line ending on an operator, an open bracket or
 // a comma, or a line starting with one, continues the statement.
-func newlineEndsStatement(src string, prev, t Token) bool {
+func NewlineEndsStatement(src string, prev, t Token) bool {
 	if t.Kind != TokIdent || t.Line == prev.Line || classify(t.Value)&wordOperator != 0 {
 		return false
 	}

@@ -448,7 +448,7 @@ the *formatter*, not the parser.
   a keyword is refused before a receiver is read; `TestAnOperatorWordCanNameAReceiver`. So is
   `default`: a switch's label is followed by a colon, and ColdBox's CacheBox report page holds its
   cache in a variable of that name (`default.get( "Test" )`).
-- **A line break ends a statement where CFScript lets it** (`newlineEndsStatement`): when the
+- **A line break ends a statement where CFScript lets it** (`NewlineEndsStatement`): when the
   line's last token could end an expression and the next line starts with a word that is not an
   operator, the folding scan's rule. A collection write's value (`expressionEnds`) and a
   `return` expression (`scriptReturnExpression`, which `TestExpressionEndsMatchScriptReturnExpression`

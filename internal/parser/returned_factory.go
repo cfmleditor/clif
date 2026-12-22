@@ -15,7 +15,7 @@ func scriptReturnExpression(scanner *Scanner) string {
 
 	for {
 		t := sc.NextSkipComments()
-		if t.Kind == TokEOF || depth == 0 && (t.Kind == TokSemicolon || t.Kind == TokRBrace || newlineEndsStatement(sc.src, prev, t)) {
+		if t.Kind == TokEOF || depth == 0 && (t.Kind == TokSemicolon || t.Kind == TokRBrace || NewlineEndsStatement(sc.src, prev, t)) {
 			return strings.TrimSpace(sc.src[start:t.Offset])
 		}
 

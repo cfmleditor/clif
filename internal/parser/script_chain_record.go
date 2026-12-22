@@ -10,6 +10,7 @@ import (
 
 func (p *scriptParser) addRef(ref *ComponentRef) {
 	ref.This = p.refThis
+	ref.Col = p.column(int(ref.Line) - p.baseLine)
 
 	if p.flow != nil && p.inFunc.in {
 		p.flow.note(ref.Variable, ref.Line, p.flow.innermost())
@@ -39,6 +40,29 @@ func (p *scriptParser) noteAssign(name string, line int) {
 		rhs.Kind == TokIdent && (identEq(rhs.Value, "true") || identEq(rhs.Value, "false") || identEq(rhs.Value, "arguments")):
 		p.flow.noteAssign(name, conv.Uint32(p.baseLine+line))
 	}
+}
+
+// maxColumnSearch bounds how far back column looks for the start of a line, so
+// that a minified file does not read its one line again for every assignment.
+const maxColumnSearch = 4096
+
+// column is the scanner's place on line, a line of the region, as
+// ComponentRef.Col states it: 0 when the text is not the file's own, the line
+// starts before the text does, or the scanner has moved on to another line.
+func (p *scriptParser) column(line int) uint32 {
+	pos := min(p.sc.pos, len(p.sc.src))
+	if p.baseOffset < 0 || int(p.sc.line) != line {
+		return 0
+	}
+
+	from := max(pos-maxColumnSearch, 0)
+
+	nl := strings.LastIndexByte(p.sc.src[from:pos], '\n')
+	if nl < 0 && (from > 0 || p.baseOffset > 0) {
+		return 0
+	}
+
+	return conv.Uint32(pos - (from + nl))
 }
 
 func (p *scriptParser) addCall(call *CallSite) {

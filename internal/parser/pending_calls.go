@@ -272,7 +272,7 @@ func (pr *ParseResult) addPendingRef(c *pendingCall, comp string) bool {
 
 	ref := ComponentRef{
 		Variable: c.varName, Component: comp, ChainRest: c.rest,
-		URI: pr.URI, Line: c.line, This: c.refThis, Rebinds: c.rebinds, BaseGuess: c.baseGuess,
+		URI: pr.URI, Line: c.line, This: c.refThis, Rebinds: c.rebinds, BaseGuess: c.baseGuess, Col: c.col,
 		ChainMethod: guessedMethod(c),
 		VisibleFrom: c.visibleFrom, VisibleTo: c.visibleTo,
 		ClosureFrom: c.closureFrom, ClosureTo: c.closureTo, HasClosureSpan: c.hasClosureSpan,

@@ -156,6 +156,7 @@ type pendingCall struct {
 	visibleFrom, visibleTo uint32
 	closureFrom, closureTo uint32
 	hasClosureSpan         bool
+	col                    uint32 // see ComponentRef.Col
 }
 
 func newScriptParser(src, fileURI string, baseLine int, resolvers []Resolver) *scriptParser {

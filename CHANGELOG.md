@@ -36,6 +36,8 @@
 - **A call on an untyped receiver no longer depends on which stubs a run happened to load.** Two rules counted every bundled stub indexed so far, so `clif unresolved`, `clif explain` and the editor could disagree about one call. They now count the workspace's own components, and for one rule the stubs of the frameworks the configuration names. `clif unresolved` adds 5 findings on Wheels and 4 on MasaCMS, and drops 4 on ContentBox and 1 on Lucee.
 - **Functions nested many levels deep no longer slow the scan or the editor down sharply** (16,000 levels: 4.6s to 0.2s).
 - **`clif explain` says which config it used once**, not twice.
+- **An arrow function's parameter hides an outer variable of the same name when the body is an expression.** After `var item = new Product()`, `list.each( ( item ) => item.x() )` checked `x` on `Product`. An arrow with a `{ }` body was already right.
+- **Of several assignments to a variable on one line, a call reads the last one before it**, in script and in tags. `x = new Product(); x = new Other(); x.save();` on one line checked `save` on `Product`, and so did calls on later lines.
 
 #### Lint
 

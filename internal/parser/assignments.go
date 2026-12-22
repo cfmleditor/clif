@@ -21,7 +21,7 @@ import (
 // (atStatementLevel), so a named argument and a struct literal's key are
 // none; `ident ident =` is a script-syntax tag whose attributes are not
 // assignments (looksLikeTagAttrs); and a value ends where the parse ends an
-// expression (newlineEndsStatement, a ";", a "," or the bracket around it).
+// expression (NewlineEndsStatement, a ";", a "," or the bracket around it).
 // It is recorded only when asked: ParseOptions.RecordAssignments records it
 // during the parse, and Assignments reads it from any parse, once per
 // version; AssignmentsOf reads it from text there is no parse of. A record
@@ -384,7 +384,7 @@ func (w *assignmentWalk) endsStatementBefore(i int) bool {
 	default:
 	}
 
-	return w.attrs == "" && newlineEndsStatement(w.src, prev, t)
+	return w.attrs == "" && NewlineEndsStatement(w.src, prev, t)
 }
 
 // bracketKind is what an open bracket holds.
@@ -709,7 +709,7 @@ func (w *assignmentWalk) valueEnd(from int) int {
 	for i := from; i < len(toks); i++ {
 		t := toks[i]
 
-		if depth == 0 && i > from && newlineEndsStatement(src, toks[i-1], t) {
+		if depth == 0 && i > from && NewlineEndsStatement(src, toks[i-1], t) {
 			return i
 		}
 

@@ -58,7 +58,10 @@ type tagParser struct {
 	// character of its value, which trimming the value drops: a call that opens
 	// the value is on that many lines below the tag.
 	rhsLead int
-	output  *outputState
+	// setFrom and setEnd are where the <cfset> being read starts and ends in
+	// src, setEnd 0 outside one; see column.
+	setFrom, setEnd int
+	output          *outputState
 	// collectionTags are the offsets of the tags the walk met that can hold a
 	// collection write (collectionTagName), for collectWrites.
 	collectionTags []int
@@ -500,7 +503,9 @@ func (p *tagParser) dispatchCFTag(ch byte, tag string, idx, tagEnd, line int) {
 		}
 	case 's':
 		if hasCFTagPrefix(tag, "<cfset") {
+			p.setFrom, p.setEnd = idx, tagEnd
 			p.parseCFSet(tag, line, idx)
+			p.setEnd = 0
 		}
 	case 'o':
 		if hasCFTagPrefix(tag, "<cfobject") {
@@ -975,8 +980,30 @@ func (p *tagParser) resolveValue(expr string) string {
 }
 
 // Refs assigned to VARIABLES. or this. scopes are always global.
+// column is where the <cfset> being read ends on its line, as
+// ComponentRef.Col states it: 0 outside one, for one over several lines, and
+// where the line starts before the region does.
+func (p *tagParser) column() uint32 {
+	if p.setEnd <= 0 || p.setEnd > len(p.src) || strings.IndexByte(p.src[p.setFrom:p.setEnd], '\n') >= 0 {
+		return 0
+	}
+
+	from := max(p.setEnd-maxColumnSearch, 0)
+
+	nl := strings.LastIndexByte(p.src[from:p.setEnd], '\n')
+	if nl < 0 && (from > 0 || p.srcOffset > 0) {
+		return 0
+	}
+
+	return conv.Uint32(p.setEnd - (from + nl))
+}
+
 func (p *tagParser) addRef(ref *ComponentRef) {
 	ref.This = p.refThis
+
+	if p.setEnd > 0 {
+		ref.Col = p.column()
+	}
 
 	if p.flow != nil && p.inFunc.in {
 		p.flow.note(ref.Variable, ref.Line, p.flow.innermost())
@@ -1097,13 +1124,14 @@ func (p *tagParser) lookupComponentRef(varName string, atLine int) string {
 }
 
 // hasMultipleRefsBefore reports whether more than one ref of name was made
-// before line, in the function being parsed and at the top level.
+// on or before line, in the function being parsed and at the top level. The
+// walk has read only what precedes the call, so one on its own line counts.
 func (p *tagParser) hasMultipleRefsBefore(funcRefs []ComponentRef, name, lowerName string, line int) bool {
 	n := 0
 
 	countSlice := func(refs []ComponentRef) bool {
 		for i := range refs {
-			if int(refs[i].Line) < line && strings.EqualFold(refs[i].Variable, name) {
+			if int(refs[i].Line) <= line && strings.EqualFold(refs[i].Variable, name) {
 				n++
 				if n > 1 {
 					return true
@@ -1116,7 +1144,7 @@ func (p *tagParser) hasMultipleRefsBefore(funcRefs []ComponentRef, name, lowerNa
 
 	countIndexed := func(refs []ComponentRef, indices []int) bool {
 		for _, i := range indices {
-			if int(refs[i].Line) < line {
+			if int(refs[i].Line) <= line {
 				n++
 				if n > 1 {
 					return true
