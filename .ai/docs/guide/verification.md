@@ -56,7 +56,7 @@ scanners made to match them exactly for speed (`text_rules.go`, now deleted). Bo
 commented-out statement or a word inside a string as code. They now read what the parse reads: the
 scanner's tokens (`allTokens`, `codeLists`/`codeCalls` in `code_calls.go`, `codeWrites` in
 `name_writes.go`), `parser.CFTags` for tags, and `ParseResult.FunctionSpans`/`parser.FunctionSpansOf`
-for functions; `.ai/docs/SCANNER-CONSOLIDATION.md` has each step. **Do the next one the same way:** a
+for functions; `.ai/docs/archive/SCANNER-CONSOLIDATION.md` has each step. **Do the next one the same way:** a
 test that puts a commented-out or in-string case beside a real one and fails on the old reader, and
 the `unresolved --json` corpus diff, every changed finding explained. Where a reader must keep its
 old answer exactly (a fixed-shape expression over one value), keep the expression in the test as the

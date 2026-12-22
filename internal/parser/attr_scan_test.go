@@ -6,7 +6,7 @@ import (
 )
 
 // The shapes the five attribute readers disagreed on, read as the tree-sitter
-// grammar reads them (.ai/docs/SCANNER-CONSOLIDATION.md, section 7).
+// grammar reads them (.ai/docs/archive/SCANNER-CONSOLIDATION.md, section 7).
 func TestAttributesAreReadAsTheGrammarReadsThem(t *testing.T) {
 	for _, tc := range []struct {
 		tag  string

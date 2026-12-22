@@ -36,7 +36,7 @@ type tagAttr struct {
 // its '<' and name, or its attributes alone; it stops at the tag's '>'.
 // Judged against the tree-sitter grammar over the corpus, this is the reading
 // five separate readers each got wrong in a way of its own
-// (.ai/docs/SCANNER-CONSOLIDATION.md, section 7).
+// (.ai/docs/archive/SCANNER-CONSOLIDATION.md, section 7).
 type attrScanner struct {
 	s    string
 	i    int
