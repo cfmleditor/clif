@@ -71,6 +71,10 @@ func (r *Resolver) callbackParameterComponent(variable string, pr *parser.ParseR
 		return ""
 	}
 
+	if parameter == 1 && validationUDF(pr, closure) {
+		return r.withSubclasses(fileuri.Path(pr.URI))
+	}
+
 	provider := pr.InnermostCallAround(closure.functionFrom, closure.to)
 	if provider == nil {
 		return ""

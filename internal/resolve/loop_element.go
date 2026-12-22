@@ -482,7 +482,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 	self := fileuri.Path(pr.URI)
 
 	if receiver, calls, ok := callChain(expression); ok {
-		return r.collectionExpressionElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
+		return r.chainElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
 	}
 
 	// A view's prc.X is what the handler action rendering the view assigns,
