@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
+
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
@@ -20,8 +23,6 @@ import (
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/testutil"
 	"github.com/cfmleditor/clif/internal/vfs"
-	"go.lsp.dev/protocol"
-	"go.lsp.dev/uri"
 )
 
 func newTestServer() *Server {
@@ -1054,56 +1055,6 @@ func TestIndexGlobsFilterFiles(t *testing.T) {
 
 	if defs := srv.index.Lookup("unwantedFunc"); len(defs) != 0 {
 		t.Errorf("unwantedFunc should not be indexed, got %d defs", len(defs))
-	}
-}
-
-func TestReindexWithGlobsFilter(t *testing.T) {
-	srv := newTestServer()
-	srv.WorkspaceFolders = []string{"/project"}
-	srv.IndexGlobs = []string{"/project/**/*.cfc"}
-
-	srv.reindexIfCFC("file:///project/Service.cfc", "component {\nfunction allowedFunc() {}\n}")
-
-	if defs := srv.index.Lookup("allowedFunc"); len(defs) != 1 {
-		t.Errorf("expected allowedFunc indexed, got %d defs", len(defs))
-	}
-
-	srv.reindexIfCFC("file:///project/sub/Deep.cfc", "component {\nfunction deepFunc() {}\n}")
-
-	if defs := srv.index.Lookup("deepFunc"); len(defs) != 1 {
-		t.Errorf("expected deepFunc indexed, got %d defs", len(defs))
-	}
-
-	srv.reindexIfCFC("file:///other/Rogue.cfc", "component {\nfunction rogueFunc() {}\n}")
-
-	if defs := srv.index.Lookup("rogueFunc"); len(defs) != 0 {
-		t.Errorf("rogueFunc should not be indexed, got %d defs", len(defs))
-	}
-}
-
-func TestReindexFoldersWithoutGlobs(t *testing.T) {
-	srv := newTestServer()
-	srv.WorkspaceFolders = []string{"/project"}
-
-	srv.reindexIfCFC("file:///project/Any.cfc", "component {\nfunction anyFunc() {}\n}")
-
-	if defs := srv.index.Lookup("anyFunc"); len(defs) != 1 {
-		t.Errorf("expected anyFunc indexed under workspace folder, got %d defs", len(defs))
-	}
-
-	srv.reindexIfCFC("file:///outside/Rogue.cfc", "component {\nfunction rogueFunc() {}\n}")
-
-	if defs := srv.index.Lookup("rogueFunc"); len(defs) != 0 {
-		t.Errorf("rogueFunc outside workspace folders should not be indexed, got %d defs", len(defs))
-	}
-}
-
-func TestReindexNoFilterWithoutFolders(t *testing.T) {
-	srv := newTestServer()
-	srv.reindexIfCFC("file:///anywhere/Thing.cfc", "component {\nfunction anyFunc() {}\n}")
-
-	if defs := srv.index.Lookup("anyFunc"); len(defs) != 1 {
-		t.Errorf("expected anyFunc indexed without WorkspaceFolders, got %d defs", len(defs))
 	}
 }
 
@@ -4533,5 +4484,29 @@ func TestFindComponentRefs_UserDAO(t *testing.T) {
 	joined := strings.Join(files, ",")
 	if !strings.Contains(joined, "PropertyTest.cfc") {
 		t.Errorf("expected PropertyTest.cfc to reference UserDAO, got %v", files)
+	}
+}
+
+// TestIsIncludedPath: the index globs decide what the workspace holds, and
+// without any the workspace folders do.
+func TestIsIncludedPath(t *testing.T) {
+	for _, tc := range []struct {
+		globs []string
+		uri   string
+		want  bool
+	}{
+		{[]string{"/project/**/*.cfc"}, "file:///project/Service.cfc", true},
+		{[]string{"/project/**/*.cfc"}, "file:///project/sub/Deep.cfc", true},
+		{[]string{"/project/**/*.cfc"}, "file:///other/Rogue.cfc", false},
+		{nil, "file:///project/Any.cfc", true},
+		{nil, "file:///outside/Rogue.cfc", false},
+	} {
+		srv := newTestServer()
+		srv.WorkspaceFolders = []string{"/project"}
+		srv.IndexGlobs = tc.globs
+
+		if got := srv.isIncludedPath(tc.uri); got != tc.want {
+			t.Errorf("globs %v, %s: %v, want %v", tc.globs, tc.uri, got, tc.want)
+		}
 	}
 }

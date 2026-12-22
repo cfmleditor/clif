@@ -6,24 +6,6 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 )
 
-// QueryColumns is the columns of the query variable name, as the last place
-// before offset before that gives it one declares them: a <cfquery name="…">
-// whose SELECT lists them, `name = queryNew( "a,b" )`, or
-// `name = queryExecute( "SELECT a, b FROM t" )`. ok is false when no such
-// declaration is found, or the one found cannot say (`SELECT *`, a list
-// written with CF tags or `#…#`). A column the declaration names with an
-// expression it cannot read, `count(*)` with no alias, is left out of a list
-// that is otherwise known.
-func QueryColumns(content, name string, before int) (columns []string, ok bool) {
-	// Dot completion asks on every `.`: a file that declares no query cannot
-	// have this one, and the tag search and tokenize below are passes over it.
-	if !MayDeclareQueryNamed(content, unscoped(name)) {
-		return nil, false
-	}
-
-	return DeclaredQueryColumns(content, name, before, nil)
-}
-
 // QueryScope limits where a query is looked for. A query is a variable of the
 // function that declares it: the search is within the function around the
 // cursor, or, outside every function, passes over them all. The text is the

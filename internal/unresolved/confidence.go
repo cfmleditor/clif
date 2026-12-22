@@ -343,24 +343,7 @@ func (a *annotator) visibleMethods(fsys vfs.FS, path string, methods []string) b
 // Token comparison keeps comments, text in strings and adjacent functions
 // from supplying evidence for a runtime-specific fallback.
 func evidenceTokens(source string) string {
-	scanner := parser.NewScriptScanner(source)
-
-	var b strings.Builder
-
-	for {
-		t := scanner.NextSkipComments()
-		if t.Kind == parser.TokEOF {
-			return b.String()
-		}
-
-		v := t.Value
-		if t.Kind == parser.TokString && len(v) >= 2 {
-			v = "\"" + v[1:len(v)-1] + "\""
-		}
-
-		b.WriteString(strings.ToLower(v))
-		b.WriteByte(0)
-	}
+	return parser.NewScriptScanner(source).FoldedText(0)
 }
 
 func (a *annotator) dbInfoFallback(c *Call, site *parser.CallSite) *Inference {

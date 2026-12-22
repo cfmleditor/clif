@@ -156,30 +156,6 @@ func TestResolvePath_CaseInsensitiveMappingKey(t *testing.T) {
 	}
 }
 
-// TestCfcNameFromURI_PercentEncoded guards against a production bug where
-// LSP clients percent-encode special characters in file URIs (e.g. "$" in
-// Java inner-class-derived filenames like IndexWriterConfig$OpenMode.cfc
-// becomes "%24"). Without decoding, the extracted entity name kept the raw
-// "%24" and stat-based lookups against it failed with "no such file or
-// directory" even though the real file existed.
-func TestCfcNameFromURI_PercentEncoded(t *testing.T) {
-	got := CfcNameFromURI("file:///Users/x/javastubs/IndexWriterConfig%24OpenMode.cfc")
-	want := "IndexWriterConfig$OpenMode"
-
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestCfcNameFromURI_PlainPath(t *testing.T) {
-	got := CfcNameFromURI("file:///Users/x/models/User.cfc")
-	want := "User"
-
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
 // TestResolvePath_AMappingNameWithSeveralSegments: `/modules/wheels` beside
 // `/modules` is how cfwheels' CLI tests map its module, and the lookup by a
 // path's first segment could only ever find `/modules`. The longest mapping
@@ -255,5 +231,15 @@ func TestUnderComparesSlashed(t *testing.T) {
 		if rel != c.rel || ok != c.ok {
 			t.Errorf("Under(%q, %q) = %q, %v; want %q, %v", c.path, c.dir, rel, ok, c.rel, c.ok)
 		}
+	}
+}
+
+// TestFromURIDecodesPercentEscapes: clients percent-encode special characters
+// in file URIs (the "$" of a Java inner class's stub), and a name kept with
+// its "%24" named no file on disk.
+func TestFromURIDecodesPercentEscapes(t *testing.T) {
+	got := filepath.Base(FromURI("file:///Users/x/javastubs/IndexWriterConfig%24OpenMode.cfc"))
+	if want := "IndexWriterConfig$OpenMode.cfc"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

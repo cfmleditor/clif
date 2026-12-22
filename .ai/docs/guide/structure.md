@@ -18,7 +18,7 @@ code lines before and after), then `unresolved` byte-identical on a corpus.
   (`Declares`), `result_managed.go` (managed setters, aliasing), `result_regions.go` (links,
   includes, region facts)
 - `internal/parser/cfparser.go` — `ClassifyRegions()` plus the standalone
-  `ParseFunctionDefs`/`ParseComponentRefs` helpers
+  `ParseFunctionDefs` helper
 - `internal/parser/script_parser.go` — `scriptParser`, its constructor and the top-level
   `parse()` loop; see the scope-dispatch note below. The rest of `scriptParser` is split by
   concern, all one type: `script_body.go` (`parseBody`, `handleBodyToken`, return handling),
@@ -115,7 +115,7 @@ A request that answers many sites in one file (rename, call hierarchy, the outli
 its lines **once**, then answers each site from them; `utf16Columns.lineLength` keeps a line's length for the
 outline. The parser's own columns (a function's, a property's, a tag's) go through `columnCursor`
 (`internal/parser/column_cursor.go`), one per parser, which extends the column of the last offset it was asked
-and falls back to measuring from the line's start: do not call `nameRangeAt` or `linePrefixUTF16` in a loop
+and falls back to measuring from the line's start: do not call `linePrefixUTF16` in a loop
 over declarations. `TestParseOfManyFunctionsOnOneLineIsLinear` and
 `TestParseOfManyDeclarationsOnOneLineIsLinear` hold it.
 

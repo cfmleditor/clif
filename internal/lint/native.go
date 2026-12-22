@@ -11,13 +11,14 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"go.lsp.dev/protocol"
+
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
-	"go.lsp.dev/protocol"
 )
 
 // NativeRunner executes native pure-Go lint rules from a Registry, honoring
@@ -672,6 +673,9 @@ func sortRunIssues(issues []report.RunIssue) {
 			cmp.Compare(la.Column, lb.Column),
 			strings.Compare(a.ID, b.ID),
 			strings.Compare(la.Message, lb.Message),
+			strings.Compare(la.Function, lb.Function),
+			strings.Compare(la.Variable, lb.Variable),
+			strings.Compare(la.Expression, lb.Expression),
 		)
 	})
 }

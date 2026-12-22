@@ -238,9 +238,3 @@ func sortedKeys(m map[string]any) []string {
 
 	return keys
 }
-
-// Fatalf logs a message to stderr and exits the process.
-func Fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format+"\n", args...)
-	os.Exit(1)
-}

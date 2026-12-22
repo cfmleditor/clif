@@ -4,11 +4,12 @@ import (
 	"context"
 	"time"
 
+	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
+
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-	"go.lsp.dev/protocol"
-	"go.lsp.dev/uri"
 )
 
 // sourceStructure is the diagnostics source for the structure of a
@@ -115,14 +116,6 @@ func (s *Server) startStructureRun(docURI uri.URI) (run structureRun, ok bool) {
 	}
 
 	return structureRun{st: st, gen: st.latest, version: s.docVersions[docURI]}, true
-}
-
-// structureRunIsLatest reports whether run is still the latest check of docURI.
-func (s *Server) structureRunIsLatest(docURI uri.URI, run structureRun) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	return s.isLatestStructureRun(docURI, run)
 }
 
 // isLatestStructureRun requires s.mu to be held.

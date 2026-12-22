@@ -287,10 +287,6 @@ type requestSeeds struct {
 	first       map[string]int // name -> where its first match ends, or -1
 }
 
-func newRequestSeeds(src string) *requestSeeds {
-	return newRequestSeedsWithMasked(src, parser.BlankCFMLComments(src))
-}
-
 func newRequestSeedsWithMasked(src, masked string) *requestSeeds {
 	return &requestSeeds{src: src, masked: masked, first: map[string]int{}}
 }

@@ -115,7 +115,7 @@ func conditionalConstructions(expr string, resolve, applyImport func(string) str
 }
 
 // stripOuterParens removes matching redundant outer `(...)` pairs in a single
-// O(N) pass instead of rescanning with closingToken per pair.
+// O(N) pass instead of rescanning from each opening.
 func stripOuterParens(tokens []Token) []Token {
 	lead := 0
 	for len(tokens)-2*lead > 2 && tokens[lead].Kind == TokLParen && tokens[len(tokens)-1-lead].Kind == TokRParen {
@@ -147,26 +147,6 @@ func stripOuterParens(tokens []Token) []Token {
 	}
 
 	return tokens[minDepth : len(tokens)-minDepth]
-}
-
-// closingToken is the index of the bracket closing the one at tokens[i], or -1.
-func closingToken(tokens []Token, i int) int {
-	depth := 0
-
-	for j := i; j < len(tokens); j++ {
-		switch tokens[j].Kind {
-		case TokLParen, TokLBracket, TokLBrace:
-			depth++
-		case TokRParen, TokRBracket, TokRBrace:
-			depth--
-			if depth == 0 {
-				return j
-			}
-		default:
-		}
-	}
-
-	return -1
 }
 
 // constructionIn is the component text builds when it is exactly one

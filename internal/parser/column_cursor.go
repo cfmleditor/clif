@@ -11,8 +11,8 @@ import (
 // columnCursor turns the byte offsets a parse meets, in the order it meets them,
 // into UTF-16 columns on their lines.
 //
-// Measured from the start of the line each time, as nameRangeAt and
-// linePrefixUTF16 do, a line holding many declarations (generated or minified
+// Measured from the start of the line each time, as
+// linePrefixUTF16 does, a line holding many declarations (generated or minified
 // code, a data component written on a line) costs the line once for each: 16,000
 // functions on one line took two seconds to parse, on every edit. The cursor
 // remembers the last offset and its column. An offset later on the same line
@@ -70,7 +70,7 @@ func (c *columnCursor) column(src string, offset int) int {
 	return c.col
 }
 
-// nameRange is nameRangeAt, with the column found from the last offset asked.
+// nameRange locates name at byte offset on the given line, with the column found from the last offset asked.
 func (c *columnCursor) nameRange(src string, offset, line int, name string) (nameLine, nameCol, nameEndCol uint32) {
 	if offset < 0 || offset > len(src) || name == "" || strings.IndexByte(name, '\n') >= 0 {
 		return 0, 0, 0

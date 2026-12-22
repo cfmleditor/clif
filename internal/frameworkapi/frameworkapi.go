@@ -80,18 +80,6 @@ var index = sync.OnceValue(func() map[string]map[string]string {
 	return out
 })
 
-// Frameworks lists the frameworks that have stubs.
-func Frameworks() []string {
-	out := make([]string, 0, len(index()))
-	for fw := range index() {
-		out = append(out, fw)
-	}
-
-	slices.Sort(out)
-
-	return out
-}
-
 // Set is the stubs for the frameworks one configuration names.
 type Set struct {
 	frameworks []string

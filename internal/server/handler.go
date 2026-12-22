@@ -11,6 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"go.lsp.dev/jsonrpc2"
+	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
+
 	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/fileuri"
@@ -21,10 +25,6 @@ import (
 	"github.com/cfmleditor/clif/internal/lspdoc"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-	"github.com/cfmleditor/clif/internal/resolve"
-	"go.lsp.dev/jsonrpc2"
-	"go.lsp.dev/protocol"
-	"go.lsp.dev/uri"
 )
 
 // docOf digs the document URI out of a request's parameters for logging, and
@@ -698,12 +698,7 @@ func (s *Server) handleDidChange(_ context.Context, rawParams []byte) (any, erro
 
 	if pr == nil {
 		// No cached parse result — fall back to full parse
-		pr = s.parseContent(docURI, content)
-		s.mu.Lock()
-		s.parseResults[docURI] = pr
-		s.funcRanges[docURI] = scopesToFuncRanges(pr)
-		s.mu.Unlock()
-		s.reindexFromParseResult(docURI, pr)
+		s.reparseDocument(docURI, content)
 
 		return nil, nil
 	}
@@ -951,6 +946,8 @@ func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error)
 	}
 
 	if cfpath.IsCFMLFile(filePath) {
+		s.restoreOpenDocument(docURI)
+
 		// runDiagnostics outlives this handler, so it must not carry the
 		// request-scoped ctx: jsonrpc2 pools/resets incoming request contexts
 		// once the handler returns, and using the stale context afterward
@@ -1111,19 +1108,29 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 	s.setDiagnostics(ctx, docURI, sourceLint, diags)
 }
 
-func (s *Server) reindexIfCFC(docURI uri.URI, content string) {
-	if !cfpath.IsCFMLFile(string(docURI)) {
-		return
-	}
+// reparseDocument parses content, the open document's text, and replaces its
+// parse and index entry. The caller holds the document's lock.
+func (s *Server) reparseDocument(docURI uri.URI, content string) {
+	pr := s.parseContent(docURI, content)
 
-	if cfpath.IsCFCFile(string(docURI)) && len(s.WorkspaceFolders) > 0 && !s.isIncludedPath(string(docURI)) {
-		return
-	}
+	s.mu.Lock()
+	s.parseResults[docURI] = pr
+	s.funcRanges[docURI] = scopesToFuncRanges(pr)
+	s.mu.Unlock()
 
-	// Indexed with the workspace's rules, as every other door indexes a
-	// component; a bare parse typed nothing a resolver or a setter would.
-	path := cfpath.FromURI(string(docURI))
-	s.index.IndexParsed(docURI, content, s.getResolver().ParseFile(path, content, resolve.IndexSpec()))
+	s.reindexFromParseResult(docURI, pr)
+}
+
+// restoreOpenDocument indexes an open document again when a deletion of its
+// file took it out of the index and the file is back: saved from the buffer,
+// or written again by a branch switched away from and back to. Nothing else
+// would until an edit, and its functions were not found meanwhile.
+func (s *Server) restoreOpenDocument(docURI uri.URI) {
+	defer s.lockDoc(docURI)()
+
+	if content, open := s.getDocument(docURI); open && !s.index.HasFile(docURI) {
+		s.reparseDocument(docURI, content)
+	}
 }
 
 // reindexFromParseResult updates the index using an existing ParseResult.
@@ -1133,7 +1140,7 @@ func (s *Server) reindexFromParseResult(docURI uri.URI, pr *parser.ParseResult) 
 	}
 
 	// The entity by the index's own rule. A component outside the workspace,
-	// which reindexIfCFC does not index either, adds none (an open file from
+	// which the workspace walk does not index either, adds none (an open file from
 	// another project would otherwise name entities for every client), but
 	// one the resolver registered follows the buffer.
 	//

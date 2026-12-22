@@ -240,7 +240,7 @@ type ParseOptions struct {
 	// the whole-file <cffunction> finder gives their functions' scopes and
 	// spans, and the script regions are walked as ever, since their
 	// functions are what that walk finds. Every other answer of such a parse
-	// is partial. FunctionSpansOf and FindFuncScopes read one; with Shallow,
+	// is partial. FunctionSpansOf reads one; with Shallow,
 	// its scopes and spans are a full parse's.
 	ScopesOnly bool
 	// FileRefsOnly is for a reader that wants the file's references and

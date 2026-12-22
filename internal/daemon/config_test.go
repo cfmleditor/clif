@@ -230,7 +230,7 @@ func TestIndexGlobsResolvesBaseName(t *testing.T) {
 	}`)
 
 	cfg := &Config{Path: filepath.Join(dir, ".cfmleditor.json"), Name: "proj"}
-	globs := cfg.IndexGlobs()
+	globs := cfg.Resolved().IndexGlobs
 
 	if len(globs) != 1 {
 		t.Fatalf("expected 1 glob, got %d: %v", len(globs), globs)
@@ -247,7 +247,7 @@ func TestIndexGlobsNilWhenNotDefined(t *testing.T) {
 	writeConfig(t, dir, `{"workspaceName":"proj","workspacePaths":["."]}`)
 	cfg := &Config{Path: filepath.Join(dir, ".cfmleditor.json"), Name: "proj"}
 
-	if globs := cfg.IndexGlobs(); globs != nil {
+	if globs := cfg.Resolved().IndexGlobs; globs != nil {
 		t.Fatalf("expected nil, got %v", globs)
 	}
 }
@@ -311,7 +311,7 @@ func TestAbsoluteWorkspacePathIsKept(t *testing.T) {
 		t.Fatalf("WorkspaceFolders() = %v, want %v", folders, want)
 	}
 
-	globs := cfg.IndexGlobs()
+	globs := cfg.Resolved().IndexGlobs
 	if want := []string{absLib + "/**/*.cfc", relLib + "/**/*.cfc"}; !slices.Equal(globs, want) {
 		t.Fatalf("IndexGlobs() = %v, want %v", globs, want)
 	}
@@ -329,7 +329,7 @@ func TestMappingsImplyTheConfigFolder(t *testing.T) {
 		t.Fatalf("FindConfig: %v, %v", cfg, err)
 	}
 
-	got := cfg.Mappings()
+	got := cfg.Resolved().Mappings
 	if got["myapp"] != root {
 		t.Errorf("myapp = %q, want %q", got["myapp"], root)
 	}
@@ -347,7 +347,7 @@ func TestMappingsImplyTheConfigFolder(t *testing.T) {
 		t.Fatalf("FindConfig: %v, %v", cfg, err)
 	}
 
-	m := cfg.Mappings()
+	m := cfg.Resolved().Mappings
 	if len(m) != 1 || m["myapp"] != filepath.Join(explicit, "elsewhere") {
 		t.Errorf("an explicit mapping of the folder's name must win, got %v", m)
 	}

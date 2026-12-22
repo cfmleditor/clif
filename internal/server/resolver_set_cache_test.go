@@ -7,10 +7,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go.lsp.dev/protocol"
+
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
-	"go.lsp.dev/protocol"
 )
 
 type readCountingFS struct {
@@ -274,7 +275,7 @@ func TestAChangedMarkerClearsWhatTheMappingWalkKeptWithNoResolver(t *testing.T) 
 			cfpath.InvalidateAppMappingsCache()
 			t.Cleanup(cfpath.InvalidateAppMappingsCache)
 
-			if _, ok := cfpath.LoadAppMappings(root)["pone"]; !ok {
+			if _, ok := cfpath.LoadAppMappingsWithInitial(root, nil)["pone"]; !ok {
 				t.Fatal("the mapping walk did not read the plugin's package, so there is no kept answer to go stale")
 			}
 
@@ -295,7 +296,7 @@ func TestAChangedMarkerClearsWhatTheMappingWalkKeptWithNoResolver(t *testing.T) 
 				t.Error("the change built a resolver to answer")
 			}
 
-			got := cfpath.LoadAppMappings(root)
+			got := cfpath.LoadAppMappingsWithInitial(root, nil)
 			if _, stale := got["pone"]; stale {
 				t.Errorf("the mapping walk still holds the plugin's old package: %v", got)
 			}

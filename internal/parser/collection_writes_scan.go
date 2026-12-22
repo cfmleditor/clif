@@ -185,18 +185,6 @@ type expressionEnds struct {
 // what a script component's parse allocated.
 var expressionEndsPool = sync.Pool{New: func() any { return &expressionEnds{} }}
 
-func newExpressionEnds(src string) *expressionEnds {
-	return newExpressionEndsFrom(src, tokenize(src))
-}
-
-// newExpressionEndsFrom is newExpressionEnds from src's tokens.
-func newExpressionEndsFrom(src string, toks []Token) *expressionEnds {
-	e := &expressionEnds{}
-	e.fill(src, toks)
-
-	return e
-}
-
 // fill makes e answer for src, whose tokens are toks, reusing e's slices.
 func (e *expressionEnds) fill(src string, toks []Token) {
 	// Sized from the tokens, and the nearest terminator per depth kept in a

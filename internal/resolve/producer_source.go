@@ -29,13 +29,6 @@ type producerMethod struct {
 	wanted     map[string]bool
 }
 
-// These source plans carry no inferred types. Calls interpret them with their
-// own arguments and application context; the byte-checked lexical cache owns
-// the plans and refreshes them when a method changes.
-func producerMethods(content string) map[string]*producerMethod {
-	return newProducerPlans(content, parser.FunctionSpansOf("", content)).all()
-}
-
 // producerPlans is the source plans of a file's methods, made as they are
 // asked for. A file's plans were all made the first time any method of it was
 // looked up, and a lookup asks about a few: on a 65,000-line tag component,
@@ -48,13 +41,6 @@ type producerPlans struct {
 	tags   []producerTag              // the file's tags, which the tag plans are made from
 	spans  map[string][2]int          // tag function → its tags; see tagProducerSpans
 	made   map[string]*producerMethod // tag plans made so far
-}
-
-// newProducerPlans is content's plans: its script functions' from the
-// functions the parse found in it (spans, its FunctionSpans), its tag
-// functions' from its tags.
-func newProducerPlans(content string, spans []parser.FunctionSpan) *producerPlans {
-	return newProducerPlansFrom(content, spans, nil)
 }
 
 // newProducerPlansFrom is newProducerPlans with bodies, each span's body

@@ -88,20 +88,8 @@ func (s *LineSuppressions) Directives() []SuppressionDirective {
 	return s.directives
 }
 
-// ParseSuppressions extracts `@CFLintIgnore CODE1,CODE2` and
-// `// cflint ignore:CODE1,CODE2` directives from content.
-//
-// Following CFLint's code-list rule, a code list stops at the first whitespace
-// (so `@CFLintIgnore A, B` suppresses A only). A `// cflint ignore:` directive
-// applies to the line it appears on; an `@CFLintIgnore` directive applies to
-// its own line and the next non-blank line (or the entire file if placed before
-// any code on line 1 or on the component header).
-func ParseSuppressions(content string) *LineSuppressions {
-	return ParseFileSuppressions("", content)
-}
-
-// ParseFileSuppressions is ParseSuppressions for the file at path, whose extension
-// says which parts of it are script.
+// ParseFileSuppressions reads the suppressions written in the file at path, whose
+// extension says which parts of it are script.
 func ParseFileSuppressions(path, content string) *LineSuppressions {
 	s := &LineSuppressions{
 		byLine:   make(map[int]map[string]bool),

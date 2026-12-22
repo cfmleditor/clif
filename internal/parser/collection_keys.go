@@ -52,10 +52,6 @@ type keyTable struct {
 	strs []string
 }
 
-func newKeyTable() *keyTable {
-	return newKeyTableCap(8)
-}
-
 func newKeyTableCap(hint int) *keyTable {
 	if hint < 8 {
 		hint = 8

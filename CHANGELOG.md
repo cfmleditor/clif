@@ -22,6 +22,7 @@
 - **The editor knows a component's property accessors and injected properties.** Components indexed at start-up had no generated getters or setters and no types from a property's `inject`, so calls through them were reported unresolved: 157 findings on ContentBox where `clif unresolved` has 86. The two now match.
 - **The editor indexes a managed bean as `clif unresolved` does.** Calls on a Mura bean fetched by a runtime name went unchecked, and the count on MasaCMS moved between runs. With `cfobject.cfc` closed the editor now gives the command's findings in every other file, run after run; with it open, one call still goes unchecked.
 - **The server lets go of a document's old text** when an edit replaces it or the document is closed. It kept a copy per edit, up to a limit: 44MB after 7,800 edits to four large files.
+- **An open file that is deleted and comes back is indexed again.** Switching to a branch without the file and back left its functions out of go-to-definition and the other features that read the index until the next edit; saving did not help.
 - **A race between a request and the workspace walk.** Completion, definition and document symbols could read the resolver's state while the walk was replacing it.
 
 #### Unresolved calls
@@ -41,6 +42,7 @@
 - **`clif lint` skips a binary file.** A zip archive or other binary named `.cfm` or `.cfc` was linted as source: MasaCMS's `theme.zip.cfm` gave 33,304 of its 77,652 findings and more than half of the run's time. A file with a stray NUL byte is still linted, and the NUL reported.
 - **The attributes of a script `loop array=… item=… {` are not reported** as undeclared variables.
 - **The query parameter check sees a write through an uppercase scope name** (`VARIABLES.x = …`), which it took for a read.
+- **`clif lint` lists findings in the same order every run.** Findings of one rule at one place could swap, so two reports of the same project differed as text.
 - **A profile of a command that reports findings is written.** With `CLIF_CPUPROFILE`, `CLIF_MEMPROFILE` or `CLIF_TRACE` set, `clif lint`, `check` and others that exit non-zero after finding something, and the server, ended before saving it.
 
 ## [0.9.7]

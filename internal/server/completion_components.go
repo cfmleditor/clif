@@ -5,10 +5,11 @@ import (
 	"slices"
 	"strings"
 
+	"go.lsp.dev/protocol"
+
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-	"go.lsp.dev/protocol"
 )
 
 type componentPathKind uint8
@@ -65,7 +66,7 @@ func tagComponentPathContext(content string, line, char int, tagName string) com
 		return componentPathCtx{}
 	}
 
-	prefix, ok := openAttrQuotePrefix(afterOpen)
+	prefix, ok := openQuotePrefix(afterOpen)
 	if !ok || strings.ContainsRune(prefix, '#') {
 		return componentPathCtx{}
 	}
@@ -120,43 +121,6 @@ func tagAttrComponentKind(tagName, attrName, afterOpen string) componentPathKind
 	}
 
 	return componentPathNone
-}
-
-// openAttrQuotePrefix returns the unclosed quoted attribute value prefix at the
-// end of afterOpen (starting at '<').
-func openAttrQuotePrefix(afterOpen string) (string, bool) {
-	var quote byte
-
-	openIdx := -1
-
-	for i := 0; i < len(afterOpen); i++ {
-		ch := afterOpen[i]
-		if quote == 0 {
-			if ch == '"' || ch == '\'' {
-				quote = ch
-				openIdx = i
-			}
-
-			continue
-		}
-
-		if ch == quote {
-			if i+1 < len(afterOpen) && afterOpen[i+1] == quote {
-				i++
-
-				continue
-			}
-
-			quote = 0
-			openIdx = -1
-		}
-	}
-
-	if quote == 0 || openIdx < 0 {
-		return "", false
-	}
-
-	return afterOpen[openIdx+1:], true
 }
 
 // findOpenTagAttr extracts a completed attribute's value from an open tag prefix
@@ -630,4 +594,41 @@ func (s *Server) mappingDotPaths(filePath string) []string {
 	}
 
 	return out
+}
+
+// openQuotePrefix is what follows the quote left open at the end of text (a
+// tag from its `<`, or a call's arguments), when one is.
+func openQuotePrefix(text string) (string, bool) {
+	var quote byte
+
+	openIdx := -1
+
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if quote == 0 {
+			if ch == '"' || ch == '\'' {
+				quote = ch
+				openIdx = i
+			}
+
+			continue
+		}
+
+		if ch == quote {
+			if i+1 < len(text) && text[i+1] == quote {
+				i++
+
+				continue
+			}
+
+			quote = 0
+			openIdx = -1
+		}
+	}
+
+	if quote == 0 || openIdx < 0 {
+		return "", false
+	}
+
+	return text[openIdx+1:], true
 }

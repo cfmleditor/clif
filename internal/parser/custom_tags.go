@@ -101,12 +101,6 @@ func (pr *ParseResult) CustomTagCalls(prefixes []string) []CustomTagCall {
 	return calls
 }
 
-// CustomTagCallAt is the custom tag call whose name or path the 0-based line
-// and byte column are on.
-func CustomTagCallAt(content string, line, char int, prefixes []string) (CustomTagCall, bool) {
-	return FindCustomTagCall(CustomTagCalls(content, prefixes), content, line, char)
-}
-
 // FindCustomTagCall is the call among calls, read from content, whose name or
 // path the 0-based line and byte column are on.
 func FindCustomTagCall(calls []CustomTagCall, content string, line, char int) (CustomTagCall, bool) {

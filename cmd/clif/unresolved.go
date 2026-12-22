@@ -385,12 +385,6 @@ func lintUnresolved(roots []string) lint.UnresolvedChecker {
 	}))
 }
 
-// unresolvedOptions builds the scan's options from the config, or from the
-// paths given when there is none.
-func unresolvedOptions(cfg *daemon.Config, args []string, fl *unresolvedFlags) *unresolved.Options {
-	return unresolvedOptionsTo(cfg, args, fl, os.Stderr)
-}
-
 // unresolvedOptionsTo is unresolvedOptions with its notes about the config
 // written to notes.
 func unresolvedOptionsTo(cfg *daemon.Config, args []string, fl *unresolvedFlags, notes io.Writer) *unresolved.Options {

@@ -69,18 +69,6 @@ type RCConfig struct {
 	Enabled map[string]bool
 }
 
-// LoadRC resolves the effective .cflintrc for filePath by walking upward from
-// filepath.Dir(filePath) until a config sets "inheritParent": false or the
-// filesystem root is reached.
-func LoadRC(filePath string) (*RCConfig, error) {
-	abs, err := filepath.Abs(filePath)
-	if err != nil {
-		return nil, err
-	}
-
-	return LoadRCForDir(filepath.Dir(abs))
-}
-
 // rcChain reads the .cflintrc files that apply to dir, nearest first, up to
 // one that sets "inheritParent": false, and the nearest one listing includes.
 func rcChain(dir string) (chain []rcFile, includesFrom string, err error) {
