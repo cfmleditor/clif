@@ -43,6 +43,7 @@
 - **The attributes of a tag written as a script statement are not reported** as undeclared variables: `loop array=… item=… {`, `include template=…`, `zipparam`, `httpparam`, `queryparam`, Lucee's `admin` and the rest. Lucee's own source had about 1,840 such findings.
 - **`UNUSED_METHOD_ARGUMENT` and `UNUSED_LOCAL_VARIABLE` are not misled by a stray `#`** in a comment (`<!--- …/page.html#anchor --->`) or a link, which made them report names in use. A name used only in a comment is now reported.
 - **`MISSING_VAR` reports a write inside a query loop**, unless a query in the file names it in its SQL, and the variables `cfzip`, `cfexecute`, `cfdbinfo`, `cfobject`, `cfdocument` and `cfprocparam` write.
+- **`PARSE_ERROR` is about CFML, not the HTML around it.** JavaScript with no `<script>` tag, a tag whose name an expression writes (`<#tag#>`) and HTML typos were reported as CFML that does not parse, in pages the server runs. `clif scan` still reports them.
 - **`QUERYNEW_DATATYPE` checks every tag**, `<cfparam default="#queryNew('id')#">` among them, not only `<cfset>`, `<cfreturn>` and script.
 - **The query parameter check sees a write through an uppercase scope name** (`VARIABLES.x = …`), which it took for a read.
 - **`clif lint` lists findings in the same order every run.** Findings of one rule at one place could swap, so two reports of the same project differed as text.

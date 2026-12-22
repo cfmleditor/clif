@@ -11,7 +11,6 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
-	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 func init() {
@@ -64,63 +63,6 @@ func registerStructureRules(reg *Registry) {
 		DefaultSeverity: "WARNING",
 		Check:           checkGlobalVar,
 	})
-}
-
-func checkParseError(fc *FileContext) []report.Issue {
-	tree := fc.Tree()
-	if tree == nil {
-		return nil
-	}
-
-	root := tree.RootNode()
-	if root == nil || !root.HasError() {
-		return nil
-	}
-
-	var out []report.Issue
-
-	var walk func(n *sitter.Node)
-
-	walk = func(n *sitter.Node) {
-		if n.IsError() || n.IsMissing() {
-			// ColdFusion accepts a closing </cfsetting> tag even though it is
-			// self-closing in the grammar; skip that false positive.
-			start, end := int(n.StartByte()), int(n.EndByte())
-			if start >= 0 && end <= len(fc.Content) && strings.EqualFold(strings.TrimSpace(string(fc.Content[start:end])), "</cfsetting>") {
-				return
-			}
-
-			out = append(out, fc.IssueAt(start, "Unable to parse CFML syntax.", ""))
-
-			return
-		}
-
-		if !n.HasError() {
-			return
-		}
-
-		for i := range n.ChildCount() {
-			if child := n.Child(i); child != nil {
-				walk(child)
-			}
-		}
-	}
-
-	walk(root)
-
-	// A stray control character is the usual cause of an error the grammar
-	// places far from it (a NUL in a JavaScript string fails the <script>
-	// that holds it), so say where the first one is. Read only now, so a
-	// clean file never pays for the scan.
-	if hint := lex.StrayControlHint(fc.Content); hint != "" && len(out) > 0 {
-		msg := "Unable to parse CFML syntax: " + hint + "."
-		for i := range out {
-			out[i].Message = msg
-			out[i].Locations[0].Message = msg
-		}
-	}
-
-	return out
 }
 
 // checkOutputAttr matches CFLint's OutputParmMissing: flags <cffunction> tags
