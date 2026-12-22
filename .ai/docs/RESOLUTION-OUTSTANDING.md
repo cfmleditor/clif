@@ -37,16 +37,12 @@ first row is mostly missing inference, and its largest group is 12 findings.
 
 ## Outstanding: wrong answers
 
-These matter more than a lower count. Each was reproduced on 2026-12-22.
+None known. The two found on 2026-12-22 are fixed: an expression-bodied arrow's
+parameter now hides an outer variable of the same name, and of several assignments
+on one line a call reads the last before it (`internal/resolve/same_line_test.go`).
 
-1. **An arrow function's parameter does not hide an outer variable of the same name**
-   when its body is an expression. After `var item = new Product()`,
-   `list.each( ( item ) => item.x() )` checks `x` on `Product`: it can report a method
-   that is not missing, or accept one that is. The same callback with a `{ }` body, or
-   written as `function( item ){ }`, is right.
-2. **A reassignment on the same line as the call is not seen.** In
-   `x = new Product(); x = new Other(); x.ready();` on one line, `x` is still a
-   `Product`. On separate lines it is right.
+One limit is deliberate: more than 4 KB into a line, as in minified code, positions
+are not recorded (`maxColumnSearch`) and the first assignment on the line is read.
 
 ## Outstanding: types that could be inferred
 

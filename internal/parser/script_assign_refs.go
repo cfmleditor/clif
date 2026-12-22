@@ -396,6 +396,7 @@ func (p *scriptParser) addPendingCall(varName, prevIdent, lastIdent, chain strin
 		baseScope:  ReceiverRefScope(recv),
 		baseLocal:  readThroughLocal(recv) || recv == prevIdent && p.inFunc.in && p.isVarDeclaredLocal(prevIdent) || recv == "" && p.isVarDeclaredLocal(lastIdent),
 		rebinds:    rebinds(varName, recv),
+		col:        p.column(line),
 	})
 	p.pendingCalls[len(p.pendingCalls)-1].rest = p.continueChainCalls(receiverOf(chain), lastIdent, line)
 

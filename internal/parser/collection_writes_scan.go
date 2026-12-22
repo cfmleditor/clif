@@ -208,7 +208,7 @@ func (e *expressionEnds) fill(src string, toks []Token) {
 		offsets = append(offsets, t.Offset)
 		depths = append(depths, depth)
 		terminal = append(terminal, t.Kind == TokSemicolon || t.Kind == TokRBrace)
-		newline = append(newline, newlineEndsStatement(src, prev, t))
+		newline = append(newline, NewlineEndsStatement(src, prev, t))
 		prev = t
 
 		switch t.Kind {

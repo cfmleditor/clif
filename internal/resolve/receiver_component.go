@@ -465,7 +465,7 @@ func (r *Resolver) receiverComponentD(variable string, line uint32, caller, func
 	}
 
 	if comp == "" {
-		if best := fileRefAfterDefault(pr, line, variable, lookupVar, scope, method, tr); best != nil {
+		if best := fileRefAfterDefault(pr, line, variable, lookupVar, scope, method, ctx.call, tr); best != nil {
 			comp = best.Component
 
 			tr.addf("resolved %q to %q via file-level ComponentRef (nearest preceding assignment at line %d)", variable, comp, best.Line+1)
@@ -543,6 +543,8 @@ func funcScopedRefFor(pr *parser.ParseResult, line uint32, name string, in parse
 		// Only a forward reference takes the first.
 		var closure, wide *parser.ComponentRef
 
+		column := lineColumn(pr, line, call)
+
 		named := refsNaming(pr, scopeIndex, refs, name)
 
 		for ref := range named {
@@ -573,11 +575,21 @@ func funcScopedRefFor(pr *parser.ParseResult, line uint32, name string, in parse
 
 			switch {
 			case ref.VisibleTo == 0 && !ref.HasClosureSpan:
-				if wide == nil || ref.Line <= line && (wide.Line > line || ref.Line > wide.Line) {
+				switch {
+				case wide == nil:
 					wide = ref
+				case !madeBefore(ref, line, column):
+				case !madeBefore(wide, line, column):
+					wide = ref
+				default:
+					wide = laterRef(pr, wide, ref)
 				}
-			case ref.Line <= line && (closure == nil || ref.ClosureFrom > closure.ClosureFrom || ref.VisibleFrom > closure.VisibleFrom ||
-				ref.VisibleFrom == closure.VisibleFrom && ref.Line > closure.Line):
+			case !madeBefore(ref, line, column):
+			case closure == nil || ref.ClosureFrom > closure.ClosureFrom || ref.VisibleFrom > closure.VisibleFrom:
+				closure = ref
+			case ref.ClosureFrom == closure.ClosureFrom && ref.VisibleFrom == closure.VisibleFrom:
+				closure = laterRef(pr, closure, ref)
+			case ref.VisibleFrom == closure.VisibleFrom && ref.Line > closure.Line:
 				closure = ref
 			}
 		}
@@ -630,13 +642,13 @@ func funcRefAfterDefault(ref *parser.ComponentRef, pr *parser.ParseResult, line 
 
 // fileRefAfterDefault is fileLevelRef, passing over a struct default the
 // method contradicts as funcRefAfterDefault does.
-func fileRefAfterDefault(pr *parser.ParseResult, line uint32, variable, name string, scope parser.RefScope, method string, tr *callTrace) *parser.ComponentRef {
-	best := fileLevelRef(pr, line, name, scope)
+func fileRefAfterDefault(pr *parser.ParseResult, line uint32, variable, name string, scope parser.RefScope, method string, call *parser.CallSite, tr *callTrace) *parser.ComponentRef {
+	best := fileLevelRefFor(pr, line, name, scope, "", call)
 	if best == nil || !nativeDefaultOverwritten(best.Component, method) {
 		return best
 	}
 
-	if alt := fileLevelRefFor(pr, line, name, scope, method); alt != nil || !structMember(best, method) {
+	if alt := fileLevelRefFor(pr, line, name, scope, method, call); alt != nil || !structMember(best, method) {
 		tr.setAside(variable, best, method)
 
 		return alt
@@ -697,25 +709,25 @@ func nativeDefaultOverwritten(component, method string) bool {
 // that's actually in scope there); only fall back to file order for a genuine
 // forward reference, where no preceding ref exists.
 func fileLevelRef(pr *parser.ParseResult, line uint32, name string, scope parser.RefScope) *parser.ComponentRef {
-	return fileLevelRefFor(pr, line, name, scope, "")
+	return fileLevelRefFor(pr, line, name, scope, "", nil)
 }
 
 // fileLevelRefFor is fileLevelRef for a call of method on the variable, passing
 // over a native ref without that method as funcScopedRefFor does.
-func fileLevelRefFor(pr *parser.ParseResult, line uint32, name string, scope parser.RefScope, method string) *parser.ComponentRef {
+func fileLevelRefFor(pr *parser.ParseResult, line uint32, name string, scope parser.RefScope, method string, call *parser.CallSite) *parser.ComponentRef {
 	var best *parser.ComponentRef
+
+	column := lineColumn(pr, line, call)
 
 	named := pr.RefsNamed(name)
 
 	for _, i := range named {
 		ref := &pr.ComponentRefs[i]
-		if ref.Line > line || !scope.Admits(ref) || assignedByCallAt(ref, line) || nativeDefaultOverwritten(ref.Component, method) {
+		if !madeBefore(ref, line, column) || !scope.Admits(ref) || assignedByCallAt(ref, line) || nativeDefaultOverwritten(ref.Component, method) {
 			continue
 		}
 
-		if best == nil || ref.Line > best.Line {
-			best = ref
-		}
+		best = laterRef(pr, best, ref)
 	}
 
 	if best != nil {

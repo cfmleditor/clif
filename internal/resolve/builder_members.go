@@ -30,7 +30,8 @@ const (
 )
 
 // closureSpan is a function literal with parameters, the lines of its body and
-// whether it is the target of a builder's when().
+// whether it is the target of a builder's when(). The body is the braces and
+// what they hold, or an arrow's expression.
 type closureSpan struct {
 	params       []string // lowercased
 	start, end   int      // body lines
@@ -127,6 +128,10 @@ func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) [
 
 	ends := groupEnds(tokens)
 
+	// chained is where the expression body last read ends, and chainedTo the
+	// token it was read to: `a => b => …` ends each body at one place.
+	chained, chainedTo := -1, -1
+
 	for i := 0; i+2 < len(tokens); i++ {
 		body, paramsFrom, paramsTo := -1, -1, -1
 
@@ -138,10 +143,10 @@ func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) [
 			}
 		case tokens[i].Kind == parser.TokLParen:
 			endParams := int(ends[i])
-			if endParams >= 0 && endParams+3 < len(tokens) && tokens[endParams+1].Kind == parser.TokEquals && tokens[endParams+2].Kind == parser.TokGT && tokens[endParams+3].Kind == parser.TokLBrace {
+			if endParams >= 0 && endParams+3 < len(tokens) && tokens[endParams+1].Kind == parser.TokEquals && tokens[endParams+2].Kind == parser.TokGT {
 				body, paramsFrom, paramsTo = endParams+3, i+1, endParams
 			}
-		case tokens[i].Kind == parser.TokIdent && tokens[i+1].Kind == parser.TokEquals && tokens[i+2].Kind == parser.TokGT && i+3 < len(tokens) && tokens[i+3].Kind == parser.TokLBrace:
+		case tokens[i].Kind == parser.TokIdent && tokens[i+1].Kind == parser.TokEquals && tokens[i+2].Kind == parser.TokGT && i+3 < len(tokens):
 			if i == 0 || tokens[i-1].Kind != parser.TokDot {
 				body, paramsFrom, paramsTo = i+3, i, i+1
 			}
@@ -151,12 +156,28 @@ func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) [
 			continue
 		}
 
-		closeBrace := int(ends[body])
-		if closeBrace < 0 {
-			continue
+		span := closureSpan{start: int(tokens[body].Line), from: tokens[body].Offset, functionFrom: tokens[i].Offset}
+
+		if tokens[body].Kind == parser.TokLBrace {
+			closeBrace := int(ends[body])
+			if closeBrace < 0 {
+				continue
+			}
+
+			span.end, span.to = int(tokens[closeBrace].Line), tokens[closeBrace].Offset+1
+		} else {
+			if body >= chained {
+				chained = expressionBodyEnd(pr.Content, tokens, ends, body)
+				chainedTo = len(pr.Content)
+
+				if chained < len(tokens) {
+					chainedTo = tokens[chained].Offset
+				}
+			}
+
+			span.end, span.to = int(tokens[max(chained-1, body)].Line), chainedTo
 		}
 
-		span := closureSpan{start: int(tokens[body].Line), end: int(tokens[closeBrace].Line), from: tokens[body].Offset, to: tokens[closeBrace].Offset + 1, functionFrom: tokens[i].Offset}
 		span.params = paramNames(tokens[paramsFrom:paramsTo])
 		span.builder = r.isBuilderWhenTarget(tokens, i, pr, span.start)
 
@@ -164,6 +185,45 @@ func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) [
 	}
 
 	return out
+}
+
+// expressionBodyEnd is the index of the token after the expression an arrow at
+// tokens[body-1] has for its body: the comma, closing bracket or semicolon that
+// ends it, the first token of the next statement, or len(tokens).
+func expressionBodyEnd(content string, tokens []parser.Token, ends []int32, body int) int {
+	brackets := 0
+
+	for i := body; i < len(tokens); i++ {
+		if i > body && brackets == 0 && parser.NewlineEndsStatement(content, tokens[i-1], tokens[i]) {
+			return i
+		}
+
+		switch tokens[i].Kind {
+		case parser.TokLParen, parser.TokLBrace:
+			if ends[i] < 0 {
+				return len(tokens)
+			}
+
+			i = int(ends[i])
+		case parser.TokLBracket:
+			brackets++
+		case parser.TokRBracket:
+			if brackets == 0 {
+				return i
+			}
+
+			brackets--
+		case parser.TokComma:
+			if brackets == 0 {
+				return i
+			}
+		case parser.TokRParen, parser.TokRBrace, parser.TokSemicolon:
+			return i
+		default:
+		}
+	}
+
+	return len(tokens)
 }
 
 // groupEnds is, at the index of each `(` and `{`, the index producerGroupEnd
@@ -369,7 +429,7 @@ func (r *Resolver) serviceNewCriteriaChain(pr *parser.ParseResult, chain []parse
 	comp := ""
 	if ref := funcScopedRef(pr, conv.Uint32(line), lookupVar, scope); ref != nil {
 		comp = ref.Component
-	} else if ref := fileRefAfterDefault(pr, conv.Uint32(line), recv, lookupVar, scope, "", nil); ref != nil {
+	} else if ref := fileRefAfterDefault(pr, conv.Uint32(line), recv, lookupVar, scope, "", nil, nil); ref != nil {
 		comp = ref.Component
 	} else if pr.Extends != "" {
 		r.walkExtendsRefs(pr.Extends, baseDir, lookupVar, func(ref *parser.ComponentRef, _ string) bool {
