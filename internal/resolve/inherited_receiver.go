@@ -105,6 +105,7 @@ func (r *Resolver) parentReassignsFieldAsAny(cfcPath, name string) bool {
 	}
 
 	assigns := ppr.Assignments()
+	inVariables, inThis := "variables."+name, "this."+name
 
 	for i := range assigns {
 		a := &assigns[i]
@@ -112,7 +113,7 @@ func (r *Resolver) parentReassignsFieldAsAny(cfcPath, name string) bool {
 			continue
 		}
 
-		if !strings.EqualFold(a.Target, "variables."+name) && !strings.EqualFold(a.Target, "this."+name) {
+		if !strings.EqualFold(a.Target, inVariables) && !strings.EqualFold(a.Target, inThis) {
 			continue
 		}
 

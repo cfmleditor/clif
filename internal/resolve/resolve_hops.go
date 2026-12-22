@@ -536,18 +536,16 @@ func (r *Resolver) propertyResolver(text, property string, tr *callTrace) (comp 
 	return comp, noFollow, soft
 }
 
-// lineOfContent is the 0-based line n of content, or "".
+// lineOfContent is the 0-based line n of content, or "", found from the line
+// table lineOffset keeps: asked once or more per call site, it walked the file
+// from the top each time, 9% of a scan of Wheels.
 func lineOfContent(content string, n int) string {
-	for range n {
-		i := strings.IndexByte(content, '\n')
-		if i < 0 {
-			return ""
-		}
-
-		content = content[i+1:]
+	at, ok := lineOffset(content, max(n, 0))
+	if !ok {
+		return ""
 	}
 
-	line, _, _ := strings.Cut(content, "\n")
+	line, _, _ := strings.Cut(content[at:], "\n")
 
 	return line
 }
