@@ -86,22 +86,7 @@ func (r *Resolver) loopElementD(call *parser.CallSite, pr *parser.ParseResult, b
 
 // enclosingScope is the innermost function scope holding line.
 func enclosingScope(pr *parser.ParseResult, line uint32) (parser.FuncScope, bool) {
-	var (
-		best  parser.FuncScope
-		found bool
-	)
-
-	for _, scope := range pr.Scopes {
-		if int(line) < scope.Start || int(line) > scope.End {
-			continue
-		}
-
-		if !found || scope.End-scope.Start < best.End-best.Start {
-			best, found = scope, true
-		}
-	}
-
-	return best, found
+	return pr.InnermostScopeAt(int(line))
 }
 
 type loopSpan struct {
@@ -482,7 +467,7 @@ func (r *Resolver) elementOf(expression string, header, start int, caller string
 	self := fileuri.Path(pr.URI)
 
 	if receiver, calls, ok := callChain(expression); ok {
-		return r.collectionExpressionElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
+		return r.chainElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
 	}
 
 	// A view's prc.X is what the handler action rendering the view assigns,

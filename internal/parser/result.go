@@ -154,6 +154,10 @@ type ParseResult struct {
 	callsLen     int
 	callsBuckets int
 
+	// funcNamesMu guards funcNames, FuncsNamed's index of Funcs.
+	funcNamesMu sync.Mutex
+	funcNames   funcNames
+
 	// memoMu guards memo, answers a caller derived from this parse and keyed
 	// as it chose (see Memo). Every edit clears it (resetGlobalCaches).
 	memoMu sync.Mutex

@@ -46,7 +46,12 @@ type registryFact struct {
 // registriesOf is the registry facts the template's own text holds, read for
 // every element read the template makes on one of its containers.
 func (r *Resolver) registriesOf(pr *parser.ParseResult) []registryFact {
-	if pr == nil || !mentions(pr.Content, "ComponentListPackageAsStruct") {
+	if pr == nil {
+		return nil
+	}
+
+	// Asked for every element read, so the text is searched once.
+	if named, _ := pr.Memo("namesPackageListing", func() any { return mentions(pr.Content, "ComponentListPackageAsStruct") }).(bool); !named {
 		return nil
 	}
 

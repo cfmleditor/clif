@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -129,4 +131,69 @@ func lastCallOpen(expr []parser.Token) int {
 	}
 
 	return -1
+}
+
+// criteriaReshapes are the builder's calls after which list() hands back
+// something other than the entity: structs, a projection's columns, a stream.
+var criteriaReshapes = []string{"asStruct", "asStream", "projection", "createSubcriteria"}
+
+// chainElement is what each element of a chain of calls holds: a criteria
+// query's entity, else what the chain's own collection holds.
+func (r *Resolver) chainElement(receiver string, calls []chainCall, header, start int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
+	if comp := r.criteriaChainElement(receiver, calls, header, caller, pr, baseDir, depth, leaf); comp != "" {
+		return comp
+	}
+
+	return r.collectionExpressionElement(receiver, calls, header, start, caller, pr, baseDir, depth, leaf)
+}
+
+// criteriaChainElement is the entity each element of an inline criteria query
+// is, `service.newCriteria()….list( … )`: the one the service is bound to. It
+// is "" for any other chain, and when a call in it, or in a when() callback,
+// reshapes what the list holds.
+func (r *Resolver) criteriaChainElement(receiver string, calls []chainCall, header int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) string {
+	last := len(calls) - 1
+	if last < 1 || !strings.EqualFold(calls[0].name, "newCriteria") || !strings.EqualFold(calls[last].name, "list") || !listsEntities(calls[last].args) {
+		return ""
+	}
+
+	for _, c := range calls[1:last] {
+		if !r.isBuilderMethod(c.name) {
+			return ""
+		}
+
+		for _, reshape := range criteriaReshapes {
+			if lex.IndexFold(c.name, reshape) >= 0 || lex.IndexFold(c.args, reshape) >= 0 {
+				return ""
+			}
+		}
+	}
+
+	service := fileuri.Path(pr.URI)
+	if receiver != "" && !strings.EqualFold(receiver, "this") && !strings.EqualFold(receiver, "variables") {
+		service = r.collectionReceiver(receiver, header, caller, "newCriteria", pr, baseDir, leaf, depth)
+	}
+
+	if service == "" || strings.HasPrefix(service, "$") || r.ResolveFunc(service, "newCriteria", baseDir) == nil {
+		return ""
+	}
+
+	entity := r.boundEntity(r.ComponentPath(service, baseDir))
+	if entity == "" {
+		return ""
+	}
+
+	return r.withSubclasses(r.ComponentPath(entity, baseDir))
+}
+
+// listsEntities reports whether a criteria list() called with args answers an
+// array, as it does unless asked for a query or a stream. Only named arguments
+// are read: asQuery is also the sixth positional one.
+func listsEntities(args string) bool {
+	pieces := producerSplit(producerTokens(args))
+	if len(pieces) > 5 {
+		return false
+	}
+
+	return lex.IndexFold(args, "asStream") < 0 && (lex.IndexFold(args, "asQuery") < 0 || asQueryFalseIn(strings.ToLower(args)))
 }

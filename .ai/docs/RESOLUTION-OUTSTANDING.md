@@ -23,6 +23,8 @@ checkout: a scan skips `vendor` otherwise, which leaves most of Wheels unmeasure
 | FW/1 | `d7fb9ad` | 24 |
 | **Total** | | **687** |
 
+ContentBox has since gone from 82 to 75, for a total of 680.
+
 | What is reported | Findings | In tests or examples |
 |---|---:|---:|
 | A receiver whose component is unknown | 288 | 117 |
@@ -59,8 +61,9 @@ All reproduced in a small file; none is a large group in the corpus.
 
 Small groups in the corpus, each needing its own look:
 
-- **ContentBox, 16:** `arguments.content`, `arguments.target`, `item`, `menuItem`. Callers
-  pass more than one kind of entity.
+- **ContentBox, 10:** `arguments.content`, `item`, `arguments.menuItem` and `args.menuItem`:
+  content and menu items passed through untyped arguments whose callers are untyped too, or
+  hand over more than one kind.
 - **TestBox, 8:** `controller` in the old ColdBox copy its tests carry.
 - **ColdBox, 1:** `ehBean` in `HandlerService`, once the largest open ColdBox item.
 - **Galaxie Blog:** not measured here; see [GALAXIE-REMAINING.md](GALAXIE-REMAINING.md).

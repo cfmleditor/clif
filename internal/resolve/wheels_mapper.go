@@ -318,6 +318,10 @@ type sourceDerived struct {
 	startupOnce     sync.Once
 	startup         []parser.StartupVariableAssignment
 	fieldsOnce      sync.Once
+	superOnce       sync.Once
+	super           bool
+	collectionOnce  sync.Once
+	collection      collectionFields
 	fields          variablesReferences
 	fieldProofs     sync.Map // variables root → bool, fieldTextProved's answer for it
 	methodsOnce     sync.Once
@@ -533,6 +537,18 @@ func (s *sourceInfo) variablesReferences() variablesReferences {
 	s.derived.fieldsOnce.Do(func() { s.derived.fields = countVariablesReferences(rawTokens(s.content)) })
 
 	return s.derived.fields
+}
+
+// mentionsSuper reports whether the source holds the word super, searched for
+// once per source: it is asked for every function whose return is wanted.
+func (s *sourceInfo) mentionsSuper() bool {
+	if s.derived == nil {
+		return mentions(s.content, "super")
+	}
+
+	s.derived.superOnce.Do(func() { s.derived.super = mentions(s.content, "super") })
+
+	return s.derived.super
 }
 
 // startupAssignments is the source's component-body variable assignments,

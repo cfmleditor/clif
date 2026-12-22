@@ -161,12 +161,7 @@ func (r *Resolver) recordCollectionOf(holder string, line uint32, caller string,
 			continue
 		}
 
-		if pr.FuncScopeAt(a.Line).Name != caller {
-			continue
-		}
-
-		target := parser.StripReceiverScope(a.Target)
-		if !strings.EqualFold(target, holder) {
+		if !strings.EqualFold(parser.StripReceiverScope(a.Target), holder) || pr.FuncScopeAt(a.Line).Name != caller {
 			continue
 		}
 

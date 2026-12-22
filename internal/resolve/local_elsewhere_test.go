@@ -8,7 +8,7 @@ import (
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
 
-func TestLocalElsewhere(t *testing.T) {
+func TestLocalHintsOwner(t *testing.T) {
 	const run = "function run() { var details = getIt(); }\n"
 
 	for name, c := range map[string]struct{ src, want string }{
@@ -43,8 +43,8 @@ func TestLocalElsewhere(t *testing.T) {
 					continue
 				}
 
-				if got := LocalElsewhere(pr, &call); got != c.want {
-					t.Errorf("LocalElsewhere = %q, want %q", got, c.want)
+				if got := NewLocalHints(pr).Owner(&call); got != c.want {
+					t.Errorf("Owner = %q, want %q", got, c.want)
 				}
 
 				return

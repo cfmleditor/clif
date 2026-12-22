@@ -484,3 +484,39 @@ func (pr *ParseResult) initFuncScope() FuncScope {
 
 	return FuncScope{Start: -1, End: -1}
 }
+
+// InnermostScopeAt is the shortest function scope holding line, the first of
+// those of equal length.
+func (pr *ParseResult) InnermostScopeAt(line int) (FuncScope, bool) {
+	if len(pr.Scopes) <= maxScopeScan {
+		var (
+			best  FuncScope
+			found bool
+		)
+
+		for _, scope := range pr.Scopes {
+			if line >= scope.Start && line <= scope.End && (!found || scope.End-scope.Start < best.End-best.Start) {
+				best, found = scope, true
+			}
+		}
+
+		return best, found
+	}
+
+	at, _ := pr.Memo("innermostScope", func() any {
+		shortest := slices.Clone(pr.Scopes)
+		slices.SortStableFunc(shortest, func(a, b FuncScope) int { return (a.End - a.Start) - (b.End - b.Start) })
+
+		index := scopeIndex(shortest, true)
+
+		return func(line int) (FuncScope, bool) {
+			if i := index(line); i >= 0 {
+				return shortest[i], true
+			}
+
+			return FuncScope{}, false
+		}
+	}).(func(int) (FuncScope, bool))
+
+	return at(line)
+}

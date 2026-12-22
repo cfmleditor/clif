@@ -84,7 +84,7 @@ func (r *Resolver) WriteExplanation(w io.Writer, file string, line int, calls []
 		} else {
 			_, _ = fmt.Fprintf(w, "  => unresolved: %s\n", reason)
 
-			if owner := LocalElsewhere(pr, call); owner != "" && strings.HasPrefix(reason, "variable '") {
+			if owner := NewLocalHints(pr).Owner(call); owner != "" && strings.HasPrefix(reason, "variable '") {
 				_, _ = fmt.Fprintf(w, "     note: it is a local variable of %s(), not visible here\n", owner)
 			}
 		}

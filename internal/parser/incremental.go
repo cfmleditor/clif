@@ -321,6 +321,11 @@ func (pr *ParseResult) resetGlobalCaches() {
 	pr.memoMu.Lock()
 	pr.memo = nil
 	pr.memoMu.Unlock()
+
+	// A renamed function leaves Funcs the same list of the same length.
+	pr.funcNamesMu.Lock()
+	pr.funcNames = funcNames{}
+	pr.funcNamesMu.Unlock()
 }
 
 // posOffset converts an LSP line/character position to a byte offset.

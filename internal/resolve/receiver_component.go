@@ -932,19 +932,15 @@ func declaresArgument(pr *parser.ParseResult, caller, name string) bool {
 // argumentOf is the argument called name of the function called caller, or
 // nil. Only the first function with that name is consulted.
 func argumentOf(pr *parser.ParseResult, caller, name string) *parser.Argument {
-	for i := range pr.Funcs {
-		f := &pr.Funcs[i]
-		if !strings.EqualFold(f.Name, caller) {
-			continue
-		}
-
-		for j := range f.Arguments {
-			if strings.EqualFold(f.Arguments[j].Name, name) {
-				return &f.Arguments[j]
-			}
-		}
-
+	f := pr.FuncNamed(caller)
+	if f == nil {
 		return nil
+	}
+
+	for j := range f.Arguments {
+		if strings.EqualFold(f.Arguments[j].Name, name) {
+			return &f.Arguments[j]
+		}
 	}
 
 	return nil

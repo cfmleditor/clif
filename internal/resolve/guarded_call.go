@@ -40,15 +40,66 @@ var (
 // from and end by to, in the order they are written: pr's own record when
 // it holds these names' calls, else the file's plain parse's.
 func (r *Resolver) guardCalls(pr *parser.ParseResult, from, to int, names ...string) []parsedCall {
-	if !pr.RecordsCallsOf(names...) {
-		if pr.URI.IsFile() {
-			pr = r.plainParseOf(fileuri.Path(pr.URI), pr.Content)
-		} else {
-			pr = parser.ParseWithOptions(pr.URI, pr.Content, &parser.ParseOptions{FindCalls: readerCallNames})
+	return parsedCallsAt(pr.Content, r.recordingCallsOf(pr, names).CallsWrittenWithin(from, to, names...))
+}
+
+// recordingCallsOf is pr when it holds the calls of names, else a parse of its
+// text that does.
+func (r *Resolver) recordingCallsOf(pr *parser.ParseResult, names []string) *parser.ParseResult {
+	switch {
+	case pr.RecordsCallsOf(names...):
+		return pr
+	case pr.URI.IsFile():
+		return r.plainParseOf(fileuri.Path(pr.URI), pr.Content)
+	default:
+		return parser.ParseWithOptions(pr.URI, pr.Content, &parser.ParseOptions{FindCalls: readerCallNames})
+	}
+}
+
+// existsChecks are the calls guardCalls gives for existsGuardNames that may
+// check for a member called funcName. The file's checks are sorted by the
+// member they name once per parse: reading every one of them for each call was
+// quadratic, and slow, in a file of guarded calls.
+func (r *Resolver) existsChecks(pr *parser.ParseResult, funcName string, from, to int) []parsedCall {
+	byMember, _ := pr.Memo("existsChecks", func() any {
+		checks := map[string][]parser.CallSite{}
+
+		sites := r.recordingCallsOf(pr, existsGuardNames).CallsWritten(existsGuardNames...)
+		for i := range sites {
+			call, ok := spanCall(pr.Content, &sites[i])
+			if !ok {
+				continue
+			}
+
+			pieces := call.pieces()
+			if len(pieces) == 0 {
+				continue
+			}
+
+			if text, ok := soleString(pieces[len(pieces)-1]); ok {
+				member := lastSegment(text)
+				checks[member] = append(checks[member], sites[i])
+			}
+		}
+
+		return checks
+	}).(map[string][]parser.CallSite)
+
+	var within []parser.CallSite
+
+	named := byMember[lastSegment(funcName)]
+	for i := range named {
+		if int(named[i].StartByte) >= from && int(named[i].EndByte) <= to {
+			within = append(within, named[i])
 		}
 	}
 
-	return parsedCallsAt(pr.Content, pr.CallsWrittenWithin(from, to, names...))
+	return parsedCallsAt(pr.Content, within)
+}
+
+// lastSegment is what follows the last dot of a dotted name, lowercased.
+func lastSegment(name string) string {
+	return strings.ToLower(name[strings.LastIndexByte(name, '.')+1:])
 }
 
 // existsCheckGuarding describes the check that guards the call to funcName on
@@ -65,14 +116,7 @@ func (r *Resolver) existsCheckGuarding(pr *parser.ParseResult, variable, funcNam
 		return ""
 	}
 
-	// Every form of the guard names the method.
-	if !mentions(text, funcName) {
-		return ""
-	}
-
-	end := start + len(text)
-
-	for _, m := range existsGuards(pr.Content, r.guardCalls(pr, start, end, existsGuardNames...), variable, funcName) {
+	for _, m := range existsGuards(pr.Content, r.existsChecks(pr, funcName, start, start+len(text)), variable, funcName) {
 		from, to := m[0]-start, m[1]-start
 		at := line - strings.Count(text[from:], "\n") + 1
 
@@ -712,7 +756,7 @@ func (r *Resolver) directCallbackGuard(pr *parser.ParseResult, call *parser.Call
 	// Only a check ending just before the condition's closing parenthesis
 	// can guard this call. Keep offsets relative to the full source.
 	end := len(strings.TrimRight(before, space))
-	calls := r.guardCalls(pr, 0, end, existsGuardNames...)
+	calls := r.existsChecks(pr, call.FuncName, 0, end)
 
 	for _, m := range existsGuards(pr.Content, calls, call.Variable, call.FuncName) {
 		if m[1] != end {

@@ -49,6 +49,44 @@ func TestAScanScalesWithTheLengthOfAFunction(t *testing.T) {
 
 			return fmt.Sprintf("    var o%d = createObject('component','M');\n    o%d.run();\n", i, i)
 		})},
+		"calls on another function's locals": {"T.cfc", func(n int) string {
+			var b strings.Builder
+
+			b.WriteString("component {\n  function f(a) {\n")
+
+			for i := range n {
+				fmt.Fprintf(&b, "    var v%d = a;\n", i)
+			}
+
+			b.WriteString("  }\n  function g(a) {\n")
+
+			for i := range n {
+				fmt.Fprintf(&b, "    v%d.get%d(a);\n", i, i)
+			}
+
+			b.WriteString("  }\n}\n")
+
+			return b.String()
+		}},
+		"guarded calls": {"T.cfc", inFunction(func(i int) string {
+			return fmt.Sprintf("    if (structKeyExists(a, 'k%d')) { a.k%d(); }\n", i, i)
+		})},
+		"calls in callbacks": {"T.cfc", inFunction(func(i int) string {
+			return fmt.Sprintf("    a.each(function(x%d) { x%d.go%d(); });\n", i, i, i)
+		})},
+		"calls in many functions": {"T.cfc", func(n int) string {
+			var b strings.Builder
+
+			b.WriteString("component {\n")
+
+			for i := range n {
+				fmt.Fprintf(&b, "  function f%d(a) { var x%d = g%d(); x%d.go(); f%d(a).z(); }\n", i, i, i, i, i+1)
+			}
+
+			b.WriteString("}\n")
+
+			return b.String()
+		}},
 		"tag statements on one line": {"T.cfm", func(n int) string {
 			var b strings.Builder
 
@@ -81,7 +119,17 @@ func TestAScanScalesWithTheLengthOfAFunction(t *testing.T) {
 				return quickest
 			}
 
-			testutil.AssertCostRatio(t, "4x the input", 9, func() (small, large float64) {
+			// Linear code measures 1 to 5 here, and code that is quadratic in one
+			// cheap step 7 to 12: at 9 such a step passed on some machines. Three
+			// shapes measure more on a busy machine, and 12 or more when quadratic.
+			limit := 6.5
+
+			switch name {
+			case "guarded calls", "calls in callbacks", "calls in many functions":
+				limit = 9
+			}
+
+			testutil.AssertCostRatio(t, "4x the input", limit, func() (small, large float64) {
 				small, large = float64(measure(1500)), float64(measure(6000))
 
 				// 50ms of the large run are not counted, so that inputs too small to

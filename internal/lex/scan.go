@@ -5,6 +5,27 @@ import "strings"
 // IndexFold is strings.Index, case-insensitive, without lowercasing s.
 func IndexFold(s, substr string) int { return IndexFoldFrom(s, substr, 0) }
 
+// anchorWindow is how far ahead one look for a byte goes. Looked for to the end
+// of the text, a letter case the text does not use cost the rest of the file
+// at each call, so a loop over the matches in a file was quadratic.
+const anchorWindow = 4096
+
+// anchor is where a byte was found at or after a position, or, when it was
+// not, how far the text holds none.
+type anchor struct {
+	at    int
+	found bool
+}
+
+func nextAnchor(s string, c byte, from int) anchor {
+	end := min(from+anchorWindow, len(s))
+	if i := strings.IndexByte(s[from:end], c); i >= 0 {
+		return anchor{at: from + i, found: true}
+	}
+
+	return anchor{at: end}
+}
+
 // IndexFoldFrom is IndexFold starting at byte offset from.
 //
 // The first-byte check before each EqualFold is what makes it worth using on a
@@ -45,7 +66,7 @@ func IndexFoldFrom(s, substr string, from int) int {
 	}
 
 	hay := s[:last+k+1] // where the anchor byte of a fitting start can be
-	nextLo, nextUp := -1, -1
+	atLo, atUp := anchor{at: -1}, anchor{at: -1}
 
 	// For an ASCII needle the first and last bytes are compared inline before
 	// EqualFold is called: an anchor byte is common enough in code that the
@@ -54,22 +75,30 @@ func IndexFoldFrom(s, substr string, from int) int {
 	first, final := LowerASCII(substr[0]), LowerASCII(substr[len(substr)-1])
 
 	for p := from + k; p <= last+k; {
-		if nextLo < p {
-			nextLo = indexByteFrom(hay, lo, p)
+		if atLo.at < p || atLo.at == p && !atLo.found {
+			atLo = nextAnchor(hay, lo, p)
 		}
 
-		j := nextLo
+		j, found := atLo.at, atLo.found
 
 		if up != lo {
-			if nextUp < p {
-				nextUp = indexByteFrom(hay, up, p)
+			if atUp.at < p || atUp.at == p && !atUp.found {
+				atUp = nextAnchor(hay, up, p)
 			}
 
-			j = min(j, nextUp)
+			if atUp.at < j || atUp.at == j && atUp.found {
+				j, found = atUp.at, atUp.found
+			}
 		}
 
-		if j > last+k {
-			return -1
+		if !found {
+			if j >= len(hay) {
+				return -1
+			}
+
+			p = j
+
+			continue
 		}
 
 		start := j - k
@@ -127,17 +156,6 @@ func rarestByte(needle string) int {
 	}
 
 	return best
-}
-
-// indexByteFrom is strings.IndexByte from offset i, as an offset into s, or
-// len(s) when c does not occur again: past every start, so it is never
-// searched for twice.
-func indexByteFrom(s string, c byte, i int) int {
-	if j := strings.IndexByte(s[i:], c); j >= 0 {
-		return i + j
-	}
-
-	return len(s)
 }
 
 // ScanWord scans an ASCII identifier ([A-Za-z_]\w*) starting at s[i] and
