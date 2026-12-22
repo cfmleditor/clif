@@ -267,42 +267,54 @@ func templateWrites(res *resolve.Resolver, path string, content []byte) []string
 	})
 }
 
-// templateNameKey is what a resolver keeps, in a *sync.Map of
-// templateNameEntry, the names worked out from a template's content under, by
-// what they are and the template's path. An entry is reused while the
-// template's content is unchanged. What it was worked out from beyond that
-// content (an includer's custom tags' templates) is not checked, so an editor
-// sees a change there when the server restarts.
-type templateNameKey struct{}
+// contentFactsKey is what a resolver keeps, in a *sync.Map of
+// contentFactsEntry, the facts worked out from a file's content under, by
+// what they are and the file's path. An entry is reused while the file's
+// content is unchanged. What it was worked out from beyond that content (an
+// includer's custom tags' templates) is not checked, so an editor sees a
+// change there when the server restarts.
+type contentFactsKey struct{}
 
-type templateNameEntry struct {
+type contentFactsEntry struct {
 	sum   uint64
-	names []string
+	facts any
 }
 
-var templateNameSeed = maphash.MakeSeed()
+var contentFactsSeed = maphash.MakeSeed()
 
-func templateNames(res *resolve.Resolver, kind, path string, content []byte, compute func() []string) []string {
-	v := res.Attached(templateNameKey{}, func() any { return &sync.Map{} })
+// contentFacts is compute's answer for the file at path, remembered for its
+// content. What compute returns is shared, and must not slice the file's text,
+// which would be kept whole with it (cloneStrings).
+func contentFacts[T any](res *resolve.Resolver, kind, path string, content []byte, compute func() T) T {
+	v := res.Attached(contentFactsKey{}, func() any { return &sync.Map{} })
 	cache, _ := v.(*sync.Map)
 
 	key := kind + "\x00" + strings.ToLower(filepath.Clean(path))
-	sum := maphash.Bytes(templateNameSeed, content)
+	sum := maphash.Bytes(contentFactsSeed, content)
 
 	if e, ok := cache.Load(key); ok {
-		if e, _ := e.(templateNameEntry); e.sum == sum {
-			return e.names
+		if e, _ := e.(contentFactsEntry); e.sum == sum {
+			if facts, ok := e.facts.(T); ok {
+				return facts
+			}
 		}
 	}
 
-	names := compute()
+	facts := compute()
+	cache.Store(key, contentFactsEntry{sum: sum, facts: facts})
 
-	// Slices of the template's text, which would be kept whole with them.
-	for i, name := range names {
-		names[i] = strings.Clone(name)
+	return facts
+}
+
+func templateNames(res *resolve.Resolver, kind, path string, content []byte, compute func() []string) []string {
+	return contentFacts(res, kind, path, content, func() []string { return cloneStrings(compute()) })
+}
+
+// cloneStrings replaces each string of ss with a copy of its own.
+func cloneStrings(ss []string) []string {
+	for i, s := range ss {
+		ss[i] = strings.Clone(s)
 	}
 
-	cache.Store(key, templateNameEntry{sum: sum, names: names})
-
-	return names
+	return ss
 }
