@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/testutil"
+
 	"go.lsp.dev/uri"
 )
 
@@ -112,19 +114,9 @@ func TestShiftLinesDoesNotSweepASharedNameBucket(t *testing.T) {
 func assertBucketConstant(t *testing.T, what string, measure func(sharedNames bool) float64) {
 	t.Helper()
 
-	distinct := measure(false)
-	shared := measure(true)
-
-	t.Logf("%s over %d files: distinct names %.0fns, shared names %.0fns (ratio %.2f)",
-		what, bucketScaleFiles, distinct, shared, shared/distinct)
-
-	if distinct == 0 {
-		t.Fatal("measured nothing — the benchmark did not run")
-	}
-
-	if ratio := shared / distinct; ratio > bucketScaleMaxRatio {
-		t.Errorf("%s costs %.0fns where every file declares the same names against %.0fns where none do "+
-			"(ratio %.2f, want <= %.2f) — the name bucket is being swept per entry",
-			what, shared, distinct, ratio, bucketScaleMaxRatio)
-	}
+	// The same names in every file against distinct ones: over the ratio, the
+	// name bucket is being swept per entry.
+	testutil.AssertCostRatio(t, what+", shared names against distinct", bucketScaleMaxRatio, func() (distinct, shared float64) {
+		return measure(false), measure(true)
+	})
 }

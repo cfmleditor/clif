@@ -103,6 +103,8 @@ func cmdGraph(args []string) {
 		os.Exit(1)
 	}
 
+	requirePaths(flags.paths)
+
 	m, err := buildGraph(&flags)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)

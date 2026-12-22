@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"testing"
 	"time"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 // binaryLike is text the CFML grammar parses to a very flat tree: one root with
@@ -33,9 +35,7 @@ func fastest(src []byte) time.Duration {
 // times as long when the walk is linear and sixteen times as long when it is
 // not; the bound is set between, so a busy runner moves both numbers together.
 func TestWalkingAFlatTreeIsLinear(t *testing.T) {
-	small, large := fastest(binaryLike(40_000)), fastest(binaryLike(160_000))
-
-	if ratio := float64(large) / float64(max(small, time.Microsecond)); ratio > 9 {
-		t.Fatalf("4x the input took %.1fx as long (%v then %v): the walk is not linear", ratio, small, large)
-	}
+	testutil.AssertCostRatio(t, "4x the input", 9, func() (small, large float64) {
+		return float64(max(fastest(binaryLike(40_000)), time.Microsecond)), float64(fastest(binaryLike(160_000)))
+	})
 }

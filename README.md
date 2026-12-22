@@ -992,15 +992,24 @@ The same settings can also be supplied by your editor as LSP `initializationOpti
 | `startupFiles` | No | Templates that set up shared-scope variables for the whole workspace. See [Startup files](#startup-files). |
 | `customTagPaths` | No | Directories the server searches for custom tags, as an administrator's custom tag paths are, and tag library prefixes. See [Custom tags](#custom-tags). |
 | `componentResolvers` | No | Custom patterns for resolving method calls to component paths. See below. |
+| `expressionMappings` | No | What a runtime `#...#` expression in a component path stands for. See [Expression mappings](#expression-mappings). |
+| `propertyResolvers` | No | Which component an injected property holds, from one of its attributes. See [Injected dependencies](#injected-dependencies). |
+| `servicePropertyResolvers` | No | Which component a `@serviceproperty` comment names. See [Injected dependencies](#injected-dependencies). |
+| `beanPaths` | No | Bean namespace to directory, e.g. `{ "model": "./models" }`: each `.cfc` there is known as `name@model`, and as plain `name` when no other namespace has one. |
+| `javaStubsPath` | No | Dot-path under which your Java stub components live, e.g. `"acme.javastubs"`: `createObject("java", "X")` then resolves to `acme.javastubs.X`. |
+| `routes` | No | How the project's framework routes map to files. See [Framework routes](#framework-routes). |
+| `codemap` | No | What the code map covers. See [Code map](#code-map). |
+| `linting` | No | Lint diagnostics, off by default in the editor. See [Linting](#linting). |
+| `knownIssues` | No | Files of known issues to show as diagnostics. See [Known issues](#known-issues). |
 | `frameworks` | No | Framework presets the project uses, e.g. `["coldbox"]`. Each adds the resolvers and implicit base components that framework implies. See [Frameworks](#frameworks). |
 | `formatting` | No | Formatter configuration object. See below. |
 | `completions` | No | `tagSnippets`, `functionSnippets`, `globalFunctionResolution`. All three default to `true`; set the block only to turn one off. |
 | `docBlock` | No | What `/**` expands to: `gap` (default `true`) puts a blank ` *` line between the hint and the tags, and `extra` is a list of `{ "name", "default", "types" }` tags added to every block (`types` limits them to `component`, `interface`, `function` or `property`). Inside a doc block, `@` completes the attributes of the tag being documented and a function's argument names. |
 | `references` | No | `textDocument/references` support, off by default. See below. |
-| `features` | No | Per-capability switches. All feature switches (`documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes`, `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, `semanticTokens`, and `inlineCompletion`) default to `true`; set any switch to `false` to opt out. See below. |
+| `features` | No | Per-capability switches. All feature switches (`documentHighlight`, `folding`, `watchedFiles`, `rangeFormatting`, `typeDefinition`, `variableDefinitions`, `routes`, `outputContextInterpolation`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, `semanticTokens`, and `inlineCompletion`) default to `true` except `routeDiagnostics`; set any switch to `false` to opt out. See [Features](#features). |
 | `check` | No | What `clif check` runs in CI and what fails it. See [Checks for CI](#checks-for-ci). |
 | `cfmlEngine` | No | Target CFML engine (`"adobe"` or `"lucee"`). Used by `clif debug` and the DAP adapter to choose JDWP vs. Lucee's Extension Debugger and refuse mismatches. |
-| `debugger` | No | Default debugger path mappings (`remoteRoot` and `pathMappings`) so `clif debug` and editors need not repeat them per launch config. |
+| `debugger` | No | Where the project is on the server it is debugged on, so `clif debug` and editors need not repeat it per launch config: `remoteRoot` is where the folder holding `.clif.json` is there, and `pathMappings` lists further folders as `{ "remoteRoot": "/opt/shared", "localRoot": "../shared" }`, `localRoot` relative to `.clif.json`. |
 | `debug` | No | Enable debug logging (`zap.NewDevelopment`). Outputs verbose logs to stderr. |
 
 ### Mappings
@@ -1295,6 +1304,53 @@ and nothing about what calls on it return, sets `"nameOnly": true`: `x = documen
 typed, `x = document.load()` and `x = document[ "k" ]` are not. The framework presets' variable
 resolvers are all `nameOnly`.
 
+### Expression mappings
+
+A component path built at runtime cannot be followed until clif knows what the
+`#...#` part stands for:
+
+```json
+"expressionMappings": {
+  "#VARIABLES._core#": "packages.acme.core.",
+  "#ROOT#|#LEGACY_ROOT#": "app."
+}
+```
+
+`createObject("component", "#VARIABLES._core#mailer")` then resolves to
+`packages.acme.core.mailer`. A key is plain text, not a pattern, and is replaced
+wherever it appears in a component path; `|` separates alternatives with one
+value. Longer keys apply first. A path that still holds a `#...#` no key covers
+is treated as dynamic: calls on it are accepted rather than reported.
+
+### Injected dependencies
+
+`propertyResolvers` types a `property` or `<cfproperty>` from one of its
+attributes. `match` captures from the attribute's value, and `resolve` is the
+component it stands for:
+
+```json
+"propertyResolvers": [
+  { "attribute": "inject", "match": "$1Service@core", "resolve": "core.services.$1Service" }
+]
+```
+
+`servicePropertyResolvers` is for a dependency declared with a type that says
+nothing, where a comment inside the function names the real one:
+
+```cfml
+<cffunction name="post">
+	<cfargument name="objGLJournal" type="struct">
+	<!--- @serviceproperty objGLJournal service|gljournal --->
+```
+
+```json
+"servicePropertyResolvers": { "service": "packages.${name}.service" }
+```
+
+The part before the `|` picks the template and the part after it fills
+`${name}`, so `objGLJournal` holds a `packages.gljournal.service` from that line to
+the end of the function.
+
 ### Formatting
 
 The `formatting` object controls the built-in formatter invoked via `textDocument/formatting`.
@@ -1356,9 +1412,10 @@ there is nothing it could honestly do with `false` short of declining to format.
 
 ### Features
 
-Every capability the server adds is on by default (`references` is the one still
-off unless asked for) and each can be switched off on its own, for when one
+Every capability the server adds is on by default (`references`, a key of its own,
+is off unless asked for) and each can be switched off on its own, for when one
 misbehaves on a real workspace and the alternative is downgrading the binary.
+`routeDiagnostics` is off too.
 `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile` and
 `semanticTokens` were opt-ins while new and are on from 0.7.7.
 
@@ -1380,6 +1437,11 @@ misbehaves on a real workspace and the alternative is downgrading the binary.
 | `typeDefinition` | on | "Go to Type Definition": from a variable, argument or property to the component it holds, or from a call to the component the function returns. |
 | `structureDiagnostics` | on | Diagnostics for the structure of a document's CF tags (a missing attribute and a repeated argument are errors; a tag left open or closed with no opener, one outside its parent and a repeated attribute are warnings, since a template included into another page can be right to have them), published as it is opened and edited (300 ms after the last change): a tag left open (`<cfif>` with no `</cfif>`), a closing tag with no opener, a `<cfcatch>` outside a `<cftry>` (and `<cfelse>`, `<cfcase>`, `<cfargument>` outside theirs), a `<cffunction>`, `<cfargument>`, `<cfparam>` or `<cfproperty>` with no `name`, a `<cfinclude>` with no `template`, an attribute given twice (a warning), and an argument a function declares twice. Only tags that always take a body are checked for closing, and a tag that can stand alone (`<cfhttp>`, `<cftransaction action="commit">`) never is, so a page that runs reports nothing: over 10,400 pages of real code the only findings were broken test inputs and one malformed import script. An editor that draws its own tag errors would show each twice, so turn it off there. Source `clif`; the code is the kind (`unclosed-tag`, `unmatched-close`, `misplaced-tag`, `missing-attribute`, `duplicate-attribute`, `duplicate-argument`). |
 | `inlayHints` | on | Inlay hints: a component's own dot path beside its declaration, `Path: (models.User)`, the name `new` and `createObject` take. None in an `Application.cfc`. A parameter-name hint shows the parameter's declaration (type, default and hint) on hover. An editor that draws its own hints would show each twice, so turn it off there. |
+| `inlayHintsComponentPath` | on | The `Path:` hint, when `inlayHints` is on. |
+| `inlayHintsParameterNames` | on | The parameter-name hints, when `inlayHints` is on. |
+| `routeDiagnostics` | off | A warning where a route written as a string (ColdBox `setView`, `relocate`; Wheels `renderView`, `redirectTo`) names a view file or a handler action that does not exist, with quick fixes to create it. |
+| `variableDefinitions` | on | Go-to-definition on a variable, to where it is assigned. Off, it still answers for components and functions. |
+| `routes` | on | Go-to-definition and links on framework routes. |
 | `rename` | on | Rename a local variable of a script function: the variable under the cursor, every place the function writes it (`var x`, `local.x`, its uses, a use in a string's `#...#`), in that document. It does not rename an argument (callers pass it by name) or anything outside a function, and it refuses, saying why, where it cannot show it has every use: the name in a string (`structKeyExists( local, "x" )`), `evaluate()`, a closure or arrow function that declares or takes the same name, a `catch` that binds it, CF tags in the body. A new name is refused when CFML reserves it (`return`, `local`, `true`, a scope), when it is a statement word (`lock`, `param`, `thread`, `static`, …) and the variable is written at the start of a statement, where the engine would read it as that statement, and when the function already means something by it: an argument, a variable, a catch variable, a variable it reads from outside, a function it calls. The refusal says which. A struct key, a named argument's label, another object's member and a type are not names the function means anything by. A rename sent from a name that is spelled like the variable but is not it (a struct key, `o.x`, a label) is refused too. Switch it off to stop the editor offering a rename that edits code. |
 | `renameCrossFile` | on | Rename a component's method or property across the workspace (needs `rename`): a method together with every declaration of it in its `extends`/`implements` family, and every call that resolves to any of them. It refuses, saying why, where a call cannot be resolved safely, where a member already declares the new name, and where a member is bundled framework code or lies outside the workspace. |
 | `semanticTokens` | on | Semantic highlighting (`textDocument/semanticTokens/full`, `/full/delta` and `/range`). |
@@ -1444,7 +1506,16 @@ comments keep working. The two do not agree on every finding in real code:
 `clif lint --compare <path>` lists where they differ, and a known-issues report
 CFLint wrote needs regenerating with `clif lint --write`.
 
-Any other value is an error: linting stays off and the server logs why, and
+`excludeFiles` lists files the native engine skips, as regular expressions tried
+against the file's full path. They add to any `excludeFiles` in a `.cflintrc`:
+
+```json
+{
+  "linting": { "excludeFiles": ["/vendor/", "/tests/fixtures/"] }
+}
+```
+
+Any other `engine` value is an error: linting stays off and the server logs why, and
 `clif lint` and `clif check` fail naming it, rather than quietly running CFLint.
 
 #### The UNRESOLVED lint rule
@@ -2016,6 +2087,37 @@ Two caveats:
 
 - Saving `.clif.json` applies it without restarting the editor. A change to `linting` alone is applied in place. Any other change restarts the language server through its supervisor, which replays the session (open documents, unsaved edits included) to the new server, which reads the file afresh and reindexes. A daemon that more than one editor is connected to is not restarted, nor is a server run with `CLIF_NO_SUPERVISOR`; those tell the user to restart instead. Editor settings sent as `workspace/didChangeConfiguration` are applied the same way. `initializationOptions` are read once, at `initialize`.
 - Set `debug` in `.clif.json` to trace LSP traffic. The server reads this setting from disk.
+
+### Editor commands
+
+The server runs these through `workspace/executeCommand`, so an editor can offer
+them in a command picker or bind them to keys. Many are also code actions. Those
+marked † take the document, and where they need it the position, from the cursor
+when they are sent with no arguments. Lines and characters count from 0.
+
+| Command | Arguments | What it does |
+|---|---|---|
+| `clif.reindex` | | Indexes the workspace again. |
+| `clif.restartDaemon` | | Clears every cache and indexes the workspace again. The process keeps running. |
+| `clif.format` † | document | Formats an open document, when `formatting` is enabled. |
+| `clif.showComponentPath` † | dot-path, document | Shows the file a component path resolves to. |
+| `clif.copyPackage` † | document | Answers the document's own component path. |
+| `clif.openActiveApplicationFile` † | document | Opens the `Application.cfc` or `Application.cfm` that governs the document. |
+| `clif.goToMatchingTag` † | document, line, character | Finds the tag that opens or closes the one at the position. |
+| `clif.explainCall` † | document, line, text | Shows how each call on the line resolved, or why it did not. The text, if given, picks calls that contain it. |
+| `clif.findRefs` | function, document, `true` to write a report | Finds the callers of the function the document declares, following wrappers. |
+| `clif.exportDeps` † | document, function | Writes the document's dependency graph as `deps-<name>.md` and `.dot`. |
+| `clif.resolveRoute` | route | Answers which files a framework route leads to. |
+| `clif.scanWorkspace` | report file | Looks for parse errors in every file and writes them to a report, `clif-parse-errors.md` unless named. |
+| `clif.exportUnresolved` | | Writes the unresolved calls report. See [Generated reports](#generated-reports). |
+| `clif.exportLint` | | Writes the lint report. `clif.exportCFLint` is its old name. |
+| `clif.generateCodeMap` | options | Writes a code map. See [From the editor](#from-the-editor). |
+| `clif.showCodeMapStats` | | Shows how much of the workspace the code map resolves. |
+| `clif.showFileIndex` † | document | Shows what the server indexed for the document. |
+| `clif.showResolvers` | | Shows the mappings and component resolvers in use. |
+| `clif.showConnections` | | Shows the server's status: open documents, workspace folders and index globs. |
+| `clif.searchDocs` | text, `tag`, `function` or `all`, most results | Searches the built-in CFML documentation. |
+| `clif.docEntry` | name, `tag` or `function` | Answers one tag or function's documentation. |
 
 ### Daemon mode
 

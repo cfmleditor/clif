@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/testutil"
+
 	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
@@ -14,26 +16,23 @@ import (
 func assertLinearScaling(t *testing.T, small, large string, run func(string)) {
 	t.Helper()
 
-	measure := func(s string) int64 {
+	measure := func(s string) float64 {
 		r := testing.Benchmark(func(b *testing.B) {
 			for range b.N {
 				run(s)
 			}
 		})
 
-		return r.NsPerOp()
+		return float64(r.NsPerOp())
 	}
 
 	// Warm up once before measuring.
 	run(small)
 	run(large)
 
-	tSmall := measure(small)
-	tLarge := measure(large)
-
-	if tSmall > 0 && tLarge > tSmall*24 {
-		t.Errorf("non-linear scaling: 8x input took %.1fx (%dns vs %dns; limit 24x)", float64(tLarge)/float64(tSmall), tLarge, tSmall)
-	}
+	testutil.AssertCostRatio(t, "8x the input", 24, func() (tSmall, tLarge float64) {
+		return measure(small), measure(large)
+	})
 }
 
 // everyRuleRunner runs every registered rule, the opt-in ones too, with

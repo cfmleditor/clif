@@ -143,6 +143,8 @@ func cmdRoutes(args []string) {
 		fatalf("unknown format %q (want text, md or json)\n", format)
 	}
 
+	requirePaths(paths)
+
 	res := scanRoutes(paths, quiet)
 	if matchQuery != "" {
 		res.declarative = filterDeclarativeMatches(res.declarative, matchQuery)

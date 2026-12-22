@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 // A bracket in a string does not count when deciding whether a quote opens one.
@@ -50,8 +52,7 @@ func TestFollowup_LongUnquotedValueIsLinear(t *testing.T) {
 		return best
 	}
 
-	small, large := cost(1000), cost(8000)
-	if large > 3*8*small {
-		t.Errorf("%v for 1000 entries, %v for 8000", small, large)
-	}
+	testutil.AssertCostRatio(t, "8x the entries", 3*8, func() (small, large float64) {
+		return float64(cost(1000)), float64(cost(8000))
+	})
 }

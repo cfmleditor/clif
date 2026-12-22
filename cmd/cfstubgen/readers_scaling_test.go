@@ -3,7 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 func TestScriptPropertiesLinearOnBracesAndEOF(t *testing.T) {
@@ -19,35 +20,15 @@ func TestScriptPropertiesLinearOnBracesAndEOF(t *testing.T) {
 	smallIn := strings.Repeat("property x\n", 500) + "{"
 	largeIn := strings.Repeat("property x\n", 4000) + "{"
 
-	runOnce := func(in string) time.Duration {
-		start := time.Now()
+	run := func(in string) {
 		spans := scriptProperties(in)
-		dur := time.Since(start)
 
 		if len(spans) != 0 {
 			t.Fatalf("expected 0 properties, got %d", len(spans))
 		}
-
-		return dur
 	}
 
-	_ = runOnce(smallIn)
-	_ = runOnce(largeIn)
-
-	var small, large time.Duration
-
-	for range 3 {
-		if d := runOnce(smallIn); small == 0 || d < small {
-			small = d
-		}
-
-		if d := runOnce(largeIn); large == 0 || d < large {
-			large = d
-		}
-	}
-
-	if small > 0 && large > small*24 {
-		t.Fatalf("scriptProperties 8x scaling ratio too high: 500=%v, 4000=%v (ratio=%.1fx; expected roughly linear)",
-			small, large, float64(large)/float64(small))
-	}
+	testutil.AssertCostRatio(t, "scriptProperties, 8x the input", 24, func() (small, large float64) {
+		return testutil.NsPerRun(func() { run(smallIn) }), testutil.NsPerRun(func() { run(largeIn) })
+	})
 }

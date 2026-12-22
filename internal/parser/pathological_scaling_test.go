@@ -1,8 +1,11 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 
 	"go.lsp.dev/uri"
 )
@@ -13,27 +16,23 @@ import (
 func scalesLinearly(t *testing.T, small, large string, run func(string)) {
 	t.Helper()
 
-	bench := func(content string) int64 {
+	bench := func(content string) float64 {
 		r := testing.Benchmark(func(b *testing.B) {
 			for b.Loop() {
 				run(content)
 			}
 		})
 
-		return r.NsPerOp()
+		return float64(r.NsPerOp())
 	}
 
 	bench(small)
 
 	ratio := float64(len(large)) / float64(len(small))
-	smallNs, largeNs := bench(small), bench(large)
-	got := float64(largeNs) / float64(smallNs)
 
-	t.Logf("input %.0fx -> time %.1fx (%dns vs %dns)", ratio, got, smallNs, largeNs)
-
-	if got > ratio*3 {
-		t.Errorf("%.0fx the input took %.1fx the time; expected roughly linear", ratio, got)
-	}
+	testutil.AssertCostRatio(t, fmt.Sprintf("%.0fx the input", ratio), ratio*3, func() (smallNs, largeNs float64) {
+		return bench(small), bench(large)
+	})
 }
 
 // The include scan's comment reader searched for the next close again after
@@ -47,14 +46,35 @@ func TestNestedCommentEndScalesLinearly(t *testing.T) {
 }
 
 // Each call in a <cfset> with no span was found by rescanning the whole
-// expression, so thousands of unclosed interpolations were quadratic and hung
-// the parse; maxOriginScan bounds it.
+// expression, so an expression of thousands of them was quadratic and hung the
+// parse; maxOriginScan bounds it. A comment between a name and its parenthesis
+// is what leaves a call without one, and the names differ because a rescan
+// stops at the second call of the name it looks for. Without the bound the
+// large page takes seconds. The unclosed interpolations are what hung it first;
+// the nesting limit stops those now.
 func TestATagExpressionOfManyCallsScalesLinearly(t *testing.T) {
-	page := func(n int) string { return `<cfset x = "` + strings.Repeat(`#a(""`, n) + `">` }
+	for name, page := range map[string]func(n int) string{
+		"unclosed interpolations": func(n int) string { return `<cfset x = "` + strings.Repeat(`#a(""`, n) + `">` },
+		"calls with no span": func(n int) string {
+			var b strings.Builder
 
-	scalesLinearly(t, page(2000), page(16000), func(s string) {
-		_ = ParseWithOptions(uri.File("/x/p.cfm"), s, &ParseOptions{ExtractCalls: true, ScanAllScopes: true})
-	})
+			b.WriteString("<cfset x = [")
+
+			for i := range n {
+				fmt.Fprintf(&b, "a%d/**/(1), ", i)
+			}
+
+			b.WriteString("1]>")
+
+			return b.String()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scalesLinearly(t, page(1000), page(8000), func(s string) {
+				_ = ParseWithOptions(uri.File("/x/p.cfm"), s, &ParseOptions{ExtractCalls: true, ScanAllScopes: true})
+			})
+		})
+	}
 }
 
 // The Application.cfc walk skips each method the parse finds by stepping its

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 func TestReviewFix_ScopedWrapperRules(t *testing.T) {
@@ -398,10 +400,9 @@ func TestScriptScanScalesLinearly(t *testing.T) {
 
 	const scale = 8
 
-	small, large := fastest(2000), fastest(2000*scale)
-	if large > small*scale*3 {
-		t.Errorf("%dx the input took %s against %s", scale, large, small)
-	}
+	testutil.AssertCostRatio(t, "8x the interpolations", scale*3, func() (small, large float64) {
+		return float64(fastest(2000)), float64(fastest(2000 * scale))
+	})
 }
 
 func TestReviewFix_RawBodiesRowsAndPositions(t *testing.T) {

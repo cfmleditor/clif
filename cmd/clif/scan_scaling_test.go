@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/cfmleditor/clif/internal/testutil"
+
+	sitter "github.com/tree-sitter/go-tree-sitter"
 
 	"github.com/cfmleditor/clif/internal/language"
 )
@@ -42,48 +45,15 @@ func TestLineAtStartsExactAndFast(t *testing.T) {
 	largeTree := language.Parse(language.CFScript, largeSrc, nil)
 	defer largeTree.Close()
 
-	runOnce := func(run func() int) time.Duration {
-		start := time.Now()
-		n := run()
-		dur := time.Since(start)
-
-		if n == 0 {
+	run := func(tree *sitter.Tree, src []byte) {
+		if len(collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), src, 0)) == 0 {
 			t.Fatalf("expected parse errors on malformed input")
 		}
-
-		return dur
 	}
 
-	smallFn := func() int {
-		return len(collectErrorNodes(nil, "bad.cfc", "cfscript", smallTree.RootNode(), smallSrc, 0))
-	}
-	largeFn := func() int {
-		return len(collectErrorNodes(nil, "bad.cfc", "cfscript", largeTree.RootNode(), largeSrc, 0))
-	}
-
-	// Warm up both sizes, then interleave 3 pairs and take the minimum of each
-	// to reduce scheduler/thermal skew between sizes.
-	_ = runOnce(smallFn)
-	_ = runOnce(largeFn)
-
-	var small, large time.Duration
-
-	for range 3 {
-		dSmall := runOnce(smallFn)
-		if small == 0 || dSmall < small {
-			small = dSmall
-		}
-
-		dLarge := runOnce(largeFn)
-		if large == 0 || dLarge < large {
-			large = dLarge
-		}
-	}
-
-	if small > 0 && large > small*24 {
-		t.Fatalf("collectErrorNodes 8x scaling ratio too high: 250 lines=%v, 2000 lines=%v (ratio=%.1fx; expected roughly linear)",
-			small, large, float64(large)/float64(small))
-	}
+	testutil.AssertCostRatio(t, "collectErrorNodes, 8x the input", 24, func() (small, large float64) {
+		return testutil.NsPerRun(func() { run(smallTree, smallSrc) }), testutil.NsPerRun(func() { run(largeTree, largeSrc) })
+	})
 }
 
 func TestScanFilesParallelMatchesSequentialOrder(t *testing.T) {

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 func routeList(t *testing.T, path, src string) string {
@@ -75,7 +77,7 @@ func TestReviewNestedCallsInARouterScaleLinearly(t *testing.T) {
 		return time.Since(start) / time.Duration(rounds)
 	}
 
-	if small, large := cost(2000), cost(16000); large > small*24 {
-		t.Errorf("8x input took %.1fx (%v vs %v)", float64(large)/float64(small), large, small)
-	}
+	testutil.AssertCostRatio(t, "8x the nesting", 24, func() (small, large float64) {
+		return float64(cost(2000)), float64(cost(16000))
+	})
 }

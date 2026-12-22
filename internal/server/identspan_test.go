@@ -4,6 +4,8 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 // identSpanFrom skips to the positions a case-insensitive match can begin at
@@ -134,20 +136,9 @@ func TestIdentSpanFromScalesLinearly(t *testing.T) {
 		return float64(res.NsPerOp()) / float64(len(text))
 	}
 
-	small := measure(200)
-	large := measure(1600)
-
-	t.Logf("ns per byte of text: 200 lines %.3f, 1600 lines %.3f (ratio %.2f)", small, large, large/small)
-
-	if small == 0 {
-		t.Fatal("measured nothing — the benchmark did not run")
-	}
-
 	// Eight times the input. Linear work is flat per byte; a rescan per
-	// candidate lands near 8x. The bound is on the per-byte cost, so a busy
-	// runner moves both numbers together.
-	if ratio := large / small; ratio > 3 {
-		t.Errorf("identSpanFrom costs %.3fns/byte at 200 lines and %.3fns/byte at 1600 (ratio %.2f, want <= 3) "+
-			"— the scan is being restarted per candidate position", small, large, ratio)
-	}
+	// candidate position lands near 8x.
+	testutil.AssertCostRatio(t, "per byte of text, 1600 lines against 200", 3, func() (small, large float64) {
+		return measure(200), measure(1600)
+	})
 }

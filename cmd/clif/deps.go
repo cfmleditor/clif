@@ -57,6 +57,8 @@ func cmdDeps(args []string) {
 		os.Exit(1)
 	}
 
+	requirePaths(args)
+
 	fsys := vfs.OS{}
 
 	files := cfpath.CollectCFML(fsys, args)

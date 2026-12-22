@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/testutil"
+
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -79,12 +81,13 @@ func TestAScanScalesWithTheLengthOfAFunction(t *testing.T) {
 				return quickest
 			}
 
-			small, large := measure(1500), measure(6000)
-			t.Logf("%v, then %v for four times the input", small, large)
+			testutil.AssertCostRatio(t, "4x the input", 9, func() (small, large float64) {
+				small, large = float64(measure(1500)), float64(measure(6000))
 
-			if large > 9*small+50*time.Millisecond {
-				t.Errorf("four times the input took %v against %v", large, small)
-			}
+				// 50ms of the large run are not counted, so that inputs too small to
+				// time well are not judged by it.
+				return small, max(0, large-float64(50*time.Millisecond))
+			})
 		})
 	}
 }
