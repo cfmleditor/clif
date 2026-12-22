@@ -201,6 +201,7 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 		byDir:     make(map[string]*RCConfig),
 		overrides: n.configOverrides,
 	}
+	csrfCache := &sync.Map{}
 	rules := n.registry.Rules()
 
 	// One resolver for the whole run, the current one: an editor's session
@@ -272,7 +273,7 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 					continue
 				}
 
-				issues, pf, lines := n.lintFile(file, raw, rc, rules, res)
+				issues, pf, lines := n.lintFile(file, raw, rc, rules, res, csrfCache)
 
 				mu.Lock()
 				run.TotalFiles++
@@ -391,10 +392,10 @@ type pendingLintFile struct {
 // lintFile is lintOne and the file's line count. What a rule raises is
 // recovered rule by rule; this recovers what the file's reading does around
 // them.
-func (n *NativeRunner) lintFile(file string, raw []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver) (issues []report.RunIssue, pf *pendingLintFile, lines int) {
+func (n *NativeRunner) lintFile(file string, raw []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver, csrfCache *sync.Map) (issues []report.RunIssue, pf *pendingLintFile, lines int) {
 	p := recovering("lint panic", file, func() {
 		content := normalizeLineBreaks(raw)
-		issues, pf = n.lintOne(file, content, rc, rules, res)
+		issues, pf = n.lintOne(file, content, rc, rules, res, csrfCache)
 		lines = countLines(content)
 	})
 	if p != nil {
@@ -404,15 +405,16 @@ func (n *NativeRunner) lintFile(file string, raw []byte, rc *RCConfig, rules []R
 	return issues, pf, lines
 }
 
-func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver) ([]report.RunIssue, *pendingLintFile) {
+func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver, csrfCache *sync.Map) ([]report.RunIssue, *pendingLintFile) {
 	fc := &FileContext{
-		Path:         filePath,
-		Content:      content,
-		RC:           rc,
-		Resolver:     res,
-		CFMLEngine:   n.cfmlEngine,
-		Unresolved:   n.unresolved,
-		deferPending: true,
+		Path:            filePath,
+		Content:         content,
+		RC:              rc,
+		Resolver:        res,
+		CFMLEngine:      n.cfmlEngine,
+		Unresolved:      n.unresolved,
+		deferPending:    true,
+		csrfGlobalCache: csrfCache,
 	}
 	defer fc.Close()
 

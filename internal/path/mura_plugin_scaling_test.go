@@ -1,6 +1,9 @@
 package path
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMuraPluginTagsStrayQuoteRecovery(t *testing.T) {
 	cases := []struct {
@@ -38,5 +41,21 @@ func TestMuraPluginTagsStrayQuoteRecovery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMuraPluginPackageDoesNotAllocateOnLargeRemainder(t *testing.T) {
+	doc := `<plugin><package>MyPkg</PACKAGE>` + strings.Repeat("<setting name=\"k\" value=\"v\"/>\n", 1000) + `</plugin>`
+	tags := muraPluginTags(doc)
+
+	if got := muraPluginPackage(doc, tags); got != "MyPkg" {
+		t.Fatalf("muraPluginPackage = %q, want MyPkg", got)
+	}
+
+	allocs := testing.AllocsPerRun(50, func() {
+		_ = muraPluginPackage(doc, tags)
+	})
+	if allocs > 0 {
+		t.Fatalf("muraPluginPackage allocated %.1f times per call; want 0", allocs)
 	}
 }

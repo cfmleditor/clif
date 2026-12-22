@@ -138,3 +138,42 @@ func TestRoutesFeatureSwitchStopsTheScan(t *testing.T) {
 		t.Errorf("expected no definition through routes with the feature off, got %v", got)
 	}
 }
+
+func TestRouteLineAtDoesNotAllocate(t *testing.T) {
+	doc := strings.Repeat("var x = 1;\n", 2000) + "targetLine();\n" + strings.Repeat("var y = 2;\n", 2000)
+
+	if got := routeLineAt(doc, 2000); got != "targetLine();" {
+		t.Fatalf("routeLineAt(2000) = %q, want %q", got, "targetLine();")
+	}
+
+	if got := routeLineAt(doc, -1); got != "" {
+		t.Fatalf("routeLineAt(-1) = %q, want empty", got)
+	}
+
+	if got := routeLineAt(doc, 99999); got != "" {
+		t.Fatalf("routeLineAt(99999) = %q, want empty", got)
+	}
+
+	allocs := testing.AllocsPerRun(50, func() {
+		_ = routeLineAt(doc, 2000)
+	})
+	if allocs > 0 {
+		t.Fatalf("routeLineAt allocated %.1f times per call; want 0", allocs)
+	}
+}
+
+func TestComponentInsertPositionDoesNotAllocate(t *testing.T) {
+	doc := "<cfcomponent>\n" + strings.Repeat("\t<cffunction name=\"f\"></cffunction>\n", 500) + "</CFComponent>\n"
+
+	pos, isTag, ok := componentInsertPosition(doc)
+	if !ok || !isTag || pos.Line != 501 || pos.Character != 0 {
+		t.Fatalf("componentInsertPosition = (%+v, isTag=%v, ok=%v), want line 501 col 0 tag", pos, isTag, ok)
+	}
+
+	allocs := testing.AllocsPerRun(50, func() {
+		_, _, _ = componentInsertPosition(doc)
+	})
+	if allocs > 0 {
+		t.Fatalf("componentInsertPosition allocated %.1f times per call; want 0", allocs)
+	}
+}

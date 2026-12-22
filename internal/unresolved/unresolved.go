@@ -353,7 +353,15 @@ func NewResolver(fsys vfs.FS, files []string, opt *Options) *resolve.Resolver {
 	var wg sync.WaitGroup
 
 	for _, r := range diResolvers {
-		wg.Go(r.PrepareDI)
+		wg.Go(func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					cflog.Recovered(nil, "DI discovery panic", rec)
+				}
+			}()
+
+			r.PrepareDI()
+		})
 	}
 
 	wg.Wait()

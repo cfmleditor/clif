@@ -2,8 +2,14 @@ package vfs
 
 import (
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -118,5 +124,65 @@ func TestReadRegularReadsAFile(t *testing.T) {
 
 	if got, err := ReadRegular(empty); err != nil || len(got) != 0 {
 		t.Errorf("ReadRegular of an empty file = %q, %v", got, err)
+	}
+}
+
+// TestNoInternalPackageCallsOSReadFile holds every package under internal/ to
+// ReadRegular (directly or through vfs.FS). A raw os.ReadFile hangs forever on
+// a FIFO and reads without bound from a symlink to /dev/zero or a huge file.
+func TestNoInternalPackageCallsOSReadFile(t *testing.T) {
+	_, self, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("no caller")
+	}
+
+	internalDir := filepath.Join(filepath.Dir(self), "..")
+	checked := 0
+
+	err := filepath.WalkDir(internalDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if d.IsDir() {
+			if path != internalDir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+				return filepath.SkipDir
+			}
+
+			return nil
+		}
+
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+
+		checked++
+
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "os" && sel.Sel.Name == "ReadFile" {
+				t.Errorf("%s calls os.ReadFile; read workspace files through vfs.FS or vfs.ReadRegular", path)
+			}
+
+			return true
+		})
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if checked < 100 {
+		t.Fatalf("checked %d files; the walk is not reaching internal/", checked)
 	}
 }

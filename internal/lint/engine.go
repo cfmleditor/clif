@@ -137,12 +137,14 @@ type FileContext struct {
 	// UNRESOLVED; nil when the run has no workspace to resolve against.
 	Unresolved UnresolvedChecker
 
-	// Populated by NativeRunner for PostPass rules and deferred UNRESOLVED checks.
+	// Populated by NativeRunner for PostPass rules, deferred UNRESOLVED checks,
+	// and per-run workspace config lookup caches.
 	suppressions      *LineSuppressions
 	ranRules          map[string]bool
 	noSuppress        bool
 	deferPending      bool
 	pendingUnresolved []UnresolvedFinding
+	csrfGlobalCache   *sync.Map
 
 	tokens tokenCache
 

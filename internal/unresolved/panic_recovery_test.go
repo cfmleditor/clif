@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/index"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -56,4 +58,64 @@ func TestAScanSurvivesAPanicOnOneFile(t *testing.T) {
 	if len(failed) != 1 || failed[0].File != bad {
 		t.Fatalf("entries for a failed scan = %v, want one for bad.cfm", failed)
 	}
+}
+
+// A panic while PrepareDI inspects an Application.cfc on its worker goroutine
+// must not crash the scan or the language server.
+func TestAScanSurvivesAPanicDuringPrepareDI(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "Application.cfc")
+	good := filepath.Join(dir, "good.cfm")
+
+	if err := os.WriteFile(app, []byte(`component { this.name = "app"; }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(good, []byte(`<cfset x = 1>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	panicked := false
+	fsys := &countingPanicFS{FS: vfs.OS{}, bad: "Application.cfc", onPanic: func() { panicked = true }}
+	child := resolve.NewBatchResolver(fsys, index.New(), &resolve.Settings{WorkspaceFolders: []string{dir}})
+
+	rep := Scan(vfs.OS{}, []string{good}, []string{dir}, &Options{
+		ResolverFor: func(base *resolve.Resolver, _ string) *resolve.Resolver {
+			child.Index = base.Index
+
+			return child
+		},
+	})
+
+	if !panicked {
+		t.Fatal("PrepareDI did not read the panicking Application.cfc")
+	}
+
+	if len(rep.Calls) != 0 {
+		t.Fatalf("unexpected unresolved calls after PrepareDI panic: %v", rep.Calls)
+	}
+}
+
+type countingPanicFS struct {
+	vfs.FS
+	bad     string
+	onPanic func()
+}
+
+func (p *countingPanicFS) ReadFile(path string) ([]byte, error) {
+	if filepath.Base(path) == p.bad {
+		if p.onPanic != nil {
+			p.onPanic()
+		}
+
+		panic("bad Application.cfc during DI discovery")
+	}
+
+	return p.FS.ReadFile(path)
+}
+
+func (p *countingPanicFS) ReadFileString(path string) (string, error) {
+	data, err := p.ReadFile(path)
+
+	return string(data), err
 }

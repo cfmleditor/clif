@@ -96,6 +96,11 @@ func (s *Server) indexWorkspace() {
 
 	go func() {
 		defer close(progressStopped)
+		defer func() {
+			if r := recover(); r != nil {
+				cflog.Recovered(s.log, "panic in index progress", r)
+			}
+		}()
 
 		s.indexProgress(total, &parsed, progressDone)
 	}()
