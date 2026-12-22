@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/testutil"
+
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -65,20 +67,18 @@ func TestProducerUnwrapLinearAndExact(t *testing.T) {
 	_ = runOnce(smallToks)
 	_ = runOnce(largeToks)
 
-	var small, large time.Duration
+	// The fastest of three interleaved pairs.
+	testutil.AssertCostRatio(t, "producerUnwrap, 8x the input", 24, func() (small, large float64) {
+		for range 3 {
+			if d := float64(runOnce(smallToks)); small == 0 || d < small {
+				small = d
+			}
 
-	for range 3 {
-		if d := runOnce(smallToks); small == 0 || d < small {
-			small = d
+			if d := float64(runOnce(largeToks)); large == 0 || d < large {
+				large = d
+			}
 		}
 
-		if d := runOnce(largeToks); large == 0 || d < large {
-			large = d
-		}
-	}
-
-	if small > 0 && large > small*24 {
-		t.Fatalf("producerUnwrap 8x scaling ratio too high: 500=%v, 4000=%v (ratio=%.1fx; expected roughly linear)",
-			small, large, float64(large)/float64(small))
-	}
+		return small, large
+	})
 }

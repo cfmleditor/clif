@@ -45,6 +45,10 @@
 - **`clif lint` lists findings in the same order every run.** Findings of one rule at one place could swap, so two reports of the same project differed as text.
 - **A profile of a command that reports findings is written.** With `CLIF_CPUPROFILE`, `CLIF_MEMPROFILE` or `CLIF_TRACE` set, `clif lint`, `check` and others that exit non-zero after finding something, and the server, ended before saving it.
 
+#### Command line
+
+- **`clif refs` fails on a folder it cannot search.** A mistyped folder, or one with no CFML in it, was reported as no references, with a zero exit status.
+
 ## [0.9.7]
 
 ### Added

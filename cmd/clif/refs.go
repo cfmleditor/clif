@@ -55,7 +55,23 @@ func cmdRefs(args []string) {
 	}
 
 	fsys := vfs.OS{}
-	resolver := workspaceResolver(dirs, cfpath.CollectCFML(fsys, dirs))
+
+	// A mistyped directory would otherwise be searched as an empty one, and
+	// {"refs": null} with a zero exit reads as "nothing uses this".
+	for _, d := range dirs {
+		if _, err := os.Stat(d); err != nil {
+			fmt.Fprintf(os.Stderr, "error: cannot search %s: %v\n", d, err)
+			os.Exit(1)
+		}
+	}
+
+	files := cfpath.CollectCFML(fsys, dirs)
+	if len(files) == 0 {
+		fmt.Fprintf(os.Stderr, "no CFML files found under %s\n", strings.Join(dirs, ", "))
+		os.Exit(1)
+	}
+
+	resolver := workspaceResolver(dirs, files)
 
 	isComponentTarget := strings.Contains(target, ".")
 

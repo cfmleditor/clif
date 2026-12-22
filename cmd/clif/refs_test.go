@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,5 +31,43 @@ func TestPrintMermaidRefs_ResolvedVsUnresolvedStyle(t *testing.T) {
 
 	if !strings.Contains(out, "ref1[b.cfc] -.-> app_models_User") {
 		t.Errorf("expected dashed arrow and no function suffix for unresolved ref, got %q", out)
+	}
+}
+
+// A mistyped directory was searched as an empty one: {"refs": null} and exit 0,
+// which reads as "nothing uses this function".
+func TestRefsRefusesADirectoryItCannotSearch(t *testing.T) {
+	dir := t.TempDir()
+	good, empty := filepath.Join(dir, "good"), filepath.Join(dir, "empty")
+
+	for _, d := range []string{good, empty} {
+		if err := os.Mkdir(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(good, "a.cfc"), []byte("component { function f() { g(); } function g() {} }"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	missing := filepath.Join(dir, "missing")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+		says string
+	}{
+		{"missing", []string{"g", missing}, 1, missing},
+		{"one of two missing", []string{"g", good, missing}, 1, missing},
+		{"missing, as a diagram", []string{"--mermaid", "g", missing}, 1, missing},
+		{"no CFML in it", []string{"g", empty}, 1, "no CFML files found"},
+		{"searched", []string{"g", good}, 0, `"filesScanned": 1`},
+		{"searched, nothing found", []string{"nosuch", good}, 0, `"refs": null`},
+	} {
+		out, code := runClif(t, dir, append([]string{"refs"}, tc.args...)...)
+		if code != tc.code || !strings.Contains(out, tc.says) {
+			t.Errorf("%s: exit %d, want %d saying %q; output:\n%s", tc.name, code, tc.code, tc.says, out)
+		}
 	}
 }

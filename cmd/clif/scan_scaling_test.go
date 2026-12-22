@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/testutil"
+
 	"github.com/cfmleditor/clif/internal/language"
 )
 
@@ -61,29 +63,24 @@ func TestLineAtStartsExactAndFast(t *testing.T) {
 		return len(collectErrorNodes(nil, "bad.cfc", "cfscript", largeTree.RootNode(), largeSrc, 0))
 	}
 
-	// Warm up both sizes, then interleave 3 pairs and take the minimum of each
-	// to reduce scheduler/thermal skew between sizes.
+	// Warm up both sizes.
 	_ = runOnce(smallFn)
 	_ = runOnce(largeFn)
 
-	var small, large time.Duration
+	// The fastest of three interleaved pairs.
+	testutil.AssertCostRatio(t, "collectErrorNodes, 8x the input", 24, func() (small, large float64) {
+		for range 3 {
+			if d := float64(runOnce(smallFn)); small == 0 || d < small {
+				small = d
+			}
 
-	for range 3 {
-		dSmall := runOnce(smallFn)
-		if small == 0 || dSmall < small {
-			small = dSmall
+			if d := float64(runOnce(largeFn)); large == 0 || d < large {
+				large = d
+			}
 		}
 
-		dLarge := runOnce(largeFn)
-		if large == 0 || dLarge < large {
-			large = dLarge
-		}
-	}
-
-	if small > 0 && large > small*24 {
-		t.Fatalf("collectErrorNodes 8x scaling ratio too high: 250 lines=%v, 2000 lines=%v (ratio=%.1fx; expected roughly linear)",
-			small, large, float64(large)/float64(small))
-	}
+		return small, large
+	})
 }
 
 func TestScanFilesParallelMatchesSequentialOrder(t *testing.T) {

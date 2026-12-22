@@ -1,8 +1,11 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/testutil"
 
 	"go.lsp.dev/uri"
 )
@@ -13,27 +16,23 @@ import (
 func scalesLinearly(t *testing.T, small, large string, run func(string)) {
 	t.Helper()
 
-	bench := func(content string) int64 {
+	bench := func(content string) float64 {
 		r := testing.Benchmark(func(b *testing.B) {
 			for b.Loop() {
 				run(content)
 			}
 		})
 
-		return r.NsPerOp()
+		return float64(r.NsPerOp())
 	}
 
 	bench(small)
 
 	ratio := float64(len(large)) / float64(len(small))
-	smallNs, largeNs := bench(small), bench(large)
-	got := float64(largeNs) / float64(smallNs)
 
-	t.Logf("input %.0fx -> time %.1fx (%dns vs %dns)", ratio, got, smallNs, largeNs)
-
-	if got > ratio*3 {
-		t.Errorf("%.0fx the input took %.1fx the time; expected roughly linear", ratio, got)
-	}
+	testutil.AssertCostRatio(t, fmt.Sprintf("%.0fx the input", ratio), ratio*3, func() (smallNs, largeNs float64) {
+		return bench(small), bench(large)
+	})
 }
 
 // The include scan's comment reader searched for the next close again after

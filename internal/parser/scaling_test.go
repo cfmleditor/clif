@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/testutil"
+
 	"go.lsp.dev/uri"
 )
 
@@ -67,15 +69,14 @@ func nsToParse(u uri.URI, src string) float64 {
 }
 
 // assertScalesLinearly fails when 8x the input costs more than three times 8x.
-func assertScalesLinearly(t *testing.T, what string, small, large float64) {
+// cost measures the input at n, 1x or 8x: a time is measured again when it is
+// over the limit (testutil.AssertCostRatio), since a held-up runner is too.
+func assertScalesLinearly(t *testing.T, what string, cost func(scale int) float64) {
 	t.Helper()
 
-	got := large / small
-	t.Logf("%s: input %dx -> %.1fx (%.0f vs %.0f)", what, scalingInputRatio, got, small, large)
-
-	if got > scalingInputRatio*3 {
-		t.Errorf("%s: %dx the input cost %.1fx as much; expected roughly linear", what, scalingInputRatio, got)
-	}
+	testutil.AssertCostRatio(t, what, scalingInputRatio*3, func() (small, large float64) {
+		return cost(1), cost(scalingInputRatio)
+	})
 }
 
 // Every hop of a chain records a call holding the hops before it, so a chain
@@ -95,10 +96,9 @@ func TestLongCallChainsAllocateLinearly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const n = 500
 
-			small := bytesToParse(testURI, input(n))
-			large := bytesToParse(testURI, input(n*scalingInputRatio))
-
-			assertScalesLinearly(t, name, float64(small), float64(large))
+			assertScalesLinearly(t, name, func(scale int) float64 {
+				return float64(bytesToParse(testURI, input(n*scale)))
+			})
 		})
 	}
 }
@@ -158,10 +158,9 @@ func TestUnclosedFunctionsParseInLinearTime(t *testing.T) {
 
 	const n = 400
 
-	small := nsToParse(page, input(n))
-	large := nsToParse(page, input(n*scalingInputRatio))
-
-	assertScalesLinearly(t, "unclosed <cffunction>", small, large)
+	assertScalesLinearly(t, "unclosed <cffunction>", func(scale int) float64 {
+		return nsToParse(page, input(n*scale))
+	})
 }
 
 // `a = a = … = rhs` refiled, for every name, what every name inside it had
@@ -179,10 +178,9 @@ func TestLongChainedAssignmentsParseInLinearTime(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const n = 1000
 
-			small := nsToParse(c.u, c.input(n))
-			large := nsToParse(c.u, c.input(n*scalingInputRatio))
-
-			assertScalesLinearly(t, name+" chained assignment", small, large)
+			assertScalesLinearly(t, name+" chained assignment", func(scale int) float64 {
+				return nsToParse(c.u, c.input(n*scale))
+			})
 		})
 	}
 }
@@ -199,10 +197,9 @@ func TestUnterminatedTagsParseInLinearTime(t *testing.T) {
 		t.Run(unit, func(t *testing.T) {
 			const n = 10000
 
-			small := nsToParse(page, strings.Repeat(unit, n))
-			large := nsToParse(page, strings.Repeat(unit, n*scalingInputRatio))
-
-			assertScalesLinearly(t, unit, small, large)
+			assertScalesLinearly(t, unit, func(scale int) float64 {
+				return nsToParse(page, strings.Repeat(unit, n*scale))
+			})
 		})
 	}
 }
@@ -226,10 +223,9 @@ func TestTagsWithNoRealEndParseInLinearTime(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const n = 4000
 
-			small := nsToParse(page, build(n))
-			large := nsToParse(page, build(n*scalingInputRatio))
-
-			assertScalesLinearly(t, name, small, large)
+			assertScalesLinearly(t, name, func(scale int) float64 {
+				return nsToParse(page, build(n*scale))
+			})
 		})
 	}
 }
@@ -245,10 +241,9 @@ func TestManyCFSetsInOneFunctionParseInLinearTime(t *testing.T) {
 
 	const n = 2000
 
-	small := nsToParse(page, build(n))
-	large := nsToParse(page, build(n*scalingInputRatio))
-
-	assertScalesLinearly(t, "<cfset> in one function", small, large)
+	assertScalesLinearly(t, "<cfset> in one function", func(scale int) float64 {
+		return nsToParse(page, build(n*scale))
+	})
 }
 
 // Folding reads tags with the same search, so a page of unterminated tags
@@ -275,7 +270,9 @@ func TestFoldingUnterminatedTagsScalesLinearly(t *testing.T) {
 
 	const n = 5000
 
-	assertScalesLinearly(t, "folding unterminated tags", cost(unterminatedFoldingTags(n)), cost(unterminatedFoldingTags(n*scalingInputRatio)))
+	assertScalesLinearly(t, "folding unterminated tags", func(scale int) float64 {
+		return cost(unterminatedFoldingTags(n * scale))
+	})
 }
 
 func unterminatedFoldingTags(n int) string {
@@ -455,10 +452,9 @@ func TestRepeatedConstructsParseInLinearTime(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n := shape.n
 
-			small := nsToParse(shape.u, shape.build(n))
-			large := nsToParse(shape.u, shape.build(n*scalingInputRatio))
-
-			assertScalesLinearly(t, name, small, large)
+			assertScalesLinearly(t, name, func(scale int) float64 {
+				return nsToParse(shape.u, shape.build(n*scale))
+			})
 
 			lazy := func(n int) float64 {
 				src := shape.build(n)
@@ -477,8 +473,10 @@ func TestRepeatedConstructsParseInLinearTime(t *testing.T) {
 				})
 			}
 
-			if small := lazy(n); small > 0 {
-				assertScalesLinearly(t, name+", one function's variables and refs", small, lazy(n*scalingInputRatio))
+			if lazy(n) > 0 {
+				assertScalesLinearly(t, name+", one function's variables and refs", func(scale int) float64 {
+					return lazy(n * scale)
+				})
 			}
 		})
 	}

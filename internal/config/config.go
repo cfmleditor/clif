@@ -587,8 +587,8 @@ type References struct {
 // Features switches off individual LSP capabilities, for when one misbehaves on
 // a real workspace and the alternative is downgrading the binary.
 //
-// Every flag defaults to *on*: these are opt-outs, so no existing setup
-// changes by adding the block or by upgrading into it. They are pointers for
+// Every flag but RouteDiagnostics defaults to *on*: these are opt-outs, so no
+// existing setup changes by adding the block or by upgrading into it. They are pointers for
 // the reason the completions block documents at length — a defaults-true flag
 // stored as a plain bool cannot tell "the config turned this off" from "the
 // config did not mention it", so naming any one key would silently switch off
@@ -652,9 +652,8 @@ type Features struct {
 	// document's CF tags as the document is opened and edited: a tag left open,
 	// a closing tag with no opener, a `<cfcatch>` outside a `<cftry>`, a
 	// `<cffunction>` with no name, an attribute given twice, an argument
-	// declared twice. Off by default: it is new, and an editor that draws its
-	// own such errors would show each twice. Turn it on with
-	// `{"features": {"structureDiagnostics": true}}`.
+	// declared twice. On by default; an editor that draws its own such errors
+	// would show each twice, so turn it off there.
 	StructureDiagnostics *bool `json:"structureDiagnostics"`
 	// RouteDiagnostics warns when a literal framework route string (e.g.
 	// ColdBox setView/relocate, Wheels renderView/redirectTo) points to a
@@ -664,9 +663,8 @@ type Features struct {
 	RouteDiagnostics *bool `json:"routeDiagnostics"`
 	// InlayHints answers textDocument/inlayHint: the component's own dot path
 	// beside its declaration (`Path: (models.User)`) and parameter-name hints
-	// before positional call arguments (`name:`). Off by default: an editor
-	// that draws its own hints would show each twice. Turn it on with
-	// `{"features": {"inlayHints": true}}`.
+	// before positional call arguments (`name:`). On by default; an editor
+	// that draws its own hints would show each twice, so turn it off there.
 	InlayHints *bool `json:"inlayHints"`
 	// InlayHintsParameterNames controls parameter-name hints (`name:`) when
 	// InlayHints is enabled (defaults to true).
@@ -678,20 +676,17 @@ type Features struct {
 	// local variable of a script function: the uses a function makes of a
 	// variable it declares with `var` or `local`, and nothing else. It refuses
 	// where it cannot show it has every use (the name in a string, `evaluate`,
-	// a closure that shadows it). Off by default: a rename edits code. Turn it
-	// on with `{"features": {"rename": true}}`.
+	// a closure that shadows it). On by default.
 	Rename *bool `json:"rename"`
 	// RenameCrossFile extends textDocument/rename beyond local script variables
 	// to component methods and properties across the workspace. Refuses when
 	// callers are ambiguous/unresolved or inheritance overrides would break.
-	// Off by default (requires features.rename as well).
+	// On by default; needs features.rename as well.
 	RenameCrossFile *bool `json:"renameCrossFile"`
 	// SemanticTokens answers textDocument/semanticTokens/full and
 	// textDocument/semanticTokens/range with buffer-local semantic token
 	// highlights (scopes, functions, methods, built-ins, parameters, `new`
-	// types). Off by default so editors relying on TextMate grammars pay zero
-	// highlighting overhead. Turn it on with
-	// `{"features": {"semanticTokens": true}}`.
+	// types). On by default.
 	SemanticTokens *bool `json:"semanticTokens"`
 	// InlineCompletion answers textDocument/inlineCompletion with ghost text
 	// the server can show is right: a call's required arguments after its

@@ -21,6 +21,13 @@ _Fixtures, golangci-lint rules and why, and the gocritic/gofumpt conventions. Mo
   Reach for it after any formatter change — a rule that reads as obviously safe has repeatedly
   turned out to delete code on some construct no fixture contains. `.ai/docs/FORMATTER-ISSUES.md` records
   the current numbers and the six projects they were measured against.
+- **A test that compares two timings goes through `testutil.AssertCostRatio`.** It measures
+  both sides again, after a pause, before failing. Taking the best of several rounds was not
+  enough: a shared Windows runner held up for all the rounds of one input failed linear code at
+  203x. Quadratic work is over the limit every time, so it still fails.
+- **The README names every `.clif.json` key and every editor command**
+  (`TestReadmeNamesEveryConfigKey`, `TestReadmeListsEveryEditorCommand`), so a new one is
+  documented in the change that adds it.
 - `.golangci.yml` (v2 config) enables `wsl_v5`, `nlreturn`, `revive`, `gocritic`, `gosec`,
   `errorlint`, `exhaustive`, `prealloc`, and others. **`wsl_v5` + `nlreturn` demand a blank line
   before `return` and around block statements** — this is why existing code looks the way it

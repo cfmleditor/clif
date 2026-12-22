@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"go.lsp.dev/uri"
+
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/route"
 	"github.com/cfmleditor/clif/internal/testutil"
-	"go.lsp.dev/uri"
 )
 
 // routeServer is a server with a routing convention configured, which is what
@@ -58,29 +59,24 @@ func TestRouteLookupDoesNotScaleWithDocumentSize(t *testing.T) {
 	head := pad + `<a data-view="admin.report.view">report</a>` + "\n" + pad
 	tail := strings.Repeat("<cfset y = \"a & b? c\">\n", 20000)
 
-	cost := func(content string) int64 {
+	cost := func(content string) float64 {
 		r := testing.Benchmark(func(b *testing.B) {
 			for b.Loop() {
 				srv.routeAtPosition(content, cursorLine, 16)
 			}
 		})
 
-		return r.NsPerOp()
+		return float64(r.NsPerOp())
 	}
 
 	srv.routeAtPosition(head, 1, 16) // warm the memoised resolver
 
-	small, large := cost(head), cost(head+tail)
-
-	t.Logf("document grew by %d bytes: %dns -> %dns (%.1fx)", len(tail), small, large, float64(large)/float64(small))
-
 	// The window is a fixed number of lines, so the tail should not be read at
-	// all. Doubling allows for the cost of finding where the window ends.
-	if float64(large) > float64(small)*2 {
-		t.Errorf("appending %d bytes after the cursor took the lookup from %dns to %dns (%.1fx); "+
-			"the scan is reading the whole document rather than the cursor's neighbourhood",
-			len(tail), small, large, float64(large)/float64(small))
-	}
+	// all: reading it is the whole document rather than the cursor's
+	// neighbourhood. Doubling allows for finding where the window ends.
+	testutil.AssertCostRatio(t, "a long tail after the cursor", 2, func() (small, large float64) {
+		return cost(head), cost(head + tail)
+	})
 }
 
 // Document links need every reference in the file, so they cannot use the
