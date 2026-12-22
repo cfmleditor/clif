@@ -251,7 +251,7 @@ func (r *Resolver) superOverrideReturn(fd *parser.FunctionDef, depth int, budget
 		return ""
 	}
 
-	body, _, ok := scriptFunction(allTokens(info.content), fd.Name, int(fd.Line))
+	body, _, ok := scriptFunction(rawTokens(info.content), fd.Name, int(fd.Line))
 	if !ok || !bodyReturnsSuperSameMethod(body, fd.Name) {
 		return ""
 	}

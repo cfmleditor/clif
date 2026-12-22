@@ -316,7 +316,7 @@ func getterReturnedCollection(pr *parser.ParseResult, fnName string) string {
 		return ""
 	}
 
-	body, _, ok := scriptFunction(allTokens(pr.Content), fd.Name, int(fd.Line))
+	body, _, ok := scriptFunction(rawTokens(pr.Content), fd.Name, int(fd.Line))
 	if !ok {
 		return ""
 	}
@@ -579,7 +579,7 @@ func returnedVarType(pr *parser.ParseResult, caller, varName string) string {
 		return ""
 	}
 
-	body, _, ok := scriptFunction(allTokens(pr.Content), fd.Name, int(fd.Line))
+	body, _, ok := scriptFunction(rawTokens(pr.Content), fd.Name, int(fd.Line))
 	if !ok {
 		return ""
 	}

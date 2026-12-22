@@ -174,10 +174,48 @@ func (r *Resolver) closureParameter(pr *parser.ParseResult, start int, name stri
 	return closure, parameter
 }
 
-// hasClosureSyntax reports whether content has a closure's arrow or a
-// function literal (`function(`, `function (`), which is all a closure is.
+// hasClosureSyntax reports whether content may hold a closure: an arrow or a
+// function literal, whatever space or comment is written inside it. It is
+// never false for a text findClosures finds one in, which is what lets a false
+// stand for the search.
 func hasClosureSyntax(content string) bool {
-	return lex.IndexFold(content, "=>") >= 0 || lex.IndexFold(content, "function(") >= 0 || lex.IndexFold(content, "function (") >= 0
+	for i := strings.IndexByte(content, '='); i >= 0; {
+		if mayBeFollowedBy(content, i+1, '>') {
+			return true
+		}
+
+		next := strings.IndexByte(content[i+1:], '=')
+		if next < 0 {
+			break
+		}
+
+		i += 1 + next
+	}
+
+	const keyword = "function"
+	for i := lex.IndexFold(content, keyword); i >= 0; i = lex.IndexFoldFrom(content, keyword, i+len(keyword)) {
+		if mayBeFollowedBy(content, i+len(keyword), '(') {
+			return true
+		}
+	}
+
+	return false
+}
+
+// mayBeFollowedBy reports whether the first thing at or after i that is not
+// white space is want, or a comment, which want may follow.
+func mayBeFollowedBy(content string, i int, want byte) bool {
+	for i < len(content) && (content[i] <= ' ' || content[i] >= 0x7f) {
+		i++
+	}
+
+	if i >= len(content) {
+		return false
+	}
+
+	rest := content[i:]
+
+	return rest[0] == want || strings.HasPrefix(rest, "//") || strings.HasPrefix(rest, "/*") || strings.HasPrefix(rest, "<!--")
 }
 
 // mayHoldClosure is hasClosureSyntax of pr's text, remembered: it is asked for

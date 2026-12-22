@@ -111,7 +111,15 @@ func isBuilderComponent(comp string) bool {
 // closuresOf stays per view, unlike the loop and guard spans: whether a
 // closure is a builder's is resolved under the view's mappings.
 func (r *Resolver) closuresOf(pr *parser.ParseResult) []closureSpan {
-	return r.closureCache.get(&r.mu, pr, func() []closureSpan { return r.findClosures(pr, r.fileTokens(pr)) })
+	return r.closureCache.get(&r.mu, pr, func() []closureSpan {
+		// A file with no closure syntax has none: tokenizing it to find out
+		// was most of what this cost on files of plain functions.
+		if !hasClosureSyntax(pr.Content) {
+			return nil
+		}
+
+		return r.findClosures(pr, r.fileTokens(pr))
+	})
 }
 
 func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) []closureSpan {

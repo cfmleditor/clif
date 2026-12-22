@@ -161,7 +161,7 @@ func (a *initArgSites) scan(path string) bool {
 	}
 
 	dir := filepath.Dir(path)
-	tokens := allTokens(hpr.Content)
+	tokens := rawTokens(hpr.Content)
 	read := map[int]bool{}
 
 	for _, site := range a.r.constructions(tokens, a.base, a.file, dir) {

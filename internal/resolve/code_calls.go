@@ -194,14 +194,9 @@ func spanCall(content string, c *parser.CallSite) (parsedCall, bool) {
 	return parsedCall{tokens: tokens, at: 0, closing: closing, site: c}, true
 }
 
-// textCodeOf is the text's entry, uncached. The raw list keeps no spare
-// capacity: tokenize sizes it from the text's length, and a file of mostly
-// markup or comments has far fewer tokens.
+// textCodeOf is the text's entry, uncached.
 func textCodeOf(text string) *textTokens {
 	raw := tokenize(text)
-	if cap(raw) > len(raw)+len(raw)/4 {
-		raw = slices.Clip(slices.Clone(raw))
-	}
 
 	return &textTokens{raw: raw, lists: codeLists(raw)}
 }
