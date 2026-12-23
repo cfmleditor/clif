@@ -1,18 +1,18 @@
-package cflint
+package lint
 
 import (
 	"bytes"
+	// The standard library's v1 decoder on purpose: it is as strict as CFLint's
+	// own parser — no comments, no trailing commas, no single quotes, unknown
+	// keys allowed — which is what makes "clif rejects it" and "CFLint ignores
+	// it" the same set of files.
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/cfmleditor/clif/internal/vfs"
-	// The standard library's v1 decoder on purpose: it is as strict as CFLint's
-	// own parser — no comments, no trailing commas, no single quotes, unknown
-	// keys allowed — which is what makes "clif rejects it" and "CFLint ignores
-	// it" the same set of files.
-	"encoding/json"
 )
 
 // ConfigFile is CFLint's per-folder configuration file.

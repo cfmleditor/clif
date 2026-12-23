@@ -13,7 +13,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -73,7 +72,7 @@ type RCConfig struct {
 // one that sets "inheritParent": false, and the nearest one listing includes.
 func rcChain(dir string) (chain []rcFile, includesFrom string, err error) {
 	for cur := dir; ; {
-		path := filepath.Join(cur, cflint.ConfigFile)
+		path := filepath.Join(cur, ConfigFile)
 
 		rc, found, err := readRCFile(path)
 		if err != nil {
@@ -189,7 +188,7 @@ func readRCFile(path string) (rcFile, bool, error) {
 		return rcFile{}, false, fmt.Errorf("%s: %w", path, err)
 	}
 
-	// Strip optional UTF-8 BOM, matching cflint.CheckConfigs.
+	// Strip optional UTF-8 BOM, matching CheckConfigs.
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 
 	var rc rcFile

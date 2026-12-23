@@ -95,6 +95,8 @@ was classified:
 
 `internal/cflint`, `internal/lint/hybrid.go`, `--compare`, `CLIF_CFLINT` and
 `CLIF_CFLINT_DIR`, `scripts/fetch-cflint.sh`, the `cflint_embed` build tag and
-its CI steps. `cflint.CheckConfigs`, which validates `.cflintrc` files, has to
-move first. `clif check`'s lint check is already `lint`; its old name `cflint`
-keeps working. `.cflintrc` files and `@CFLintIgnore` comments stay.
+its CI steps. `CheckConfigs` (which validates `.cflintrc` files) has already
+moved to `internal/lint`, leaving only `internal/lint/factory.go` and
+`--compare` in `cmd/clif/cflint.go` importing `internal/cflint`. `clif check`'s
+lint check is already `lint`; its old name `cflint` keeps working. `.cflintrc`
+files and `@CFLintIgnore` comments stay.

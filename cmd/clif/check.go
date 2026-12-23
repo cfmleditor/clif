@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/knownissues"
@@ -488,7 +487,7 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 		return err
 	}
 
-	if err := cflint.CheckConfigs(files); err != nil {
+	if err := lint.CheckConfigs(files); err != nil {
 		return err
 	}
 
