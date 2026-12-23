@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
-
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // cborm's VirtualEntityService is a service bound to one entity: ContentBox's
@@ -101,13 +101,13 @@ func (r *Resolver) boundEntityUncached(path string) string {
 	for depth := 0; path != "" && !seen[path] && depth < 8; depth++ {
 		seen[path] = true
 
-		data, err := r.fs().ReadFile(path)
+		text, err := vfs.ReadString(r.fs(), path)
 		if err != nil {
 			return ""
 		}
 
 		// Both forms call super.init(), which most components never mention.
-		if text := string(data); mentions(text, "super") && mentions(text, "init") {
+		if mentions(text, "super") && mentions(text, "init") {
 			entity, arg := superInitEntity(r.plainParseOf(path, text))
 			if entity != "" {
 				return entity
@@ -116,9 +116,7 @@ func (r *Resolver) boundEntityUncached(path string) string {
 			if arg != "" {
 				// The service binds whatever its own init() was handed, so the
 				// answer is the argument's default, and nothing without one.
-				content := string(data)
-
-				return initArgumentDefault(content, r.functionSpansOf(path, content), arg)
+				return initArgumentDefault(text, r.functionSpansOf(path, text), arg)
 			}
 		}
 

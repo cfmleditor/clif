@@ -9,6 +9,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // WireBox registers a model under an id, and most ids are not the path to
@@ -79,12 +80,11 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 	}
 
 	for _, m := range modules {
-		data, err := r.fs().ReadFile(m)
+		src, err := vfs.ReadString(r.fs(), m)
 		if err != nil {
 			continue
 		}
 
-		src := string(data)
 		dir := filepath.Dir(m)
 		constructor := parser.ApplicationConstructor(src)
 		properties, propertiesKnown := moduleAssignments(constructor, true)

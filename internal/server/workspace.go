@@ -289,19 +289,19 @@ func (s *Server) indexRoot(root string) {
 			continue
 		}
 
-		data, err := s.FS.ReadFile(path)
+		content, err := vfs.ReadString(s.FS, path)
 		if err != nil {
 			s.log.Warn("skipping file", cflog.String("path", path), cflog.Err(err))
 
 			continue
 		}
 
-		data, isText := cfpath.AsText(data)
+		content, isText := cfpath.AsTextString(content)
 		if !isText {
 			continue
 		}
 
-		s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, string(data)))
+		s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content))
 	}
 }
 

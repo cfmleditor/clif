@@ -446,14 +446,14 @@ func explainAt(root string, env *explainEnv, file string, line int, match string
 		return "", err
 	}
 
-	data, err := vfs.ReadRegular(abs)
+	text, err := (vfs.OS{}).ReadFileString(abs)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", file, err)
 	}
 
 	var b strings.Builder
 
-	if !env.explain(&b, abs, string(data), line, match) {
+	if !env.explain(&b, abs, text, line, match) {
 		return fmt.Sprintf("No call site found at %s:%d%s.\n", file, line,
 			map[bool]string{true: "", false: " matching " + match}[match == ""]), nil
 	}

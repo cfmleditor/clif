@@ -11,6 +11,7 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -46,12 +47,12 @@ func (s *Server) handleExplainCall(ctx context.Context, args []protocol.LSPAny) 
 	content, ok := s.getDocument(fileURI)
 	if !ok {
 		// The command picker can name a file that is not open.
-		data, err := s.FS.ReadFile(file)
+		text, err := vfs.ReadString(s.FS, file)
 		if err != nil {
 			return nil, fmt.Errorf("clif.explainCall: %w", err)
 		}
 
-		content = string(data)
+		content = text
 	}
 
 	// It works on the text alone, in a parse of its own; let later messages in.

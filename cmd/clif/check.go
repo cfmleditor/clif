@@ -663,12 +663,12 @@ func (env *checkEnv) baselineLintEngine(rule *config.ResolvedCheckRule) string {
 	engine := ""
 
 	for _, p := range paths {
-		data, err := vfs.ReadRegular(p)
+		text, err := (vfs.OS{}).ReadFileString(p)
 		if err != nil {
 			return ""
 		}
 
-		e := report.EngineOf(string(data))
+		e := report.EngineOf(text)
 		if e == "" || (engine != "" && e != engine) {
 			return ""
 		}
@@ -680,13 +680,13 @@ func (env *checkEnv) baselineLintEngine(rule *config.ResolvedCheckRule) string {
 }
 
 func readBaseline(path string) ([]knownissues.Entry, error) {
-	data, err := vfs.ReadRegular(path)
+	text, err := (vfs.OS{}).ReadFileString(path)
 	if err != nil {
 		return nil, err
 	}
 
 	// Never nil, so a baseline that exists and lists nothing is still one.
-	return append([]knownissues.Entry{}, knownissues.Parse(string(data), filepath.Dir(path))...), nil
+	return append([]knownissues.Entry{}, knownissues.Parse(text, filepath.Dir(path))...), nil
 }
 
 // unresolvedKey is what matches a call to a baseline entry: file and text, not

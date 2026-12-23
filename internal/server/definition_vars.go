@@ -10,6 +10,7 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -295,12 +296,11 @@ func (s *Server) crossFileVarDef(scope parser.Scope, word string, docURI uri.URI
 		for _, name := range names {
 			path := filepath.Join(dir, name)
 
-			data, err := fsys.ReadFile(path)
+			content, err := vfs.ReadString(fsys, path)
 			if err != nil {
 				continue
 			}
 
-			content := string(data)
 			targetURI := cfpath.ToURI(path)
 
 			// Line -1: nothing in the target file encloses the cursor, so every

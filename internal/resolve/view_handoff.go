@@ -12,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // A ColdBox view reads the prc its handler action filled: comments.index sets
@@ -152,12 +153,10 @@ func (r *Resolver) moduleActions(dir string) map[string]renderers {
 	name := strings.ToLower(filepath.Base(dir))
 
 	for _, handler := range r.moduleFiles(dir, "handlers", ".cfc") {
-		data, err := r.fs().ReadFile(handler)
+		content, err := vfs.ReadString(r.fs(), handler)
 		if err != nil {
 			continue
 		}
-
-		content := string(data)
 
 		// The actions and line breaks of the handler, found once: each render
 		// used to search everything above it for its action and count lines

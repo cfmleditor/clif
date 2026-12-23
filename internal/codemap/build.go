@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"maps"
 	"path"
 	"path/filepath"
@@ -541,14 +542,14 @@ func scanFileRecovered(opts *Options, root, file, fingerprint string) (res *File
 func scanFile(opts *Options, root, file, fingerprint string) *FileGraph {
 	res := &FileGraph{}
 
-	data, err := opts.FS.ReadFile(file)
+	content, err := vfs.ReadString(opts.FS, file)
 	if err != nil {
 		res.Stats.Unreadable = 1
 
 		return res
 	}
 
-	data, isText := cfpath.AsText(data)
+	content, isText := cfpath.AsTextString(content)
 	if !isText {
 		res.Stats.Unreadable = 1
 
@@ -560,9 +561,9 @@ func scanFile(opts *Options, root, file, fingerprint string) *FileGraph {
 	// directory), so two byte-identical files are two entries. Keyed on content
 	// alone, the second served the first's graph and dropped out of the map.
 	h := sha256.New()
-	h.Write([]byte(file))
-	h.Write([]byte{0})
-	h.Write(data)
+	_, _ = io.WriteString(h, file)
+	_, _ = h.Write([]byte{0})
+	_, _ = io.WriteString(h, content)
 	hash := hex.EncodeToString(h.Sum(nil))
 
 	if opts.Cache != nil {
@@ -573,7 +574,6 @@ func scanFile(opts *Options, root, file, fingerprint string) *FileGraph {
 		}
 	}
 
-	content := string(data)
 	baseDir := filepath.Dir(file)
 	rel := relPath(root, file)
 	isCFC := cfpath.IsCFCFile(file)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 type frameworkSettingKind uint8
@@ -260,12 +261,12 @@ func (s *Server) readSettingsSource(path string) (string, bool) {
 		return doc, true
 	}
 
-	data, err := s.FS.ReadFile(path)
+	text, err := vfs.ReadString(s.FS, path)
 	if err != nil {
 		return "", false
 	}
 
-	return string(data), true
+	return text, true
 }
 
 func (s *Server) buildFrameworkSettingsIndex(hasColdBox, hasWheels bool) *frameworkSettingsIndex {

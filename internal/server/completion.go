@@ -17,6 +17,7 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -1031,12 +1032,12 @@ func (s *Server) returnedQueryColumnsInFile(targetURI uri.URI, method string) ([
 		return parser.ReturnedQueryColumns(text, method)
 	}
 
-	data, err := s.FS.ReadFile(fileuri.Path(targetURI))
+	text, err := vfs.ReadString(s.FS, fileuri.Path(targetURI))
 	if err != nil {
 		return nil, false
 	}
 
-	return parser.ReturnedQueryColumns(string(data), method)
+	return parser.ReturnedQueryColumns(text, method)
 }
 
 func queryColumnItemsFromCols(cols []string) []protocol.CompletionItem {
