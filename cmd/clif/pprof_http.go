@@ -84,7 +84,8 @@ func startPprofServer(raw string) (string, func()) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/debug/pprof/", httppprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", httppprof.Cmdline)
+	// /debug/pprof/cmdline is intentionally omitted so CLI flags (e.g. --secret)
+	// are never exposed to other local users over loopback HTTP.
 	mux.HandleFunc("/debug/pprof/profile", httppprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", httppprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", httppprof.Trace)

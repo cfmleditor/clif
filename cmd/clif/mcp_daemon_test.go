@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -115,5 +117,32 @@ func TestMCPDaemonClientSharesLiveIndex(t *testing.T) {
 
 	if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
 		t.Errorf("daemon serve: %v", err)
+	}
+}
+
+func TestConnectMCPDaemonRefusesInsecureSocketDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket directory mode check is unix-only")
+	}
+
+	sockDir := testutil.SocketDir(t, "clif-mcp-open-*")
+	sockPath := filepath.Join(sockDir, "d.sock")
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = ln.Close() }()
+
+	if err := os.Chmod(sockDir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	client, err := connectMCPDaemon(t.TempDir(), sockPath)
+	if err == nil {
+		_ = client.Close()
+
+		t.Fatal("connectMCPDaemon connected to a socket in a world-writable directory")
 	}
 }

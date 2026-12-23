@@ -54,15 +54,18 @@ func connectMCPDaemon(root, explicitSocket string) (*mcpDaemonClient, error) {
 		candidates = cfg.RunningSocketPaths()
 	}
 
-	dialer := net.Dialer{Timeout: 2 * time.Second}
-
 	var (
 		raw      net.Conn
 		sockPath string
 	)
 
 	for _, sockPath = range candidates {
-		if raw, err = dialer.DialContext(context.Background(), "unix", sockPath); err == nil {
+		dialCtx, dialCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		raw, err = daemon.Dial(dialCtx, sockPath)
+
+		dialCancel()
+
+		if err == nil {
 			break
 		}
 	}

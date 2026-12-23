@@ -130,13 +130,14 @@ func (s *Server) scanWorkspace(ctx context.Context, outName string) {
 
 	// Write a Markdown report whenever parse errors were found, or when the
 	// caller explicitly requested an output file.
-	if (totalErrors > 0 || outName != "") && baseRoot != "" {
+	outRoot := s.defaultWriteRoot()
+	if (totalErrors > 0 || outName != "") && outRoot != "" {
 		reportName := outName
 		if reportName == "" {
 			reportName = defaultParseErrorReport
 		}
 
-		outPath, err := s.reportPath(baseRoot, reportName)
+		outPath, err := s.reportPath(outRoot, reportName)
 		if err != nil {
 			s.notifyError(ctx, err.Error())
 

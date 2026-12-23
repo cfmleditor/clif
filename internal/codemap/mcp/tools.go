@@ -477,7 +477,25 @@ var toolHandlers = map[string]toolHandler{
 	"debug":                 (*Server).debugAction,
 }
 
+func (s *Server) isToolAllowed(name string) bool {
+	if len(s.AllowedTools) == 0 {
+		return true
+	}
+
+	for _, allowed := range s.AllowedTools {
+		if strings.EqualFold(strings.TrimSpace(allowed), name) {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (s *Server) run(name string, raw json.RawMessage) (any, error) {
+	if !s.isToolAllowed(name) {
+		return nil, fmt.Errorf("tool %q is not enabled on this server", name)
+	}
+
 	var a toolArgs
 
 	a.raw = raw

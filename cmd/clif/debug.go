@@ -32,10 +32,11 @@ type debugFlags struct {
 	opts   cfdebug.Options
 	engine string
 	// connect is Lucee's debugger, "host:port", either part optional.
-	connect string
-	secret  string
-	listen  string
-	dap     bool
+	connect          string
+	secret           string
+	listen           string
+	dap              bool
+	allowNonLoopback bool
 }
 
 // projectEngine is the cfmlEngine the .clif.json above the working directory
@@ -142,24 +143,63 @@ func cmdDebug(args []string) {
 	}
 }
 
+// validateDAPListenAddr checks that raw is a valid host:port and, unless
+// allowNonLoopback is true, restricts it to loopback addresses so an
+// unauthenticated DAP server (which grants JDWP code execution) is not
+// accidentally exposed on the network.
+func validateDAPListenAddr(raw string, allowNonLoopback bool) (string, error) {
+	addr := strings.TrimSpace(raw)
+
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("invalid --listen address %q: %w", raw, err)
+	}
+
+	if allowNonLoopback {
+		return net.JoinHostPort(host, port), nil
+	}
+
+	if host == "" {
+		return "", fmt.Errorf("refusing wildcard --listen address %q (use 127.0.0.1:%s or pass --allow-non-loopback)", raw, port)
+	}
+
+	if !strings.EqualFold(host, "localhost") {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return "", fmt.Errorf("refusing non-loopback --listen address %q (pass --allow-non-loopback to override)", raw)
+		}
+	}
+
+	return net.JoinHostPort(host, port), nil
+}
+
 // listenDAP serves DAP on a TCP address to one client, attached to the JDWP
 // address given as the positional argument (default localhost:5005). It is how
 // a client that dials a debug adapter, as Lucee's is dialled, reaches clif's
 // own. The adapter lets whoever connects run code in the server, as JDWP does:
-// keep the address on localhost.
+// non-loopback addresses are refused unless --allow-non-loopback is set.
 func listenDAP(fl *debugFlags) error {
-	var lc net.ListenConfig
-
-	ln, err := lc.Listen(context.Background(), "tcp", fl.listen)
+	addr, err := validateDAPListenAddr(fl.listen, fl.allowNonLoopback)
 	if err != nil {
 		return err
 	}
 
-	if ta, ok := ln.Addr().(*net.TCPAddr); ok && !ta.IP.IsLoopback() {
-		fmt.Fprintf(os.Stderr, "clif debug: warning: %s is not a loopback address, and whoever connects first can run code in the server\n", ln.Addr())
+	var lc net.ListenConfig
+
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return err
 	}
 
 	defer func() { _ = ln.Close() }()
+
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok && !ta.IP.IsLoopback() {
+		if !fl.allowNonLoopback {
+			return fmt.Errorf("refusing non-loopback --listen address %s (pass --allow-non-loopback to override)", ln.Addr())
+		}
+
+		fmt.Fprintf(os.Stderr, "clif debug: warning: %s is not a loopback address, and whoever connects first can run code in the server\n", ln.Addr())
+	}
 
 	fmt.Fprintf(os.Stderr, "clif debug: DAP on %s, attaching to JDWP at %s\n", ln.Addr(), fl.addr)
 
@@ -193,7 +233,9 @@ func runDebug(fl *debugFlags) error {
 		addr = cfdap.LuceeAddr(fl.connect)
 
 		secret := fl.secret
-		if secret == "" {
+		if secret != "" {
+			fmt.Fprintln(os.Stderr, "clif debug: warning: --secret is visible in process listings; prefer the LUCEE_DAP_SECRET environment variable")
+		} else {
 			secret = os.Getenv("LUCEE_DAP_SECRET")
 		}
 
@@ -233,8 +275,8 @@ func runDebug(fl *debugFlags) error {
 
 const debugLuceeHint = `
 Lucee's debugger must be installed and listening (Lucee 7.1+: the Extension Debugger, with
-LUCEE_DAP_SECRET set and LUCEE_DAP_PORT, default 10000). Pass the secret with --secret or
-LUCEE_DAP_SECRET, and the address with --connect host:port.
+LUCEE_DAP_SECRET set and LUCEE_DAP_PORT, default 10000). Pass the secret with
+LUCEE_DAP_SECRET (preferred) or --secret, and the address with --connect host:port.
 `
 
 const debugAttachHint = `
@@ -289,6 +331,8 @@ func parseDebugFlags(args []string) debugFlags {
 			fl.engine = e
 		case "--listen":
 			fl.listen = needValue()
+		case "--allow-non-loopback":
+			fl.allowNonLoopback = true
 		case "--secret":
 			fl.secret = needValue()
 		case "--connect":

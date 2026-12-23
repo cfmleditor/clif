@@ -67,7 +67,9 @@ func (s *Server) handleGenerateCodeMap(params []protocol.LSPAny) (any, error) {
 		return nil, errors.New("no workspace root to map; open a folder first")
 	}
 
-	out, err := s.codeMapOutputPath(&req, roots[0])
+	writeRoot := s.defaultWriteRoot()
+
+	out, err := s.codeMapOutputPath(&req, writeRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +90,7 @@ func (s *Server) handleGenerateCodeMap(params []protocol.LSPAny) (any, error) {
 			return
 		}
 
-		if err := s.writeCodeMap(m, &req, out, roots[0]); err != nil {
+		if err := s.writeCodeMap(m, &req, out, writeRoot); err != nil {
 			s.notifyError(ctx, "Could not write "+out+": "+err.Error())
 
 			return

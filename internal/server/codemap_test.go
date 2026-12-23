@@ -85,6 +85,23 @@ func TestCodeMapOutputRefusesASymlinkedDirectory(t *testing.T) {
 	}
 }
 
+func TestCodeMapUsesEditorRootNotUntrustedWorkspacePaths(t *testing.T) {
+	repo := t.TempDir()
+	outside := t.TempDir()
+
+	srv := newTestServer()
+	srv.workspaceRoots = []string{repo}
+	srv.WorkspaceFolders = []string{outside}
+
+	if got := srv.defaultWriteRoot(); got != repo {
+		t.Fatalf("defaultWriteRoot() = %q, want editor root %q", got, repo)
+	}
+
+	if got, err := srv.codeMapOutputPath(&codeMapRequest{Out: filepath.Join(outside, "map.html")}, srv.defaultWriteRoot()); err == nil {
+		t.Errorf("codeMapOutputPath accepted path in untrusted workspacePath: %q", got)
+	}
+}
+
 // TestCodeMapRequestDefaults. The command is meant to be bound to a menu item, so
 // it has to work invoked with nothing — and with a partial or malformed options
 // object, which is what an editor extension sends while it is being written.

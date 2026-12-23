@@ -613,11 +613,44 @@ func TestTheEmbeddedCFLintIsUsedWithoutADownload(t *testing.T) {
 		t.Errorf("truncated cached binary was kept: %q, want %q", body, want)
 	}
 
-	// Unpacked once: a second call finds it in the cache.
-	embeddedCFLint = "not an archive"
+	// A cached file with the same byte size but different contents is replaced.
+	tampered := bytes.Repeat([]byte("X"), len(want))
+	if err := os.WriteFile(got, tampered, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if again, err := ensureBinary(t.Context()); err != nil || again != got {
+		t.Fatalf("ensureBinary over a tampered cache = %q, %v; want %q", again, err, got)
+	}
+
+	if body, _ := os.ReadFile(got); !bytes.Equal(body, want) {
+		t.Errorf("tampered cached binary was kept: %q, want %q", body, want)
+	}
+
+	// Unpacked once: a second call reuses the verified cached copy without rewriting it.
+	infoBefore, err := os.Stat(got)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if again, err := ensureBinary(t.Context()); err != nil || again != got {
 		t.Errorf("second ensureBinary = %q, %v; want the cached %q", again, err, got)
+	}
+
+	infoAfter, err := os.Stat(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !infoAfter.ModTime().Equal(infoBefore.ModTime()) {
+		t.Errorf("verified cached binary was unnecessarily rewritten")
+	}
+
+	// A corrupt embedded archive fails closed rather than trusting the cache blindly.
+	embeddedCFLint = "not an archive"
+
+	if _, err := ensureBinary(t.Context()); err == nil {
+		t.Errorf("ensureBinary with corrupt embedded archive = nil, want error")
 	}
 
 	// A cflint on PATH is a team's own choice, and outranks the embedded one.
@@ -761,6 +794,51 @@ func TestInstallAssetToleratesLosingTheRace(t *testing.T) {
 
 	if err := installAsset(bytes.NewReader([]byte("ours")), filepath.Join(dir, "other"), rawBinary, ""); err == nil {
 		t.Error("installAsset = nil with nothing at the destination, want the rename's error")
+	}
+}
+
+func TestInstallAssetRefusesDigestMismatchOnRenameRace(t *testing.T) {
+	dir := t.TempDir()
+	binPath := filepath.Join(dir, "cflint")
+	ours := []byte("ours-verified-binary")
+	theirs := []byte("wrong-preexisting-binary")
+
+	previous := rename
+
+	t.Cleanup(func() { rename = previous })
+
+	rename = func(_, newPath string) error {
+		if err := os.WriteFile(newPath, theirs, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		return errors.New("access is denied")
+	}
+
+	sum := sha256.Sum256(ours)
+	wantSum := hex.EncodeToString(sum[:])
+
+	if err := installAsset(bytes.NewReader(ours), binPath, rawBinary, wantSum); err == nil {
+		t.Fatal("installAsset accepted mismatched pre-existing binary on rename failure")
+	}
+}
+
+func TestSafeFileArgs(t *testing.T) {
+	if got := safeStdinName("/repo/-config.cfc"); got != "./-config.cfc" {
+		t.Errorf("safeStdinName leading dash = %q, want ./-config.cfc", got)
+	}
+
+	if got := safeStdinName("/repo/normal.cfc"); got != "normal.cfc" {
+		t.Errorf("safeStdinName normal = %q, want normal.cfc", got)
+	}
+
+	batchable, withComma := splitBatchFiles([]string{"a.cfc", "-flag.cfc", "dir/a,b.cfc"})
+	if len(batchable) != 2 || batchable[0] != "a.cfc" || batchable[1] != "./-flag.cfc" {
+		t.Errorf("batchable = %v, want [a.cfc ./-flag.cfc]", batchable)
+	}
+
+	if len(withComma) != 1 || withComma[0] != "dir/a,b.cfc" {
+		t.Errorf("withComma = %v, want [dir/a,b.cfc]", withComma)
 	}
 }
 

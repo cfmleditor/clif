@@ -111,6 +111,47 @@ func TestReportPath(t *testing.T) {
 	}
 }
 
+func TestReportPathRefusesSymlinkedParentDirectory(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	outside := filepath.Join(base, "outside")
+
+	for _, d := range []string{root, outside} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	linkDir := filepath.Join(root, "linked")
+	if err := os.Symlink(outside, linkDir); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+
+	srv := newTestServer()
+	srv.workspaceRoots = []string{root}
+
+	if got, err := srv.reportPath(linkDir, "refs-foo.md"); err == nil {
+		t.Errorf("reportPath accepted symlinked parent dir %q -> %q", linkDir, got)
+	}
+}
+
+func TestReportPathIgnoresUntrustedWorkspacePaths(t *testing.T) {
+	repo := t.TempDir()
+	outside := t.TempDir()
+
+	srv := newTestServer()
+	srv.workspaceRoots = []string{repo}
+	srv.WorkspaceFolders = []string{outside}
+
+	if got, err := srv.reportPath(outside, "refs-foo.md"); err == nil {
+		t.Errorf("reportPath accepted untrusted workspacePath %q -> %q", outside, got)
+	}
+
+	if _, err := srv.reportPath(repo, "refs-foo.md"); err != nil {
+		t.Errorf("reportPath refused opened editor root %q: %v", repo, err)
+	}
+}
+
 // TestWriteReportRefusesAPlantedSymlink. reportPath checks the path as text, so
 // a symlink already sitting where the report goes would carry the write to
 // wherever it points. The os.Root in writeReport and createReport refuses it.

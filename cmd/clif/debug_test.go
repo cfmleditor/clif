@@ -78,3 +78,35 @@ func TestSplitBreakOptions(t *testing.T) {
 		t.Errorf("rest = %q, options = %+v", rest, o)
 	}
 }
+
+func TestValidateDAPListenAddr(t *testing.T) {
+	cases := []struct {
+		addr             string
+		allowNonLoopback bool
+		wantErr          bool
+	}{
+		{addr: "127.0.0.1:4711", allowNonLoopback: false, wantErr: false},
+		{addr: "localhost:4711", allowNonLoopback: false, wantErr: false},
+		{addr: "[::1]:4711", allowNonLoopback: false, wantErr: false},
+		{addr: ":4711", allowNonLoopback: false, wantErr: true},
+		{addr: "0.0.0.0:4711", allowNonLoopback: false, wantErr: true},
+		{addr: "[::]:4711", allowNonLoopback: false, wantErr: true},
+		{addr: "192.168.1.10:4711", allowNonLoopback: false, wantErr: true},
+		{addr: "0.0.0.0:4711", allowNonLoopback: true, wantErr: false},
+		{addr: ":4711", allowNonLoopback: true, wantErr: false},
+		{addr: "not-a-host-port", allowNonLoopback: true, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		_, err := validateDAPListenAddr(tc.addr, tc.allowNonLoopback)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("validateDAPListenAddr(%q, %v): err=%v, wantErr=%v", tc.addr, tc.allowNonLoopback, err, tc.wantErr)
+		}
+	}
+}
+
+func TestListenDAPRefusesNonLoopbackByDefault(t *testing.T) {
+	if err := listenDAP(&debugFlags{listen: "0.0.0.0:0", addr: "localhost:5005", dap: true}); err == nil {
+		t.Fatal("listenDAP accepted 0.0.0.0:0 without --allow-non-loopback")
+	}
+}

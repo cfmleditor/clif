@@ -74,12 +74,16 @@ behind an SSH tunnel, never on production.
                             an editor
   --connect <host:port>     lucee: where its debugger listens (default
                             localhost:10000); either part may be left out
-  --secret <s>              lucee: the debugger's LUCEE_DAP_SECRET (or set that
-                            variable). With --dap the attach request's own secret
-                            is used
+  --secret <s>              lucee: the debugger's LUCEE_DAP_SECRET (prefer setting
+                            that environment variable so the secret is not visible
+                            in process listings). With --dap the attach request's
+                            own secret is used
   --listen <host:port>      with --dap: serve one DAP client on this TCP address
                             (not stdio), attached to the JDWP address given
-                            as the positional argument. Keep it on localhost
+                            as the positional argument. Refuses non-loopback
+                            addresses unless --allow-non-loopback is also passed
+  --allow-non-loopback      with --dap --listen: allow binding to a non-loopback
+                            address (unsafe on untrusted networks)
   --trace <file>            with --dap: append every DAP message to this file, to see what
                             an editor sends (or set CLIF_DAP_TRACE; secrets are hidden)
   --dap                     speak the Debug Adapter Protocol on stdin/stdout instead
