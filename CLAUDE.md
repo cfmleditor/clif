@@ -391,7 +391,7 @@ enforces and a mistake someone already made.
 | [`debugger.md`](.ai/docs/guide/debugger.md) | `internal/jdwp`, `internal/cfdebug`, `clif debug`: what ColdFusion's compiled classes look like, the lock order and why class loads never take `mu`, and the JVM fixture its tests run |
 | [`verification.md`](.ai/docs/guide/verification.md) | before you call a change done: mutation checks, corpus diffs, benchmarks, scaling tests |
 
-Research, plans and audits stay in `.ai/docs/`; finished ones move to `.ai/docs/archive/`.
+Research, plans and audits stay in `.ai/docs/` (see [`ROADMAP.md`](.ai/docs/ROADMAP.md) for the current backlog index); finished ones move to `.ai/docs/archive/`.
 
 ## Configuration (`.clif.json`)
 
