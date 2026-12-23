@@ -345,11 +345,9 @@ func hasBytesAtFold(src []byte, pos int, lit string) bool {
 // parenthesis depth for readability.
 func (f *Formatter) normalizeCond(raw string) string {
 	// Collapse to single line first.
-	lines := strings.Split(raw, "\n")
-
 	var parts []string
 
-	for _, l := range lines {
+	for l := range strings.SplitSeq(raw, "\n") {
 		trimmed := trimSpace(l)
 		if trimmed != "" {
 			parts = append(parts, trimmed)
@@ -723,29 +721,33 @@ func (f *Formatter) formatCFSelfClosingTag(n *sitter.Node) {
 
 	// If the body spans multiple lines (e.g. multi-line function args),
 	// emit with re-indentation based on the normalized expression.
-	if strings.Contains(body, "\n") {
+	if firstLine, rest, hasNL := strings.Cut(body, "\n"); hasNL {
 		f.lastTagMultiLine = true
-		lines := strings.Split(body, "\n")
 
 		f.nl()
 		f.writeIndent()
-		f.write("<" + f.openTagName(n) + " " + lines[0])
+		f.write("<" + f.openTagName(n) + " " + firstLine)
 		f.write("\n")
 
-		for i, l := range lines[1:] {
+		for {
+			l, next, more := strings.Cut(rest, "\n")
 			if trimSpace(l) == "" {
 				f.write("\n")
+			} else {
+				f.write(l)
 
-				continue
+				if !more {
+					f.write(end)
+				}
+
+				f.write("\n")
 			}
 
-			f.write(l)
-
-			if i == len(lines)-2 {
-				f.write(end)
+			if !more {
+				break
 			}
 
-			f.write("\n")
+			rest = next
 		}
 
 		return

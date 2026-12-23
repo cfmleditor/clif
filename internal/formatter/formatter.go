@@ -1609,18 +1609,31 @@ func (f *Formatter) rebaseComment(raw, sourceIndent string) string {
 	indent := f.opts.indent(f.level)
 	shift := indent != sourceIndent
 
-	lines := strings.Split(raw, "\n")
-	for i := range lines {
+	var b strings.Builder
+
+	b.Grow(len(raw))
+
+	first := true
+	for line := range strings.SplitSeq(raw, "\n") {
+		if !first {
+			b.WriteByte('\n')
+		}
+
 		// Trailing blanks and the CR of a CRLF file go, as they do from every other line the
 		// formatter writes, which end in a bare LF.
-		lines[i] = strings.TrimRight(lines[i], " \t\r")
+		trimmed := strings.TrimRight(line, " \t\r")
 
-		if i > 0 && shift && lines[i] != "" && strings.HasPrefix(lines[i], sourceIndent) {
-			lines[i] = indent + lines[i][len(sourceIndent):]
+		if !first && shift && trimmed != "" && strings.HasPrefix(trimmed, sourceIndent) {
+			b.WriteString(indent)
+			b.WriteString(trimmed[len(sourceIndent):])
+		} else {
+			b.WriteString(trimmed)
 		}
+
+		first = false
 	}
 
-	return strings.Join(lines, "\n")
+	return b.String()
 }
 
 // hasCommentedMarkup matches a tag or an end tag: a less-than sign that does not follow
@@ -1682,43 +1695,35 @@ func (f *Formatter) normalizeCFComment(raw, sourceIndent string) string {
 		return f.rebaseComment(raw, sourceIndent)
 	}
 
-	lines := strings.Split(inner, "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " \t")
-	}
-
 	// Whether the text starts on the line of the opening marker. That first line sits
 	// after `<!---` at a depth of its own, so it is no part of the indentation the
 	// other lines share.
-	startsOnMarkerLine := len(lines) > 0 && trimSpace(lines[0]) != ""
+	firstRaw, _, _ := strings.Cut(inner, "\n")
+	startsOnMarkerLine := trimSpace(firstRaw) != ""
 
-	for len(lines) > 0 && trimSpace(lines[0]) == "" {
-		lines = lines[1:]
-	}
-
-	for len(lines) > 0 && trimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-
-	if len(lines) == 0 {
+	trimmed, ok := trimBlankEdgeLines(inner)
+	if !ok {
 		return "<!--- --->"
 	}
 
-	if len(lines) == 1 {
-		return "<!--- " + trimSpace(lines[0]) + " --->"
+	if !strings.Contains(trimmed, "\n") {
+		return "<!--- " + trimSpace(trimmed) + " --->"
 	}
+
 	// Multi-line: strip common leading whitespace. A first line on the marker's line
 	// starts at the base, and the common indent is that of the lines after it.
-	first := 0
-
-	if startsOnMarkerLine {
-		lines[0] = strings.TrimLeft(lines[0], " \t")
-		first = 1
-	}
-
 	minIndent := -1
+	lineIdx := 0
 
-	for _, line := range lines[first:] {
+	for rawLine := range strings.SplitSeq(trimmed, "\n") {
+		idx := lineIdx
+		lineIdx++
+
+		if startsOnMarkerLine && idx == 0 {
+			continue
+		}
+
+		line := strings.TrimRight(rawLine, " \t")
 		if trimSpace(line) == "" {
 			continue
 		}
@@ -1729,26 +1734,31 @@ func (f *Formatter) normalizeCFComment(raw, sourceIndent string) string {
 		}
 	}
 
-	if minIndent > 0 {
-		for i := first; i < len(lines); i++ {
-			if len(lines[i]) >= minIndent {
-				lines[i] = lines[i][minIndent:]
-			}
-		}
-	}
-
 	baseIndent := f.opts.indent(f.level)
+	stepIndent := f.opts.indent(1)
 
 	var sb strings.Builder
 
+	sb.Grow(len(raw))
 	sb.WriteString("<!---\n")
 
-	for _, line := range lines {
+	lineIdx = 0
+	for rawLine := range strings.SplitSeq(trimmed, "\n") {
+		idx := lineIdx
+		lineIdx++
+
+		line := strings.TrimRight(rawLine, " \t")
+		if startsOnMarkerLine && idx == 0 {
+			line = strings.TrimLeft(line, " \t")
+		} else if minIndent > 0 && len(line) >= minIndent {
+			line = line[minIndent:]
+		}
+
 		if trimSpace(line) == "" {
 			sb.WriteString("\n")
 		} else {
 			sb.WriteString(baseIndent)
-			sb.WriteString(f.opts.indent(1))
+			sb.WriteString(stepIndent)
 			sb.WriteString(line)
 			sb.WriteByte('\n')
 		}

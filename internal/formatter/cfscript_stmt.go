@@ -17,10 +17,12 @@ func (f *Formatter) scriptLineComment(n *sitter.Node) {
 func (f *Formatter) scriptBlockComment(n *sitter.Node) {
 	raw := f.text(n)
 
-	lines := strings.Split(raw, "\n")
-	for i, line := range lines {
-		if i == 0 {
+	first := true
+	for line := range strings.SplitSeq(raw, "\n") {
+		if first {
 			f.iLine(strings.TrimRight(line, " \t"))
+
+			first = false
 		} else {
 			f.scriptWrite("\n")
 			f.writeIndent()
@@ -511,10 +513,9 @@ func (f *Formatter) scriptRaw(n *sitter.Node) {
 		return
 	}
 
-	lines := strings.Split(raw, "\n")
 	prevBlank := false
 
-	for _, line := range lines {
+	for line := range strings.SplitSeq(raw, "\n") {
 		trimmed := trimSpace(line)
 		if trimmed == "" {
 			if !prevBlank {
