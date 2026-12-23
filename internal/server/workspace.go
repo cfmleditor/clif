@@ -94,6 +94,15 @@ func (s *Server) indexWorkspace() {
 	progressDone := make(chan struct{})
 	progressStopped := make(chan struct{})
 
+	var stopProgressOnce sync.Once
+
+	stopProgress := func() {
+		stopProgressOnce.Do(func() {
+			close(progressDone)
+			<-progressStopped
+		})
+	}
+
 	go func() {
 		defer close(progressStopped)
 		defer func() {
@@ -104,6 +113,8 @@ func (s *Server) indexWorkspace() {
 
 		s.indexProgress(total, &parsed, progressDone)
 	}()
+
+	defer stopProgress()
 
 	// Start consumer first (prevents deadlock when channel fills)
 	var indexWg sync.WaitGroup
@@ -157,16 +168,13 @@ func (s *Server) indexWorkspace() {
 	close(results)
 	indexWg.Wait()
 
-	// Record `.cfm`/`.cfc` include edges so IMPLICIT_SCOPE sees variables set
-	// by templates that <cfinclude> a partial (workspaceCFCFiles only indexes
-	// .cfc files).
-	lint.IndexIncludes(s.getResolver(), s.searchRoots())
-
-	// Every CFML file may call a function with an untyped argument, not only
-	// the components indexed above.
-	s.enableCallerInference(cfpath.CollectCFML(s.FS, s.searchRoots()))
-	close(progressDone)
-	<-progressStopped
+	// Walk the workspace once for both `.cfm`/`.cfc` include edges
+	// (IMPLICIT_SCOPE) and caller inference (every CFML file may call a
+	// function with an untyped argument).
+	cfmlFiles := cfpath.CollectCFML(s.FS, s.searchRoots())
+	lint.IndexIncludesFiles(s.getResolver(), cfmlFiles)
+	s.enableCallerInference(cfmlFiles)
+	stopProgress()
 
 	// Hand the scan's working memory back to the operating system.
 	//

@@ -74,11 +74,10 @@ func Serve(ctx context.Context, sockPath string, log cflog.Logger, idx *index.In
 
 	var wg sync.WaitGroup
 
-	go func() {
-		<-ctx.Done()
-
+	stop := context.AfterFunc(ctx, func() {
 		_ = ln.Close()
-	}()
+	})
+	defer stop()
 
 	for {
 		c, err := ln.Accept()

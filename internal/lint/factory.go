@@ -157,8 +157,12 @@ func WorkspaceResolver(r *config.Resolved, folders []string) *resolve.Resolver {
 // (IMPLICIT_SCOPE reads the names they set). Only the include lists are
 // recorded: a byte scan, not a parse, of each file.
 func IndexIncludes(res *resolve.Resolver, folders []string) {
-	files := cfpath.CollectCFML(res.FS, folders)
+	IndexIncludesFiles(res, cfpath.CollectCFML(res.FS, folders))
+}
 
+// IndexIncludesFiles records each listed file's includes in the resolver's
+// index without re-walking the filesystem.
+func IndexIncludesFiles(res *resolve.Resolver, files []string) {
 	var (
 		wg   sync.WaitGroup
 		next atomic.Int64

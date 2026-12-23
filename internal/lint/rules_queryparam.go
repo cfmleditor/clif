@@ -42,19 +42,34 @@ type queryParamMatcher struct {
 	trusted *trustedCalls
 }
 
-// compiledAllowVarCache caches compiled QueryParamChecker.allowVariableExpression
-// regexes across files so a project-wide regex is compiled once per process.
-var compiledAllowVarCache sync.Map // string -> *regexp.Regexp (or nil on invalid pattern)
+// compiledAllowVarCache caches compiled QueryParamChecker regexes across files
+// so a project-wide pattern is compiled once per process, bounded so repeated
+// .cflintrc edits in a long-lived server cannot grow it without limit.
+const maxCompiledAllowVarCache = 256
+
+var compiledAllowVarCache = struct {
+	mu      sync.RWMutex
+	entries map[string]*regexp.Regexp
+}{}
 
 func compileCachedRegexp(pat string) *regexp.Regexp {
-	if v, ok := compiledAllowVarCache.Load(pat); ok {
-		re, _ := v.(*regexp.Regexp)
+	compiledAllowVarCache.mu.RLock()
+	re, ok := compiledAllowVarCache.entries[pat]
+	compiledAllowVarCache.mu.RUnlock()
 
+	if ok {
 		return re
 	}
 
-	re, _ := regexp.Compile(pat)
-	compiledAllowVarCache.Store(pat, re)
+	re, _ = regexp.Compile(pat)
+
+	compiledAllowVarCache.mu.Lock()
+	if compiledAllowVarCache.entries == nil || len(compiledAllowVarCache.entries) >= maxCompiledAllowVarCache {
+		compiledAllowVarCache.entries = make(map[string]*regexp.Regexp, 16)
+	}
+
+	compiledAllowVarCache.entries[pat] = re
+	compiledAllowVarCache.mu.Unlock()
 
 	return re
 }

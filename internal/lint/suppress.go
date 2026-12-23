@@ -91,6 +91,16 @@ func (s *LineSuppressions) Directives() []SuppressionDirective {
 // ParseFileSuppressions reads the suppressions written in the file at path, whose
 // extension says which parts of it are script.
 func ParseFileSuppressions(path, content string) *LineSuppressions {
+	// Every suppression form (// cflint ignore:, @CFLintIgnore, CFLINT-DISABLE)
+	// contains "cflint" (ASCII case-insensitive). Skip allocating maps and
+	// splitting lines on files with no suppression directives.
+	if lex.IndexFold(content, "cflint") < 0 {
+		return &LineSuppressions{
+			path: path,
+			src:  content,
+		}
+	}
+
 	s := &LineSuppressions{
 		byLine:   make(map[int]map[string]bool),
 		fileWide: make(map[string]bool),
@@ -755,11 +765,12 @@ func parseTagIgnore(line string) []string {
 // matching CFLint's CFLINT_DISABLE_PATTERN. An empty code list disables all
 // rules ("LINE") on the following element.
 func parseCFLintDisable(line string) []string {
-	_, rest, ok := strings.Cut(strings.ToUpper(line), "CFLINT-DISABLE")
-	if !ok {
+	idx := lex.IndexFold(line, "CFLINT-DISABLE")
+	if idx < 0 {
 		return nil
 	}
 
+	rest := line[idx+len("CFLINT-DISABLE"):]
 	if before, _, found := strings.Cut(rest, "---"); found {
 		rest = before
 	}
@@ -773,7 +784,7 @@ func parseCFLintDisable(line string) []string {
 
 	for part := range strings.SplitSeq(rest, ",") {
 		if code := strings.TrimSpace(part); code != "" {
-			out = append(out, code)
+			out = append(out, strings.ToUpper(code))
 		}
 	}
 

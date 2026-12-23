@@ -16,13 +16,24 @@ import (
 // reported on the current range (structureDiagnostics, CFLint MISSING_VAR, and
 // context-aware lint suppression comments).
 func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protocol.Diagnostic) []protocol.CodeAction {
-	lines := strings.Split(content, "\n")
+	if len(diags) == 0 {
+		return nil
+	}
 
 	var (
 		out     []protocol.CodeAction
+		lines   []string
 		regions []parser.Region
 		parsed  bool
 	)
+
+	getLines := func() []string {
+		if lines == nil {
+			lines = strings.Split(content, "\n")
+		}
+
+		return lines
+	}
 
 	lineInScript := func(lineIdx int) bool {
 		if !parsed {
@@ -56,17 +67,17 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 
 		switch code {
 		case "duplicate-argument":
-			if act, ok := s.fixDuplicateArgument(docURI, lines, &d); ok {
+			if act, ok := s.fixDuplicateArgument(docURI, getLines(), &d); ok {
 				out = append(out, act)
 			}
 
 		case "duplicate-attribute":
-			if act, ok := s.fixDuplicateAttribute(docURI, lines, &d); ok {
+			if act, ok := s.fixDuplicateAttribute(docURI, getLines(), &d); ok {
 				out = append(out, act)
 			}
 
 		case "MISSING_VAR":
-			out = append(out, s.fixMissingVar(docURI, lines, &d)...)
+			out = append(out, s.fixMissingVar(docURI, getLines(), &d)...)
 
 		case routeDiagCode:
 			if act, ok := s.fixUnresolvedRoute(&d); ok {
@@ -75,7 +86,7 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 		}
 
 		if isSuppressibleLintDiag(&d, code) {
-			if act, ok := s.fixSuppressLint(docURI, lines, &d, code, lineInScript(int(d.Range.Start.Line))); ok {
+			if act, ok := s.fixSuppressLint(docURI, getLines(), &d, code, lineInScript(int(d.Range.Start.Line))); ok {
 				out = append(out, act)
 			}
 		}
