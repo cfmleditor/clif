@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -224,7 +225,7 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 	var matched []string
 
 	for _, t := range targets {
-		if containsFold(data, t) {
+		if lex.IndexFoldBytes(data, t) >= 0 {
 			matched = append(matched, t)
 		}
 	}
@@ -239,16 +240,6 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 
 	if len(pr.Calls) == 0 {
 		return nil
-	}
-
-	var contentLines []string
-
-	lines := func() []string {
-		if contentLines == nil {
-			contentLines = strings.Split(content, "\n")
-		}
-
-		return contentLines
 	}
 
 	out := make(map[string][]Entry)
@@ -278,7 +269,7 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 			continue
 		}
 
-		out[key] = append(out[key], callEntry(call, pr, f, resolved, lines, opts))
+		out[key] = append(out[key], callEntry(call, pr, f, resolved, opts))
 	}
 
 	return out
@@ -352,7 +343,7 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 	}
 
 	// Quick check: skip files that don't contain the function name
-	if funcTarget != "" && !containsFold(data, funcTarget) {
+	if funcTarget != "" && lex.IndexFoldBytes(data, funcTarget) < 0 {
 		return nil
 	}
 
@@ -389,26 +380,6 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 		return entries
 	}
 
-	// Call sites don't carry their own source text (CallSite.Text is only
-	// populated by the uncached fallback parse path, not the ExtractCalls
-	// path used here) — split lines so we can pull the call's line text
-	// ourselves for display.
-	//
-	// Split on first use, not here. Every file reaching this point merely
-	// *contains* the name somewhere; most yield no call site at all, and
-	// one that does may already carry its own text. Splitting eagerly
-	// billed every candidate file for a slice the common case never
-	// reads, on a request that walks the whole workspace.
-	var contentLines []string
-
-	lines := func() []string {
-		if contentLines == nil {
-			contentLines = strings.Split(content, "\n")
-		}
-
-		return contentLines
-	}
-
 	// Function call matching (from parsed call sites — includes all scopes)
 	for j := range pr.Calls {
 		call := &pr.Calls[j]
@@ -418,7 +389,7 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 			continue
 		}
 
-		entries = append(entries, callEntry(call, pr, f, resolved, lines, opts))
+		entries = append(entries, callEntry(call, pr, f, resolved, opts))
 	}
 
 	return entries
@@ -525,11 +496,11 @@ func matchCall(call *parser.CallSite, pr *parser.ParseResult, absPath string, op
 }
 
 // callEntry is the report entry for a matched call.
-func callEntry(call *parser.CallSite, pr *parser.ParseResult, f string, resolved bool, lines func() []string, opts *Options) Entry {
+func callEntry(call *parser.CallSite, pr *parser.ParseResult, f string, resolved bool, opts *Options) Entry {
 	callText := call.Text
 	if callText == "" {
-		if src := lines(); int(call.Line) < len(src) {
-			callText = strings.TrimSpace(strings.TrimSuffix(src[call.Line], "\r"))
+		if line, ok := pr.LineText(int(call.Line)); ok {
+			callText = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		}
 	}
 
@@ -556,32 +527,4 @@ func callEntry(call *parser.CallSite, pr *parser.ParseResult, f string, resolved
 		Line: call.Line, Resolved: resolved, Reason: reason,
 		Start: int(call.StartByte), HasStart: call.HasSpan,
 	}
-}
-
-// containsFold reports whether data contains target (case-insensitive, ASCII only).
-// Does not allocate.
-func containsFold(data []byte, target string) bool {
-	tLen := len(target)
-	if tLen == 0 {
-		return true
-	}
-
-	end := len(data) - tLen
-	for i := 0; i <= end; i++ {
-		match := true
-
-		for j := range tLen {
-			if data[i+j]|0x20 != target[j]|0x20 {
-				match = false
-
-				break
-			}
-		}
-
-		if match {
-			return true
-		}
-	}
-
-	return false
 }

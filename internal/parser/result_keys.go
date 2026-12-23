@@ -92,6 +92,12 @@ func (pr *ParseResult) LineOf(off int) int {
 	return pr.lineAt(off)
 }
 
+// LineText returns 0-based line n of Content without its trailing '\n', using
+// the cached line table instead of splitting Content into a slice of lines.
+func (pr *ParseResult) LineText(n int) (string, bool) {
+	return pr.lineStartsTable().Line(pr.Content, n)
+}
+
 func (pr *ParseResult) lineStartsTable() LineTable {
 	pr.lineStartsMu.Lock()
 	defer pr.lineStartsMu.Unlock()

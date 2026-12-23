@@ -64,3 +64,29 @@ func TestAWalkOfEveryMatchIsLinear(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexFoldBytes(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		hay    []byte
+		needle string
+		want   int
+	}{
+		{nil, "", 0},
+		{nil, "a", -1},
+		{[]byte(""), "", 0},
+		{[]byte("hello GetUser()"), "getuser", 6},
+		{[]byte("hello GET_USER()"), "get_user", 6},
+		// Non-letter ASCII bytes that differ by 0x20 must not falsely fold together.
+		{[]byte("get\x7fuser"), "get_user", -1},
+		{[]byte("foo`bar"), "foo@bar", -1},
+		{[]byte("foo{bar"), "foo[bar", -1},
+	}
+
+	for _, tc := range cases {
+		if got := IndexFoldBytes(tc.hay, tc.needle); got != tc.want {
+			t.Errorf("IndexFoldBytes(%q, %q) = %d, want %d", tc.hay, tc.needle, got, tc.want)
+		}
+	}
+}

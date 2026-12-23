@@ -347,7 +347,7 @@ func (s *Server) functionReferences(ctx context.Context, word, content string, d
 	if includeDecl && decl != nil {
 		d := *decl
 		if d.Range.Start == d.Range.End {
-			d.Range = nameRange(s.fileLines(cfpath.FromURI(string(d.URI))), d.Range.Start.Line, word)
+			d.Range, _ = rangeInLine(s.entryFile(cfpath.FromURI(string(d.URI))).lineText(d.Range.Start.Line), d.Range.Start.Line, word)
 		}
 
 		locs = dedupeLocations(append([]protocol.Location{d}, locs...))
@@ -497,12 +497,12 @@ func (s *Server) entryLocations(entries []refs.Entry, name string, useVariable b
 			}
 		}
 
-		text := file.splitLines()
+		lineText := file.lineText(e.Line)
 
-		rng, exact := entryRange(text, e.Line, name)
+		rng, exact := rangeInLine(lineText, e.Line, name)
 
 		if !exact && useVariable {
-			if rng, exact = entryRange(text, e.Line, e.Variable); !exact {
+			if rng, exact = rangeInLine(lineText, e.Line, e.Variable); !exact {
 				continue
 			}
 		}
@@ -513,20 +513,12 @@ func (s *Server) entryLocations(entries []refs.Entry, name string, useVariable b
 	return dedupeLocations(locs)
 }
 
-// fileLines reads a file for column lookup, through the same filesystem the
-// scan used, so the column and the line number it belongs to always come from
-// one version of the file.
-func (s *Server) fileLines(path string) []string {
-	return s.entryFile(path).splitLines()
-}
-
 // entryFile is a file as the references to it are placed: its text as the scan
 // read it, found once for all the references in it, and what turns a byte
 // offset in that text into a position. A nil entryFile is a file that could not
 // be read, and answers nothing.
 type entryFile struct {
 	text  string
-	lines []string
 	table parser.LineTable
 	cols  *utf16Columns
 }
@@ -546,18 +538,19 @@ func (s *Server) entryFile(path string) *entryFile {
 	return &entryFile{text: text}
 }
 
-// splitLines is the text by line, for a reference whose place is only known to
-// its line.
-func (f *entryFile) splitLines() []string {
+// lineText returns 0-based line without splitting the entire file.
+func (f *entryFile) lineText(line uint32) string {
 	if f == nil {
-		return nil
+		return ""
 	}
 
-	if f.lines == nil {
-		f.lines = strings.Split(f.text, "\n")
+	if f.table == nil {
+		f.table = parser.NewLineTable(f.text)
 	}
 
-	return f.lines
+	text, _ := f.table.Line(f.text, int(line))
+
+	return text
 }
 
 // spanRange is the range of name where the parse placed a call, at byte offset
@@ -568,8 +561,11 @@ func (f *entryFile) spanRange(start int, name string) (protocol.Range, bool) {
 		return protocol.Range{}, false
 	}
 
-	if f.cols == nil {
+	if f.table == nil {
 		f.table = parser.NewLineTable(f.text)
+	}
+
+	if f.cols == nil {
 		f.cols = newUTF16Columns(f.text, f.table)
 	}
 
