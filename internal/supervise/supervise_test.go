@@ -96,7 +96,11 @@ func (f *fakeServer) serve(s jsonrpc2.Stream) {
 }
 
 func (f *fakeServer) reply(ctx context.Context, s jsonrpc2.Stream, id jsonrpc2.ID, v any) {
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+
 	_, _ = s.Write(ctx, jsonrpc2.NewResponse(id, b, nil))
 }
 

@@ -81,7 +81,10 @@ func TestTheWriteSitesAgreeWithTheTokenWalk(t *testing.T) {
 				mu.Lock()
 				for _, s := range sites {
 					counts[s.Kind+" / "+s.Where]++
-					_ = enc.Encode(s)
+
+					if err := enc.Encode(s); err != nil {
+						t.Errorf("encode site: %v", err)
+					}
 				}
 				mu.Unlock()
 			}

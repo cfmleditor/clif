@@ -99,7 +99,10 @@ func TestTheGuardsAgreeWithTheTokenWalk(t *testing.T) {
 
 				for _, d := range diffs {
 					total[d.Check]++
-					_ = enc.Encode(d)
+
+					if err := enc.Encode(d); err != nil {
+						t.Errorf("encode diff: %v", err)
+					}
 				}
 				mu.Unlock()
 			}
