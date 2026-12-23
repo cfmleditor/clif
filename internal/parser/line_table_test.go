@@ -314,4 +314,8 @@ func TestLineTableLineMatchesSplit(t *testing.T) {
 			}
 		}
 	}
+
+	if _, ok := (LineTable{-1}).Line("abc", 0); ok {
+		t.Fatal("LineTable{-1}.Line returned ok")
+	}
 }

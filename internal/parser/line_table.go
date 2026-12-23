@@ -121,7 +121,7 @@ func (t LineTable) Line(text string, n int) (string, bool) {
 		end = int(t[n+1]) - 1
 	}
 
-	if start > end || end > len(text) {
+	if start < 0 || start > end || end > len(text) {
 		return "", false
 	}
 

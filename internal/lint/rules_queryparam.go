@@ -64,7 +64,9 @@ func compileCachedRegexp(pat string) *regexp.Regexp {
 	re, _ = regexp.Compile(pat)
 
 	compiledAllowVarCache.mu.Lock()
-	if compiledAllowVarCache.entries == nil || len(compiledAllowVarCache.entries) >= maxCompiledAllowVarCache {
+	if compiledAllowVarCache.entries == nil {
+		compiledAllowVarCache.entries = make(map[string]*regexp.Regexp, 16)
+	} else if _, exists := compiledAllowVarCache.entries[pat]; !exists && len(compiledAllowVarCache.entries) >= maxCompiledAllowVarCache {
 		compiledAllowVarCache.entries = make(map[string]*regexp.Regexp, 16)
 	}
 
