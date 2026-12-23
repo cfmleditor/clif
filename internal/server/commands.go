@@ -29,11 +29,9 @@ import (
 func (s *Server) writeRefsReport(ctx context.Context, funcName, sourceFile string, result *refs.TraceResult) {
 	outDir := filepath.Dir(sourceFile)
 	if sourceFile == "" {
-		// With no source file the report goes to the workspace root. It used
-		// to go to the system temp directory, which reportPath now refuses.
-		if roots := s.searchRoots(); len(roots) > 0 {
-			outDir = roots[0]
-		}
+		// With no source file the report goes to the opened workspace root.
+		// It used to go to the system temp directory, which reportPath now refuses.
+		outDir = s.defaultWriteRoot()
 	}
 
 	outFile, err := s.reportPath(outDir, "refs-"+funcName+".md")

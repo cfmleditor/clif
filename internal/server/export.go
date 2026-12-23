@@ -141,12 +141,17 @@ func (s *Server) exportScope(kind string) (roots, targets, writeRoots []string, 
 		return nil, nil, nil, errors.New("no workspace root to scan; open a folder first")
 	}
 
+	open := s.editorRoots()
+
 	configDir := roots[0]
+	if len(open) > 0 {
+		configDir = open[0]
+	}
+
 	if p, _ := s.governingConfig(); p != "" {
 		configDir = filepath.Dir(p)
 	}
 
-	open := s.editorRoots()
 	writeRoots = confine.Roots(append(slices.Clone(open), configDir)...)
 
 	targets = config.GenerateTargets(s.KnownIssues, kind, configDir)

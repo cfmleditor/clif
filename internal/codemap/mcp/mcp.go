@@ -85,9 +85,8 @@ type Server struct {
 	Name    string
 	Version string
 
-	// AllowedTools, when non-empty, restricts the advertised tools/list menu to
-	// the named tools (reducing tool-schema context overhead for coding agents).
-	// Unlisted tools remain callable if explicitly requested.
+	// AllowedTools, when non-empty, restricts both the advertised tools/list
+	// menu and callable tools in tools/call to the named tools.
 	AllowedTools []string
 
 	// Each hook is optional. When one is nil its tool is not advertised, so a

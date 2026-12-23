@@ -146,4 +146,9 @@ func TestAllowedToolsFiltersToolList(t *testing.T) {
 	if len(names) != 2 || names[0] != "explore" || names[1] != "impact_analysis" {
 		t.Fatalf("listTools with AllowedTools = %v, want [explore impact_analysis]", names)
 	}
+
+	text, isErr := callResult(t, s, `{"name":"get_stats","arguments":{}}`)
+	if !isErr || !strings.Contains(text, "not enabled") {
+		t.Fatalf("unlisted tool get_stats call = (%q, isErr=%v), want error mentioning not enabled", text, isErr)
+	}
 }

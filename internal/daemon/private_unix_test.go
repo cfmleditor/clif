@@ -187,3 +187,46 @@ func TestPeerCredentialsNameThisUser(t *testing.T) {
 		t.Errorf("peerAllowed refused this user: %v", err)
 	}
 }
+
+func TestDialVerifiesSocketAndPeer(t *testing.T) {
+	sock := shortSock(t)
+	if err := os.Chmod(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = ln.Close() }()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		if c, acceptErr := ln.Accept(); acceptErr == nil {
+			_ = c.Close()
+		}
+	}()
+
+	conn, err := Dial(t.Context(), sock)
+	if err != nil {
+		t.Fatalf("Dial on private user-owned socket: %v", err)
+	}
+
+	_ = conn.Close()
+
+	<-done
+
+	if err := os.Chmod(filepath.Dir(sock), 0o777); err != nil {
+		t.Fatal(err)
+	}
+
+	if c, err := Dial(t.Context(), sock); err == nil {
+		_ = c.Close()
+
+		t.Fatal("Dial accepted socket in world-writable directory")
+	}
+}

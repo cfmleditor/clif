@@ -35,16 +35,34 @@ func Proxy(sockPath string) error {
 	return proxy(sockPath, os.Stdin, os.Stdout)
 }
 
-func proxy(sockPath string, input io.Reader, output io.Writer) error {
+// Dial verifies that sockPath is a Unix domain socket inside a private
+// directory owned by the current user, connects to it, and confirms via peer
+// credentials that the listening process belongs to the same user.
+func Dial(ctx context.Context, sockPath string) (net.Conn, error) {
 	if err := checkSocket(sockPath); err != nil {
-		return err
+		return nil, err
 	}
 
-	// Proxy has no context of its own: it runs for the life of the editor's
-	// connection and ends when either side closes.
 	var d net.Dialer
 
-	conn, err := d.DialContext(context.Background(), "unix", sockPath)
+	conn, err := d.DialContext(ctx, "unix", sockPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := peerAllowed(conn); err != nil {
+		_ = conn.Close()
+
+		return nil, err
+	}
+
+	return conn, nil
+}
+
+func proxy(sockPath string, input io.Reader, output io.Writer) error {
+	// Proxy has no context of its own: it runs for the life of the editor's
+	// connection and ends when either side closes.
+	conn, err := Dial(context.Background(), sockPath)
 	if err != nil {
 		return err
 	}

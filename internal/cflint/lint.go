@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // rawReport is CFLint's JSON report, keeping each issue's JSON.
@@ -24,14 +25,30 @@ type rawReport struct {
 // Lint runs CFLint over files from disk, several to a process and a few
 // processes at once, as ScanFiles does.
 func (r *Runner) Lint(ctx context.Context, files []string) (*report.Run, error) {
-	var jobs [][]string
+	batchable, withComma := splitBatchFiles(files)
 
-	for start := 0; start < len(files); start += filesPerRun {
-		batch := files[start:min(start+filesPerRun, len(files))]
+	var (
+		jobs  [][]string
+		stdin [][]byte
+	)
+
+	for start := 0; start < len(batchable); start += filesPerRun {
+		batch := batchable[start:min(start+filesPerRun, len(batchable))]
 		jobs = append(jobs, []string{"-file", strings.Join(batch, ",")})
+		stdin = append(stdin, nil)
 	}
 
-	return r.lintJobs(ctx, jobs, nil)
+	for _, f := range withComma {
+		content, err := vfs.ReadRegular(f)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", f, err)
+		}
+
+		jobs = append(jobs, []string{"-stdin", safeFileArg(f)})
+		stdin = append(stdin, content)
+	}
+
+	return r.lintJobs(ctx, jobs, stdin)
 }
 
 // LintContent runs CFLint over each source's content, one process each, since
@@ -41,7 +58,7 @@ func (r *Runner) LintContent(ctx context.Context, sources []report.Source) (*rep
 	stdin := make([][]byte, 0, len(sources))
 
 	for i := range sources {
-		jobs = append(jobs, []string{"-stdin", sources[i].Path})
+		jobs = append(jobs, []string{"-stdin", safeFileArg(sources[i].Path)})
 		stdin = append(stdin, sources[i].Content)
 	}
 

@@ -156,6 +156,10 @@ func socketDir() string {
 			return filepath.Join(d, "clif")
 		}
 
+		if d := os.Getenv("USERPROFILE"); d != "" {
+			return filepath.Join(d, "AppData", "Local", "clif")
+		}
+
 		return filepath.Join(os.TempDir(), "clif")
 	case "darwin":
 	default:

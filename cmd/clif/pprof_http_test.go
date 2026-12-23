@@ -80,4 +80,19 @@ func TestStartPprofServer(t *testing.T) {
 	if !strings.Contains(string(body), "goroutine") {
 		t.Fatalf("expected pprof index to mention goroutine, got %q", string(body))
 	}
+
+	cmdReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/debug/pprof/cmdline", http.NoBody)
+	if err != nil {
+		t.Fatalf("new cmdline request: %v", err)
+	}
+
+	cmdResp, err := http.DefaultClient.Do(cmdReq)
+	if err != nil {
+		t.Fatalf("GET /debug/pprof/cmdline: %v", err)
+	}
+	defer func() { _ = cmdResp.Body.Close() }()
+
+	if cmdResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("/debug/pprof/cmdline status = %d, want 404", cmdResp.StatusCode)
+	}
 }

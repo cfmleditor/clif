@@ -97,9 +97,30 @@ func NewRunner(ctx context.Context, minSeverity string) (*Runner, error) {
 	return &Runner{binPath: binPath, minRank: rank}, nil
 }
 
+// safeStdinName guards a filename passed to CFLint's -stdin flag so a name
+// starting with '-' cannot be parsed as a CLI option.
+func safeStdinName(path string) string {
+	base := filepath.Base(path)
+	if strings.HasPrefix(base, "-") {
+		return "./" + base
+	}
+
+	return base
+}
+
+// safeFileArg guards a file path passed to CFLint's -file or -stdin flag so a
+// relative path starting with '-' cannot be parsed as a CLI option.
+func safeFileArg(path string) string {
+	if strings.HasPrefix(path, "-") {
+		return "./" + path
+	}
+
+	return path
+}
+
 // Scan runs CFLint on the given file and returns LSP diagnostics.
 func (r *Runner) Scan(ctx context.Context, filePath string) ([]protocol.Diagnostic, error) {
-	cmd := exec.CommandContext(ctx, r.binPath, "-stdin", filepath.Base(filePath), "-json", "-stdout", "-q") //nolint:gosec // the CFLint binary this package downloaded, given a file name and fixed flags
+	cmd := exec.CommandContext(ctx, r.binPath, "-stdin", safeStdinName(filePath), "-json", "-stdout", "-q") //nolint:gosec // the CFLint binary this package downloaded, given a sanitized file name and fixed flags
 
 	content, err := vfs.ReadRegular(filePath)
 	if err != nil {
@@ -143,6 +164,23 @@ func toDiagnostics(result Result, minRank int) []protocol.Diagnostic {
 // characters.
 const filesPerRun = 100
 
+// splitBatchFiles separates paths safe to comma-join for CFLint's -file flag
+// from paths containing a comma (which CFLint would split) and prefixes
+// leading-dash paths so they are not parsed as CLI flags.
+func splitBatchFiles(files []string) (batchable, withComma []string) {
+	for _, f := range files {
+		if strings.Contains(f, ",") {
+			withComma = append(withComma, f)
+
+			continue
+		}
+
+		batchable = append(batchable, safeFileArg(f))
+	}
+
+	return batchable, withComma
+}
+
 // ScanFiles runs CFLint over files, from disk, and returns each file's
 // diagnostics keyed by its cleaned path, for a report over a whole project. A
 // file CFLint finds nothing in has no key.
@@ -160,9 +198,10 @@ func (r *Runner) ScanFiles(ctx context.Context, files []string) (map[string][]pr
 	)
 
 	sem := make(chan struct{}, 4)
+	batchable, withComma := splitBatchFiles(files)
 
-	for start := 0; start < len(files); start += filesPerRun {
-		batch := files[start:min(start+filesPerRun, len(files))]
+	for start := 0; start < len(batchable); start += filesPerRun {
+		batch := batchable[start:min(start+filesPerRun, len(batchable))]
 
 		wg.Add(1)
 
@@ -194,6 +233,40 @@ func (r *Runner) ScanFiles(ctx context.Context, files []string) (map[string][]pr
 				file = filepath.Clean(file)
 				out[file] = append(out[file], d)
 			})
+		}()
+	}
+
+	for _, f := range withComma {
+		wg.Add(1)
+
+		sem <- struct{}{}
+
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer recoverInto(&mu, func(err error) {
+				if firstErr == nil {
+					firstErr = err
+				}
+			}, "cflint scan")
+
+			diags, err := r.Scan(ctx, f)
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+
+				return
+			}
+
+			if len(diags) > 0 {
+				key := filepath.Clean(f)
+				out[key] = append(out[key], diags...)
+			}
 		}()
 	}
 
@@ -563,8 +636,10 @@ func installAsset(src io.Reader, binPath string, kind assetKind, wantSum string)
 	if err := rename(tmpPath, binPath); err != nil {
 		// Another clif unpacking or downloading the same binary got there
 		// first. Windows refuses to rename over an executable that is running,
-		// so its copy, already in use, is the answer rather than an error.
-		if info, statErr := os.Stat(binPath); statErr == nil && info.Mode().IsRegular() {
+		// so its copy, already in use, is the answer rather than an error —
+		// provided it matches the expected digest when one is required.
+		if info, statErr := os.Stat(binPath); statErr == nil && info.Mode().IsRegular() &&
+			(wantSum == "" || fileHasSum(binPath, wantSum)) {
 			return nil
 		}
 
@@ -751,73 +826,71 @@ func embeddedBinary() (string, error) {
 	return p, nil
 }
 
-// unpackEmbedded leaves the embedded CFLint at dir/name, unless it is there.
-// A file there of another size is replaced: a truncated one, which a download
-// from before downloads were atomic could leave, would otherwise fail every
-// lint although this binary holds a good copy.
+// unpackEmbedded leaves the embedded CFLint at dir/name, unless a verified
+// copy is already there. A cached file whose SHA-256 differs from the embedded
+// executable (truncated, stale, or tampered) is replaced.
 func unpackEmbedded(dir, name string) (string, error) {
 	kind := tarGz
 	if runtime.GOOS == "windows" {
 		kind = zipped
 	}
 
+	wantSum, err := embeddedSum(kind)
+	if err != nil {
+		return "", fmt.Errorf("reading the embedded cflint: %w", err)
+	}
+
 	binPath := filepath.Join(dir, name)
-	if info, err := os.Stat(binPath); err == nil && sizeMatchesEmbedded(info.Size(), kind) {
+	if info, statErr := os.Stat(binPath); statErr == nil && info.Mode().IsRegular() && fileHasSum(binPath, wantSum) {
 		return binPath, nil
 	}
 
-	if err := installAsset(strings.NewReader(embeddedCFLint), binPath, kind, ""); err != nil {
+	if err := installAsset(strings.NewReader(embeddedCFLint), binPath, kind, wantSum); err != nil {
 		return "", fmt.Errorf("unpacking the embedded cflint: %w", err)
 	}
 
 	return binPath, nil
 }
 
-// sizeMatchesEmbedded says whether a cached binary is the embedded one's size,
-// and trusts it when that size cannot be read.
-func sizeMatchesEmbedded(size int64, kind assetKind) bool {
-	want, err := embeddedSize(kind)
+// embeddedSum returns the hex SHA-256 of the executable inside embeddedCFLint,
+// streaming without writing to disk.
+func embeddedSum(kind assetKind) (string, error) {
+	h := sha256.New()
 
-	return err != nil || size == want
-}
-
-// embeddedSize is the size of the executable in the embedded archive, read
-// from the tar header or the zip directory without unpacking it.
-func embeddedSize(kind assetKind) (int64, error) {
 	if kind == zipped {
 		archive, err := zip.NewReader(strings.NewReader(embeddedCFLint), int64(len(embeddedCFLint)))
 		if err != nil {
-			return 0, err
+			return "", err
 		}
 
 		for _, file := range archive.File {
-			if !file.FileInfo().IsDir() {
-				return int64(file.UncompressedSize64), nil //nolint:gosec // an executable's size fits in int64
+			if file.FileInfo().IsDir() {
+				continue
 			}
+
+			rc, err := file.Open()
+			if err != nil {
+				return "", err
+			}
+
+			err = copyBinary(h, rc)
+			_ = rc.Close()
+
+			if err != nil {
+				return "", err
+			}
+
+			return hex.EncodeToString(h.Sum(nil)), nil
 		}
 
-		return 0, errors.New("cflint archive held no executable")
+		return "", errors.New("cflint archive held no executable")
 	}
 
-	gz, err := gzip.NewReader(strings.NewReader(embeddedCFLint))
-	if err != nil {
-		return 0, err
+	if err := copyFromTarGz(h, strings.NewReader(embeddedCFLint)); err != nil {
+		return "", err
 	}
 
-	defer func() { _ = gz.Close() }()
-
-	archive := tar.NewReader(gz)
-
-	for {
-		header, err := archive.Next()
-		if err != nil {
-			return 0, err
-		}
-
-		if header.Typeflag == tar.TypeReg {
-			return header.Size, nil
-		}
-	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // namedBinary checks the CFLint CLIF_CFLINT names and makes its path

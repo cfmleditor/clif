@@ -106,6 +106,28 @@ func TestScanWorkspaceWritesParseErrorReport(t *testing.T) {
 	}
 }
 
+func TestScanWorkspaceWritesReportToEditorRootNotWorkspacePaths(t *testing.T) {
+	repo := t.TempDir()
+	outside := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(outside, "bad.cfm"), []byte("<cfoutput><cfif>unclosed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newTestServer()
+	srv.workspaceRoots = []string{repo}
+	srv.WorkspaceFolders = []string{outside}
+	srv.scanWorkspace(context.Background(), "")
+
+	if _, err := os.Stat(filepath.Join(outside, defaultParseErrorReport)); err == nil {
+		t.Errorf("scanWorkspace wrote report into untrusted workspacePath %s", outside)
+	}
+
+	if _, err := os.Stat(filepath.Join(repo, defaultParseErrorReport)); err != nil {
+		t.Errorf("expected scanWorkspace report in opened editor root %s: %v", repo, err)
+	}
+}
+
 // TestCollectErrorDiagnosticsNamesAStrayControlCharacter: a NUL in a
 // JavaScript string fails the <script> holding it, and the diagnostic sits at
 // the tag. It stays there, and its message says where the NUL is.
