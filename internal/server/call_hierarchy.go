@@ -438,7 +438,7 @@ func (s *Server) readFileContent(docURI uri.URI, file string) (string, bool) {
 		return "", false
 	}
 
-	return lex.NormalizeLineBreaks(string(raw)), true
+	return lex.NormalizeLineBreaks(raw), true
 }
 
 func (s *Server) callSiteRangeInContent(content string, lines parser.LineTable, line uint32, funcName string) protocol.Range {

@@ -85,6 +85,12 @@ func (f discoveryFS) ReadFile(path string) ([]byte, error) {
 	return f.FS.ReadFile(path)
 }
 
+func (f discoveryFS) ReadFileString(path string) (string, error) {
+	f.dependencies.add(path)
+
+	return vfs.ReadString(f.FS, path)
+}
+
 func (f discoveryFS) ReadDir(path string) ([]fs.DirEntry, error) {
 	if d := f.dependencies; d != nil {
 		d.mu.Lock()

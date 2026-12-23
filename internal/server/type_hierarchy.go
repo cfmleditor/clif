@@ -215,7 +215,7 @@ func (s *Server) extendsForFile(docURI uri.URI, file string) string {
 		return ""
 	}
 
-	pr := parser.ParseWithOptions(docURI, lex.NormalizeLineBreaks(string(raw)), &parser.ParseOptions{Shallow: true})
+	pr := parser.ParseWithOptions(docURI, lex.NormalizeLineBreaks(raw), &parser.ParseOptions{Shallow: true})
 	s.index.SetExtends(docURI, pr.Extends)
 
 	return pr.Extends
@@ -236,7 +236,7 @@ func (s *Server) typeHierarchyItemForFile(file string) (protocol.TypeHierarchyIt
 	content, open := s.getDocument(docURI)
 	if !open {
 		if raw, err := s.readDiskFile(file); err == nil {
-			content = lex.NormalizeLineBreaks(string(raw))
+			content = lex.NormalizeLineBreaks(raw)
 		}
 	}
 

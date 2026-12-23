@@ -869,8 +869,8 @@ func (s *Server) workspaceDeclarativeRoutes() []routepkg.DeclarativeRoute {
 			var content string
 			if doc, ok := s.getDocument(cfpath.ToURI(p)); ok {
 				content = doc
-			} else if b, err := s.readDiskFile(p); err == nil {
-				content = string(b)
+			} else if text, err := s.readDiskFile(p); err == nil {
+				content = text
 			} else {
 				continue
 			}

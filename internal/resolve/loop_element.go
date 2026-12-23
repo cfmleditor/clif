@@ -8,6 +8,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -613,7 +614,15 @@ func (r *Resolver) localElementOf(name, self string, header, start, beforeByte i
 // whose loop the page reads through. Only a copy of the same name reads.
 func (r *Resolver) memberCopyElement(pr *parser.ParseResult, rhs, name string, header int, self string) string {
 	src, dup := duplicatePlain(rhs)
-	if !dup || !strings.EqualFold(strings.TrimPrefix(strings.ToLower(src), "variables."), name) {
+	if !dup {
+		return ""
+	}
+
+	if lex.HasPrefixFold(src, "variables.") {
+		src = src[len("variables."):]
+	}
+
+	if !strings.EqualFold(src, name) {
 		return ""
 	}
 

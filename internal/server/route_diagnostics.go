@@ -439,8 +439,8 @@ func (s *Server) fixAddMissingAction(d *protocol.Diagnostic, fix *routeFixData) 
 	var content string
 	if doc, ok := s.getDocument(targetURI); ok {
 		content = doc
-	} else if b, err := s.readDiskFile(fix.Path); err == nil {
-		content = string(b)
+	} else if text, err := s.readDiskFile(fix.Path); err == nil {
+		content = text
 	} else {
 		return protocol.CodeAction{}, false
 	}

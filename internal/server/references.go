@@ -307,6 +307,14 @@ func (o openDocFS) ReadFile(path string) ([]byte, error) {
 	return o.FS.ReadFile(path)
 }
 
+func (o openDocFS) ReadFileString(path string) (string, error) {
+	if content, ok := o.srv.getDocument(cfpath.ToURI(path)); ok {
+		return content, nil
+	}
+
+	return vfs.ReadString(o.FS, path)
+}
+
 func (s *Server) refsFS() vfs.FS {
 	return openDocFS{FS: s.FS, srv: s}
 }
@@ -525,12 +533,12 @@ type entryFile struct {
 
 // entryFile reads path through the filesystem the scan used.
 func (s *Server) entryFile(path string) *entryFile {
-	data, err := s.refsFS().ReadFile(path)
+	raw, err := vfs.ReadString(s.refsFS(), path)
 	if err != nil {
 		return nil
 	}
 
-	text, ok := cfpath.AsTextString(string(data))
+	text, ok := cfpath.AsTextString(raw)
 	if !ok {
 		return nil
 	}
