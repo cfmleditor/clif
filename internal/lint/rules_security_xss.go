@@ -306,9 +306,7 @@ func isCFMLTagAt(body string, nameEnd int, name string) bool {
 }
 
 func skipUntilCloseTag(body string, from int, closeTagLower string) int {
-	lower := strings.ToLower(body[from:])
-	idx := strings.Index(lower, closeTagLower)
-
+	idx := parser.IndexFold(body[from:], closeTagLower)
 	if idx < 0 {
 		return len(body)
 	}
@@ -348,15 +346,14 @@ func scanAttrValueForXSS(
 
 	for i := 0; i < len(val); {
 		if val[i] == '<' {
-			restLower := strings.ToLower(val[i:])
-			if strings.HasPrefix(restLower, "<cfoutput") {
+			if lex.HasPrefixFold(val[i:], "<cfoutput") {
 				depth++
 				i = tagCloseOffset(val, i+9)
 
 				continue
 			}
 
-			if strings.HasPrefix(restLower, "</cfoutput") {
+			if lex.HasPrefixFold(val[i:], "</cfoutput") {
 				if depth > 0 {
 					depth--
 				}

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -434,7 +433,7 @@ func (s *Server) readFileContent(docURI uri.URI, file string) (string, bool) {
 		return content, true
 	}
 
-	raw, err := os.ReadFile(file) //nolint:gosec // workspace file resolved by index/resolver
+	raw, err := s.readDiskFile(file)
 	if err != nil {
 		return "", false
 	}

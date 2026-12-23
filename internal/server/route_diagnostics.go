@@ -439,7 +439,7 @@ func (s *Server) fixAddMissingAction(d *protocol.Diagnostic, fix *routeFixData) 
 	var content string
 	if doc, ok := s.getDocument(targetURI); ok {
 		content = doc
-	} else if b, err := os.ReadFile(fix.Path); err == nil {
+	} else if b, err := s.readDiskFile(fix.Path); err == nil {
 		content = string(b)
 	} else {
 		return protocol.CodeAction{}, false
@@ -480,8 +480,7 @@ func (s *Server) fixAddMissingAction(d *protocol.Diagnostic, fix *routeFixData) 
 // componentInsertPosition finds the position just before a component's closing
 // `}` (script CFC) or `</cfcomponent>` (tag CFC).
 func componentInsertPosition(content string) (pos protocol.Position, isTag, ok bool) {
-	lower := strings.ToLower(content)
-	if idx := strings.LastIndex(lower, "</cfcomponent>"); idx >= 0 {
+	if idx := lastIndexFold(content, "</cfcomponent>"); idx >= 0 {
 		return offsetToPosition(content, idx), true, true
 	}
 

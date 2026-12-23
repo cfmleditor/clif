@@ -163,8 +163,13 @@ func muraPluginPackage(content string, tags []muraTag) string {
 
 		rel += t.end
 
-		rest, ok := strings.CutPrefix(strings.ToLower(content[rel:]), "</package")
-		if !ok || !strings.HasPrefix(strings.TrimLeft(rest, " \t\r\n\f"), ">") {
+		const closePackage = "</package"
+		if !lex.HasPrefixFold(content[rel:], closePackage) {
+			continue
+		}
+
+		rest := content[rel+len(closePackage):]
+		if !strings.HasPrefix(strings.TrimLeft(rest, " \t\r\n\f"), ">") {
 			continue
 		}
 

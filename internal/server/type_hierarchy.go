@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -211,7 +210,7 @@ func (s *Server) extendsForFile(docURI uri.URI, file string) string {
 		return pr.Extends
 	}
 
-	raw, err := os.ReadFile(file) //nolint:gosec // workspace CFC file resolved by ComponentPath
+	raw, err := s.readDiskFile(file)
 	if err != nil {
 		return ""
 	}
@@ -236,7 +235,7 @@ func (s *Server) typeHierarchyItemForFile(file string) (protocol.TypeHierarchyIt
 
 	content, open := s.getDocument(docURI)
 	if !open {
-		if raw, err := os.ReadFile(file); err == nil { //nolint:gosec // workspace CFC file resolved by ComponentPath
+		if raw, err := s.readDiskFile(file); err == nil {
 			content = lex.NormalizeLineBreaks(string(raw))
 		}
 	}

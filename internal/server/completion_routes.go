@@ -869,7 +869,7 @@ func (s *Server) workspaceDeclarativeRoutes() []routepkg.DeclarativeRoute {
 			var content string
 			if doc, ok := s.getDocument(cfpath.ToURI(p)); ok {
 				content = doc
-			} else if b, err := os.ReadFile(p); err == nil { //nolint:gosec // workspace router file
+			} else if b, err := s.readDiskFile(p); err == nil {
 				content = string(b)
 			} else {
 				continue
@@ -910,10 +910,9 @@ func relativeComponentDotPath(absPath string, roots []string) string {
 }
 
 func routeLineAt(content string, target int) string {
-	lines := strings.Split(content, "\n")
-	if target < 0 || target >= len(lines) {
+	if target < 0 {
 		return ""
 	}
 
-	return lines[target]
+	return parser.LineTextAt(content, target)
 }

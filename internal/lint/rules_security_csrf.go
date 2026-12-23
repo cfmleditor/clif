@@ -2,14 +2,15 @@ package lint
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 func init() {
@@ -88,20 +89,18 @@ func hasAppGlobalCSRFProtection(fc *FileContext) bool {
 		return false
 	}
 
+	cache := fc.csrfGlobalCache
+
 	for range 8 {
 		cbPath := filepath.Join(dir, "config", "ColdBox.cfc")
-		if data, err := os.ReadFile(cbPath); err == nil { //nolint:gosec // workspace config lookup beside the linted file
-			if hasCBCSRFAutoVerifier(string(data)) {
-				return true
-			}
+		if checkCSRFConfigFile(fc, cache, "cb", cbPath, hasCBCSRFAutoVerifier) {
+			return true
 		}
 
 		parentCtrl := filepath.Join(dir, "Controller.cfc")
 		if !strings.EqualFold(parentCtrl, fc.Path) && strings.EqualFold(filepath.Base(dir), "controllers") {
-			if data, err := os.ReadFile(parentCtrl); err == nil { //nolint:gosec // workspace base controller lookup beside the linted file
-				if wheelsControllerProtectsAll(string(data)) {
-					return true
-				}
+			if checkCSRFConfigFile(fc, cache, "wheels", parentCtrl, wheelsControllerProtectsAll) {
+				return true
 			}
 		}
 
@@ -116,8 +115,37 @@ func hasAppGlobalCSRFProtection(fc *FileContext) bool {
 	return false
 }
 
+func checkCSRFConfigFile(fc *FileContext, cache *sync.Map, kind, path string, check func(string) bool) bool {
+	key := kind + "\x00" + strings.ToLower(filepath.Clean(path))
+	if cache != nil {
+		if v, ok := cache.Load(key); ok {
+			got, _ := v.(bool)
+
+			return got
+		}
+	}
+
+	var (
+		data []byte
+		err  error
+	)
+
+	if fc.Resolver != nil && fc.Resolver.FS != nil {
+		data, err = fc.Resolver.FS.ReadFile(path)
+	} else {
+		data, err = vfs.ReadRegular(path)
+	}
+
+	got := err == nil && check(string(data))
+	if cache != nil {
+		cache.Store(key, got)
+	}
+
+	return got
+}
+
 func hasCBCSRFAutoVerifier(src string) bool {
-	if !strings.Contains(strings.ToLower(src), "enableautoverifier") {
+	if parser.IndexFold(src, "enableautoverifier") < 0 {
 		return false
 	}
 
@@ -148,7 +176,7 @@ func hasCBCSRFAutoVerifier(src string) bool {
 // wheelsControllerProtectsAll reports whether a Wheels Controller.cfc calls
 // protectFromForgery() without an only= restriction.
 func wheelsControllerProtectsAll(src string) bool {
-	if !strings.Contains(strings.ToLower(src), "protectfromforgery") {
+	if parser.IndexFold(src, "protectfromforgery") < 0 {
 		return false
 	}
 
@@ -406,7 +434,7 @@ func receiverBeforeOffsetEndsWith(text string, offset int, suffix string) bool {
 }
 
 func componentHasVerifyCSRF(fc *FileContext, text string) bool {
-	if !strings.Contains(strings.ToLower(text), "verifycsrf") {
+	if parser.IndexFold(text, "verifycsrf") < 0 {
 		return false
 	}
 
@@ -437,7 +465,7 @@ func functionHasVerifyCSRF(fc *FileContext, text string, span *parser.FunctionSp
 	}
 
 	header := text[span.Start:headerEnd]
-	if !strings.Contains(strings.ToLower(header), "verifycsrf") {
+	if parser.IndexFold(header, "verifycsrf") < 0 {
 		return false
 	}
 
@@ -499,7 +527,7 @@ func nextTokenIsFalse(sc *parser.Scanner) bool {
 // ---------------------------------------------------------------------------
 
 func coldboxMutatingAllowedMethods(text string) map[string]bool {
-	if !strings.Contains(strings.ToLower(text), "allowedmethods") {
+	if parser.IndexFold(text, "allowedmethods") < 0 {
 		return nil
 	}
 
@@ -883,8 +911,7 @@ func sqlContainsDML(s string) bool {
 }
 
 func cfmAcceptsPostOrForm(text string, calls []CodeCall) bool {
-	lower := strings.ToLower(text)
-	if !strings.Contains(lower, "form") && !strings.Contains(lower, "request_method") {
+	if parser.IndexFold(text, "form") < 0 && parser.IndexFold(text, "request_method") < 0 {
 		return false
 	}
 
@@ -964,9 +991,7 @@ func checkCSRFMissingFormToken(fc *FileContext) []report.Issue {
 	}
 
 	text := fc.BlankedText()
-
-	lower := strings.ToLower(text)
-	if !strings.Contains(lower, "<form") && !strings.Contains(lower, "<cfform") {
+	if parser.IndexFold(text, "<form") < 0 && parser.IndexFold(text, "<cfform") < 0 {
 		return nil
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	cflog "github.com/cfmleditor/clif/internal/log"
 	"go.lsp.dev/protocol"
 )
 
@@ -127,8 +128,18 @@ func (s *Server) runDiagSender(ctx context.Context) {
 			continue
 		}
 
-		s.notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params)
+		s.sendDiagNotification(ctx, params)
 	}
+}
+
+func (s *Server) sendDiagNotification(ctx context.Context, params *protocol.PublishDiagnosticsParams) {
+	defer func() {
+		if r := recover(); r != nil {
+			cflog.Recovered(s.log, "panic sending diagnostics", r, cflog.String("uri", string(params.URI)))
+		}
+	}()
+
+	s.notify(ctx, protocol.MethodTextDocumentPublishDiagnostics, params)
 }
 
 func (q *diagSender) pop() (*protocol.PublishDiagnosticsParams, bool) {

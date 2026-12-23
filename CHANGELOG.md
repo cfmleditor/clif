@@ -24,6 +24,9 @@
 - **The server lets go of a document's old text** when an edit replaces it or the document is closed. It kept a copy per edit, up to a limit: 44MB after 7,800 edits to four large files.
 - **An open file that is deleted and comes back is indexed again.** Switching to a branch without the file and back left its functions out of go-to-definition and the other features that read the index until the next edit; saving did not help.
 - **A race between a request and the workspace walk.** Completion, definition and document symbols could read the resolver's state while the walk was replacing it.
+- **Every workspace file read goes through `vfs.ReadRegular`.** Call hierarchy, type hierarchy, route completion, route quick-fixes and CSRF config discovery now read through `vfs.FS` / `vfs.ReadRegular` rather than `os.ReadFile`, refusing devices, FIFOs, sockets and files over 32MB.
+- **Background diagnostic delivery, index progress and multi-config DI discovery recover panics** rather than ending the language server or scan.
+- **Completion, hover and definition in ColdBox and Wheels files no longer split the whole file on every request.**
 
 #### Unresolved calls
 
@@ -57,6 +60,8 @@
 - **The query parameter check sees a write through an uppercase scope name** (`VARIABLES.x = …`), which it took for a read.
 - **`clif lint` lists findings in the same order every run.** Findings of one rule at one place could swap, so two reports of the same project differed as text.
 - **A profile of a command that reports findings is written.** With `CLIF_CPUPROFILE`, `CLIF_MEMPROFILE` or `CLIF_TRACE` set, `clif lint`, `check` and others that exit non-zero after finding something, and the server, ended before saving it.
+- **`XSS_WRONG_ENCODING_CONTEXT` scales linearly with `<cfscript>` blocks and `<` inside HTML attributes**, instead of lowercasing the remainder of the file or attribute on each match.
+- **`CSRF_MISSING_TOKEN` caches `config/ColdBox.cfc` and `controllers/Controller.cfc` probes per batch lint run**, and **`QueryParamChecker.allowLineExpression` caches its compiled regular expressions**.
 
 #### Command line
 

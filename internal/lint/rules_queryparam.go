@@ -29,8 +29,10 @@ func registerQueryParamRules(reg *Registry) {
 }
 
 type queryParamMatcher struct {
-	allowVarRe  *regexp.Regexp
-	allowLineTm string
+	allowVarRe     *regexp.Regexp
+	allowLineTm    string
+	allowLineRe    *regexp.Regexp
+	allowLineCache map[string]*regexp.Regexp
 	// safeVars, when set, exempts a variable the code only ever assigns
 	// literals or loop counters (see safeVarAnalyzer). nil when
 	// QueryParamChecker.inferSafeVariables is "false".
@@ -78,7 +80,13 @@ func newQueryParamMatcher(fc *FileContext) queryParamMatcher {
 		m.allowVarRe = compileCachedRegexp(pat)
 	}
 
-	m.allowLineTm = rc.ParamString("QueryParamChecker.allowLineExpression")
+	if tmpl := rc.ParamString("QueryParamChecker.allowLineExpression"); tmpl != "" {
+		if strings.Contains(tmpl, "${variable}") {
+			m.allowLineTm = tmpl
+		} else {
+			m.allowLineRe = compileCachedRegexp(tmpl)
+		}
+	}
 
 	return m
 }
@@ -88,9 +96,23 @@ func (m *queryParamMatcher) allowed(expr, lineText string) bool {
 		return true
 	}
 
+	if m.allowLineRe != nil && m.allowLineRe.MatchString(lineText) {
+		return true
+	}
+
 	if m.allowLineTm != "" {
-		pat := strings.ReplaceAll(m.allowLineTm, "${variable}", regexp.QuoteMeta(expr))
-		if re, err := regexp.Compile(pat); err == nil && re.MatchString(lineText) {
+		re, ok := m.allowLineCache[expr]
+		if !ok {
+			if m.allowLineCache == nil {
+				m.allowLineCache = make(map[string]*regexp.Regexp)
+			}
+
+			pat := strings.ReplaceAll(m.allowLineTm, "${variable}", regexp.QuoteMeta(expr))
+			re, _ = regexp.Compile(pat)
+			m.allowLineCache[expr] = re
+		}
+
+		if re != nil && re.MatchString(lineText) {
 			return true
 		}
 	}

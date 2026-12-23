@@ -142,3 +142,69 @@ func TestDiagStopDuringBlockedWrite(t *testing.T) {
 		t.Fatal("stop blocked on transport")
 	}
 }
+
+type panicOnceDiagConn struct {
+	jsonrpc2.Conn
+	panicURI uri.URI
+	mu       sync.Mutex
+	sent     []*protocol.PublishDiagnosticsParams
+}
+
+func (c *panicOnceDiagConn) Notify(_ context.Context, method string, params any) error {
+	if method != protocol.MethodTextDocumentPublishDiagnostics {
+		return nil
+	}
+
+	p, ok := params.(*protocol.PublishDiagnosticsParams)
+	if !ok {
+		return nil
+	}
+
+	if p.URI == c.panicURI {
+		panic("boom in diagnostics notify")
+	}
+
+	c.mu.Lock()
+	c.sent = append(c.sent, p)
+	c.mu.Unlock()
+
+	return nil
+}
+
+func TestDiagSenderRecoversFromNotifyPanic(t *testing.T) {
+	badURI := uri.File("/ws/bad.cfm")
+	goodURI := uri.File("/ws/good.cfm")
+	conn := &panicOnceDiagConn{panicURI: badURI}
+
+	s := NewServer(conn, cflog.NewLogger(false))
+	s.startDiagSender()
+	t.Cleanup(s.stopDiagSender)
+
+	s.setDiagnostics(context.Background(), badURI, sourceParse, []protocol.Diagnostic{{Message: protocol.String("bad")}})
+	s.setDiagnostics(context.Background(), goodURI, sourceParse, []protocol.Diagnostic{{Message: protocol.String("good")}})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		conn.mu.Lock()
+		n := len(conn.sent)
+
+		var gotURI uri.URI
+		if n > 0 {
+			gotURI = conn.sent[0].URI
+		}
+
+		conn.mu.Unlock()
+
+		if n > 0 {
+			if gotURI != goodURI {
+				t.Fatalf("delivered URI = %v, want %v", gotURI, goodURI)
+			}
+
+			return
+		}
+
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	t.Fatal("sender did not deliver diagnostics after recovering from panic")
+}
