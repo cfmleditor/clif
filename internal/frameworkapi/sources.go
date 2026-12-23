@@ -161,3 +161,59 @@ var implied = map[string][]string{
 	"wheels":     {"playwright"},
 	"contentbox": {"cbmessagebox", "cbvalidation", "cbsecurity", "cbcsrf", "cbfs"},
 }
+
+// ModuleHelperSource is a ColdBox module helper template whose functions are
+// mixed into every handler, interceptor, view, and layout via
+// `this.applicationHelper`. `cmd/cfstubgen -module-helpers` reads each at its
+// pinned commit and generates internal/resolve/module_helpers_gen.go. When
+// Framework names a Sources entry, cfstubgen reuses that checkout and
+// Repo/Commit are left empty.
+type ModuleHelperSource struct {
+	Module    string // ColdBox module name reported by the resolver
+	Framework string // optional Sources.Framework whose checkout holds Template
+	Repo      string // standalone repository URL when Framework is ""
+	Commit    string // full 40-char commit SHA when Framework is ""
+	Template  string // path to the helper template relative to the repository root
+}
+
+// ModuleHelperSources lists the ColdBox module helpers generated into
+// internal/resolve/module_helpers_gen.go.
+var ModuleHelperSources = []ModuleHelperSource{
+	{
+		Module:   "cbi18n",
+		Repo:     "https://github.com/coldbox-modules/cbi18n",
+		Commit:   "79418694ad0eb6b6ae3125fea06356419989f702",
+		Template: "helpers/Mixins.cfm",
+	},
+	{
+		Module:    "cbfs",
+		Framework: "cbfs",
+		Template:  "helpers/Mixins.cfm",
+	},
+	{
+		Module:    "HTMLHelper",
+		Framework: "coldbox",
+		Template:  "system/modules/HTMLHelper/helpers/Mixins.cfm",
+	},
+	{
+		Module:    "cbvalidation",
+		Framework: "cbvalidation",
+		Template:  "helpers/Mixins.cfm",
+	},
+	{
+		Module:    "cbsecurity",
+		Framework: "cbsecurity",
+		Template:  "helpers/mixins.cfm",
+	},
+	{
+		Module:   "cbauth",
+		Repo:     "https://github.com/coldbox-modules/cbauth",
+		Commit:   "cb4dce99e4346cc29164bbe1714e172fb8fbdc90",
+		Template: "helpers/Mixins.cfm",
+	},
+	{
+		Module:    "cbmessagebox",
+		Framework: "cbmessagebox",
+		Template:  "helpers/mixins.cfm",
+	},
+}

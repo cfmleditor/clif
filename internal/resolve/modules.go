@@ -15,30 +15,8 @@ import (
 // read from its source at the commit named, and each list is only what that
 // source declares.
 
-// moduleHelpers are the functions a module's `this.applicationHelper`
-// template declares, which ColdBox mixes into every handler, interceptor,
-// view and layout. helpers.go finds them when the module is on disk and a
-// preset says where they go; these are for when neither holds.
-var moduleHelpers = map[string]string{
-	// coldbox-modules/cbi18n@79418694 helpers/Mixins.cfm; $r is
-	// `variables.$r = variables.getResource`.
-	"getfwlocale": "cbi18n", "setfwlocale": "cbi18n", "getresource": "cbi18n",
-	"$r": "cbi18n", "i18n": "cbi18n", "resourceservice": "cbi18n",
-	// coldbox-modules/cbfs@def71cdf helpers/Mixins.cfm.
-	"cbfs": "cbfs",
-	// ColdBox's own HTMLHelper module, system/modules/HTMLHelper.
-	"addasset": "HTMLHelper",
-	// coldbox-modules/cbvalidation@b700fab0 helpers/Mixins.cfm.
-	"validate": "cbvalidation", "validateorfail": "cbvalidation", "getvalidationmanager": "cbvalidation",
-	"validatemodel": "cbvalidation", "validatehasvalue": "cbvalidation", "validateisnullorempty": "cbvalidation",
-	"assert": "cbvalidation",
-	// coldbox-modules/cbsecurity@a890b0cb helpers/mixins.cfm.
-	"jwtauth": "cbsecurity", "cbsecure": "cbsecurity",
-	// coldbox-modules/cbauth@cb4dce99 helpers/Mixins.cfm.
-	"auth": "cbauth",
-	// coldbox-modules/cbmessagebox@4bbbf8c8 helpers/mixins.cfm.
-	"cbmessagebox": "cbmessagebox",
-}
+// moduleHelpers is generated in module_helpers_gen.go by cmd/cfstubgen
+// (`make framework-stubs`) from frameworkapi.ModuleHelperSources.
 
 // moduleHelper reports whether a bare call to funcName in pr is a module
 // helper ColdBox mixes into it: a helper by name, in a component whose

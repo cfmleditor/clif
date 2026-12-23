@@ -368,5 +368,29 @@ func TestJavaStubLookup(t *testing.T) {
 	}
 }
 
+func TestModuleHelperSourcesValid(t *testing.T) {
+	if len(ModuleHelperSources) == 0 {
+		t.Fatal("ModuleHelperSources is empty")
+	}
+
+	for _, m := range ModuleHelperSources {
+		if m.Module == "" || m.Template == "" {
+			t.Errorf("ModuleHelperSource %+v missing Module or Template", m)
+		}
+
+		if m.Framework != "" {
+			if !slices.ContainsFunc(Sources, func(s Source) bool { return s.Framework == m.Framework }) {
+				t.Errorf("module helper %q references unknown framework %q", m.Module, m.Framework)
+			}
+
+			continue
+		}
+
+		if m.Repo == "" || len(m.Commit) != 40 {
+			t.Errorf("module helper %q must specify Repo and full 40-char Commit (got repo=%q commit=%q)", m.Module, m.Repo, m.Commit)
+		}
+	}
+}
+
 // everyFramework is each framework that has stubs.
 func everyFramework() []string { return slices.Sorted(maps.Keys(index())) }
