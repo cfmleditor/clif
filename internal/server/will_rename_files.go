@@ -131,12 +131,12 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 				return nil
 			}
 
-			b, readErr := (vfs.OS{}).ReadFile(p)
+			raw, readErr := (vfs.OS{}).ReadFileString(p)
 			if readErr != nil {
 				return nil //nolint:nilerr // skip unreadable file
 			}
 
-			processFile(p, lex.NormalizeLineBreaks(string(b)))
+			processFile(p, lex.NormalizeLineBreaks(raw))
 
 			return nil
 		})

@@ -13,6 +13,7 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/uri"
 )
 
@@ -56,17 +57,17 @@ func (s *Server) parseForIndex(f string) (pr *parser.ParseResult, ok bool) {
 		return nil, false
 	}
 
-	data, err := s.FS.ReadFile(f)
+	content, err := vfs.ReadString(s.FS, f)
 	if err != nil {
 		return nil, false
 	}
 
-	data, isText := cfpath.AsText(data)
+	content, isText := cfpath.AsTextString(content)
 	if !isText {
 		return nil, false
 	}
 
-	return s.parseContentForIndex(fileURI, string(data)), true
+	return s.parseContentForIndex(fileURI, content), true
 }
 
 func (s *Server) indexWorkspace() {

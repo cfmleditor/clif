@@ -19,6 +19,7 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -561,8 +562,8 @@ func (s *Server) cmdExportDeps(ctx context.Context, args []protocol.LSPAny) (any
 
 	if ok {
 		pr = s.parseForDeps(fileURI, content)
-	} else if data, err := s.FS.ReadFile(cfpath.FromURI(docURI)); err == nil {
-		pr = s.parseForDeps(fileURI, string(data))
+	} else if text, err := vfs.ReadString(s.FS, cfpath.FromURI(docURI)); err == nil {
+		pr = s.parseForDeps(fileURI, text)
 	}
 
 	// The graph is the command line's (deps.BuildDocument): this is only how the
@@ -572,12 +573,12 @@ func (s *Server) cmdExportDeps(ctx context.Context, args []protocol.LSPAny) (any
 		FuncName: funcName,
 		PR:       pr,
 		Parse: func(target uri.URI) *parser.ParseResult {
-			data, err := s.FS.ReadFile(cfpath.FromURI(string(target)))
+			text, err := vfs.ReadString(s.FS, cfpath.FromURI(string(target)))
 			if err != nil {
 				return nil
 			}
 
-			return s.parseForDeps(target, string(data))
+			return s.parseForDeps(target, text)
 		},
 		IndexRefs: func() []parser.ComponentRef {
 			ptrs := s.index.RefsForFile(fileURI)

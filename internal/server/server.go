@@ -1194,11 +1194,12 @@ func (s *Server) parseContentForIndex(fileURI uri.URI, content string) *parser.P
 }
 
 // readDiskFile reads path through the server's filesystem (vfs.ReadRegular on
-// OS), refusing devices, FIFOs, sockets, and files above vfs.MaxFileSize.
-func (s *Server) readDiskFile(path string) ([]byte, error) {
+// OS), refusing devices, FIFOs, sockets, and files above vfs.MaxFileSize,
+// returning its text without an extra byte-to-string copy.
+func (s *Server) readDiskFile(path string) (string, error) {
 	if s.FS != nil {
-		return s.FS.ReadFile(path)
+		return vfs.ReadString(s.FS, path)
 	}
 
-	return vfs.ReadRegular(path)
+	return (vfs.OS{}).ReadFileString(path)
 }

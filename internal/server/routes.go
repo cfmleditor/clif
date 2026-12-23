@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -339,9 +340,12 @@ func (s *Server) scanDocumentRoutes(content string, r *routepkg.Resolver) []rout
 
 // contentKey identifies a document's text for the scan cache.
 func contentKey(content string) string {
-	sum := sha256.Sum256([]byte(content))
+	h := sha256.New()
+	_, _ = io.WriteString(h, content)
 
-	return string(sum[:])
+	var sum [sha256.Size]byte
+
+	return string(h.Sum(sum[:0]))
 }
 
 // linkTarget picks the one destination a document link can have.
@@ -479,12 +483,12 @@ func (s *Server) resolveDeclarativeRoute(query string) map[string]any {
 			return text, true
 		}
 
-		b, err := (vfs.OS{}).ReadFile(p)
+		text, err := (vfs.OS{}).ReadFileString(p)
 		if err != nil {
 			return "", false
 		}
 
-		return string(b), true
+		return text, true
 	}
 
 	for _, root := range roots {

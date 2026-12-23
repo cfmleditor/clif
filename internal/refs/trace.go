@@ -180,12 +180,12 @@ func findTraceHopInFileRecovered(fsys vfs.FS, f string, uniqueNames []string, by
 }
 
 func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[string][]traceFuncRef, baseOpts *Options) []Entry {
-	data, err := fsys.ReadFile(f)
+	content, err := vfs.ReadString(fsys, f)
 	if err != nil {
 		return nil
 	}
 
-	data, isText := cfpath.AsText(data)
+	content, isText := cfpath.AsTextString(content)
 	if !isText {
 		return nil
 	}
@@ -193,7 +193,7 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 	var matched []string
 
 	for _, name := range uniqueNames {
-		if lex.IndexFoldBytes(data, name) >= 0 {
+		if lex.IndexFold(content, name) >= 0 {
 			matched = append(matched, name)
 		}
 	}
@@ -202,7 +202,6 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 		return nil
 	}
 
-	content := string(data)
 	spec := resolve.ParseSpec{Calls: true, AllScopes: true, ByResolversOnly: true, FindCalls: matched}
 	pr := baseOpts.Resolver.ParseFile(f, content, spec)
 

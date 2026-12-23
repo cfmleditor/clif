@@ -42,6 +42,15 @@ func (f *slowFS) ReadFile(path string) ([]byte, error) {
 	return f.OS.ReadFile(path)
 }
 
+func (f *slowFS) ReadFileString(path string) (string, error) {
+	if strings.HasPrefix(path, f.dir) {
+		f.reads.Add(1)
+		time.Sleep(f.delay)
+	}
+
+	return f.OS.ReadFileString(path)
+}
+
 // cancelServer serves a workspace of files that call Lib's doThing() over a
 // real connection, and answers the raw stream the editor's side writes to.
 func cancelServer(t *testing.T, files int) (*rawPeer, *slowFS, uri.URI) {

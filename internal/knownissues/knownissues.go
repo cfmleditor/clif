@@ -38,6 +38,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
 )
 
 // Entry is one finding from a known-issues file.
@@ -385,21 +386,35 @@ const reanchorWindow = 25
 // the method on its line, and found again within reanchorWindow lines when an
 // edit has moved it. Anything else covers the line's text.
 func Diagnostic(e *Entry, lines []string, severity protocol.DiagnosticSeverity, source string) protocol.Diagnostic {
+	return diagnosticWithLookup(e, len(lines), func(n int) string { return lines[n] }, severity, source)
+}
+
+// DiagnosticFromLineTable builds the diagnostic for e using content and its
+// LineTable without allocating a split slice of lines.
+func DiagnosticFromLineTable(e *Entry, content string, lineTab parser.LineTable, severity protocol.DiagnosticSeverity, source string) protocol.Diagnostic {
+	return diagnosticWithLookup(e, len(lineTab), func(n int) string {
+		line, _ := lineTab.Line(content, n)
+
+		return line
+	}, severity, source)
+}
+
+func diagnosticWithLookup(e *Entry, numLines int, lineAt func(int) string, severity protocol.DiagnosticSeverity, source string) protocol.Diagnostic {
 	// start and end are byte offsets into text until the end, where they
 	// become LSP characters, which count UTF-16 units. Sent as bytes, the
 	// underline stopped short of the end of a line holding an é or an emoji,
 	// and landed early on a method written after one.
 	line, start, end, text := e.Line, 0, 0, ""
 
-	if e.Line < len(lines) {
-		text = lines[e.Line]
+	if e.Line >= 0 && e.Line < numLines {
+		text = lineAt(e.Line)
 		end = len(text)
 		start = len(text) - len(strings.TrimLeft(text, " \t"))
 	}
 
 	if name := calledName(e.Message); name != "" && e.Col < 0 {
-		if l, c, ok := findNear(lines, e.Line, name); ok {
-			line, start, end, text = l, c, c+len(name), lines[l]
+		if l, c, ok := findNearLookup(numLines, lineAt, e.Line, name); ok {
+			line, start, end, text = l, c, c+len(name), lineAt(l)
 		}
 	}
 
@@ -457,15 +472,15 @@ func calledName(msg string) string {
 	return head
 }
 
-// findNear finds name as a whole word nearest to line, within reanchorWindow.
-func findNear(lines []string, line int, name string) (foundLine, col int, found bool) {
+// findNearLookup finds name as a whole word nearest to line, within reanchorWindow.
+func findNearLookup(numLines int, lineAt func(int) string, line int, name string) (foundLine, col int, found bool) {
 	for d := 0; d <= reanchorWindow; d++ {
 		for _, l := range []int{line - d, line + d} {
-			if l < 0 || l >= len(lines) || (d > 0 && l == line) {
+			if l < 0 || l >= numLines || (d > 0 && l == line) {
 				continue
 			}
 
-			if c := wordIndexFold(lines[l], name); c >= 0 {
+			if c := wordIndexFold(lineAt(l), name); c >= 0 {
 				return l, c, true
 			}
 

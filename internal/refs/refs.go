@@ -212,12 +212,12 @@ func findManyInFileRecovered(fsys vfs.FS, f string, targets []string, sourceFile
 }
 
 func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, also map[string][]string, r *resolve.Resolver) map[string][]Entry {
-	data, err := fsys.ReadFile(f)
+	content, err := vfs.ReadString(fsys, f)
 	if err != nil {
 		return nil
 	}
 
-	data, isText := cfpath.AsText(data)
+	content, isText := cfpath.AsTextString(content)
 	if !isText {
 		return nil
 	}
@@ -225,7 +225,7 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 	var matched []string
 
 	for _, t := range targets {
-		if lex.IndexFoldBytes(data, t) >= 0 {
+		if lex.IndexFold(content, t) >= 0 {
 			matched = append(matched, t)
 		}
 	}
@@ -234,7 +234,6 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 		return nil
 	}
 
-	content := string(data)
 	spec := resolve.ParseSpec{Calls: true, AllScopes: true, ByResolversOnly: true, FindCalls: matched}
 	pr := r.ParseFile(f, content, spec)
 
@@ -332,22 +331,21 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 	funcTarget := strings.ToLower(opts.FuncName)
 	compTarget := strings.ToLower(opts.Component)
 
-	data, err := fsys.ReadFile(f)
+	content, err := vfs.ReadString(fsys, f)
 	if err != nil {
 		return nil
 	}
 
-	data, isText := cfpath.AsText(data)
+	content, isText := cfpath.AsTextString(content)
 	if !isText {
 		return nil
 	}
 
 	// Quick check: skip files that don't contain the function name
-	if funcTarget != "" && lex.IndexFoldBytes(data, funcTarget) < 0 {
+	if funcTarget != "" && lex.IndexFold(content, funcTarget) < 0 {
 		return nil
 	}
 
-	content := string(data)
 	absPath := f
 
 	// Parsed once, as the workspace types a file, with every scope's calls. A

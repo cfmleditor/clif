@@ -12,7 +12,9 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -375,34 +377,39 @@ func (s *Server) loadKnownIssuesFile(ctx context.Context, file string) {
 	byFile := map[string][]protocol.Diagnostic{}
 	uris := map[string]uri.URI{}
 
-	if data, err := s.FS.ReadFile(file); errors.Is(err, fs.ErrNotExist) {
+	if content, err := vfs.ReadString(s.FS, file); errors.Is(err, fs.ErrNotExist) {
 		// An implicit report that has not been generated yet, or one deleted:
 		// nothing to publish, and whatever it published before is cleared below.
 		s.log.Debug("known issues file absent", cflog.String("file", file))
 	} else if err != nil {
 		s.log.Warn("known issues file not read", cflog.String("file", file), cflog.Err(err))
 	} else {
-		severity := knownissues.Severity(cfg.Severity)
-		lines := map[string][]string{}
+		type sourceFile struct {
+			text  string
+			table parser.LineTable
+		}
 
-		es := knownissues.Parse(string(data), filepath.Dir(file))
+		severity := knownissues.Severity(cfg.Severity)
+		sources := map[string]sourceFile{}
+
+		es := knownissues.Parse(content, filepath.Dir(file))
 
 		for i := range es {
 			e := &es[i]
 
-			src, ok := lines[e.Path]
+			sf, ok := sources[e.Path]
 			if !ok {
-				if b, err := s.FS.ReadFile(e.Path); err == nil {
-					src = strings.Split(string(b), "\n")
+				if text, err := vfs.ReadString(s.FS, e.Path); err == nil {
+					sf = sourceFile{text: text, table: parser.NewLineTable(text)}
 				}
 
-				lines[e.Path] = src
+				sources[e.Path] = sf
 			}
 
 			u := uri.File(e.Path)
 			key := diagKey(u)
 			uris[key] = u
-			byFile[key] = append(byFile[key], knownissues.Diagnostic(e, src, severity, label))
+			byFile[key] = append(byFile[key], knownissues.DiagnosticFromLineTable(e, sf.text, sf.table, severity, label))
 		}
 	}
 

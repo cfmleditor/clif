@@ -463,7 +463,7 @@ func (a *annotator) pathArgument(site *parser.CallSite) bool {
 	spans := a.pr.FunctionSpans()
 	for i := range spans {
 		body := spans[i].BodyText(a.pr.Content)
-		if !strings.Contains(strings.ToLower(body), "java.io.file") {
+		if parser.IndexFold(body, "java.io.file") < 0 {
 			continue
 		}
 

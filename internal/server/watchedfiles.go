@@ -12,6 +12,7 @@ import (
 
 	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // watchedFilesRegistrationID is the id the server registers its file watchers
@@ -296,7 +297,7 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 		return watchedSkipped
 	}
 
-	data, err := s.FS.ReadFile(path)
+	content, err := vfs.ReadString(s.FS, path)
 	if err != nil {
 		// Created-then-deleted inside one batch, or a file the watcher saw
 		// mid-write. Treat it as gone rather than leaving the previous
@@ -304,12 +305,12 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 		return s.removeWatchedFile(fileURI)
 	}
 
-	data, isText := cfpath.AsText(data)
+	content, isText := cfpath.AsTextString(content)
 	if !isText {
 		return s.removeWatchedFile(fileURI)
 	}
 
-	s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, string(data)))
+	s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content))
 	s.dropFileCaches(fileURI)
 
 	return watchedIndexed

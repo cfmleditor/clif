@@ -14,6 +14,7 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -303,8 +304,8 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 		if !read {
 			callerContent, ok := s.getDocument(callerURI)
 			if !ok {
-				if data, rerr := s.FS.ReadFile(e.File); rerr == nil {
-					callerContent, ok = string(data), true
+				if text, rerr := vfs.ReadString(s.FS, e.File); rerr == nil {
+					callerContent, ok = text, true
 				}
 			}
 
