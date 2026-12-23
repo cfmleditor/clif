@@ -3,7 +3,6 @@ package lint
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -586,12 +585,9 @@ func (n *NativeRunner) collectIssue(filePath string, rc *RCConfig, suppressions 
 			Locations: []report.Location{loc},
 		}
 
-		raw, err := json.Marshal(single)
-		if err != nil {
-			continue
-		}
-
-		out = append(out, report.RunIssue{Issue: single, Raw: raw})
+		// Raw JSON is populated lazily by report.WriteJSON so LSP diagnostics,
+		// text/markdown/SARIF output, and clif check pay no JSON marshal cost.
+		out = append(out, report.RunIssue{Issue: single})
 	}
 
 	return out

@@ -122,18 +122,18 @@ func LoadRCForDir(dir string) (*RCConfig, error) {
 			cfg.HasIncludes = true
 
 			for _, inc := range rc.Includes {
-				code := strings.ToUpper(strings.TrimSpace(inc.Code))
+				code := canonicalRuleCode(inc.Code)
 				if code == "" {
 					continue
 				}
 
-				cfg.Includes[code] = strings.ToUpper(strings.TrimSpace(inc.Severity))
+				cfg.Includes[code] = canonicalRuleCode(inc.Severity)
 				delete(cfg.Excludes, code)
 			}
 		}
 
 		for _, exc := range rc.Excludes {
-			code := strings.ToUpper(strings.TrimSpace(exc.Code))
+			code := canonicalRuleCode(exc.Code)
 			if code == "" {
 				continue
 			}
@@ -199,13 +199,34 @@ func readRCFile(path string) (rcFile, bool, error) {
 	return rc, true, nil
 }
 
+// canonicalRuleCode returns code trimmed and uppercased without allocating in
+// the common case where code is already canonical uppercase ASCII.
+func canonicalRuleCode(code string) string {
+	if code == "" {
+		return ""
+	}
+
+	if code[0] <= ' ' || code[len(code)-1] <= ' ' {
+		return strings.ToUpper(strings.TrimSpace(code))
+	}
+
+	for i := range len(code) {
+		c := code[i]
+		if (c >= 'a' && c <= 'z') || c >= 0x80 {
+			return strings.ToUpper(strings.TrimSpace(code))
+		}
+	}
+
+	return code
+}
+
 // RuleEnabled reports whether rule code is enabled by this .cflintrc.
 func (c *RCConfig) RuleEnabled(code string) bool {
 	if c == nil {
 		return true
 	}
 
-	k := strings.ToUpper(strings.TrimSpace(code))
+	k := canonicalRuleCode(code)
 	if c.Excludes[k] {
 		return false
 	}
@@ -222,7 +243,7 @@ func (c *RCConfig) RuleEnabled(code string) bool {
 // RuleEnabledByName reports whether .clif.json's linting.rules turns rule
 // code on by name, which an Experimental rule needs before it runs.
 func (c *RCConfig) RuleEnabledByName(code string) bool {
-	return c != nil && c.Enabled[strings.ToUpper(strings.TrimSpace(code))]
+	return c != nil && c.Enabled[canonicalRuleCode(code)]
 }
 
 // RuleOptedIn reports whether the config names rule code, as an OptIn rule
@@ -233,7 +254,7 @@ func (c *RCConfig) RuleOptedIn(code string) bool {
 		return false
 	}
 
-	k := strings.ToUpper(strings.TrimSpace(code))
+	k := canonicalRuleCode(code)
 	if c.Excludes[k] {
 		return false
 	}
@@ -247,7 +268,7 @@ func (c *RCConfig) RuleOptedIn(code string) bool {
 // defaultSev when none is specified.
 func (c *RCConfig) RuleSeverity(code, defaultSev string) string {
 	if c != nil {
-		if sev := c.Includes[strings.ToUpper(strings.TrimSpace(code))]; sev != "" {
+		if sev := c.Includes[canonicalRuleCode(code)]; sev != "" {
 			return sev
 		}
 	}

@@ -376,3 +376,50 @@ func BenchmarkSemanticTokens(b *testing.B) {
 		}
 	}
 }
+
+func TestSemanticTokensNonASCIIUTF16Columns(t *testing.T) {
+	// Include both a 2-byte UTF-8 / 1-UTF-16-unit char (é) and a 4-byte UTF-8 /
+	// 2-UTF-16-unit emoji (😀) before identifiers on the same line and later lines.
+	content := strings.Join([]string{
+		"component {",
+		"\tpublic void function greet(required string name) {",
+		"\t\tvar s = \"café 😀\"; local.x = trim(name);",
+		"\t\treturn helper(name);",
+		"\t}",
+		"}",
+	}, "\n")
+
+	docURI := uri.URI("file:///workspace/Unicode.cfc")
+	pr := parser.Parse(docURI, content)
+	data := computeSemanticTokens(content, "/workspace/Unicode.cfc", pr, nil)
+	toks := decodeSemanticTokens(t, content, data)
+
+	// On line 2: `\t\tvar s = "café 😀"; local.x = trim(name);`
+	// UTF-16 column of `local`: 2 tabs + `var s = "café ` (14) + 😀 (2) + `"; ` (3) = 21.
+	want := map[string]struct {
+		line, col, length uint32
+		tokType           string
+	}{
+		"local":  {line: 2, col: 21, length: 5, tokType: "namespace"},
+		"trim":   {line: 2, col: 31, length: 4, tokType: "function"},
+		"name":   {line: 2, col: 36, length: 4, tokType: "parameter"},
+		"helper": {line: 3, col: 9, length: 6, tokType: "function"},
+	}
+
+	found := map[string]bool{}
+
+	for _, tok := range toks {
+		for label, w := range want {
+			if tok.line == w.line && tok.col == w.col && tok.length == w.length && tok.tokType == w.tokType {
+				found[label] = true
+			}
+		}
+	}
+
+	for label, w := range want {
+		if !found[label] {
+			t.Errorf("missing expected non-ASCII semantic token %q at line=%d col=%d len=%d type=%s (got %+v)",
+				label, w.line, w.col, w.length, w.tokType, toks)
+		}
+	}
+}

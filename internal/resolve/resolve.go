@@ -126,6 +126,9 @@ type Resolver struct {
 	resolveCache sync.Map                 // component+"\t"+baseDir → file path; read on every call, so lock-free
 	funcCache    funcCache                // lookupFunc answers, for one index generation
 	funcMu       sync.RWMutex             // guards funcCache alone; see lookupFunc
+	returnCache  returnCache              // ReturnComponentOf answers, for one index generation
+	returnEpoch  uint64                   // advances on path invalidation, under returnMu
+	returnMu     sync.RWMutex             // guards returnCache and returnEpoch alone
 	funcLookups  sync.Map                 // funcLookupKey → FuncLookup's answer, in a batch scan
 	indexing     map[string]chan struct{} // path → done, while a lookup indexes it (ensureFileIndexed)
 	indexingBy   map[uint64]int           // goroutine → index parses it is in (indexOnce)
@@ -154,7 +157,6 @@ type pathCaches struct {
 	sourceInfos         map[string]sourceInfo                 // source-checked method bodies; refreshed when bytes change
 	ctlPathCache        map[string]controllerPaths            // dir → its files' writes of Wheels' controllerPath
 	includerCache       map[string]string                     // template, name, depth and include generation → includerHeld's answer
-	returnCache         returnCache                           // ReturnComponentOf answers, for one index generation
 	computedIncludes    map[string]computedIncludeFile        // file → its computed includes (computedIncludesOf)
 	argCache            map[string]string                     // an argument → what its callers pass (argumentFromCallers)
 	requestWriterIdx    map[string][]string                   // request key → files writing it (requestWriters)
@@ -225,10 +227,10 @@ func (c returnCache) stampsFor(gen uint64) map[string]fileStamp {
 // once; in the editor every edit is one, and a watched-file event is one and
 // clears this cache besides.
 func (r *Resolver) returnStamp(gen uint64, path string) fileStamp {
-	r.mu.RLock()
+	r.returnMu.RLock()
 	stamp, ok := r.returnCache.stamps[path]
 	ok = ok && r.returnCache.gen == gen
-	r.mu.RUnlock()
+	r.returnMu.RUnlock()
 
 	if ok {
 		return stamp
@@ -240,7 +242,7 @@ func (r *Resolver) returnStamp(gen uint64, path string) fileStamp {
 		}
 	}
 
-	r.mu.Lock()
+	r.returnMu.Lock()
 	if r.returnCache.gen != gen || r.returnCache.entries == nil {
 		r.returnCache = returnCache{gen: gen, entries: make(map[*parser.FunctionDef]returnEntry)}
 	}
@@ -250,7 +252,7 @@ func (r *Resolver) returnStamp(gen uint64, path string) fileStamp {
 	}
 
 	r.returnCache.stamps[path] = stamp
-	r.mu.Unlock()
+	r.returnMu.Unlock()
 
 	return stamp
 }

@@ -2,10 +2,13 @@ package lint
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 func TestTierCScopeRules(t *testing.T) {
@@ -175,6 +178,54 @@ func BenchmarkNativeLintAll41Rules(b *testing.B) {
 	for b.Loop() {
 		if _, err := runner.Lint(context.Background(), files); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkNativeLintWithFindings(b *testing.B) {
+	dir := b.TempDir()
+	rc := `{"inheritParent": false, "includes": [
+		{"code": "MISSING_VAR"}, {"code": "OUTPUT_ATTR"}, {"code": "AVOID_USING_CFDUMP_TAG"},
+		{"code": "AVOID_USING_WRITEDUMP"}, {"code": "AVOID_USING_EVALUATE"}, {"code": "AVOID_USING_ISDEFINED"},
+		{"code": "ARG_TYPE_MISSING"}, {"code": "IMPLICIT_SCOPE"}
+	]}`
+
+	if err := os.WriteFile(filepath.Join(dir, ".cflintrc"), []byte(rc), 0o600); err != nil {
+		b.Fatal(err)
+	}
+
+	var sb strings.Builder
+	sb.WriteString("component {\n")
+
+	for i := range 25 {
+		fmt.Fprintf(&sb, "\tpublic function work%d(id) {\n", i)
+		sb.WriteString("\t\tval = evaluate(id);\n")
+		sb.WriteString("\t\tif (isDefined(\"val\")) { writeDump(val); }\n")
+		sb.WriteString("\t\treturn val;\n")
+		sb.WriteString("\t}\n")
+	}
+
+	sb.WriteString("}\n")
+
+	file := filepath.Join(dir, "Legacy.cfc")
+	if err := os.WriteFile(file, []byte(sb.String()), 0o600); err != nil {
+		b.Fatal(err)
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "bench")
+	sources := []report.Source{{Path: file, Content: []byte(sb.String())}}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+
+	for b.Loop() {
+		run, err := runner.LintContent(context.Background(), sources)
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		if len(run.Issues) == 0 {
+			b.Fatal("expected findings")
 		}
 	}
 }
