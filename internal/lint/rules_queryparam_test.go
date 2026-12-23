@@ -411,3 +411,24 @@ func TestCFQueryParamValueHoldingItsOwnQuote(t *testing.T) {
 		t.Errorf("flagged %q, want only VARIABLES.unsafe", got)
 	}
 }
+
+func TestCompileCachedRegexpBounded(t *testing.T) {
+	for i := range maxCompiledAllowVarCache + 64 {
+		pat := "^var_" + string(rune('a'+i%26)) + "_" + strings.Repeat("x", i%17+1) + "$"
+		if re := compileCachedRegexp(pat); re == nil {
+			t.Fatalf("compileCachedRegexp(%q) returned nil", pat)
+		}
+	}
+
+	if re := compileCachedRegexp("[invalid"); re != nil {
+		t.Fatalf("compileCachedRegexp(invalid) = %v, want nil", re)
+	}
+
+	compiledAllowVarCache.mu.RLock()
+	size := len(compiledAllowVarCache.entries)
+	compiledAllowVarCache.mu.RUnlock()
+
+	if size > maxCompiledAllowVarCache {
+		t.Fatalf("compiledAllowVarCache size = %d, exceeds bound %d", size, maxCompiledAllowVarCache)
+	}
+}

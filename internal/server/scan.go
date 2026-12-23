@@ -11,6 +11,7 @@ import (
 	"github.com/cfmleditor/clif/internal/language"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	"go.lsp.dev/protocol"
@@ -96,7 +97,8 @@ func (s *Server) scanWorkspace(ctx context.Context, outName string) {
 			totalErrors += len(diags)
 			s.setDiagnostics(ctx, uri.File(f), sourceParse, diags)
 
-			lines := strings.Split(string(data), "\n")
+			text := string(data)
+			lineTab := parser.NewLineTable(text)
 			displayFile := relativeScanPath(baseRoot, f)
 
 			for i := range diags {
@@ -109,8 +111,8 @@ func (s *Server) scanWorkspace(ctx context.Context, outName string) {
 
 				srcLine := ""
 
-				if int(d.Range.Start.Line) < len(lines) {
-					srcLine = strings.TrimSpace(strings.TrimSuffix(lines[d.Range.Start.Line], "\r"))
+				if raw, ok := lineTab.Line(text, int(d.Range.Start.Line)); ok {
+					srcLine = strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
 				}
 
 				findings = append(findings, parseErrorFinding{

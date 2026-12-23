@@ -533,13 +533,13 @@ func scanTaffyComponent(filePath, content string) []DeclarativeRoute {
 }
 
 func extractTaffyURI(content string) (string, int) {
-	lines := strings.Split(content, "\n")
-	for idx, l := range lines {
-		lower := strings.ToLower(l)
+	idx := -1
+	for l := range strings.SplitSeq(content, "\n") {
+		idx++
 
-		pos := strings.Index(lower, "taffy_uri")
+		pos := parser.IndexFold(l, "taffy_uri")
 		if pos < 0 {
-			pos = strings.Index(lower, "taffy:uri")
+			pos = parser.IndexFold(l, "taffy:uri")
 		}
 
 		if pos < 0 {
@@ -601,7 +601,7 @@ func scanNativeRESTComponent(filePath, content string) []DeclarativeRoute {
 	}
 
 	funcs := parser.ParseFunctionDefs("", content)
-	lines := strings.Split(content, "\n")
+	lineTab := parser.NewLineTable(content)
 
 	var out []DeclarativeRoute
 
@@ -614,13 +614,13 @@ func scanNativeRESTComponent(filePath, content string) []DeclarativeRoute {
 		// Inspect the function's declaration header (from fn.Line through the
 		// opening '{' or '>' of the function tag/signature, bounded to 8 lines).
 		fnLine := int(fn.Line)
-		if fnLine < 0 || fnLine >= len(lines) {
+		if fnLine < 0 || fnLine >= lineTab.Lines() {
 			continue
 		}
 
-		sigEnd := min(fnLine+8, len(lines))
+		sigStart, sigEnd := lineTab.Span(fnLine, fnLine+7, len(content))
 
-		sig := strings.Join(lines[fnLine:sigEnd], "\n")
+		sig := content[sigStart:sigEnd]
 		if end := findUnquotedHeaderEnd(sig); end >= 0 {
 			sig = sig[:end]
 		}

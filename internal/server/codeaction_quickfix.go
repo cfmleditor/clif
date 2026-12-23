@@ -12,16 +12,79 @@ import (
 	"go.lsp.dev/uri"
 )
 
+// lineSliceWithPrev returns 0-based line target (and line target-1 when
+// target > 0) from content in a single scan without splitting the whole
+// document, along with whether target is the final line.
+func lineSliceWithPrev(content string, target int) (line, prev string, isLast, ok bool) {
+	if target < 0 {
+		return "", "", false, false
+	}
+
+	prevStart := -1
+	start := 0
+
+	for range target {
+		nl := strings.IndexByte(content[start:], '\n')
+		if nl < 0 {
+			return "", "", false, false
+		}
+
+		prevStart = start
+		start += nl + 1
+	}
+
+	if prevStart >= 0 {
+		prev = content[prevStart : start-1]
+	}
+
+	if nl := strings.IndexByte(content[start:], '\n'); nl >= 0 {
+		return content[start : start+nl], prev, false, true
+	}
+
+	return content[start:], prev, true, true
+}
+
+// lineLookup caches the most recently resolved line in content so multiple
+// diagnostics on the same line avoid rescanning from byte 0.
+type lineLookup struct {
+	content string
+	lineIdx int
+	line    string
+	prev    string
+	isLast  bool
+	ok      bool
+	valid   bool
+}
+
+func (c *lineLookup) get(target int) (line, prev string, isLast, ok bool) {
+	if c.valid && c.lineIdx == target {
+		return c.line, c.prev, c.isLast, c.ok
+	}
+
+	line, prev, isLast, ok = lineSliceWithPrev(c.content, target)
+	c.lineIdx = target
+	c.line = line
+	c.prev = prev
+	c.isLast = isLast
+	c.ok = ok
+	c.valid = true
+
+	return line, prev, isLast, ok
+}
+
 // quickFixActions produces concrete CodeActionKindQuickFix edits for diagnostics
 // reported on the current range (structureDiagnostics, CFLint MISSING_VAR, and
 // context-aware lint suppression comments).
 func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protocol.Diagnostic) []protocol.CodeAction {
-	lines := strings.Split(content, "\n")
+	if len(diags) == 0 {
+		return nil
+	}
 
 	var (
 		out     []protocol.CodeAction
 		regions []parser.Region
 		parsed  bool
+		lines   = lineLookup{content: content}
 	)
 
 	lineInScript := func(lineIdx int) bool {
@@ -51,31 +114,31 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 	}
 
 	for i := range diags {
-		d := diags[i]
+		d := &diags[i]
 		code := diagCodeString(d.Code)
 
 		switch code {
 		case "duplicate-argument":
-			if act, ok := s.fixDuplicateArgument(docURI, lines, &d); ok {
+			if act, ok := s.fixDuplicateArgument(docURI, &lines, d); ok {
 				out = append(out, act)
 			}
 
 		case "duplicate-attribute":
-			if act, ok := s.fixDuplicateAttribute(docURI, lines, &d); ok {
+			if act, ok := s.fixDuplicateAttribute(docURI, &lines, d); ok {
 				out = append(out, act)
 			}
 
 		case "MISSING_VAR":
-			out = append(out, s.fixMissingVar(docURI, lines, &d)...)
+			out = append(out, s.fixMissingVar(docURI, &lines, d)...)
 
 		case routeDiagCode:
-			if act, ok := s.fixUnresolvedRoute(&d); ok {
+			if act, ok := s.fixUnresolvedRoute(d); ok {
 				out = append(out, act)
 			}
 		}
 
-		if isSuppressibleLintDiag(&d, code) {
-			if act, ok := s.fixSuppressLint(docURI, lines, &d, code, lineInScript(int(d.Range.Start.Line))); ok {
+		if isSuppressibleLintDiag(d, code) {
+			if act, ok := s.fixSuppressLint(docURI, &lines, d, code, lineInScript(int(d.Range.Start.Line))); ok {
 				out = append(out, act)
 			}
 		}
@@ -98,14 +161,14 @@ func diagCodeString(code any) string {
 	return ""
 }
 
-func (s *Server) fixDuplicateArgument(docURI uri.URI, lines []string, d *protocol.Diagnostic) (protocol.CodeAction, bool) {
-	lineIdx := int(d.Range.Start.Line)
-	if lineIdx < 0 || lineIdx >= len(lines) {
+func (s *Server) fixDuplicateArgument(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic) (protocol.CodeAction, bool) {
+	lineText, _, isLast, ok := lines.get(int(d.Range.Start.Line))
+	if !ok {
 		return protocol.CodeAction{}, false
 	}
 
-	trimmed := strings.TrimSpace(lines[lineIdx])
-	if !strings.HasPrefix(strings.ToLower(trimmed), "<cfargument") || !strings.HasSuffix(trimmed, ">") {
+	trimmed := strings.TrimSpace(lineText)
+	if !lex.HasPrefixFold(trimmed, "<cfargument") || !strings.HasSuffix(trimmed, ">") {
 		return protocol.CodeAction{}, false
 	}
 
@@ -113,10 +176,10 @@ func (s *Server) fixDuplicateArgument(docURI uri.URI, lines []string, d *protoco
 		Start: protocol.Position{Line: d.Range.Start.Line, Character: 0},
 		End:   protocol.Position{Line: d.Range.Start.Line + 1, Character: 0},
 	}
-	if lineIdx == len(lines)-1 {
+	if isLast {
 		delRange.End = protocol.Position{
 			Line:      d.Range.Start.Line,
-			Character: conv.Uint32(lex.UTF16Len(lines[lineIdx])),
+			Character: conv.Uint32(lex.UTF16Len(lineText)),
 		}
 	}
 
@@ -131,14 +194,17 @@ func (s *Server) fixDuplicateArgument(docURI uri.URI, lines []string, d *protoco
 	}, true
 }
 
-func (s *Server) fixDuplicateAttribute(docURI uri.URI, lines []string, d *protocol.Diagnostic) (protocol.CodeAction, bool) {
-	lineIdx := int(d.Range.Start.Line)
-	if lineIdx < 0 || lineIdx >= len(lines) || d.Range.Start.Line != d.Range.End.Line {
+func (s *Server) fixDuplicateAttribute(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic) (protocol.CodeAction, bool) {
+	if d.Range.Start.Line != d.Range.End.Line {
+		return protocol.CodeAction{}, false
+	}
+
+	lineText, _, _, ok := lines.get(int(d.Range.Start.Line))
+	if !ok {
 		return protocol.CodeAction{}, false
 	}
 
 	delRange := d.Range
-	lineText := lines[lineIdx]
 	startByte := byteCol(lineText, 0, delRange.Start.Character)
 
 	if startByte > 0 && startByte <= len(lineText) && lineText[startByte-1] == ' ' {
@@ -156,13 +222,12 @@ func (s *Server) fixDuplicateAttribute(docURI uri.URI, lines []string, d *protoc
 	}, true
 }
 
-func (s *Server) fixMissingVar(docURI uri.URI, lines []string, d *protocol.Diagnostic) []protocol.CodeAction {
-	lineIdx := int(d.Range.Start.Line)
-	if lineIdx < 0 || lineIdx >= len(lines) {
+func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic) []protocol.CodeAction {
+	lineText, _, _, ok := lines.get(int(d.Range.Start.Line))
+	if !ok {
 		return nil
 	}
 
-	lineText := lines[lineIdx]
 	insertByte, ok := missingVarInsertOffset(lineText)
 
 	if !ok {
@@ -205,7 +270,7 @@ func missingVarInsertOffset(lineText string) (int, bool) {
 	}
 
 	// Tag form: `<cfset foo = ...>`.
-	if strings.HasPrefix(strings.ToLower(lineText[i:]), "<cfset") && i+6 < len(lineText) && isTagWhitespace(lineText[i+6]) {
+	if lex.HasPrefixFold(lineText[i:], "<cfset") && i+6 < len(lineText) && isTagWhitespace(lineText[i+6]) {
 		i += 6
 		for i < len(lineText) && (lineText[i] == ' ' || lineText[i] == '\t') {
 			i++
@@ -249,8 +314,7 @@ func isSuppressibleLintDiag(d *protocol.Diagnostic, code string) bool {
 		return false
 	}
 
-	src := strings.ToLower(rawSrc)
-	if src != "lint" && src != "cflint" {
+	if !strings.EqualFold(rawSrc, "lint") && !strings.EqualFold(rawSrc, "cflint") {
 		return false
 	}
 
@@ -269,13 +333,15 @@ func isSuppressibleLintDiag(d *protocol.Diagnostic, code string) bool {
 //   - in Tag CFML / `<cfquery>`: inserts `<!--- @CFLintIgnore <CODE> --->` on
 //     the line directly above, matching the line's indentation (or appends
 //     `,<CODE>` to an existing `@CFLintIgnore` on the previous line).
-func (s *Server) fixSuppressLint(docURI uri.URI, lines []string, d *protocol.Diagnostic, code string, inScript bool) (protocol.CodeAction, bool) {
+func (s *Server) fixSuppressLint(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic, code string, inScript bool) (protocol.CodeAction, bool) {
 	lineIdx := int(d.Range.Start.Line)
-	if lineIdx < 0 || lineIdx >= len(lines) {
+
+	rawLine, rawPrev, _, ok := lines.get(lineIdx)
+	if !ok {
 		return protocol.CodeAction{}, false
 	}
 
-	lineText := strings.TrimSuffix(lines[lineIdx], "\r")
+	lineText := strings.TrimSuffix(rawLine, "\r")
 
 	var edit protocol.TextEdit
 
@@ -291,7 +357,8 @@ func (s *Server) fixSuppressLint(docURI uri.URI, lines []string, d *protocol.Dia
 			edit = protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: " // cflint ignore:" + code}
 		}
 	case lineIdx > 0:
-		prevLine := strings.TrimSuffix(lines[lineIdx-1], "\r")
+		prevLine := strings.TrimSuffix(rawPrev, "\r")
+
 		if insByte, ok := existingTagIgnoreEnd(prevLine); ok {
 			col := conv.Uint32(lex.UTF16Len(prevLine[:insByte]))
 			pos := protocol.Position{Line: d.Range.Start.Line - 1, Character: col}

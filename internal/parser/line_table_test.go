@@ -291,3 +291,31 @@ func TestAnEditInAFunctionKeepsTheLineTable(t *testing.T) {
 		}
 	}
 }
+
+func TestLineTableLineMatchesSplit(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range lineTableTexts() {
+		table := NewLineTable(text)
+		want := strings.Split(text, "\n")
+
+		if _, ok := table.Line(text, -1); ok {
+			t.Fatalf("%q: Line(-1) returned ok", text)
+		}
+
+		if _, ok := table.Line(text, len(want)); ok {
+			t.Fatalf("%q: Line(%d) returned ok", text, len(want))
+		}
+
+		for i, w := range want {
+			got, ok := table.Line(text, i)
+			if !ok || got != w {
+				t.Fatalf("%q: Line(%d) = (%q, %v), want (%q, true)", text, i, got, ok, w)
+			}
+		}
+	}
+
+	if _, ok := (LineTable{-1}).Line("abc", 0); ok {
+		t.Fatal("LineTable{-1}.Line returned ok")
+	}
+}

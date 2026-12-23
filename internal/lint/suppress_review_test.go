@@ -21,3 +21,25 @@ func TestReviewMultilineSuppressionBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestParseFileSuppressionsFastPathAndMixedCaseDisable(t *testing.T) {
+	t.Parallel()
+
+	clean := ParseFileSuppressions("clean.cfc", "component {\n\tfunction run() {\n\t\tvar x = 1;\n\t}\n}\n")
+	if clean.IsSuppressed(3, "MISSING_VAR") {
+		t.Fatal("clean file should not suppress findings")
+	}
+
+	if got := clean.Directives(); len(got) != 0 {
+		t.Fatalf("clean file directives = %d, want 0", len(got))
+	}
+
+	mixed := ParseFileSuppressions("mixed.cfm", "<!--- cflint-disable missing_var, unused_local_variable --->\n<cfset x = 1>\n")
+	if !mixed.IsSuppressed(2, "MISSING_VAR") || !mixed.IsSuppressed(2, "UNUSED_LOCAL_VARIABLE") {
+		t.Fatal("mixed-case cflint-disable did not suppress uppercased rule codes")
+	}
+
+	if mixed.IsSuppressed(2, "GLOBAL_VAR") {
+		t.Fatal("mixed-case cflint-disable suppressed unrelated rule")
+	}
+}
