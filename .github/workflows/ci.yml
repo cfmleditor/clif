@@ -2,6 +2,15 @@ name: CI
 
 on:
   pull_request:
+    # Skip the full CI matrix on PRs that only touch internal notes, agent
+    # guides, changelog, or license. README.md and docs/** stay covered because
+    # Go tests validate README.md and docs-reproducible validates docs/**.
+    paths-ignore:
+      - '.ai/**'
+      - 'CHANGELOG.md'
+      - 'CLAUDE.md'
+      - 'AGENTS.md'
+      - 'LICENSE'
   push:
     branches: [main]
 
@@ -94,10 +103,14 @@ jobs:
   # ownership checks that apply on unix only) was tested on Linux alone.
   test-other-os:
     name: Test (${{ matrix.os }})
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # macos-15 (Apple Silicon) instead of macos-latest (macos-26-arm64),
+        # which has frequently been cancelled in GitHub's runner queue after
+        # 15 minutes before starting a step.
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     env:
       # The tree-sitter grammar is C: CGO is required. The Windows runners

@@ -133,7 +133,7 @@ VENDOR := internal/codemap/assets/vendor
 # the stubs are committed, so nothing else does. Review the diff: it is the
 # change in what an editor without the framework checked out can see.
 framework-stubs:
-	go run ./cmd/cfstubgen -fetch target/framework-src -out internal/frameworkapi/stubs
+	go run ./cmd/cfstubgen -fetch target/framework-src -out internal/frameworkapi/stubs -module-helpers internal/resolve/module_helpers_gen.go
 
 .PHONY: update-d3
 update-d3:

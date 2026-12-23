@@ -445,14 +445,12 @@ handler's variable its subclasses inject".
 
 ## Hand-maintained lists that could be generated
 
-- **`moduleHelpers`** (`internal/resolve/modules.go`): the cbi18n, cbfs and
-  HTMLHelper helper names, copied from each module's `helpers/Mixins.cfm` at the
-  commits noted there.
-  - `cmd/cfstubgen` could fetch those modules like the framework sources and
-    emit the list, so a new module or a renamed helper is one `make
-    framework-stubs` away.
-  - Other ColdBox modules with an `applicationHelper` (cbmessagebox,
-    cbsecurity, cbauth, …) are not covered.
+- **`moduleHelpers`** (`internal/resolve/module_helpers_gen.go`): **now generated**
+  by `cmd/cfstubgen -module-helpers` (`make framework-stubs`) from
+  `frameworkapi.ModuleHelperSources` (cbi18n, cbfs, HTMLHelper, cbvalidation,
+  cbsecurity, cbauth, cbmessagebox), including `variables.<alias> = variables.<fn>`
+  function aliases such as `cbi18n`'s `$r`. Adding another ColdBox module or
+  updating a commit pin is one `make framework-stubs` run.
 - **The rule's scope:** it only fires where the component's extends chain
   reaches `coldbox.system.`. A `.cfm` view calling `$r()` without the `coldbox`
   preset is not covered. With the preset, `HelperScope` covers views when the

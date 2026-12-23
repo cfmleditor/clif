@@ -19,6 +19,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -38,12 +39,15 @@ import (
 func main() {
 	out := flag.String("out", "internal/frameworkapi/stubs", "directory to write the stubs to")
 	fetch := flag.String("fetch", "", "clone every frameworkapi.Sources entry at its commit under this directory and generate from all of them")
+	moduleHelpersOut := flag.String("module-helpers", "", "Go file to generate internal/resolve moduleHelpers into (requires -fetch)")
+	onlyModuleHelpers := flag.Bool("only-module-helpers", false, "with -fetch and -module-helpers, regenerate only the moduleHelpers file")
 
 	flag.Parse()
 
 	args := flag.Args()
+	fetchedDirs := map[string]string{}
 
-	if *fetch != "" {
+	if *fetch != "" && !*onlyModuleHelpers {
 		for i := range frameworkapi.Sources {
 			src := &frameworkapi.Sources[i]
 
@@ -52,22 +56,64 @@ func main() {
 				fail(err)
 			}
 
+			fetchedDirs[src.Framework] = dir
 			args = append(args, src.Framework+"="+dir)
 		}
 	}
 
-	for _, arg := range args {
-		fw, dir, ok := strings.Cut(arg, "=")
-		if !ok {
-			fail(fmt.Errorf("argument %q is not framework=dir", arg))
+	if !*onlyModuleHelpers {
+		for _, arg := range args {
+			fw, dir, ok := strings.Cut(arg, "=")
+			if !ok {
+				fail(fmt.Errorf("argument %q is not framework=dir", arg))
+			}
+
+			src, ok := sourceFor(fw)
+			if !ok {
+				fail(fmt.Errorf("no frameworkapi.Sources entry for %q", fw))
+			}
+
+			if err := generate(src, dir, *out); err != nil {
+				fail(err)
+			}
+		}
+	}
+
+	if *moduleHelpersOut != "" {
+		if *fetch == "" {
+			fail(errors.New("-module-helpers requires -fetch"))
 		}
 
-		src, ok := sourceFor(fw)
-		if !ok {
-			fail(fmt.Errorf("no frameworkapi.Sources entry for %q", fw))
+		resolved := make([]resolvedModuleHelperSource, 0, len(frameworkapi.ModuleHelperSources))
+
+		for i := range frameworkapi.ModuleHelperSources {
+			m := &frameworkapi.ModuleHelperSources[i]
+
+			repoURL, commit, name, err := resolveModuleHelperSource(m)
+			if err != nil {
+				fail(err)
+			}
+
+			dir, ok := fetchedDirs[name]
+			if !ok {
+				dir, err = checkoutCommit(name, repoURL, commit, *fetch)
+				if err != nil {
+					fail(err)
+				}
+
+				fetchedDirs[name] = dir
+			}
+
+			resolved = append(resolved, resolvedModuleHelperSource{
+				module:   m.Module,
+				repo:     repoURL,
+				commit:   commit,
+				template: m.Template,
+				dir:      dir,
+			})
 		}
 
-		if err := generate(src, dir, *out); err != nil {
+		if err := generateModuleHelpers(*moduleHelpersOut, resolved); err != nil {
 			fail(err)
 		}
 	}
@@ -76,9 +122,13 @@ func main() {
 // checkout makes <dir>/<framework> the source at src.Commit, fetching only
 // that commit, and reuses a checkout already there.
 func checkout(src *frameworkapi.Source, dir string) (string, error) {
-	repo := filepath.Join(dir, src.Framework)
+	return checkoutCommit(src.Framework, src.Repo, src.Commit, dir)
+}
 
-	if head, err := git(repo, "rev-parse", "HEAD"); err == nil && strings.TrimSpace(head) == src.Commit {
+func checkoutCommit(name, repoURL, commit, dir string) (string, error) {
+	repo := filepath.Join(dir, name)
+
+	if head, err := git(repo, "rev-parse", "HEAD"); err == nil && strings.TrimSpace(head) == commit {
 		return repo, nil
 	}
 
@@ -88,11 +138,11 @@ func checkout(src *frameworkapi.Source, dir string) (string, error) {
 
 	for _, args := range [][]string{
 		{"init", "-q", repo},
-		{"-C", repo, "fetch", "-q", "--depth", "1", src.Repo, src.Commit},
+		{"-C", repo, "fetch", "-q", "--depth", "1", repoURL, commit},
 		{"-C", repo, "checkout", "-q", "FETCH_HEAD"},
 	} {
 		if _, err := git("", args...); err != nil {
-			return "", fmt.Errorf("%s: %w", src.Framework, err)
+			return "", fmt.Errorf("%s: %w", name, err)
 		}
 	}
 
