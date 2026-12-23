@@ -98,11 +98,11 @@ func (r *Resolver) returnComponentOfCached(fd *parser.FunctionDef, startupVisiti
 		stamp = r.returnStamp(gen, fileuri.Path(fd.URI))
 	}
 
-	r.mu.RLock()
+	r.returnMu.RLock()
 	entry, ok := r.returnCache.entries[fd]
 	ok = ok && r.returnCache.gen == gen
-	epoch := r.pathCacheEpoch
-	r.mu.RUnlock()
+	epoch := r.returnEpoch
+	r.returnMu.RUnlock()
 
 	if ok && entry.size == stamp.size && entry.modTime.Equal(stamp.modTime) {
 		return entry.component
@@ -119,10 +119,10 @@ func (r *Resolver) returnComponentOfCached(fd *parser.FunctionDef, startupVisiti
 		return component
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.returnMu.Lock()
+	defer r.returnMu.Unlock()
 
-	if r.pathCacheEpoch != epoch {
+	if r.returnEpoch != epoch {
 		return component
 	}
 

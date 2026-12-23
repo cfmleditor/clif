@@ -160,6 +160,11 @@ func (r *Resolver) InvalidatePaths() {
 	r.funcCache = funcCache{}
 	r.funcMu.Unlock()
 
+	r.returnMu.Lock()
+	r.returnEpoch++
+	r.returnCache = returnCache{}
+	r.returnMu.Unlock()
+
 	for _, view := range views {
 		view.InvalidatePaths()
 	}

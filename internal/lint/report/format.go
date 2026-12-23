@@ -139,7 +139,17 @@ func WriteText(w io.Writer, run *Run) error {
 func WriteJSON(w io.Writer, run *Run) error {
 	issues := make([]json.RawMessage, 0, len(run.Issues))
 	for i := range run.Issues {
-		issues = append(issues, run.Issues[i].Raw)
+		raw := run.Issues[i].Raw
+		if len(raw) == 0 {
+			var err error
+
+			raw, err = json.Marshal(run.Issues[i].Issue)
+			if err != nil {
+				return err
+			}
+		}
+
+		issues = append(issues, raw)
 	}
 
 	report := struct {

@@ -157,6 +157,42 @@ func TestJSONKeepsCFLintsIssues(t *testing.T) {
 	}
 }
 
+func TestWriteJSONMarshalsIssuesWithoutRaw(t *testing.T) {
+	run := &Run{
+		Version:    "clif-native",
+		TotalFiles: 1,
+		TotalLines: 5,
+		Issues: []RunIssue{{
+			Severity: "WARNING",
+			ID:       "AVOID_USING_CFDUMP_TAG",
+			Message:  "Avoid leaving <cfdump> tags in committed code.",
+			Locations: []Location{{
+				File:     "/repo/index.cfm",
+				FileName: "index.cfm",
+				Line:     3,
+				Column:   1,
+			}},
+		}},
+	}
+
+	var got strings.Builder
+	if err := WriteJSON(&got, run); err != nil {
+		t.Fatal(err)
+	}
+
+	var decoded struct {
+		Issues []Issue `json:"issues"`
+	}
+
+	if err := json.Unmarshal([]byte(got.String()), &decoded); err != nil {
+		t.Fatalf("WriteJSON invalid JSON: %v\n%s", err, got.String())
+	}
+
+	if len(decoded.Issues) != 1 || decoded.Issues[0].ID != "AVOID_USING_CFDUMP_TAG" || len(decoded.Issues[0].Locations) != 1 {
+		t.Fatalf("decoded issues = %+v", decoded.Issues)
+	}
+}
+
 func TestSARIF(t *testing.T) {
 	var got strings.Builder
 	if err := WriteSARIF(&got, capturedRun(t), "/fixture"); err != nil {

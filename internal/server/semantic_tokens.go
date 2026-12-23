@@ -130,10 +130,13 @@ type semTokenEncoder struct {
 	scopes  []semFuncScope
 	scopeIx int
 	isCFC   bool
+	ascii   bool
 
-	// Incremental UTF-16 column cursor keeps column calculation O(N) even on
-	// arbitrarily long single lines.
+	// Monotonic line cursor + incremental UTF-16 column cursor keep both line
+	// and column calculation O(1) amortized during forward scans.
 	curLine        int
+	curLineStart   int
+	curLineEnd     int
 	curLineByteOff int
 	curLineUTF16   int
 
@@ -171,6 +174,7 @@ func computeSemanticTokens(content, file string, pr *parser.ParseResult, want *p
 		want:    want,
 		scopes:  buildSemFuncScopes(pr),
 		isCFC:   strings.EqualFold(filepath.Ext(file), ".cfc"),
+		ascii:   isASCII(content),
 		curLine: -1,
 		data:    make([]uint32, 0, min(len(content)/8, 4096)),
 	}
@@ -244,6 +248,54 @@ func buildSemFuncScopes(pr *parser.ParseResult) []semFuncScope {
 	return out
 }
 
+func (e *semTokenEncoder) setCurLine(line, nextStart int) {
+	e.curLine = line
+	e.curLineStart = int(e.lines[line])
+	e.curLineEnd = nextStart
+	e.curLineByteOff = e.curLineStart
+	e.curLineUTF16 = 0
+}
+
+func (e *semTokenEncoder) lineOf(byteStart int) int {
+	if e.curLine >= 0 && byteStart >= e.curLineStart && byteStart < e.curLineEnd {
+		return e.curLine
+	}
+
+	n := len(e.lines)
+
+	// Common case during forward scans: byteStart is on one of the next few lines.
+	if e.curLine >= 0 && byteStart >= e.curLineEnd {
+		line := e.curLine + 1
+		limit := min(line+8, n)
+
+		for line < limit {
+			nextStart := len(e.content) + 1
+			if line+1 < n {
+				nextStart = int(e.lines[line+1])
+			}
+
+			if byteStart < nextStart {
+				e.setCurLine(line, nextStart)
+
+				return line
+			}
+
+			line++
+		}
+	}
+
+	line := e.lines.LineOf(byteStart)
+
+	nextStart := len(e.content) + 1
+	if line+1 < n {
+		nextStart = int(e.lines[line+1])
+	}
+
+	e.setCurLine(line, nextStart)
+
+	return line
+}
+
 func (e *semTokenEncoder) isParamAtLine(line int, name string) bool {
 	for e.scopeIx < len(e.scopes) && e.scopes[e.scopeIx].end < line {
 		e.scopeIx++
@@ -253,7 +305,7 @@ func (e *semTokenEncoder) isParamAtLine(line int, name string) bool {
 		sc := &e.scopes[e.scopeIx]
 		if line >= sc.start && line <= sc.end {
 			for i := range sc.args {
-				if strings.EqualFold(sc.args[i].Name, name) {
+				if len(sc.args[i].Name) == len(name) && strings.EqualFold(sc.args[i].Name, name) {
 					return true
 				}
 			}
@@ -268,7 +320,7 @@ func (e *semTokenEncoder) emit(byteStart, byteLen int, tokType, mods uint32) {
 		return
 	}
 
-	line := e.lines.LineOf(byteStart)
+	line := e.lineOf(byteStart)
 
 	if e.want != nil {
 		if line < int(e.want.Start.Line) || line > int(e.want.End.Line) {
@@ -276,26 +328,28 @@ func (e *semTokenEncoder) emit(byteStart, byteLen int, tokType, mods uint32) {
 		}
 	}
 
-	if line != e.curLine {
-		e.curLine = line
-		e.curLineByteOff = int(e.lines[line])
-		e.curLineUTF16 = 0
+	var col, utf16Len uint32
+
+	if e.ascii {
+		col = conv.Uint32(byteStart - e.curLineStart)
+		utf16Len = conv.Uint32(byteLen)
+	} else {
+		if byteStart < e.curLineByteOff {
+			// Defensive fallback if an offset ever arrives out of order on the same line.
+			e.curLineByteOff = e.curLineStart
+			e.curLineUTF16 = 0
+		}
+
+		if byteStart > e.curLineByteOff {
+			e.curLineUTF16 += lex.UTF16Len(e.content[e.curLineByteOff:byteStart])
+			e.curLineByteOff = byteStart
+		}
+
+		col = conv.Uint32(e.curLineUTF16)
+		utf16Len = conv.Uint32(lex.UTF16Len(e.content[byteStart : byteStart+byteLen]))
 	}
 
-	if byteStart < e.curLineByteOff {
-		// Defensive fallback if an offset ever arrives out of order on the same line.
-		e.curLineByteOff = int(e.lines[line])
-		e.curLineUTF16 = 0
-	}
-
-	if byteStart > e.curLineByteOff {
-		e.curLineUTF16 += lex.UTF16Len(e.content[e.curLineByteOff:byteStart])
-		e.curLineByteOff = byteStart
-	}
-
-	col := conv.Uint32(e.curLineUTF16)
 	uLine := conv.Uint32(line)
-	utf16Len := conv.Uint32(lex.UTF16Len(e.content[byteStart : byteStart+byteLen]))
 
 	if utf16Len == 0 {
 		return
@@ -412,7 +466,7 @@ func (e *semTokenEncoder) classifyScriptIdent(
 	*inNewType = false
 
 	// Function declaration name: `function foo(...)`.
-	if prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "function") {
+	if prev.Kind == parser.TokIdent && len(prev.Value) == len("function") && strings.EqualFold(prev.Value, "function") {
 		tokType := semTokFunction
 		if e.isCFC {
 			tokType = semTokMethod
@@ -426,14 +480,14 @@ func (e *semTokenEncoder) classifyScriptIdent(
 	}
 
 	// Anonymous function: `function(...)`.
-	if strings.EqualFold(val, "function") && next.Kind == parser.TokLParen {
+	if len(val) == len("function") && next.Kind == parser.TokLParen && strings.EqualFold(val, "function") {
 		*expectFuncParams = true
 
 		return
 	}
 
 	// `new ComponentName` or `new path.to.Component`.
-	if prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "new") {
+	if prev.Kind == parser.TokIdent && len(prev.Value) == len("new") && strings.EqualFold(prev.Value, "new") {
 		e.emit(byteStart, len(val), semTokType, 0)
 
 		if next.Kind == parser.TokDot {
@@ -474,8 +528,12 @@ func (e *semTokenEncoder) classifyScriptIdent(
 		return
 	}
 
+	if len(e.scopes) == 0 {
+		return
+	}
+
 	// Parameter of the enclosing function (declaration or reference).
-	line := e.lines.LineOf(byteStart)
+	line := e.lineOf(byteStart)
 
 	if e.isParamAtLine(line, val) {
 		var mods uint32
