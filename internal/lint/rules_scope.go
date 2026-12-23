@@ -728,8 +728,6 @@ func classifyScriptLParen(toks []parser.Token, lpIdx int, prev2, prev parser.Tok
 }
 
 func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, inStructLit, inClosure bool, topParen parenFrame, tagStmtName string, a *funcScopeAnalysis) {
-	low := strings.ToLower(cur.Value)
-
 	if recordScopedMemberIdent(toks, idx, baseOffset, prev2, prev, cur, a) {
 		return
 	}
@@ -749,6 +747,7 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 		return
 	}
 
+	low := strings.ToLower(cur.Value)
 	if reservedName(low) || cfmlTypeNames[low] && !namesVariable(toks, idx, topParen.isFor) {
 		return
 	}
@@ -837,26 +836,25 @@ func recordScopedMemberIdent(toks []parser.Token, idx, baseOffset int, prev2, pr
 		return false
 	}
 
-	low := strings.ToLower(cur.Value)
-	isAssign := isAssignLHS(toks, idx)
-
-	switch strings.ToLower(prev2.Value) {
-	case "arguments":
+	switch {
+	case strings.EqualFold(prev2.Value, "arguments"):
+		low := strings.ToLower(cur.Value)
 		a.argScoped[low] = true
-		if isAssign {
+
+		if isAssignLHS(toks, idx) {
 			a.argAssign[low] = true
 		}
 
 		return true
-	case "local":
-		if isAssign {
-			a.localAssign[low] = true
+	case strings.EqualFold(prev2.Value, "local"):
+		if isAssignLHS(toks, idx) {
+			a.localAssign[strings.ToLower(cur.Value)] = true
 		} else {
 			a.localOrVarReads = append(a.localOrVarReads, identUse{name: cur.Value, offset: baseOffset + cur.Offset})
 		}
 
 		return true
-	case "variables":
+	case strings.EqualFold(prev2.Value, "variables"):
 		// Component `variables.<name>` is component scope, not local scope;
 		// do not flag it as ARG_VAR_MIXED when an argument shares the name.
 		return true

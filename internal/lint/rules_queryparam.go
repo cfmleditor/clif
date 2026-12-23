@@ -125,7 +125,7 @@ func (m *queryParamMatcher) allowed(expr, lineText string) bool {
 			}
 
 			pat := strings.ReplaceAll(m.allowLineTm, "${variable}", regexp.QuoteMeta(expr))
-			re, _ = regexp.Compile(pat)
+			re = compileCachedRegexp(pat)
 			m.allowLineCache[expr] = re
 		}
 

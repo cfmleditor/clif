@@ -237,7 +237,7 @@ func findIncludePathEdits(content, file, root string, moves map[string]string) [
 		return nil
 	}
 
-	lines := strings.Split(content, "\n")
+	var lineTab parser.LineTable
 
 	for _, link := range links {
 		updated := movedInclude(link.Path, file, root, moves)
@@ -245,7 +245,15 @@ func findIncludePathEdits(content, file, root string, moves map[string]string) [
 			continue
 		}
 
-		line := lines[link.Line]
+		if lineTab == nil {
+			lineTab = parser.NewLineTable(content)
+		}
+
+		line, ok := lineTab.Line(content, int(link.Line))
+		if !ok {
+			continue
+		}
+
 		edits = append(edits, protocol.TextEdit{NewText: updated, Range: protocol.Range{
 			Start: protocol.Position{Line: link.Line, Character: conv.Uint32(lex.UTF16Len(line[:link.Start]))},
 			End:   protocol.Position{Line: link.Line, Character: conv.Uint32(lex.UTF16Len(line[:link.End]))},

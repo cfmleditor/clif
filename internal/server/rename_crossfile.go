@@ -73,14 +73,17 @@ func (s *Server) crossFileTargetAt(docURI uri.URI, pos protocol.Position) (*cros
 	}
 
 	// 2. Check declared property names.
-	lines := strings.Split(content, "\n")
-
 	for _, p := range pr.PropertySymbols() {
-		if p.Line != pos.Line || int(p.Line) >= len(lines) {
+		if p.Line != pos.Line {
 			continue
 		}
 
-		if startCol, endCol, found := findPropNameCols(lines[p.Line], p.Name); found {
+		lineText, ok := pr.LineText(int(p.Line))
+		if !ok {
+			continue
+		}
+
+		if startCol, endCol, found := findPropNameCols(lineText, p.Name); found {
 			if pos.Character >= startCol && pos.Character <= endCol {
 				return &crossFileRenameTarget{
 					kind: crossFileProperty,
@@ -278,8 +281,13 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 		receiver string
 	}
 
+	type callerFile struct {
+		text  string
+		table parser.LineTable
+	}
+
 	var (
-		callerLines = map[uri.URI][]string{}
+		callerFiles = map[uri.URI]*callerFile{}
 		asked       = map[callLine]bool{}
 	)
 
@@ -291,7 +299,7 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 
 		callerURI := cfpath.ToURI(e.File)
 
-		lines, read := callerLines[callerURI]
+		cf, read := callerFiles[callerURI]
 		if !read {
 			callerContent, ok := s.getDocument(callerURI)
 			if !ok {
@@ -301,13 +309,16 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 			}
 
 			if ok {
-				lines = strings.Split(callerContent, "\n")
+				cf = &callerFile{
+					text:  callerContent,
+					table: parser.NewLineTable(callerContent),
+				}
 			}
 
-			callerLines[callerURI] = lines
+			callerFiles[callerURI] = cf
 		}
 
-		if lines == nil {
+		if cf == nil {
 			continue
 		}
 
@@ -318,7 +329,12 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 
 		asked[key] = true
 
-		rngs := callNameRangesOnLine(lines, e.Line, t.name, e.Variable)
+		lineText, ok := cf.table.Line(cf.text, int(e.Line))
+		if !ok {
+			continue
+		}
+
+		rngs := callNameRangesInLine(lineText, e.Line, t.name, e.Variable)
 		if len(rngs) > 1 && e.Variable == "" {
 			return nil, fmt.Errorf("cannot safely rename '%s': multiple calls on %s:%d", t.name, filepath.Base(e.File), e.Line+1)
 		}
@@ -407,7 +423,10 @@ func callNameRangesOnLine(lines []string, targetLine uint32, targetName, receive
 		return nil
 	}
 
-	lineText := lines[targetLine]
+	return callNameRangesInLine(lines[targetLine], targetLine, targetName, receiver)
+}
+
+func callNameRangesInLine(lineText string, targetLine uint32, targetName, receiver string) []protocol.Range {
 	sc := parser.NewSourceScanner(lineText)
 
 	var (

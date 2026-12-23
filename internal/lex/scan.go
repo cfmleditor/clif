@@ -1,9 +1,26 @@
 package lex
 
-import "strings"
+import (
+	"strings"
+	"unsafe"
+)
 
 // IndexFold is strings.Index, case-insensitive, without lowercasing s.
 func IndexFold(s, substr string) int { return IndexFoldFrom(s, substr, 0) }
+
+// IndexFoldBytes is IndexFold on a byte slice without copying b into a string.
+// The view never escapes IndexFoldFrom and b is never mutated.
+func IndexFoldBytes(b []byte, substr string) int {
+	if len(b) == 0 {
+		if substr == "" {
+			return 0
+		}
+
+		return -1
+	}
+
+	return IndexFoldFrom(unsafe.String(unsafe.SliceData(b), len(b)), substr, 0) //nolint:gosec // read-only view scoped to IndexFoldFrom
+}
 
 // anchorWindow is how far ahead one look for a byte goes. Looked for to the end
 // of the text, a letter case the text does not use cost the rest of the file

@@ -248,8 +248,8 @@ func insertStubs(content string, end int, tags bool, stubs []lifecycleStub) prot
 		at, text = lineStart, body.String()+"\n"
 		// A blank line before the stubs, unless there already is one: the line
 		// before is blank when only blanks stand on it.
-		before := strings.ReplaceAll(content[:lineStart], "\r\n", "\n")
-		lastLine := strings.TrimSuffix(before, "\n")
+		before := content[:lineStart]
+		lastLine := strings.TrimSuffix(strings.TrimSuffix(before, "\n"), "\r")
 		lastLine = lastLine[strings.LastIndexByte(lastLine, '\n')+1:]
 
 		if strings.TrimSpace(before) != "" && strings.TrimSpace(lastLine) != "" {
@@ -317,17 +317,34 @@ func nestedUnit(unit string) string {
 func indentLines(text, indent string) string {
 	nested := nestedUnit(indent)
 
-	lines := strings.Split(text, "\n")
-	for i, l := range lines {
+	var b strings.Builder
+
+	b.Grow(len(text))
+
+	first := true
+	for l := range strings.SplitSeq(text, "\n") {
+		if !first {
+			b.WriteByte('\n')
+		}
+
+		first = false
+
 		if l == "" {
 			continue
 		}
 
 		rest := strings.TrimLeft(l, "\t")
-		lines[i] = indent + strings.Repeat(nested, len(l)-len(rest)) + rest
+
+		b.WriteString(indent)
+
+		for range len(l) - len(rest) {
+			b.WriteString(nested)
+		}
+
+		b.WriteString(rest)
 	}
 
-	return strings.Join(lines, "\n")
+	return b.String()
 }
 
 // isCommentLine reports whether a line, with its indentation removed, is a

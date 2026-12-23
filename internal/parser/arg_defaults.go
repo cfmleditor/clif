@@ -27,12 +27,22 @@ func defaultExpression(src string) string {
 		return src
 	}
 
-	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSpace(lines[i])
+	var b strings.Builder
+
+	b.Grow(len(src))
+
+	first := true
+	for line := range strings.SplitSeq(src, "\n") {
+		if !first {
+			b.WriteByte(' ')
+		}
+
+		first = false
+
+		b.WriteString(strings.TrimSpace(line))
 	}
 
-	return strings.Join(lines, " ")
+	return b.String()
 }
 
 // withoutComments is src with its comments left out and each gap between two
