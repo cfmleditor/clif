@@ -503,26 +503,32 @@ func mcpCheckFormat(root string, paths []string, includeDiff bool, limit int) (a
 	return out, nil
 }
 
-// simpleLineDiff produces a compact line-by-line preview of the first maxLines
-// differing lines between before and after without allocating a full Myers matrix.
-func simpleLineDiff(before, after string, maxLines int) string {
-	a := strings.Split(before, "\n")
-	b := strings.Split(after, "\n")
-	n := max(len(a), len(b))
+// nextDiffLine returns the next LF-delimited line from s and the remaining tail.
+// Unlike strings.Split, it allocates no slice and matches Split's line count
+// (including a trailing empty line when s ends with '\n').
+func nextDiffLine(s string, hasMore bool) (line, rest string, more bool) {
+	if !hasMore {
+		return "", "", false
+	}
 
+	return strings.Cut(s, "\n")
+}
+
+// simpleLineDiff produces a compact line-by-line preview of the first maxLines
+// differing lines between before and after without allocating a full Myers
+// matrix or splitting either document into a line slice.
+func simpleLineDiff(before, after string, maxLines int) string {
 	var sb strings.Builder
 
+	remA, hasA := before, true
+	remB, hasB := after, true
 	emitted := 0
 
-	for i := range n {
+	for lineNum := 1; hasA || hasB; lineNum++ {
 		var la, lb string
-		if i < len(a) {
-			la = a[i]
-		}
 
-		if i < len(b) {
-			lb = b[i]
-		}
+		la, remA, hasA = nextDiffLine(remA, hasA)
+		lb, remB, hasB = nextDiffLine(remB, hasB)
 
 		if la == lb {
 			continue
@@ -534,7 +540,7 @@ func simpleLineDiff(before, after string, maxLines int) string {
 			break
 		}
 
-		fmt.Fprintf(&sb, "L%d - %s\nL%d + %s\n", i+1, la, i+1, lb)
+		fmt.Fprintf(&sb, "L%d - %s\nL%d + %s\n", lineNum, la, lineNum, lb)
 
 		emitted++
 	}
@@ -571,15 +577,15 @@ func mcpReadSnippet(root, file string, line, maxLines int) (string, error) {
 	}
 
 	content := string(data)
-	lines := strings.Split(content, "\n")
+	lt := parser.NewLineTable(content)
+	totalLines := len(lt)
 
 	startLine := 1
-	endLine := min(len(lines), maxLines)
+	endLine := min(totalLines, maxLines)
 
 	if line > 0 {
-		startLine = min(line, len(lines))
-		endLine = min(len(lines), startLine+maxLines-1)
-		lt := parser.NewLineTable(content)
+		startLine = min(line, totalLines)
+		endLine = min(totalLines, startLine+maxLines-1)
 
 		// Prefer the exact enclosing function body when available.
 		spans := parser.FunctionSpansOf(abs, content)
@@ -600,11 +606,12 @@ func mcpReadSnippet(root, file string, line, maxLines int) (string, error) {
 	var sb strings.Builder
 
 	for ln := startLine; ln <= endLine; ln++ {
-		fmt.Fprintf(&sb, "%4d: %s\n", ln, lines[ln-1])
+		text, _ := lt.Line(content, ln-1)
+		fmt.Fprintf(&sb, "%4d: %s\n", ln, text)
 	}
 
-	if endLine < len(lines) && line <= 0 {
-		fmt.Fprintf(&sb, "... (%d more lines)\n", len(lines)-endLine)
+	if endLine < totalLines && line <= 0 {
+		fmt.Fprintf(&sb, "... (%d more lines)\n", totalLines-endLine)
 	}
 
 	return sb.String(), nil

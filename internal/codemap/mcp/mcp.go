@@ -256,29 +256,127 @@ func send(enc *json.Encoder, writer *bufio.Writer, r *response) error {
 }
 
 func (s *Server) instructions() string {
-	text := "Read-only CFML workspace tools: find_unresolved_calls reports calls that do not " +
-		"resolve and explain_call says why one did or did not; find_references finds the uses " +
-		"of a component or function; get_outline lists a file's component header, properties " +
-		"and function signatures without reading the whole file; get_type_hierarchy shows " +
-		"supertypes and subtypes; lookup_docs queries embedded CFML tag/function docs; " +
-		"check_structure checks tag structure and duplicate arguments; resolve_route resolves " +
-		"configured framework routes; check_format previews formatting changes without writing."
+	offered := s.tools()
+	has := make(map[string]bool, len(offered))
+	allReadOnly := true
 
-	if s.Lint != nil {
-		text += " lint runs the linter over files or directories."
+	for _, t := range offered {
+		has[t.Name] = true
+		if ro, ok := t.Annotations["readOnlyHint"].(bool); !ok || !ro {
+			allReadOnly = false
+		}
 	}
 
-	if s.Store == nil {
-		return text + " No code map is loaded, so the structural tools (search_symbols, " +
-			"get_callers and the rest) are not offered: build one with " +
-			"`clif graph --db <file> <dir>` and start this server with --db <file>."
+	var clauses []string
+
+	if has["explore"] {
+		clauses = append(clauses, "explore returns symbol metadata, source snippets, and callers/callees in one call")
 	}
 
-	return text + " A structural map is loaded too: every function and file, and the calls, " +
-		"instantiations, inheritance and includes between them. Search for a symbol, then follow " +
-		"callers and callees rather than reading whole files. Unreachable code is kept and " +
-		"labelled, not dropped — check get_stats for how many call sites went unresolved before " +
-		"treating an empty caller list as proof of dead code."
+	switch {
+	case has["find_unresolved_calls"] && has["explain_call"]:
+		clauses = append(clauses, "find_unresolved_calls reports calls that do not resolve and explain_call says why one did or did not")
+	case has["find_unresolved_calls"]:
+		clauses = append(clauses, "find_unresolved_calls reports calls that do not resolve")
+	case has["explain_call"]:
+		clauses = append(clauses, "explain_call says why a call did or did not resolve")
+	}
+
+	workspaceClauses := []struct {
+		name   string
+		clause string
+	}{
+		{"find_references", "find_references finds the uses of a component or function"},
+		{"get_outline", "get_outline lists a file's component header, properties and function signatures without reading the whole file"},
+		{"get_type_hierarchy", "get_type_hierarchy shows supertypes and subtypes"},
+		{"lookup_docs", "lookup_docs queries embedded CFML tag/function docs"},
+		{"check_structure", "check_structure checks tag structure and duplicate arguments"},
+		{"resolve_route", "resolve_route resolves configured framework routes"},
+		{"check_format", "check_format previews formatting changes without writing"},
+		{"lint", "lint runs the linter over files or directories"},
+		{"debug", "debug attaches to a running CFML server to set breakpoints, step, and inspect or edit live variables (always detach when done)"},
+	}
+
+	for _, wc := range workspaceClauses {
+		if has[wc.name] {
+			clauses = append(clauses, wc.clause)
+		}
+	}
+
+	var parts []string
+
+	if len(clauses) > 0 {
+		prefix := "CFML workspace tools: "
+		if allReadOnly {
+			prefix = "Read-only CFML workspace tools: "
+		}
+
+		parts = append(parts, prefix+strings.Join(clauses, "; ")+".")
+	}
+
+	hasMapTool := false
+
+	for _, mt := range mapTools {
+		if has[mt.Name] {
+			hasMapTool = true
+
+			break
+		}
+	}
+
+	switch {
+	case s.Store != nil && hasMapTool:
+		lead := "A structural map is loaded: "
+		if len(parts) > 0 {
+			lead = "A structural map is loaded too: "
+		}
+
+		mapNote := lead + "every function and file, and the calls, " +
+			"instantiations, inheritance and includes between them."
+		if has["search_symbols"] && (has["get_callers"] || has["get_callees"]) {
+			mapNote += " Search for a symbol, then follow callers and callees rather than reading whole files."
+		}
+
+		if has["get_stats"] {
+			mapNote += " Unreachable code is kept and labelled, not dropped — check get_stats " +
+				"for how many call sites went unresolved before treating an empty caller list as proof of dead code."
+		}
+
+		parts = append(parts, mapNote)
+	case s.Store == nil:
+		if len(s.AllowedTools) == 0 {
+			parts = append(parts, "No code map is loaded, so the structural tools (search_symbols, "+
+				"get_callers and the rest) are not offered: build one with "+
+				"`clif graph --db <file> <dir>` and start this server with --db <file>.")
+		} else if allowedMap := s.allowedMapToolNames(); len(allowedMap) > 0 {
+			parts = append(parts, "No code map is loaded, so the allowed structural tools ("+
+				strings.Join(allowedMap, ", ")+") are not offered: build one with "+
+				"`clif graph --db <file> <dir>` and start this server with --db <file>.")
+		}
+	}
+
+	if len(parts) == 0 {
+		return "No CFML tools are enabled in this server configuration."
+	}
+
+	return strings.Join(parts, " ")
+}
+
+func (s *Server) allowedMapToolNames() []string {
+	allow := make(map[string]struct{}, len(s.AllowedTools))
+	for _, name := range s.AllowedTools {
+		allow[strings.ToLower(strings.TrimSpace(name))] = struct{}{}
+	}
+
+	var names []string
+
+	for _, mt := range mapTools {
+		if _, ok := allow[strings.ToLower(mt.Name)]; ok {
+			names = append(names, mt.Name)
+		}
+	}
+
+	return names
 }
 
 func (s *Server) dispatch(method string, params json.RawMessage) (any, *rpcError) {
