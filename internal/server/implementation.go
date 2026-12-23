@@ -12,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
+	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -331,8 +332,8 @@ func (s *Server) relatedSourcesFor(file string) func(name string) []string {
 func (s *Server) componentDeclRange(docURI uri.URI, file string) protocol.Range {
 	content, ok := s.getDocument(docURI)
 	if !ok {
-		if data, err := s.FS.ReadFile(file); err == nil {
-			content = string(data)
+		if text, err := vfs.ReadString(s.FS, file); err == nil {
+			content = text
 		}
 	}
 

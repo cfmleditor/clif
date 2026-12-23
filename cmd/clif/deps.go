@@ -109,12 +109,12 @@ func cmdDeps(args []string) {
 // the editor command answer with the same graph rather than each having their
 // own idea of what a dependency is.
 func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index) []graph.Edge {
-	content, err := vfs.ReadRegular(path)
+	content, err := (vfs.OS{}).ReadFileString(path)
 	if err != nil {
 		return nil
 	}
 
-	content, isText := cfpath.AsText(content)
+	content, isText := cfpath.AsTextString(content)
 	if !isText {
 		return nil
 	}
@@ -123,21 +123,21 @@ func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index) []gr
 
 	result := deps.BuildDocument(&deps.Document{
 		URI: string(uri.File(abs)),
-		PR:  resolver.ParseFile(abs, string(content), resolve.DepsSpec()),
+		PR:  resolver.ParseFile(abs, content, resolve.DepsSpec()),
 		Parse: func(fileURI uri.URI) *parser.ParseResult {
 			file := fileuri.From(string(fileURI))
 
-			data, err := vfs.ReadRegular(file)
+			text, err := (vfs.OS{}).ReadFileString(file)
 			if err != nil {
 				return nil
 			}
 
-			data, isText := cfpath.AsText(data)
+			text, isText := cfpath.AsTextString(text)
 			if !isText {
 				return nil
 			}
 
-			return resolver.ParseFile(file, string(data), resolve.DepsSpec())
+			return resolver.ParseFile(file, text, resolve.DepsSpec())
 		},
 		Index:    idx,
 		Resolver: resolver,

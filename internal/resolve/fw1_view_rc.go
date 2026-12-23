@@ -10,6 +10,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // An FW/1 view reads the rc its controller filled: views/<section>/<item>.cfm
@@ -181,12 +182,11 @@ func (r *Resolver) fw1Includers(app string) map[string][]string {
 	out := map[string][]string{}
 
 	for _, file := range cfpath.CollectCFML(r.fs(), []string{filepath.Join(app, "views")}) {
-		data, err := r.fs().ReadFile(file)
+		text, err := vfs.ReadString(r.fs(), file)
 		if err != nil {
 			continue
 		}
 
-		text := string(data)
 		if !mentions(text, "view") {
 			continue
 		}

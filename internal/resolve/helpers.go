@@ -9,6 +9,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // ColdBox mixes helper templates into every handler, view, layout and
@@ -334,20 +335,20 @@ func (r *Resolver) presideHelpers(system string) []string {
 // helpersIn reads the templates configFile's applicationHelper setting names,
 // a module's when module is set, each relative to base.
 func (r *Resolver) helpersIn(configFile string, module bool, base string) []string {
-	data, err := r.fs().ReadFile(configFile)
+	text, err := vfs.ReadString(r.fs(), configFile)
 	if err != nil {
 		return nil
 	}
 
 	// Both settings this is asked for hold the word, and most config files do
 	// not: asking first skips reading the whole file's code.
-	if !mentions(string(data), "applicationHelper") {
+	if !mentions(text, "applicationHelper") {
 		return nil
 	}
 
 	var out []string
 
-	for _, lit := range helperSetting(string(data), module) {
+	for _, lit := range helperSetting(text, module) {
 		rel := strings.TrimSpace(lit)
 		if rel == "" || strings.Contains(rel, "#") {
 			continue
@@ -370,18 +371,18 @@ func (r *Resolver) helpersIn(configFile string, module bool, base string) []stri
 // offered to handlers as well: over-accepting a call there costs a finding
 // rather than inventing one.
 func (r *Resolver) includedUDFs(moduleConfig string) []string {
-	data, err := r.fs().ReadFile(moduleConfig)
+	text, err := vfs.ReadString(r.fs(), moduleConfig)
 	if err != nil {
 		return nil
 	}
 
-	if !mentions(string(data), "includeUDF") {
+	if !mentions(text, "includeUDF") {
 		return nil
 	}
 
 	var out []string
 
-	for _, rel := range includedUDFPaths(r.plainParseOf(moduleConfig, string(data))) {
+	for _, rel := range includedUDFPaths(r.plainParseOf(moduleConfig, text)) {
 		if filepath.Ext(rel) == "" {
 			rel += ".cfm"
 		}

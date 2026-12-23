@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+	"unsafe"
 
 	"go.lsp.dev/protocol"
 
@@ -139,7 +141,7 @@ func (n *NativeRunner) Registry() *Registry {
 // that lints it, and let go with it: read all first, a workspace's whole source
 // was held until the last file was done.
 func (n *NativeRunner) Lint(ctx context.Context, files []string) (*report.Run, error) {
-	return n.lintAll(ctx, len(files),
+	return n.lintAll(ctx, len(files), true,
 		func(i int) string { return files[i] },
 		func(i int) ([]byte, error) { return vfs.ReadRegular(files[i]) })
 }
@@ -183,14 +185,15 @@ func notSource(content []byte) bool {
 // LintContent runs native rules over in-memory sources in parallel across
 // available CPU cores, returning deterministically sorted findings.
 func (n *NativeRunner) LintContent(ctx context.Context, sources []report.Source) (*report.Run, error) {
-	return n.lintAll(ctx, len(sources),
+	return n.lintAll(ctx, len(sources), false,
 		func(i int) string { return sources[i].Path },
 		func(i int) ([]byte, error) { return sources[i].Content, nil })
 }
 
 // lintAll lints count files, asking read for one's content only where it is to
-// be linted.
-func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) string, read func(int) ([]byte, error)) (*report.Run, error) {
+// be linted. ownedBytes is true when read returns freshly allocated slices
+// nobody else retains (e.g. vfs.ReadRegular), allowing zero-copy string views.
+func (n *NativeRunner) lintAll(ctx context.Context, count int, ownedBytes bool, path func(int) string, read func(int) ([]byte, error)) (*report.Run, error) {
 	run := &report.Run{Version: n.version}
 	if count == 0 {
 		return run, nil
@@ -272,7 +275,7 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, path func(int) st
 					continue
 				}
 
-				issues, pf, lines := n.lintFile(file, raw, rc, rules, res, csrfCache)
+				issues, pf, lines := n.lintFile(file, raw, ownedBytes, rc, rules, res, csrfCache)
 
 				mu.Lock()
 				run.TotalFiles++
@@ -391,10 +394,11 @@ type pendingLintFile struct {
 // lintFile is lintOne and the file's line count. What a rule raises is
 // recovered rule by rule; this recovers what the file's reading does around
 // them.
-func (n *NativeRunner) lintFile(file string, raw []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver, csrfCache *sync.Map) (issues []report.RunIssue, pf *pendingLintFile, lines int) {
+func (n *NativeRunner) lintFile(file string, raw []byte, ownedBytes bool, rc *RCConfig, rules []Rule, res *resolve.Resolver, csrfCache *sync.Map) (issues []report.RunIssue, pf *pendingLintFile, lines int) {
 	p := recovering("lint panic", file, func() {
 		content := normalizeLineBreaks(raw)
-		issues, pf = n.lintOne(file, content, rc, rules, res, csrfCache)
+		owned := ownedBytes || (len(content) > 0 && (len(raw) == 0 || &content[0] != &raw[0]))
+		issues, pf = n.lintOne(file, content, owned, rc, rules, res, csrfCache)
 		lines = countLines(content)
 	})
 	if p != nil {
@@ -404,7 +408,7 @@ func (n *NativeRunner) lintFile(file string, raw []byte, rc *RCConfig, rules []R
 	return issues, pf, lines
 }
 
-func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, rules []Rule, res *resolve.Resolver, csrfCache *sync.Map) ([]report.RunIssue, *pendingLintFile) {
+func (n *NativeRunner) lintOne(filePath string, content []byte, owned bool, rc *RCConfig, rules []Rule, res *resolve.Resolver, csrfCache *sync.Map) ([]report.RunIssue, *pendingLintFile) {
 	fc := &FileContext{
 		Path:            filePath,
 		Content:         content,
@@ -415,9 +419,13 @@ func (n *NativeRunner) lintOne(filePath string, content []byte, rc *RCConfig, ru
 		deferPending:    true,
 		csrfGlobalCache: csrfCache,
 	}
+	if owned && len(content) > 0 {
+		fc.text = unsafe.String(&content[0], len(content)) //nolint:gosec // audited: content is owned by lintOne and never mutated
+	}
+
 	defer fc.Close()
 
-	suppressions := ParseFileSuppressions(filePath, string(content))
+	suppressions := ParseFileSuppressions(filePath, fc.Text())
 	fc.suppressions = suppressions
 	fc.noSuppress = n.noSuppress
 	fc.ranRules = make(map[string]bool, len(rules))
@@ -641,19 +649,14 @@ func normalizeLineBreaks(content []byte) []byte {
 	return lex.NormalizeLineBreaksBytes(content)
 }
 
+var newlineByte = []byte{'\n'}
+
 func countLines(content []byte) int {
 	if len(content) == 0 {
 		return 0
 	}
 
-	n := 1
-
-	for _, b := range content {
-		if b == '\n' {
-			n++
-		}
-	}
-
+	n := bytes.Count(content, newlineByte) + 1
 	if content[len(content)-1] == '\n' {
 		n--
 	}

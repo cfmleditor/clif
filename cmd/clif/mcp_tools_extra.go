@@ -46,12 +46,12 @@ func mcpOutline(root, file string) (any, error) {
 
 	abs := absList[0]
 
-	data, err := vfs.ReadRegular(abs)
+	text, err := (vfs.OS{}).ReadFileString(abs)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", file, err)
 	}
 
-	pr := parser.Parse(uri.File(abs), string(data))
+	pr := parser.Parse(uri.File(abs), text)
 
 	props := make([]outlineProp, 0, len(pr.PropertySymbols()))
 	for _, p := range pr.PropertySymbols() {
@@ -126,12 +126,12 @@ func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
 		return nil, err
 	}
 
-	data, err := vfs.ReadRegular(abs)
+	text, err := (vfs.OS{}).ReadFileString(abs)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", file, err)
 	}
 
-	pr := parser.Parse(uri.File(abs), string(data))
+	pr := parser.Parse(uri.File(abs), text)
 	compName := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
 
 	// Walk supertype chain with cycle guard.
@@ -157,8 +157,8 @@ func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
 
 		parentExtends, _ := env.resolver.Index.ExtendsForFile(uri.File(parentPath))
 		if parentExtends == "" {
-			if pdata, rerr := vfs.ReadRegular(parentPath); rerr == nil {
-				parentExtends = parser.Parse(uri.File(parentPath), string(pdata)).Extends
+			if ptext, rerr := (vfs.OS{}).ReadFileString(parentPath); rerr == nil {
+				parentExtends = parser.Parse(uri.File(parentPath), ptext).Extends
 			}
 		}
 
@@ -331,12 +331,11 @@ func mcpCheckStructure(root string, paths []string, limit int) (any, error) {
 	var problems []structureProblem
 
 	for _, f := range files {
-		data, rerr := vfs.ReadRegular(f)
+		content, rerr := (vfs.OS{}).ReadFileString(f)
 		if rerr != nil {
 			continue
 		}
 
-		content := string(data)
 		lines := parser.NewLineTable(content)
 
 		for _, p := range parser.TagProblems(content) {
@@ -571,12 +570,11 @@ func mcpReadSnippet(root, file string, line, maxLines int) (string, error) {
 		return "", err
 	}
 
-	data, err := vfs.ReadRegular(abs)
+	content, err := (vfs.OS{}).ReadFileString(abs)
 	if err != nil {
 		return "", err
 	}
 
-	content := string(data)
 	lt := parser.NewLineTable(content)
 	totalLines := len(lt)
 

@@ -319,7 +319,9 @@ func (fc *FileContext) functionBodies() *spanIndex {
 // Text returns Content as a string, cached once per file.
 func (fc *FileContext) Text() string {
 	fc.textOnce.Do(func() {
-		fc.text = string(fc.Content)
+		if fc.text == "" && len(fc.Content) > 0 {
+			fc.text = string(fc.Content)
+		}
 	})
 
 	return fc.text

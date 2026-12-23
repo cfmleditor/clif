@@ -7,6 +7,7 @@ import (
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // muraAdminBase assumes standard admin views/layouts are rendered by their
@@ -65,7 +66,7 @@ func (r *Resolver) muraAdminOwner(root string) string {
 
 	framework := filepath.Join(root, "framework.cfc")
 
-	source, err := tracked.ReadFile(framework)
+	source, err := vfs.ReadString(tracked, framework)
 	if err != nil {
 		return ""
 	}
@@ -77,7 +78,7 @@ func (r *Resolver) muraAdminOwner(root string) string {
 		}
 	}
 
-	code := muraRendererSource(string(source))
+	code := muraRendererSource(source)
 	spans := parser.FunctionSpansOf(framework, code)
 
 	for _, method := range []string{"view", "layout"} {
