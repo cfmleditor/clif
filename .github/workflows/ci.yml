@@ -97,20 +97,20 @@ jobs:
       - name: Folding scan work
         run: go test -short -tags passcount -run '^TestFoldingUnterminatedTagsBoundsQuoteSearch$' ./internal/parser/
 
-  # Releases are built for Windows and macOS (release.yml), but until this job
-  # nothing ran the tests there: platform code (the Windows file lock, Windows
-  # paths in the debugger's remote mapping, the daemon's socket, config
-  # ownership checks that apply on unix only) was tested on Linux alone.
+  # Releases are built for Windows and macOS (release.yml), so platform code
+  # (the Windows file lock, Windows paths in the debugger's remote mapping, the
+  # daemon's socket, config ownership checks that apply on unix only) needs
+  # non-Linux coverage. macOS tests run in .github/workflows/macos.yml (nightly
+  # + manual) while GitHub's hosted macOS arm64 pool is capacity-constrained
+  # and routinely cancels queued jobs after 15 minutes with zero steps; restore
+  # macos-15 to this matrix once hosted macOS capacity recovers.
   test-other-os:
     name: Test (${{ matrix.os }})
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # macos-15 (Apple Silicon) instead of macos-latest (macos-26-arm64),
-        # which has frequently been cancelled in GitHub's runner queue after
-        # 15 minutes before starting a step.
-        os: [windows-latest, macos-15]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       # The tree-sitter grammar is C: CGO is required. The Windows runners
