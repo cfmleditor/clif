@@ -82,22 +82,6 @@ jobs:
             cc: x86_64-w64-mingw32-gcc
             cxx: x86_64-w64-mingw32-g++
 
-          # darwin builds on macOS. CGO there links libresolv and the
-          # CoreFoundation and Security frameworks, which only the real Apple
-          # SDK provides, so cross-compiling from Linux (with zig, as releases
-          # once did) failed at the link step every release.
-          - goos: darwin
-            goarch: arm64
-            runner: macos-latest
-
-          # The macOS SDK is universal, so the x86_64 slice cross-compiles on
-          # an arm64 runner with nothing more than an -arch flag.
-          - goos: darwin
-            goarch: amd64
-            runner: macos-latest
-            cc: clang -arch x86_64
-            cxx: clang++ -arch x86_64
-
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,10 +178,7 @@ jobs:
               (cd "$dir" && zip -q "${GITHUB_WORKSPACE}/${base}.zip" "${name}.exe")
               tar czf "${base}.tar.gz" -C "$dir" "${name}.exe"
             else
-              # macOS bsdtar otherwise stores AppleDouble "._" resource-fork
-              # entries alongside the binary, which show up when the tarball is
-              # unpacked anywhere else.
-              COPYFILE_DISABLE=1 tar czf "${base}.tar.gz" -C "$dir" "${name}"
+              tar czf "${base}.tar.gz" -C "$dir" "${name}"
             fi
           done
 
@@ -214,9 +195,80 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # darwin builds on macOS. CGO there links libresolv and the CoreFoundation
+  # and Security frameworks, which only the real Apple SDK provides, so
+  # cross-compiling from Linux (with zig, as releases once did) failed at the
+  # link step every release.
+  #
+  # Both arm64 (native) and amd64 (universal SDK with -arch x86_64) are built
+  # on one macOS runner rather than two matrix jobs, halving exposure to
+  # GitHub's hosted macOS runner queue capacity constraints.
+  build-darwin:
+    needs: docs
+    name: Build darwin (arm64 + amd64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build, verify, and package darwin/arm64 and darwin/amd64
+        env:
+          GOOS: darwin
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(cat VERSION 2>/dev/null || echo 0.0.0)-dev+${GITHUB_SHA::7}"
+          fi
+
+          for goarch in arm64 amd64; do
+            echo "Building darwin/${goarch} version ${VERSION}"
+            rm -rf clif legacy
+
+            if [ "${goarch}" = "amd64" ]; then
+              export CC="clang -arch x86_64"
+              export CXX="clang++ -arch x86_64"
+            else
+              unset CC CXX
+            fi
+
+            GOARCH="${goarch}" go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+              -o clif ./cmd/clif
+
+            file clif
+            go version -m clif | grep -E "GOARCH=${goarch}$"
+
+            platform="darwin-${goarch}"
+            mkdir -p legacy
+            cp clif legacy/cfmleditor-lsp
+
+            # macOS bsdtar otherwise stores AppleDouble "._" resource-fork
+            # entries alongside the binary, which show up when the tarball is
+            # unpacked anywhere else.
+            COPYFILE_DISABLE=1 tar czf "clif-${platform}.tar.gz" -C . clif
+            COPYFILE_DISABLE=1 tar czf "cfmleditor-lsp-${platform}.tar.gz" -C legacy cfmleditor-lsp
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-darwin
+          path: |
+            clif-darwin-*.tar.gz
+            cfmleditor-lsp-darwin-*.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: build
+    needs: [build, build-darwin]
     # Only a tag produces a release; a manual run stops after building.
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest

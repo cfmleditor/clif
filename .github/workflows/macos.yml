@@ -1,0 +1,56 @@
+name: macOS
+
+# Runs the macOS test suite nightly and on demand rather than on every PR and
+# push to main, while GitHub's hosted macOS arm64 runner pool is under capacity
+# constraints and frequently cancels queued jobs after 15 minutes with zero
+# steps ("The job was not acquired by Runner of type hosted even after multiple
+# attempts"). Restore macos-15 to test-other-os in ci.yml once hosted macOS
+# capacity recovers.
+on:
+  schedule:
+    # Daily at 07:17 UTC (off-peak).
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-macos:
+    name: Test (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Locate the Go build cache
+        id: go-build-cache
+        run: echo "path=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go build artifacts for this job
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-build-cache.outputs.path }}
+          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -short ./...
