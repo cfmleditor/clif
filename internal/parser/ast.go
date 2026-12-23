@@ -5,6 +5,7 @@ import (
 	"hash/maphash"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -1137,17 +1138,57 @@ func indexFoldFrom(s, substr string, from int) int { return lex.IndexFoldFrom(s,
 
 func isASCII(s string) bool { return lex.IsASCII(s) }
 
+type placeholderTokens struct {
+	plain string
+	lower string
+	upper string
+}
+
+var smallPlaceholders = [...]placeholderTokens{
+	1: {"$1", "${1:lower}", "${1:upper}"},
+	2: {"$2", "${2:lower}", "${2:upper}"},
+	3: {"$3", "${3:lower}", "${3:upper}"},
+	4: {"$4", "${4:lower}", "${4:upper}"},
+	5: {"$5", "${5:lower}", "${5:upper}"},
+	6: {"$6", "${6:lower}", "${6:upper}"},
+	7: {"$7", "${7:lower}", "${7:upper}"},
+	8: {"$8", "${8:lower}", "${8:upper}"},
+	9: {"$9", "${9:lower}", "${9:upper}"},
+}
+
 // substitutePlaceholder replaces $N and its case-folded ${N:lower}/${N:upper} variants in
 // result with captured. The case-folded forms let a resolver normalize a captured call-site
 // value — typically written in whatever case the caller used — to match a lowercase (or
 // uppercase) file/package naming convention, e.g. `resolve: "packages.acme.${1:lower}"` for
 // `match: "get$1()"` turns `getToolkit()` into `packages.acme.toolkit`.
 func substitutePlaceholder(result string, n int, captured string) string {
-	result = strings.ReplaceAll(result, fmt.Sprintf("${%d:lower}", n), strings.ToLower(captured))
-	result = strings.ReplaceAll(result, fmt.Sprintf("${%d:upper}", n), strings.ToUpper(captured))
-	result = strings.ReplaceAll(result, fmt.Sprintf("$%d", n), captured)
+	if strings.IndexByte(result, '$') < 0 {
+		return result
+	}
 
-	return result
+	var toks placeholderTokens
+	if n >= 1 && n < len(smallPlaceholders) {
+		toks = smallPlaceholders[n]
+	} else {
+		num := strconv.Itoa(n)
+		toks = placeholderTokens{
+			plain: "$" + num,
+			lower: "${" + num + ":lower}",
+			upper: "${" + num + ":upper}",
+		}
+	}
+
+	if strings.Contains(result, "${") {
+		if strings.Contains(result, toks.lower) {
+			result = strings.ReplaceAll(result, toks.lower, strings.ToLower(captured))
+		}
+
+		if strings.Contains(result, toks.upper) {
+			result = strings.ReplaceAll(result, toks.upper, strings.ToUpper(captured))
+		}
+	}
+
+	return strings.ReplaceAll(result, toks.plain, captured)
 }
 
 func matchResolverWithCache(expr string, r *Resolver) string {
@@ -1207,6 +1248,79 @@ func filledResolve(template string, captures []string) string {
 	return result
 }
 
+func foldNormQuoteASCII(b byte) byte {
+	if b == '"' {
+		return '\''
+	}
+
+	return lex.LowerASCII(b)
+}
+
+// equalFoldNormQuotes reports whether a equals normB case-insensitively with
+// '"' treated as '\” (normB must already have '"' normalized to '\”).
+func equalFoldNormQuotes(a, normB string) bool {
+	if strings.IndexByte(a, '"') < 0 {
+		return strings.EqualFold(a, normB)
+	}
+
+	if len(a) == len(normB) && isASCII(a) && isASCII(normB) {
+		for i := range len(a) {
+			if foldNormQuoteASCII(a[i]) != lex.LowerASCII(normB[i]) {
+				return false
+			}
+		}
+
+		return true
+	}
+
+	return strings.EqualFold(strings.ReplaceAll(a, `"`, `'`), normB)
+}
+
+// indexFoldNormQuotes returns the first index of normSub in s, matching
+// case-insensitively with '"' treated as '\” (normSub must already have '"'
+// normalized to '\”).
+func indexFoldNormQuotes(s, normSub string) int {
+	if strings.IndexByte(s, '"') < 0 {
+		return indexFold(s, normSub)
+	}
+
+	if normSub == "" {
+		return 0
+	}
+
+	if isASCII(normSub) {
+		limit := len(s) - len(normSub)
+		if limit < 0 {
+			return -1
+		}
+
+		first := lex.LowerASCII(normSub[0])
+		for i := 0; i <= limit; i++ {
+			if foldNormQuoteASCII(s[i]) != first {
+				continue
+			}
+
+			matched := true
+
+			for j := 1; j < len(normSub); j++ {
+				if foldNormQuoteASCII(s[i+j]) != lex.LowerASCII(normSub[j]) {
+					matched = false
+
+					break
+				}
+			}
+
+			if matched {
+				return i
+			}
+		}
+
+		return -1
+	}
+
+	return indexFold(strings.ReplaceAll(s, `"`, `'`), normSub)
+}
+
 // simpleMatch handles patterns with $1 placeholder or exact match using string ops only.
 // Quote characters (" and ') in the pattern match either quote type in the expression.
 func simpleMatch(expr string, r *Resolver) string {
@@ -1242,8 +1356,7 @@ func simpleMatch(expr string, r *Resolver) string {
 		return ""
 	}
 
-	exprPrefix := strings.ReplaceAll(expr[:len(prefix)], `"`, `'`)
-	if !strings.EqualFold(exprPrefix, normPrefix) {
+	if !equalFoldNormQuotes(expr[:len(prefix)], normPrefix) {
 		return ""
 	}
 
@@ -1252,9 +1365,8 @@ func simpleMatch(expr string, r *Resolver) string {
 	if normSuffix != "" {
 		// Find first occurrence of suffix after prefix (not last)
 		rest := expr[len(prefix):]
-		normRest := strings.ReplaceAll(rest, `"`, `'`)
 
-		suffixIdx := indexFold(normRest, normSuffix)
+		suffixIdx := indexFoldNormQuotes(rest, normSuffix)
 		if suffixIdx < 0 {
 			return ""
 		}
