@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.9.9]
+
+### Performance
+
+- **Zero-copy file reads across indexing, linting, resolution, code maps, and LSP handlers.** `openDocFS`, `discoveryFS`, `vfs.ReadString`, `codemap`, native `lint`, `resolve`, `server`, and CLI commands now reuse owned buffers and string views instead of copying `[]byte` to `string` on every read. Peak RSS dropped by ~9.7% on Lucee lint (`603 MB` to `545 MB`) and up to 6% on ColdBox/ContentBox code maps, with 100% finding and graph parity across the 8-project CFML corpus.
+- **Hot-path line splitting and copy elimination across parser, formatter, linter, resolver, and LSP.** Replaced repeated `strings.Split(..., "\n")` allocations with `LineTable.Line`, `ParseResult.LineText`, `strings.SplitSeq`, and `strings.Cut` streaming across quick fixes, inline values, diagnostics, suppressions, routes, references, cross-file rename, formatter, and framework docs. Code-map builds on large-file projects like Galaxie-Blog are ~30% faster (`1.47s` to `1.02s`).
+- **Zero-allocation resolver pattern matching and faster lint rule evaluation.** `substitutePlaceholder` and `simpleMatch` avoid `fmt.Sprintf` and quote-normalization copies (`BenchmarkResolverSetResolve`: `1,077 ns` to `874 ns`, `1` to `0 allocs/op`). Native lint caches compiled `allowLineTemplate` expressions, avoids duplicate `string(content)` copies during suppression parsing, and eliminates redundant case folding (`BenchmarkNativeLintWithFindings`: `-154 allocs/op`, `-8.2%`).
+
+### Fixed
+
+- **`clif mcp --tools` instructions match the advertised tool allowlist (#721).** The MCP `initialize` instructions are now derived from the registered/allowed tool set instead of advertising filtered-out tools.
+- **Daemon, workspace, and queryparam cache hardening.** Tightened lifecycle cleanup and cache bounds in daemon serving, workspace indexing, and queryparam rule caches.
+- **Homebrew formula packaging under `pipefail`.** Avoided `tar` `SIGPIPE` when reading `go.mod` from source archives during automated Homebrew releases.
+
 ## [0.9.8]
 
 ### Deprecated
