@@ -2,9 +2,10 @@ package unresolved
 
 import (
 	"path/filepath"
-	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint"
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 )
@@ -42,14 +43,14 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 			return nil
 		}
 
-		lines := strings.Split(text, "\n")
+		lineTab := parser.NewLineTable(text)
 		out := make([]lint.UnresolvedFinding, 0, len(calls)+len(open))
 
 		for i := range calls {
 			c := &calls[i]
 			out = append(out, lint.UnresolvedFinding{
 				Line:     int(c.Line) + 1,
-				Column:   callColumn(lines, c),
+				Column:   callColumn(lineTab, text, c),
 				Message:  c.CallText() + " (" + c.Explanation() + ")",
 				Function: c.Caller,
 			})
@@ -60,7 +61,7 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 			c := &p.entry
 			out = append(out, lint.UnresolvedFinding{
 				Line:     int(c.Line) + 1,
-				Column:   callColumn(lines, c),
+				Column:   callColumn(lineTab, text, c),
 				Message:  c.CallText() + " (" + c.Explanation() + ")",
 				Function: c.Caller,
 				Pending: func() bool {
@@ -77,22 +78,26 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 
 // callColumn is the 1-based column of the method c calls on its line, or 1
 // when the line does not name it (a missing base's entry, say).
-func callColumn(lines []string, c *Call) int {
-	if int(c.Line) >= len(lines) || c.Function == "" {
+func callColumn(lineTab parser.LineTable, text string, c *Call) int {
+	if c.Function == "" {
 		return 1
 	}
 
-	line := strings.ToLower(lines[c.Line])
+	line, ok := lineTab.Line(text, int(c.Line))
+	if !ok {
+		return 1
+	}
+
 	from := 0
 
 	if c.Variable != "" {
-		if at := strings.Index(line, strings.ToLower(c.Variable)); at >= 0 {
+		if at := lex.IndexFold(line, c.Variable); at >= 0 {
 			from = at + len(c.Variable)
 		}
 	}
 
-	if at := strings.Index(line[from:], strings.ToLower(c.Function)); at >= 0 {
-		return from + at + 1
+	if at := lex.IndexFoldFrom(line, c.Function, from); at >= 0 {
+		return at + 1
 	}
 
 	return 1

@@ -107,6 +107,27 @@ func (t LineTable) Start(n int) (int, bool) {
 	return int(t[n]), true
 }
 
+// Line returns 0-based line n of text without its trailing '\n', matching
+// strings.Split(text, "\n")[n] without allocating a slice of all lines.
+func (t LineTable) Line(text string, n int) (string, bool) {
+	if n < 0 || n >= len(t) {
+		return "", false
+	}
+
+	start := int(t[n])
+
+	end := len(text)
+	if n+1 < len(t) {
+		end = int(t[n+1]) - 1
+	}
+
+	if start > end || end > len(text) {
+		return "", false
+	}
+
+	return text[start:end], true
+}
+
 // Span is the byte range of 0-based lines startLine through endLine of a text
 // size bytes long: start is where startLine begins and end is just past
 // endLine's newline, or size when endLine is the last line or beyond it. A

@@ -90,21 +90,22 @@ func computeInlineValues(
 		return nil
 	}
 
-	lines := strings.Split(content, "\n")
+	regions, starts := parser.ClassifyRegionsIdx(content)
+	if starts == nil {
+		starts = parser.NewLineTable(content)
+	}
 
 	if startLine < 0 {
 		startLine = 0
 	}
 
-	if endLine >= len(lines) {
-		endLine = len(lines) - 1
+	if endLine >= starts.Lines() {
+		endLine = starts.Lines() - 1
 	}
 
 	if startLine > endLine {
 		return nil
 	}
-
-	regions, starts := parser.ClassifyRegionsIdx(content)
 
 	var out []protocol.InlineValue
 
@@ -115,9 +116,14 @@ func computeInlineValues(
 			return
 		}
 
+		lineText, ok := starts.Line(content, lineIdx)
+		if !ok {
+			return
+		}
+
 		if hasStopped && lineIdx == int(ctx.StoppedLocation.End.Line) &&
 			ctx.StoppedLocation.End.Character > 0 &&
-			conv.Uint32(lex.UTF16Len(lines[lineIdx][:colStart])) >= ctx.StoppedLocation.End.Character {
+			conv.Uint32(lex.UTF16Len(lineText[:colStart])) >= ctx.StoppedLocation.End.Character {
 			return
 		}
 
@@ -141,11 +147,11 @@ func computeInlineValues(
 		r := protocol.Range{
 			Start: protocol.Position{
 				Line:      conv.Uint32(lineIdx),
-				Character: conv.Uint32(lex.UTF16Len(lines[lineIdx][:colStart])),
+				Character: conv.Uint32(lex.UTF16Len(lineText[:colStart])),
 			},
 			End: protocol.Position{
 				Line:      conv.Uint32(lineIdx),
-				Character: conv.Uint32(lex.UTF16Len(lines[lineIdx][:colEnd])),
+				Character: conv.Uint32(lex.UTF16Len(lineText[:colEnd])),
 			},
 		}
 
@@ -165,16 +171,9 @@ func computeInlineValues(
 	}
 
 	for _, reg := range regions {
-		regLines := strings.Split(reg.Text, "\n")
-
-		regEnd := reg.StartLine + len(regLines) - 1
+		regEnd := reg.StartLine + strings.Count(reg.Text, "\n")
 		if regEnd < startLine || reg.StartLine > endLine {
 			continue
-		}
-
-		// A region can end before the line does, e.g. two inline script blocks.
-		if starts == nil && reg.Offset != 0 {
-			starts = parser.NewLineTable(content)
 		}
 
 		lineOffset, _ := starts.Start(reg.StartLine)
