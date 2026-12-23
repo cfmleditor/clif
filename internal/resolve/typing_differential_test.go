@@ -93,7 +93,10 @@ func TestReceiverTypingAgreesWithTheLineReader(t *testing.T) {
 
 				for _, d := range diffs {
 					classes[d.Check+" / "+d.Class]++
-					_ = enc.Encode(d)
+
+					if err := enc.Encode(d); err != nil {
+						t.Errorf("encode diff: %v", err)
+					}
 				}
 				mu.Unlock()
 			}

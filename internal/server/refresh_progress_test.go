@@ -45,7 +45,10 @@ func (c *recordConn) Notify(_ context.Context, method string, params any) error 
 		return nil
 	}
 
-	b, _ := json.Marshal(params)
+	b, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
 
 	var p struct {
 		Value struct {

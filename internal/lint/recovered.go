@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -46,8 +47,16 @@ func pluginError(filePath, what string, panicked any) report.RunIssue {
 		}},
 	}
 
-	// Strings and numbers only, which always marshal.
-	raw, _ := json.Marshal(issue)
+	raw, err := json.Marshal(issue)
+	if err != nil {
+		issue.Message = strings.ToValidUTF8(issue.Message, "\uFFFD")
+		issue.Locations[0].File = strings.ToValidUTF8(issue.Locations[0].File, "\uFFFD")
+		issue.Locations[0].FileName = strings.ToValidUTF8(issue.Locations[0].FileName, "\uFFFD")
+
+		if b, retryErr := json.Marshal(issue); retryErr == nil {
+			raw = b
+		}
+	}
 
 	return report.RunIssue{Issue: issue, Raw: raw}
 }

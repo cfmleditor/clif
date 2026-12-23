@@ -228,7 +228,11 @@ func lspAnyArgs(args ...any) []protocol.LSPAny {
 	out := make([]protocol.LSPAny, len(args))
 
 	for i, a := range args {
-		b, _ := json.Marshal(a)
+		b, err := json.Marshal(a)
+		if err != nil {
+			b = []byte("null")
+		}
+
 		out[i] = protocol.LSPAny(b)
 	}
 

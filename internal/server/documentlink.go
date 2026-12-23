@@ -61,10 +61,15 @@ func (s *Server) handleDocumentLink(_ context.Context, rawParams []byte) (any, e
 
 	for _, dl := range docLinks {
 		tip := dl.Path
-		data, _ := json.Marshal(map[string]string{
+
+		data, err := json.Marshal(map[string]string{
 			"path": dl.Path,
 			"uri":  string(params.TextDocument.URI),
 		})
+		if err != nil {
+			continue
+		}
+
 		links = append(links, protocol.DocumentLink{
 			Range: protocol.Range{
 				Start: protocol.Position{Line: dl.Line, Character: cols.col(dl.Line, dl.Start)},

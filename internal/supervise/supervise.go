@@ -544,9 +544,15 @@ func (s *supervisor) takeSnapshot() []jsonrpc2.Message {
 
 	for _, u := range s.order {
 		d := s.docs[u]
-		params, _ := json.Marshal(map[string]any{"textDocument": map[string]any{
+
+		params, err := json.Marshal(map[string]any{"textDocument": map[string]any{
 			"uri": u, "languageId": d.languageID, "version": d.version, "text": d.text,
 		}})
+		if err != nil {
+			s.logf("marshal didOpen replay for %s: %v", u, err)
+
+			continue
+		}
 
 		out = append(out, jsonrpc2.NewNotification(protocol.MethodTextDocumentDidOpen, params))
 	}
@@ -594,7 +600,13 @@ func (s *supervisor) failPending(ctx context.Context) {
 }
 
 func (s *supervisor) notify(ctx context.Context, kind protocol.MessageType, message string) {
-	params, _ := json.Marshal(map[string]any{"type": kind, "message": message})
+	params, err := json.Marshal(map[string]any{"type": kind, "message": message})
+	if err != nil {
+		s.logf("marshal showMessage notification: %v", err)
+
+		return
+	}
+
 	_, _ = s.opts.Editor.Write(ctx, jsonrpc2.NewNotification(protocol.MethodWindowShowMessage, params))
 }
 
