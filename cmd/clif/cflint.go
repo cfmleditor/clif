@@ -351,7 +351,7 @@ func cmdCFLint(args []string) {
 
 	sel := selectCFLintFiles(&fl, dir, roots, scanRoots)
 
-	if err := cflint.CheckConfigs(sel.files); err != nil {
+	if err := lint.CheckConfigs(sel.files); err != nil {
 		cflintFailf("%v\n", err)
 	}
 

@@ -1,4 +1,4 @@
-package cflint
+package lint
 
 import (
 	"os"
