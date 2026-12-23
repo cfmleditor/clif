@@ -548,27 +548,59 @@ func (f *Formatter) formatRawTextElement(n *sitter.Node) {
 	f.write("\n")
 }
 
+// trimBlankEdgeLines strips leading and trailing blank lines from s without
+// splitting it into a slice, returning false if all lines are blank.
+func trimBlankEdgeLines(s string) (string, bool) {
+	for {
+		line, rest, hasNL := strings.Cut(s, "\n")
+		if trimSpace(line) != "" {
+			break
+		}
+
+		if !hasNL {
+			return "", false
+		}
+
+		s = rest
+	}
+
+	for {
+		nl := strings.LastIndexByte(s, '\n')
+		if nl < 0 {
+			if trimSpace(s) == "" {
+				return "", false
+			}
+
+			break
+		}
+
+		if trimSpace(s[nl+1:]) != "" {
+			break
+		}
+
+		s = s[:nl]
+	}
+
+	return s, true
+}
+
 // reindentRawText strips the common leading whitespace from every non-blank
 // line of raw <script>/<style> content and re-applies indent, preserving the
 // relative indentation within the block. The returned text always ends in a
 // newline.
 func reindentRawText(raw, indent string) string {
-	lines := strings.Split(raw, "\n")
-
-	// Drop leading and trailing blank lines.
-	for len(lines) > 0 && trimSpace(lines[0]) == "" {
-		lines = lines[1:]
+	trimmed, ok := trimBlankEdgeLines(raw)
+	if !ok {
+		return ""
 	}
 
-	for len(lines) > 0 && trimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-
-	common := commonLeadingWhitespace(lines)
+	common := commonLeadingWhitespace(trimmed)
 
 	var b strings.Builder
 
-	for _, line := range lines {
+	b.Grow(len(trimmed))
+
+	for line := range strings.SplitSeq(trimmed, "\n") {
 		if trimSpace(line) == "" {
 			b.WriteString("\n")
 
@@ -584,12 +616,12 @@ func reindentRawText(raw, indent string) string {
 }
 
 // commonLeadingWhitespace returns the longest whitespace prefix shared by every
-// non-blank line.
-func commonLeadingWhitespace(lines []string) string {
+// non-blank line in s.
+func commonLeadingWhitespace(s string) string {
 	common := ""
 	first := true
 
-	for _, line := range lines {
+	for line := range strings.SplitSeq(s, "\n") {
 		if trimSpace(line) == "" {
 			continue
 		}

@@ -98,27 +98,43 @@ func DocAt(path string, line uint32) (*Doc, bool) {
 // that follows it.
 func parseDocs(text string) map[uint32]*Doc {
 	out := map[uint32]*Doc{}
-	lines := strings.Split(text, "\n")
 
-	for i := 0; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) != "/**" {
+	var (
+		inDoc   bool
+		body    []string
+		lineNum uint32
+		pending *Doc
+	)
+
+	for raw := range strings.SplitSeq(text, "\n") {
+		if pending != nil {
+			out[lineNum] = pending
+			pending = nil
+		}
+
+		trimmed := strings.TrimSpace(raw)
+
+		if !inDoc {
+			if trimmed == "/**" {
+				inDoc = true
+				body = body[:0]
+			}
+
+			lineNum++
+
 			continue
 		}
 
-		var body []string
+		if trimmed == "*/" {
+			inDoc = false
+			pending = parseDoc(body)
+			lineNum++
 
-		j := i + 1
-		for ; j < len(lines) && strings.TrimSpace(lines[j]) != "*/"; j++ {
-			l := strings.TrimSpace(lines[j])
-			l = strings.TrimSpace(strings.TrimPrefix(l, "*"))
-			body = append(body, l)
+			continue
 		}
 
-		if j+1 < len(lines) {
-			out[uint32(j+1)] = parseDoc(body)
-		}
-
-		i = j
+		body = append(body, strings.TrimSpace(strings.TrimPrefix(trimmed, "*")))
+		lineNum++
 	}
 
 	return out
