@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.8]
+
 ### Deprecated
 
 - **The `cflint` and `hybrid` lint engines.** Setting `linting.engine` or `--engine` to either still works, with a warning, and both will be removed in a later release. The native engine, the default, has every CFLint rule and reads the same `.cflintrc` files and `@CFLintIgnore` comments; `clif lint --compare` shows where its findings differ on a project.
