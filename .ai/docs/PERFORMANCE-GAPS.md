@@ -1,9 +1,9 @@
 # Performance gaps: costs identified and not acted on
 
 Costs found while profiling the per-keystroke and batch-analysis paths. Sections
-2, 3, 6, 7, 8 and 17 are done and record their measurements. Section 4 is settled as not
+2, 3, 6, 7, 8, 17 and 18 are done and record their measurements. Section 4 is settled as not
 worth doing without a real-workspace profile; the remaining follow-ups are
-called out in sections 3, 5, 7 and 8.
+called out in sections 3, 5, 7, 8 and 16.
 
 The parse, folding and collection-pass work of November 2026, what has not been
 checked against a real corpus, and what to try once there is one, is in
@@ -776,8 +776,9 @@ file under its governing config), and two parts of it were waste:
   most contended, 0.8s of workers' time) has its own now. The rest of the
   contention, from a `CLIF_TRACE` trace (`go tool trace -pprof=sync`):
   `tokenCache.put` 0.7s (it also discards the whole cache when full),
-  the index's write lock 0.45s, `returnCache` 0.26s, `ComponentPath`
-  0.13s. Not acted on.
+  the index's write lock 0.45s, `returnCache` 0.26s (moved to its own `returnMu`
+  in section 18 / PR #714), `ComponentPath` 0.13s. The remaining three are not
+  acted on.
 - **DI policies built on first use.** Each of the eleven resolvers built
   its policies inside a `sync.Once` while every worker reaching a file
   under that config waited: 1.7s of workers' time. `PrepareDI` builds them
@@ -921,3 +922,33 @@ four cores:
 The project keeps memory low rather than buy speed with it, so none was added.
 Allocating less comes first: sharing one token list among the lint rules
 (`tokenCache`) took a fifth off Wheels' lint for about 20MB.
+
+## 18. Semantic tokens, native lint JSON marshaling, and `returnCache` lock — done (PR #714, 2026-12)
+
+Three isolated hot-path fixes measured on Linux amd64 / Go 1.27.5 using 8-round
+alternating benchmark binaries built before and after (`e983fc2` vs `e138f6d`):
+
+- **Semantic tokens (`internal/server/semantic_tokens.go`).** Replaced binary
+  search per token with a monotonic `lineOf` cursor over the sorted token stream,
+  reused the package-local `isASCII` fast path to skip UTF-16 column conversion
+  on ASCII lines, added length pre-checks before `strings.EqualFold` on scope
+  names, and exited early when a line contains no scope names. Added
+  `TestSemanticTokensNonASCIIUTF16Columns`.
+- **Native lint (`internal/lint/native.go`, `rc.go`, `report/format.go`).**
+  Removed eager per-finding `json.Marshal` in `collectIssue` (findings are now
+  marshaled lazily in `report.WriteJSON` when `Raw` is empty; covered by
+  `TestWriteJSONMarshalsIssuesWithoutRaw`) and avoided allocating when resolving
+  canonical rule codes (`canonicalRuleCode`). Added
+  `BenchmarkNativeLintWithFindings` because `BenchmarkNativeLintAll41Rules`
+  produces zero findings on its clean fixture.
+- **Resolver `returnCache` (`internal/resolve/resolve.go`, `return_component.go`,
+  `discovery_cache.go`).** Moved `returnCache` onto its own `returnMu` +
+  `returnEpoch` (matching `funcCache`/`funcMu`), removing it from the contended
+  `r.mu` lock identified in section 16.
+
+| Benchmark | Before (median) | After (median) | Delta |
+|---|---:|---:|---:|
+| `BenchmarkSemanticTokens` (1,200-line CFC) | 648 µs/op | 313 µs/op | **−51.6% (2.07× faster)** |
+| `BenchmarkNativeLintWithFindings` (time) | 856 µs/op | 699 µs/op | **−18.3%** |
+| `BenchmarkNativeLintWithFindings` (bytes) | 412.6 KB/op | 344.8 KB/op | **−16.4%** |
+| `BenchmarkNativeLintWithFindings` (allocs) | 2,258 allocs/op | 1,879 allocs/op | **−16.8%** |

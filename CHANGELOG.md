@@ -13,6 +13,21 @@
 - **`clif unresolved` does less work on a large project.** MasaCMS takes about 4% less time than in 0.9.7; Wheels takes the same.
 - **`clif lint` analyses a base component once**, not again for every component extending it. The rules also share one reading of each script, which pays for `PARSE_ERROR` now covering CFScript. Wheels takes about 8% less time than in 0.9.7; MasaCMS takes 2.8 seconds where it took 8, mostly from skipping one binary file (below).
 - **The lint rule `UNRESOLVED` and `clif unresolved` are built by one function**, and a test holds them to the same findings. The two already agreed on seven open-source projects.
+- **`clif debug --dap --listen` refuses wildcard and non-loopback TCP addresses by default.** Listening beyond loopback (`127.0.0.1`, `::1`, `localhost`) now requires `--allow-non-loopback`, and `--secret` warns on stderr to prefer the `LUCEE_DAP_SECRET` environment variable.
+- **`clif mcp --tools` enforces its allowlist on `tools/call`**, not only on `tools/list`.
+
+### Performance
+
+- **Semantic tokens are roughly twice as fast on large files** (`648 µs` to `313 µs` on a 1,200-line benchmark CFC), using a monotonic line cursor, an ASCII fast path for UTF-16 column conversion, length pre-checks before case-folded scope comparisons, and an early exit when no scope names are present.
+- **Native lint skips eager per-finding JSON marshaling and reduces rule-code lookup allocations.** Findings are marshaled lazily when JSON output is requested, cutting time by about 18% and allocations by about 17% on files with findings.
+- **Resolver return-type caching uses its own lock (`returnMu`)** instead of contending with other resolver caches on `r.mu` during concurrent scans.
+
+### Security
+
+- **LSP report and code-map writes confine to opened editor roots** (plus the governing config directory) via symlink-aware path checking, rather than trusting `workspacePaths` from `.clif.json`.
+- **`clif mcp --daemon` verifies Unix socket directory privacy, ownership, and peer UID** through `daemon.Dial`, matching the LSP daemon proxy.
+- **The legacy CFLint runner verifies SHA-256 on rename-race fallbacks and cached embedded binaries** (failing closed on archive or hash errors) and guards leading-`-` and comma-containing filenames passed to CFLint.
+- **`CLIF_PPROF` omits `/debug/pprof/cmdline`** so command-line arguments are not exposed over HTTP, and Windows daemon socket discovery falls back to `%USERPROFILE%\AppData\Local\clif` ahead of `os.TempDir()`.
 
 ### Fixed
 
@@ -27,6 +42,7 @@
 - **Every workspace file read goes through `vfs.ReadRegular`.** Call hierarchy, type hierarchy, route completion, route quick-fixes and CSRF config discovery now read through `vfs.FS` / `vfs.ReadRegular` rather than `os.ReadFile`, refusing devices, FIFOs, sockets and files over 32MB.
 - **Background diagnostic delivery, index progress and multi-config DI discovery recover panics** rather than ending the language server or scan.
 - **Completion, hover and definition in ColdBox and Wheels files no longer split the whole file on every request.**
+- **`encoding/json/v2.Marshal` errors are handled across LSP supervisor, code-action, document-link, and lint panic-recovery paths**, preventing silent truncation or broken JSON payloads on non-UTF-8 strings under Go 1.27.
 
 #### Unresolved calls
 
