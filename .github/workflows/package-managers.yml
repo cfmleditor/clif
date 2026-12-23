@@ -172,7 +172,8 @@ jobs:
 
           source="dist/clif-${TAG#v}-source.tar.gz"
           if [ -f "${source}" ]; then
-            want="$(tar -xzOf "${source}" "clif-${TAG#v}/go.mod" | awk '$1 == "go" { print $2; exit }')"
+            gomod="$(tar -xzOf "${source}" "clif-${TAG#v}/go.mod")"
+            want="$(awk '$1 == "go" { print $2; exit }' <<< "${gomod}")"
           else
             want="$(awk '$1 == "go" { print $2; exit }' go.mod)"
           fi
