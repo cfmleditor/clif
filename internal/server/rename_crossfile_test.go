@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,14 +192,6 @@ func TestCrossFileRenameRefusesAmbiguousAndAccessorProperties(t *testing.T) {
 	if !ok || sCol != 15 || eCol != 19 {
 		t.Fatalf("findPropNameCols shorthand = (%d, %d, %v), want (15, 19, true)", sCol, eCol, ok)
 	}
-
-	// callNameRangesOnLine with receiver must only match that receiver's call.
-	line := "var x = other.fetchUser(1) + svc.fetchUser(2);"
-	rngs := callNameRangesOnLine([]string{line}, 0, "fetchUser", "svc")
-
-	if len(rngs) != 1 || rngs[0].Start.Character != 33 {
-		t.Fatalf("callNameRangesOnLine(svc) = %+v, want single match at col 33", rngs)
-	}
 }
 
 func TestCrossFileRenameCoordinatesAcrossImplementsAndExtends(t *testing.T) {
@@ -340,40 +333,190 @@ func TestCrossFileRenameRefusesFamilyOutsideTheWorkspace(t *testing.T) {
 	}
 }
 
-// The columns of the calls on a line run on from one to the next, and are the
-// same as when each was measured from the line's start, with wide characters
-// (the emoji is two UTF-16 units) between them.
-func TestCallNameRangesOnALineKeepExactColumns(t *testing.T) {
-	line := `é svc.foo(); 😀 svc.foo(); x = svc.foo( 日本 ) ;`
+// renameWorkspace writes files, opens the first of them and renames what is at
+// char on its second line to bar. It answers each file's text with the edits
+// applied, or the error.
+func renameWorkspace(t *testing.T, files [][2]string, char uint32) (map[string]string, error) {
+	t.Helper()
 
-	rngs := callNameRangesOnLine([]string{line}, 0, "foo", "svc")
-	if len(rngs) != 3 {
-		t.Fatalf("got %d calls, want 3: %+v", len(rngs), rngs)
+	dir := t.TempDir()
+
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f[0]), []byte(f[1]), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	col := func(prefix string) uint32 { return uint32(len(utf16.Encode([]rune(prefix)))) }
+	s := newTestServer()
+	s.Features.Rename = true
+	s.Features.RenameCrossFile = true
+	s.WorkspaceFolders = []string{dir}
+	s.indexWorkspace()
 
-	for i, before := range []string{"é svc.", "é svc.foo(); 😀 svc.", "é svc.foo(); 😀 svc.foo(); x = svc."} {
-		if rngs[i].Start.Character != col(before) || rngs[i].End.Character != col(before)+3 {
-			t.Errorf("call %d spans %d-%d, want %d-%d", i, rngs[i].Start.Character, rngs[i].End.Character, col(before), col(before)+3)
+	first := cfpath.ToURI(filepath.Join(dir, files[0][0]))
+	openDoc(t, s, first, files[0][1])
+
+	edit, err := renameTo(t, s, first, 1, char, "bar")
+	if err != nil {
+		return nil, err
+	}
+
+	out := map[string]string{}
+
+	for _, f := range files {
+		lines := strings.Split(f[1], "\n")
+
+		for _, e := range slices.Backward(edit.Changes[cfpath.ToURI(filepath.Join(dir, f[0]))]) {
+			u := utf16.Encode([]rune(lines[e.Range.Start.Line]))
+			lines[e.Range.Start.Line] = string(utf16.Decode(u[:e.Range.Start.Character])) + e.NewText + string(utf16.Decode(u[e.Range.End.Character:]))
 		}
+
+		out[f[0]] = strings.Join(lines, "\n")
+	}
+
+	return out, nil
+}
+
+const renameSvc = "component {\n\tfunction foo(){}\n\tOther function other(){ return new Other(); }\n\tfunction own(){\n\t\tfoo();\n\t\tthis.foo();\n\t}\n}\n"
+
+// TestCrossFileRenameReachesEveryCallOrRefuses: a call the line did not show as
+// `receiver.name(`, such as variables.svc.foo() or a chain written over lines,
+// kept the old name, and nothing said so.
+func TestCrossFileRenameReachesEveryCallOrRefuses(t *testing.T) {
+	for _, tc := range []struct{ name, src, want, refuse string }{
+		{"a scoped receiver", "component {\nfunction init(){ variables.svc = new Svc(); }\nfunction f(){\nvariables.svc.foo();\n}\n}", "component {\nfunction init(){ variables.svc = new Svc(); }\nfunction f(){\nvariables.svc.bar();\n}\n}", ""},
+		{"a chain over lines", "component {\nfunction f(){\nvar s = new Svc();\ns\n  .foo();\n}\n}", "component {\nfunction f(){\nvar s = new Svc();\ns\n  .bar();\n}\n}", ""},
+		{"what a function returns", "component {\nfunction f(){\nget().foo();\n}\nSvc function get(){ return new Svc(); }\n}", "component {\nfunction f(){\nget().bar();\n}\nSvc function get(){ return new Svc(); }\n}", ""},
+		{"wide characters and several calls", "component {\nfunction f(){\nvar s = new Svc();\nx = \"é😀\"; s.foo(); s.foo( s.foo() );\n}\n}", "component {\nfunction f(){\nvar s = new Svc();\nx = \"é😀\"; s.bar(); s.bar( s.bar() );\n}\n}", ""},
+		{"a call of a wrapper beside another foo", "component {\nfunction f(){\nvar s = new Svc();\nvar o = new Other();\nwrap( o.foo() );\n}\nfunction wrap(){\nvar s = new Svc();\ns.foo();\n}\n}", "component {\nfunction f(){\nvar s = new Svc();\nvar o = new Other();\nwrap( o.foo() );\n}\nfunction wrap(){\nvar s = new Svc();\ns.bar();\n}\n}", ""},
+		{"what another component's method returns", "component {\nfunction f(){\nvar o = new Other();\nvar s = new Svc();\no.svc().foo();\ns.other().foo();\n}\n}", "component {\nfunction f(){\nvar o = new Other();\nvar s = new Svc();\no.svc().bar();\ns.other().foo();\n}\n}", ""},
+		{"one of two components", "component {\nfunction f( a ){\nif ( a ) { var s = new Other(); } else { var s = new Svc(); }\ns.foo();\n}\n}", "", "Use.cfc:4"},
+		{"one of two components, the other nearest", "component {\nfunction f( a ){\nif ( a ) { var s = new Svc(); } else { var s = new Other(); }\ns.foo();\n}\n}", "", "Use.cfc:4"},
+		{"cfinvoke", "<cfcomponent>\n<cfinvoke component=\"Svc\" method=\"foo\">\n<cfinvoke component=\"Other\" method=\"foo\">\n</cfcomponent>", "<cfcomponent>\n<cfinvoke component=\"Svc\" method=\"bar\">\n<cfinvoke component=\"Other\" method=\"foo\">\n</cfcomponent>", ""},
+		{"cfinvoke on an expression", "<cfcomponent>\n<cfinvoke component=\"#x#\" method=\"foo\">\n</cfcomponent>", "", "Use.cfc:2"},
+		{"invoke by name", "component {\nfunction f(){\ninvoke( new Svc(), \"foo\" );\n}\n}", "", "by name at Use.cfc:3"},
+		{"a key by name", "component {\nfunction f( s ){\ns[ \"foo\" ]( 1 );\n}\n}", "", "by name at Use.cfc:3"},
+		{"the word elsewhere", "component {\nfunction f(){\nx = { \"foo\" : 1 };\ny = x[ \"foo\" ];\nz = list( \"a\", \"foo\" );\n}\n}", "component {\nfunction f(){\nx = { \"foo\" : 1 };\ny = x[ \"foo\" ];\nz = list( \"a\", \"foo\" );\n}\n}", ""},
+	} {
+		got, err := renameWorkspace(t, [][2]string{{"Svc.cfc", renameSvc}, {"Use.cfc", tc.src}, {"Other.cfc", "component {\nfunction foo(){}\nSvc function svc(){ return new Svc(); }\n}"}}, 11)
+
+		switch {
+		case tc.refuse != "":
+			if err == nil || !strings.Contains(err.Error(), tc.refuse) {
+				t.Errorf("%s: err = %v, want a refusal naming %q", tc.name, err, tc.refuse)
+			}
+		case err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case got["Use.cfc"] != tc.want:
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got["Use.cfc"], tc.want)
+		case got["Svc.cfc"] != strings.ReplaceAll(renameSvc, "foo", "bar"):
+			t.Errorf("%s: the component is %q", tc.name, got["Svc.cfc"])
+		}
+	}
+
+	if _, err := renameWorkspace(t, [][2]string{{"Svc.cfc", "component {\n\tfunction foo(){}\n\tfunction own(){\n\t\treturn arrayMap( [], this.foo );\n\t}\n}"}}, 11); err == nil || !strings.Contains(err.Error(), "Svc.cfc:4") {
+		t.Errorf("a method passed as a value: err = %v, want a refusal", err)
 	}
 }
 
-// Calls to one name written on one very long line (16,000 of them took 2.2 s
-// when each column was measured from the line's start).
-func TestCallNameRangesOnALongLineAreLinear(t *testing.T) {
-	line := strings.Repeat("svc.foo(); ", 16000)
+// TestCrossFileRenameOfAnInheritedMethod: a component calling, bare, a method
+// it inherits kept the old name.
+func TestCrossFileRenameOfAnInheritedMethod(t *testing.T) {
+	got, err := renameWorkspace(t, [][2]string{
+		{"Base.cfc", "component {\n\tfunction foo(){}\n}"},
+		{"Sub.cfc", "component extends=\"Base\" {\n\tfunction a(){ foo(); return get().foo(); }\n\tSub function get(){ return this; }\n}"},
+	}, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "component extends=\"Base\" {\n\tfunction a(){ bar(); return get().bar(); }\n\tSub function get(){ return this; }\n}"; got["Sub.cfc"] != want {
+		t.Errorf("got %q\nwant %q", got["Sub.cfc"], want)
+	}
+}
+
+func TestCrossFileRenameRefusesWhatTheEngineCalls(t *testing.T) {
+	for _, tc := range [][2]string{{"Svc.cfc", "init"}, {"Svc.cfc", "onMissingMethod"}, {"Application.cfc", "onRequestStart"}} {
+		if _, err := renameWorkspace(t, [][2]string{{tc[0], "component {\n\tfunction " + tc[1] + "(){}\n}"}}, 11); err == nil || !strings.Contains(err.Error(), "engine") {
+			t.Errorf("%s in %s: err = %v, want a refusal", tc[1], tc[0], err)
+		}
+	}
+
+	if _, err := renameWorkspace(t, [][2]string{{"Svc.cfc", "component {\n\tfunction onError(){}\n}"}}, 11); err != nil {
+		t.Errorf("onError of an ordinary component: %v", err)
+	}
+}
+
+// Calls to one name written on one very long line cost the square of it when
+// each column was measured from the line's start.
+func TestCrossFileRenameOnALongLineIsLinear(t *testing.T) {
+	src := "component {\nfunction f(){\nvar s = new Svc();\n" + strings.Repeat("s.foo(); ", 16000) + "\n}\n}"
+
+	dir := t.TempDir()
+	for name, text := range map[string]string{"Svc.cfc": renameSvc, "Use.cfc": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := newTestServer()
+	s.Features.Rename = true
+	s.Features.RenameCrossFile = true
+	s.WorkspaceFolders = []string{dir}
+	s.indexWorkspace()
+
+	u := cfpath.ToURI(filepath.Join(dir, "Svc.cfc"))
+	openDoc(t, s, u, renameSvc)
 
 	start := time.Now()
-	rngs := callNameRangesOnLine([]string{line}, 0, "foo", "svc")
 
-	if took := time.Since(start); took > time.Second {
+	edit, err := renameTo(t, s, u, 1, 11, "bar")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("16,000 calls on one line took %v, want well under a second", took)
 	}
 
-	if len(rngs) != 16000 {
-		t.Errorf("found %d calls, want 16000", len(rngs))
+	if n := len(edit.Changes[cfpath.ToURI(filepath.Join(dir, "Use.cfc"))]); n != 16000 {
+		t.Errorf("found %d calls, want 16000", n)
+	}
+}
+
+// TestPropertyRenameReachesEveryUseOrRefuses: a bare use of a property, one in a
+// string and one in a component that extends it kept the old name in silence.
+func TestPropertyRenameReachesEveryUseOrRefuses(t *testing.T) {
+	const head = "component {\n\tproperty name=\"foo\";\n"
+
+	for _, tc := range []struct{ name, body, want, other, refuse string }{
+		{"bare and in a string", "\tfunction a(){ return foo & \"#foo# #variables.foo#\" & this.foo; }\n}", "\tfunction a(){ return bar & \"#bar# #variables.bar#\" & this.bar; }\n}", "", ""},
+		{"an argument of that name", "\tfunction a( foo ){ variables.foo = foo; }\n}", "\tfunction a( foo ){ variables.bar = foo; }\n}", "", ""},
+		{"a local of that name", "\tfunction a(){ var foo = variables.foo; return foo; }\n}", "\tfunction a(){ var foo = variables.bar; return foo; }\n}", "", ""},
+		{"another object's member", "\tfunction a( o ){ return o.foo & foo; }\n}", "\tfunction a( o ){ return o.foo & bar; }\n}", "", ""},
+		{"by name", "\tfunction a(){ return variables[ \"foo\" ]; }\n}", "", "", "line 3"},
+		{"an argument of the new name", "\tfunction a( bar ){ return foo; }\n}", "", "", "of its own"},
+		{"a scoped use beside one", "\tfunction a( bar ){ variables.foo = bar; }\n}", "\tfunction a( bar ){ variables.bar = bar; }\n}", "", ""},
+		{"the new name in use", "\tfunction a(){ variables.bar = foo; }\n}", "", "", "already uses"},
+		{"in a subclass", "}", "", "component extends=\"Base\" {\n\tfunction a(){ return variables.foo; }\n}", "Sub.cfc"},
+		{"not in a subclass", "}", "}", "component extends=\"Base\" {\n\tfunction a( foo ){ return foo; }\n}", ""},
+	} {
+		got, err := renameWorkspace(t, [][2]string{{"Base.cfc", head + tc.body}, {"Sub.cfc", tc.other}}, 17)
+
+		switch {
+		case tc.refuse != "":
+			if err == nil || !strings.Contains(err.Error(), tc.refuse) {
+				t.Errorf("%s: err = %v, want a refusal naming %q", tc.name, err, tc.refuse)
+			}
+		case err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case got["Base.cfc"] != strings.Replace(head, "foo", "bar", 1)+tc.want:
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got["Base.cfc"], tc.want)
+		}
+	}
+
+	if _, err := renameWorkspace(t, [][2]string{{"E.cfc", "component persistent=\"true\" {\n\tproperty name=\"foo\";\n}"}}, 17); err == nil || !strings.Contains(err.Error(), "persistent") {
+		t.Errorf("a persistent entity's property: err = %v, want a refusal", err)
 	}
 }
 

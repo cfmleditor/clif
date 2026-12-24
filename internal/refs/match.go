@@ -1,0 +1,240 @@
+package refs
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/resolve"
+)
+
+// matcher decides which calls of one file are references to a function. It
+// reads the file as the unresolved report does, so a call the report follows to
+// a function is a reference to that function: the search once typed receivers by
+// a cheaper parse of its own, and missed a call on what another call returns, a
+// bare call to an inherited method, and one on a variable the two typed apart.
+type matcher struct {
+	resolver *resolve.Resolver
+	file     string
+	content  string
+	names    []string
+	pr       *parser.ParseResult
+
+	// named holds the calls of the file typed by the configured resolvers
+	// alone, by where they stand. It is parsed when a call first needs it.
+	named     map[uint32]*parser.CallSite
+	namedRead bool
+
+	// held is the components each variable is given, filled as calls ask.
+	held map[heldKey][]string
+
+	// The verdict on the last call, for a run of calls on one component.
+	lastComponent, lastMethod, lastSource string
+	lastResolved, lastMatch               bool
+}
+
+func newMatcher(r *resolve.Resolver, file, content string, names []string) *matcher {
+	spec := resolve.BatchSpec()
+	spec.FindCalls = names
+
+	return &matcher{resolver: r, file: file, content: content, names: names, pr: r.ParseFile(file, content, spec)}
+}
+
+// match reports whether call is a reference to the function opts searches for
+// (ok), and whether it was followed there. One that is not resolved is a
+// candidate: a call of that name on something whose type is not known.
+func (m *matcher) match(call *parser.CallSite, opts *Options) (resolved, ok bool) {
+	// What a receiver already typed answers is the same for each call of the
+	// method on it. A chained call's answer is its own.
+	repeats := call.Component != "" && len(call.Chain) == 0
+
+	if repeats && call.Component == m.lastComponent && call.FuncName == m.lastMethod && opts.SourceFile == m.lastSource {
+		resolved, ok = m.lastResolved, m.lastMatch
+	} else {
+		resolved, ok = m.follow(call, opts)
+
+		m.lastComponent = ""
+		if repeats {
+			m.lastComponent, m.lastMethod, m.lastSource = call.Component, call.FuncName, opts.SourceFile
+			m.lastResolved, m.lastMatch = resolved, ok
+		}
+	}
+
+	if !ok && m.mayBe(call, opts) {
+		return false, true
+	}
+
+	return resolved, ok
+}
+
+func (m *matcher) follow(call *parser.CallSite, opts *Options) (resolved, ok bool) {
+	dir := filepath.Dir(m.file)
+
+	if call.Component != "" && len(call.Chain) == 0 && opts.componentCalls(call.Component, call.FuncName, dir) {
+		return true, true
+	}
+
+	target, reason := m.resolver.ResolveCallTarget(call, m.pr, dir)
+
+	switch {
+	case reason == "" && target.Component != "" && opts.componentCalls(target.Component, call.FuncName, dir):
+		return true, true
+	case reason == "" && target.Kind.Definite():
+		return true, opts.SourceFile == "" || target.URI.IsFile() && opts.isSource(fileuri.Path(target.URI))
+	case target.Kind == resolve.TargetBuiltin:
+		return true, false // a method of a built-in value, or of a Java object
+	case call.Variable == "" && call.Component == "" && len(call.Chain) == 0:
+		return false, false // a built-in function, or one nothing declares
+	case reason == "" && target.Kind == resolve.TargetDynamic && m.resolver.ComponentPath(target.Component, dir) == "":
+		// Accepted without knowing what answers it, such as a bean's id that
+		// names no file: it may be the function. A configured resolver may say.
+	case len(call.Chain) == 0 && m.isOther(call.Component, dir, opts), m.isOther(target.Component, dir, opts):
+		return false, false
+	}
+
+	// Not followed. A configured resolver may still name the component where
+	// the function called declares that it returns any.
+	if named := m.byResolvers(call); named != nil {
+		if opts.componentCalls(named.Component, call.FuncName, dir) {
+			return true, true
+		}
+
+		if m.resolver.ResolveFunc(named.Component, call.FuncName, dir) != nil {
+			return true, false
+		}
+	}
+
+	return false, true
+}
+
+// heldKey is a variable, lowercased, as seen in the function starting at a line.
+type heldKey struct {
+	variable string
+	start    int
+}
+
+// holds are the components the variable call is made on is given, in the
+// function or as a variable of the component. One given `new A()` in one branch
+// and `new B()` in the other holds either where they meet, and the resolver
+// answers with the nearest.
+func (m *matcher) holds(call *parser.CallSite) []string {
+	if call.Variable == "" || len(call.Chain) > 0 {
+		return nil
+	}
+
+	scope := m.pr.FuncScopeAt(int(call.Line))
+	key := heldKey{strings.ToLower(call.Variable), scope.Start}
+
+	if held, read := m.held[key]; read {
+		return held
+	}
+
+	name, scoped := strings.CutPrefix(key.variable, "variables.")
+	if !scoped {
+		name, scoped = strings.CutPrefix(key.variable, "this.")
+	}
+
+	var held []string
+
+	add := func(refs []parser.ComponentRef) {
+		for i := range refs {
+			ref := &refs[i]
+			if ref.BaseGuess || ref.Component == "" || strings.HasPrefix(ref.Component, "$") || !strings.EqualFold(ref.Variable, name) {
+				continue
+			}
+
+			for alt := range strings.SplitSeq(ref.Component, "|") {
+				if !slices.Contains(held, alt) {
+					held = append(held, alt)
+				}
+			}
+		}
+	}
+
+	if !scoped && scope.Start >= 0 {
+		local, _ := m.pr.FuncRefs(scope.Start, scope.End)
+		add(local)
+	}
+
+	// A local of the name hides the component's.
+	if len(held) == 0 {
+		add(m.pr.ComponentRefs)
+	}
+
+	if m.held == nil {
+		m.held = map[heldKey][]string{}
+	}
+
+	m.held[key] = held
+
+	return held
+}
+
+// mayBe reports whether a call followed elsewhere is on a variable also given
+// what is searched for.
+func (m *matcher) mayBe(call *parser.CallSite, opts *Options) bool {
+	return opts.SourceFile != "" && slices.ContainsFunc(m.holds(call), func(c string) bool {
+		return opts.componentCalls(c, call.FuncName, filepath.Dir(m.file))
+	})
+}
+
+// shared reports whether a call followed to what is searched for is on a
+// variable also given another component that has the method.
+func (m *matcher) shared(call *parser.CallSite, opts *Options) bool {
+	dir := filepath.Dir(m.file)
+
+	return opts.SourceFile != "" && slices.ContainsFunc(m.holds(call), func(c string) bool {
+		return !opts.componentCalls(c, call.FuncName, dir) && m.resolver.ResolveFunc(c, call.FuncName, dir) != nil
+	})
+}
+
+// byResolvers is call as the configured resolvers alone type it, or nil when
+// they do not.
+func (m *matcher) byResolvers(call *parser.CallSite) *parser.CallSite {
+	if !call.HasSpan || len(call.Chain) > 0 {
+		return nil
+	}
+
+	if !m.namedRead {
+		m.namedRead = true
+		m.named = map[uint32]*parser.CallSite{}
+
+		pr := m.resolver.ParseFile(m.file, m.content, resolve.ParseSpec{Calls: true, AllScopes: true, ByResolversOnly: true, FindCalls: m.names})
+		for i := range pr.Calls {
+			if c := &pr.Calls[i]; c.HasSpan && c.Component != "" && !strings.HasPrefix(c.Component, "$") {
+				m.named[c.StartByte] = c
+			}
+		}
+	}
+
+	return m.named[call.StartByte]
+}
+
+// isOther reports whether component, on which a call was not followed to a
+// method, is known not to be what is searched for. One that has a file but not
+// the method is a type read wrongly as often as a mistake in the code, and one
+// that names no file may be what is searched for when it ends in a searched file's name: `new
+// models.Svc()` where nothing maps models. "$any" and the other markers say only
+// that nothing is known.
+func (m *matcher) isOther(component, dir string, opts *Options) bool {
+	if component == "" || strings.HasPrefix(component, "$") {
+		return false
+	}
+
+	if opts.SourceFile == "" {
+		return true
+	}
+
+	if m.resolver.ComponentPath(component, dir) != "" {
+		return false
+	}
+
+	last := component[strings.LastIndexAny(component, "./")+1:]
+	named := func(path string) bool {
+		return strings.EqualFold(last, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	}
+
+	return !named(opts.SourceFile) && !slices.ContainsFunc(opts.AlsoSources, named)
+}

@@ -34,6 +34,9 @@
 - **The lint "Suppress" quick fix no longer changes code.** On a line that ends inside a string or comment, after `</cfscript>`, or among a tag's attributes, its comment became part of the string or the page, or broke the tag. It now goes on a line above, or isn't offered where no comment can stand.
 - **"Remove duplicate `<cfargument>`" keeps the rest of its line**, such as the other arguments written on it.
 - **"Implement interface methods" writes tag defaults that compile**: quotes inside `#...#` were doubled.
+- **Find references finds the calls it was missing**, in the editor, in `clif refs` and over MCP: calls to an inherited method (`save()` in a component that extends the one declaring it), calls on what another call returns (`getService().save()`), and calls inside the file that declares the function when `clif refs` is given only a name. In MasaCMS, `getBean` goes from 632 references to 1,689. A call on what a method returns is no longer counted for the component the method is on.
+- **Renaming a method no longer leaves callers behind.** `variables.svc.save()`, a chain written over several lines, a call inside a string, `<cfinvoke method="save">` and calls to an inherited method kept the old name, with no warning. A call that can't be followed, such as `invoke( o, "save" )` or `o[ "save" ]()`, now stops the rename and says where it is, as does one on a variable that may hold another component with the method. So do `init`, `onMissingMethod` and the `Application.cfc` events, which the engine calls by name.
+- **Renaming a property reaches every use of it.** Uses without `variables.` and uses inside strings kept the old name. It is refused, saying why, when a component related by `extends` uses the property too, when it is read by name (`variables[ "x" ]`), when the new name is already taken, and in a persistent entity.
 
 ## [0.9.10]
 

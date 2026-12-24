@@ -349,7 +349,7 @@ Editor document change
 | `internal/lspdoc` | Applies an LSP `didChange` to a document's text, shared by the server and the supervisor so both hold the same bytes |
 | `internal/nativetype` | Bounded contracts for public runtime (Java) interfaces, kept apart from CFCs; an unknown Java class keeps dynamic handling |
 | `internal/cache` | Per-file, per-scope completion item cache with content hashing |
-| `internal/refs` | Shared reference-finding + `Trace` (multi-hop wrapper following) for the `refs` CLI, `clif.findRefs` and `textDocument/references` |
+| `internal/refs` | Shared reference-finding (`matcher`, `match.go`: a call is followed by `ResolveCallTarget`, as the unresolved report follows it, never by a typing of its own) + `Trace` (multi-hop wrapper following) for the `refs` CLI, `clif.findRefs` and `textDocument/references` |
 | `internal/frameworkapi` | The presets' frameworks' API, bundled: generated stubs (`stubs/`, from `cmd/cfstubgen`), the overlay filesystem that serves them under the virtual `Root`, and their doc comments (`DocAt`). See "Framework presets" in [`resolvers.md`](.ai/docs/guide/resolvers.md) |
 | `internal/route` | Convention-based framework routing: the `routes` config grammar, the source scanner, and resolution to a controller method or a view |
 | `internal/codemap` | Whole-project map: every function, file, and the calls/instantiations/inheritance/includes between them. The **inverse** of `internal/deps` — see the note in [`codemap.md`](.ai/docs/guide/codemap.md) |
