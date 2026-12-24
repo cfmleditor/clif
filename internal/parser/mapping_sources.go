@@ -382,7 +382,18 @@ func mappingSourceTarget(sc *Scanner) (target, key string, ok bool) {
 	return target, key, true
 }
 
+// mappingSourceExpression is the assigned expression the scanner is at, its
+// comments left out.
 func mappingSourceExpression(sc *Scanner) string {
+	expr := mappingSourceText(sc)
+	if strings.Contains(expr, "/*") || strings.Contains(expr, "//") || strings.Contains(expr, "<!---") {
+		return withoutComments(expr)
+	}
+
+	return expr
+}
+
+func mappingSourceText(sc *Scanner) string {
 	start := sc.PeekSkipComments().Offset
 	depth, lastLine := 0, sc.PeekSkipComments().Line
 	previous := TokEOF

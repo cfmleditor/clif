@@ -13,7 +13,7 @@ import (
 // The regular expressions expression_shapes.go replaced, kept as the oracle
 // each reader is held to.
 var (
-	oracleStructField       = regexp.MustCompile(`^(?:local\.)?(\w+)\.(\w+)$`)
+	oracleStructField       = regexp.MustCompile(`^(?:(?i:local)\.)?(\w+)\.(\w+)$`)
 	oracleKeyedField        = regexp.MustCompile(`(?i)^(?:local\s*\.\s*)?(\w+)\s*\[\s*variables\s*\.\s*(\w+)\s*\]$`)
 	oracleKeyedReceiver     = regexp.MustCompile(`^([A-Za-z_]\w*)\[[^[\]]*\]$`)
 	oracleNullCast          = regexp.MustCompile(`(?i)^(?:javacast\s*\(\s*["']null["']|nullvalue\s*\(\s*\)$|null$)`)
@@ -27,13 +27,13 @@ var (
 	oracleReturnFormat      = regexp.MustCompile(`(?i)\breturnFormat\s*=`)
 	oracleSelfFormat        = regexp.MustCompile(`(?i)\breturnFormat\s*=\s*["']self["']`)
 	oraclePositional        = regexp.MustCompile(`^\s*[^\s=]+\s*(?:,|$)`)
-	oracleLoopPath          = regexp.MustCompile(`^(?:(local|variables|this|arguments)\.)?(\w+)$`)
-	oracleIndexedRead       = regexp.MustCompile(`^((?:local|variables|this|arguments)\.[\w.]+|[A-Za-z_]\w*)\s*\[[^\]]*\]$`)
-	oracleExactKeyedRead    = regexp.MustCompile(`^(?:[A-Za-z_]\w*|(?:local|variables|this|arguments)\.[\w.]+)\s*\[[^\]]*\]$`)
+	oracleLoopPath          = regexp.MustCompile(`^(?:((?i:local|variables|this|arguments))\.)?(\w+)$`)
+	oracleIndexedRead       = regexp.MustCompile(`^((?i:local|variables|this|arguments)\.[\w.]+|[A-Za-z_]\w*)\s*\[[^\]]*\]$`)
+	oracleExactKeyedRead    = regexp.MustCompile(`^(?:[A-Za-z_]\w*|(?i:local|variables|this|arguments)\.[\w.]+)\s*\[[^\]]*\]$`)
 	oracleChainKeyedRead    = regexp.MustCompile(`^([A-Za-z_]\w*(?:\.\w+)*?(?:\.\w+\s*\([^()]*\))+)\s*\[[^\]]*\]$`)
 	oracleIdent             = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 	oracleDottedName        = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$`)
-	oracleListingRead       = regexp.MustCompile(`^((?:variables\.)?[A-Za-z_]\w*)\s*\[`)
+	oracleListingRead       = regexp.MustCompile(`^((?:(?i:variables)\.)?[A-Za-z_]\w*)\s*\[`)
 	oracleDuplicate         = regexp.MustCompile(`(?i)^duplicate\s*\(\s*([A-Za-z_][\w.]*)\s*(?:,\s*(?:true|false)\s*)?\)$`)
 	oracleDuplicatePlain    = regexp.MustCompile(`(?i)^duplicate\s*\(\s*(?:var\s+)?(?:variables\.)?([A-Za-z_]\w*)\s*\)`)
 	oracleCreatedComponent  = regexp.MustCompile(`(?i)^createObject\s*\(\s*["']component["']\s*,\s*["']([^"']+)["']`)
@@ -118,8 +118,15 @@ var expressionShapes = map[string]expressionShape{
 		[]string{"local", "LOCAL", " ", "\t", ".", "x", "results", "[", "variables", "VARIABLES", "]", "entityPlural"},
 		submatches(oracleKeyedField, keyedField),
 	},
-	"keyedReceiver":  {keyedSeeds, keyedFragments, submatches(oracleKeyedReceiver, keyedReceiver)},
-	"loopPath":       {keyedSeeds, keyedFragments, submatches(oracleLoopPath, loopPath)},
+	"keyedReceiver": {keyedSeeds, keyedFragments, submatches(oracleKeyedReceiver, keyedReceiver)},
+	"loopPath": {keyedSeeds, keyedFragments, func(s string) (got, want string) {
+		m := oracleLoopPath.FindStringSubmatch(s)
+		if m != nil {
+			m[1] = strings.ToLower(m[1])
+		}
+
+		return fmt.Sprintf("%q", loopPath(s)), fmt.Sprintf("%q", m)
+	}},
 	"indexedRead":    {keyedSeeds, keyedFragments, submatches(oracleIndexedRead, indexedRead)},
 	"exactKeyedRead": {keyedSeeds, keyedFragments, matches(oracleExactKeyedRead, isExactKeyedRead)},
 	"chainKeyedRead": {keyedSeeds, keyedFragments, submatches(oracleChainKeyedRead, chainKeyedRead)},

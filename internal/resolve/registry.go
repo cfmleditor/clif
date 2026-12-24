@@ -202,7 +202,7 @@ func (r *Resolver) findRegistries(content, file string) []registryFact {
 
 	for _, listing := range packageListings(parsed) {
 		pkg := listing.pkg
-		target := strings.TrimPrefix(listing.target, "variables.")
+		target := lex.TrimPrefixFold(listing.target, "variables.")
 
 		span, ok := listingLoopSpan(content, target, listing.end)
 		if !ok {
@@ -567,7 +567,7 @@ func factoryBodyFills(body, param string) bool {
 // pathsToItem is whether the construction's path names the listing's item,
 // or a variable the item was assigned to in the span's code.
 func pathsToItem(span []parser.Token, pathVar, item string) bool {
-	pathVar = strings.TrimPrefix(pathVar, "variables.")
+	pathVar = lex.TrimPrefixFold(pathVar, "variables.")
 	if strings.EqualFold(pathVar, item) {
 		return true
 	}

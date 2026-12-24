@@ -3,6 +3,7 @@ package resolve
 import (
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -189,7 +190,7 @@ func factoryWalkItem(code []parser.Token, param string) (string, bool) {
 		}
 
 		if strings.EqualFold(code[i+5].Value, param) {
-			return strings.TrimPrefix(strings.TrimPrefix(lit, "local."), "var "), true
+			return lex.TrimPrefixFold(lex.TrimPrefixFold(lit, "local."), "var "), true
 		}
 
 		break

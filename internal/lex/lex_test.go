@@ -275,6 +275,20 @@ func TestHasPrefixFold(t *testing.T) {
 	}
 }
 
+func TestTrimPrefixFold(t *testing.T) {
+	for _, c := range [][3]string{
+		{"VARIABLES.x", "variables.", "x"},
+		{"variables.x", "variables.", "x"},
+		{"local.x", "variables.", "local.x"},
+		{"var", "variables.", "var"},
+		{"", "a", ""},
+	} {
+		if got := TrimPrefixFold(c[0], c[1]); got != c[2] {
+			t.Errorf("TrimPrefixFold(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
 func TestUTF16LenCountsCodeUnits(t *testing.T) {
 	for _, s := range []string{"", "abc", "é", "日本語", "a😀b", "😀😀", "\xff"} {
 		want := len(utf16.Encode([]rune(s)))

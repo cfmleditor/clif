@@ -218,42 +218,15 @@ func FindCallsMany(done <-chan struct{}, fsys vfs.FS, roots []string, funcNames 
 		files = append(files, sourceFile)
 	}
 
-	var (
-		mu      sync.Mutex
-		wg      sync.WaitGroup
-		results = make(map[string][]Entry, len(targets))
-		sem     = make(chan struct{}, 8)
-	)
+	results := make(map[string][]Entry, len(targets))
 
-	for _, f := range files {
-		if stopped(done) {
-			break
+	for _, perFile := range eachFile(done, files, func(f string) map[string][]Entry {
+		return findManyInFileRecovered(fsys, f, targets, sourceFile, also, r)
+	}) {
+		for k, entries := range perFile {
+			results[k] = append(results[k], entries...)
 		}
-
-		wg.Add(1)
-
-		sem <- struct{}{}
-
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			perFile := findManyInFileRecovered(fsys, f, targets, sourceFile, also, r)
-			if len(perFile) == 0 {
-				return
-			}
-
-			mu.Lock()
-
-			for k, entries := range perFile {
-				results[k] = append(results[k], entries...)
-			}
-
-			mu.Unlock()
-		}()
 	}
-
-	wg.Wait()
 
 	return results
 }
@@ -316,34 +289,32 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 }
 
 func findInFiles(fsys vfs.FS, files []string, opts *Options) []Entry {
-	var mu sync.Mutex
+	return slices.Concat(eachFile(opts.Done, files, func(f string) []Entry { return findInFileRecovered(fsys, f, opts) })...)
+}
 
-	var results []Entry
+// eachFile is find's answer for each of files, in their order whatever order
+// the workers finished in: the same search gives the same list every run, and
+// a trace, which follows a limited number of functions, follows the same ones.
+// It starts no more files once done is closed. find must not panic: a worker
+// is outside the caller's recovery.
+func eachFile[T any](done <-chan struct{}, files []string, find func(file string) T) []T {
+	results := make([]T, len(files))
+	sem := make(chan struct{}, 8)
 
 	var wg sync.WaitGroup
 
-	sem := make(chan struct{}, 8)
-
-	for _, f := range files {
-		if stopped(opts.Done) {
+	for i, f := range files {
+		if stopped(done) {
 			break
 		}
 
-		wg.Add(1)
-
 		sem <- struct{}{}
 
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 
-			if entries := findInFileRecovered(fsys, f, opts); len(entries) > 0 {
-				mu.Lock()
-
-				results = append(results, entries...)
-				mu.Unlock()
-			}
-		}()
+			results[i] = find(f)
+		})
 	}
 
 	wg.Wait()
