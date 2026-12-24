@@ -8,6 +8,10 @@
 
 ### Fixed
 
+- **Closing the first editor on a project no longer cuts off the others.** Editors open on one project share the first one's server. Since 0.9.10 that server was killed five seconds after its own editor closed, and the others lost their session and had to start again.
+- **An editor joining a project already open elsewhere sees files as they are now.** Since 0.9.10 it took the shared index as it stood, so files changed while nothing was watching them, after a branch switch say, kept their old functions. It now reads the files that changed, and forgets the ones deleted.
+- **Closing a file without saving forgets the edits.** Completion, workspace symbols and go-to-definition kept answering from the discarded text until the file was next written.
+- **A re-index asked for while another is running is no longer ignored.** It runs when that one finishes.
 - **`clif mcp` stops on SIGTERM and SIGINT again.** Since 0.9.10 it ignored both while it waited for a request, so a client that signalled it without closing the pipe left it running. A second signal now ends it at once.
 - **CommandBox tasks stay recognised after a save.** Clearing the path caches also forgot which files `box.json` runs as tasks, so in the editor and over MCP every call a task makes on its base was reported from then on (14 of them in ColdBox).
 - **What `reduce()` returns includes what its callback returns.** It was typed by the initial value alone, so a method only the callback's result has was reported as missing. It is now either of the two, and unknown when the callback returns something that cannot be read.

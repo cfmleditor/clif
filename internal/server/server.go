@@ -152,6 +152,7 @@ type Server struct {
 	resolversBuilt        bool                    // buildResolvers has run since the last invalidation, even if it found no rules
 	ConfigPath            string                  // the .clif.json the daemon configured this session from, if any
 	changeCount           map[uri.URI]int         // rapid change counter per file
+	editedDocs            map[uri.URI]bool        // open documents changed since they were opened; see restoreFromDisk
 	changeWindowStart     map[uri.URI]time.Time   // start of current rapid-change window
 	mappingJSONFiles      map[string]bool
 	mappingJSONDirs       map[string]bool
@@ -160,7 +161,8 @@ type Server struct {
 	index                 *index.Index
 	sharedIndex           bool // true when index is shared across daemon sessions
 	indexing              atomic.Bool
-	watchedMu             sync.Mutex // serializes applyWatchedFileChanges bursts
+	reindexAgain          atomic.Bool // a re-index was asked for while one was running
+	watchedMu             sync.Mutex  // serializes applyWatchedFileChanges bursts
 	resolver              *resolve.Resolver
 	// inferArgsFiles are the workspace's CFML files, recorded once indexing
 	// completes: the places an untyped argument's callers are searched for
@@ -260,10 +262,12 @@ func (s *Server) Close() {
 	s.mu.Lock()
 	openURIs := make([]uri.URI, 0, len(s.documents))
 	openTexts := make([]string, 0, len(s.documents))
+	edited := make([]bool, 0, len(s.documents))
 
 	for u, text := range s.documents {
 		openURIs = append(openURIs, u)
 		openTexts = append(openTexts, text)
+		edited = append(edited, s.editedDocs[u])
 	}
 
 	clear(s.documents)
@@ -274,6 +278,7 @@ func (s *Server) Close() {
 	clear(s.docVersions)
 	clear(s.lifecycleCache)
 	clear(s.changeCount)
+	clear(s.editedDocs)
 	clear(s.changeWindowStart)
 	clear(s.reparsePending)
 	s.routeScanKey = ""
@@ -281,6 +286,14 @@ func (s *Server) Close() {
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
 	s.mu.Unlock()
+
+	// The index outlives this session when others share it, and the edits this
+	// one never saved are not theirs.
+	if s.sharedIndex {
+		for i, u := range openURIs {
+			s.recovering("restoreFromDisk", func() { s.restoreFromDisk(u, openTexts[i], edited[i]) })
+		}
+	}
 
 	for _, text := range openTexts {
 		resolve.ForgetText(text)
@@ -358,6 +371,7 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		docLocks:                 make(map[uri.URI]*sync.Mutex),
 		parseResults:             make(map[uri.URI]*parser.ParseResult),
 		changeCount:              make(map[uri.URI]int),
+		editedDocs:               make(map[uri.URI]bool),
 		changeWindowStart:        make(map[uri.URI]time.Time),
 	}
 }

@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -133,6 +134,11 @@ func TestProxyClientSeesSharedEditsAndSurvivesDisconnect(t *testing.T) {
 
 	if hasSymbol("oldSharedName") || !hasSymbol("newSharedName") {
 		t.Fatal("proxy client did not see the shared index replace the old declaration")
+	}
+
+	// Saved, as unsaved edits go with the session that made them.
+	if err := os.WriteFile(cfpath.FromURI(string(doc.URI)), []byte("component { function newSharedName() {} }"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := conn.Close(); err != nil {

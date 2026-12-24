@@ -3,6 +3,7 @@ package server
 import (
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/index"
 	"go.lsp.dev/uri"
 )
 
@@ -15,7 +16,7 @@ func TestApplyingAnIndexResultSurvivesAPanic(t *testing.T) {
 	s.log = logger
 
 	// A nil parse result panics inside applyIndexResult.
-	if s.applyIndexResultRecovered(uri.File("/x/bad.cfc"), "/x/bad.cfc", nil) {
+	if s.applyIndexResultRecovered(uri.File("/x/bad.cfc"), "/x/bad.cfc", nil, index.DiskStamp{}) {
 		t.Fatal("a result that panicked was reported as indexed")
 	}
 

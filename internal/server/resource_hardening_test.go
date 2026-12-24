@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,16 +21,22 @@ import (
 type countingFS struct {
 	vfs.OS
 	reads atomic.Int64
+	names sync.Map // the paths read
+}
+
+func (f *countingFS) count(name string) {
+	f.reads.Add(1)
+	f.names.Store(name, true)
 }
 
 func (f *countingFS) ReadFile(name string) ([]byte, error) {
-	f.reads.Add(1)
+	f.count(name)
 
 	return f.OS.ReadFile(name)
 }
 
 func (f *countingFS) ReadFileString(name string) (string, error) {
-	f.reads.Add(1)
+	f.count(name)
 
 	return f.OS.ReadFileString(name)
 }
@@ -123,7 +130,16 @@ func TestSharedIndexInitialSkipsAlreadyIndexedFiles(t *testing.T) {
 	fileURI := uri.File(cfc)
 
 	shared := index.New()
-	shared.IndexFile(fileURI, "component { function hello() {} }")
+
+	first := NewServer(nil, cflog.NewLogger(false), shared)
+	defer first.Close()
+
+	first.WorkspaceFolders = []string{dir}
+	first.indexWorkspace()
+
+	if !shared.HasFile(fileURI) {
+		t.Fatal("the first session did not index the file")
+	}
 
 	// Use a second Server sharing the already-populated index and verify
 	// indexWorkspaceInitial marks workspaceIndexed without re-reading CFCs
@@ -143,5 +159,75 @@ func TestSharedIndexInitialSkipsAlreadyIndexedFiles(t *testing.T) {
 
 	if reads := cfs.reads.Load(); reads != 0 {
 		t.Fatalf("expected 0 CFC reads when shared index already contains file, got %d", reads)
+	}
+}
+
+// Nothing told the index of these changes: the editor that watched the files had
+// closed, and what kept the daemon running does not watch them. A session joining
+// it reads what changed, and only that.
+func TestAJoiningSessionReadsWhatChangedOnDisk(t *testing.T) {
+	dir := t.TempDir()
+	at := func(name string) uri.URI { return uri.File(filepath.Join(dir, name)) }
+	write := func(name, text string) {
+		t.Helper()
+
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("Same.cfc", "component { function same() {} }")
+	write("Changed.cfc", "component { function before() {} }")
+	write("Gone.cfc", "component { function gone() {} }")
+	write("same.cfm", `<cfinclude template="a.cfm">`)
+	write("changed.cfm", `<cfinclude template="a.cfm">`)
+
+	shared := index.New()
+
+	first := NewServer(nil, cflog.NewLogger(false), shared)
+	first.WorkspaceFolders = []string{dir}
+	first.indexWorkspaceInitial()
+	first.Close()
+
+	write("Changed.cfc", "component { function afterwards() {} }")
+	write("changed.cfm", `<cfinclude template="other.cfm">`)
+	write("New.cfc", "component { function added() {} }")
+
+	if err := os.Remove(filepath.Join(dir, "Gone.cfc")); err != nil {
+		t.Fatal(err)
+	}
+
+	second := NewServer(nil, cflog.NewLogger(false), shared)
+	defer second.Close()
+
+	cfs := &countingFS{}
+	second.WorkspaceFolders = []string{dir}
+	second.FS = cfs
+	second.indexWorkspaceInitial()
+
+	for name, want := range map[string]string{"Same.cfc": "same", "Changed.cfc": "afterwards", "New.cfc": "added"} {
+		if shared.FunctionInFile(at(name), want) == nil {
+			t.Errorf("%s: %s is not indexed", name, want)
+		}
+	}
+
+	if shared.FunctionInFile(at("Changed.cfc"), "before") != nil {
+		t.Error("Changed.cfc still has the function it lost")
+	}
+
+	if shared.HasFile(at("Gone.cfc")) {
+		t.Error("Gone.cfc is still indexed")
+	}
+
+	if incs := shared.IncludesForFile(at("changed.cfm")); len(incs) != 1 || incs[0] != "other.cfm" {
+		t.Errorf("changed.cfm includes %v, want other.cfm", incs)
+	}
+
+	for name, want := range map[string]bool{
+		"Same.cfc": false, "same.cfm": false, "Changed.cfc": true, "changed.cfm": true, "New.cfc": true,
+	} {
+		if _, read := cfs.names.Load(filepath.Join(dir, name)); read != want {
+			t.Errorf("%s read: %v, want %v", name, read, want)
+		}
 	}
 }

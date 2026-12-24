@@ -85,22 +85,22 @@ func TestAFileIsParsedForTheIndexUnlessItIsOpenUnreadableOrBinary(t *testing.T) 
 
 	s := newTestServer()
 
-	pr, ok := s.parseForIndex(filepath.Join(dir, "A.cfc"))
+	pr, _, ok := s.parseForIndex(filepath.Join(dir, "A.cfc"))
 	if !ok || pr == nil || len(pr.Funcs) != 1 || pr.Funcs[0].Name != "a" {
 		t.Fatalf("a plain component: ok=%v pr=%v", ok, pr)
 	}
 
-	if _, ok := s.parseForIndex(filepath.Join(dir, "Missing.cfc")); ok {
+	if _, _, ok := s.parseForIndex(filepath.Join(dir, "Missing.cfc")); ok {
 		t.Error("a file that cannot be read was parsed")
 	}
 
-	if _, ok := s.parseForIndex(filepath.Join(dir, "Bin.cfc")); ok {
+	if _, _, ok := s.parseForIndex(filepath.Join(dir, "Bin.cfc")); ok {
 		t.Error("a binary file was parsed")
 	}
 
 	s.setDocument(uri.File(filepath.Join(dir, "A.cfc")), "component {}")
 
-	if _, ok := s.parseForIndex(filepath.Join(dir, "A.cfc")); ok {
+	if _, _, ok := s.parseForIndex(filepath.Join(dir, "A.cfc")); ok {
 		t.Error("a file the editor has open was parsed from disk")
 	}
 }

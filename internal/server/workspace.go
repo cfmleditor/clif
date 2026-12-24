@@ -1,8 +1,11 @@
 package server
 
 import (
+	"errors"
+	"io/fs"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -51,23 +54,25 @@ func (s *Server) workspaceCFCFiles() (files []string, source string) {
 // parseForIndex reads and parses one file for the index. ok is false for a file
 // the editor has open (its buffer is the editor's to report), one that cannot
 // be read, and one that is not text.
-func (s *Server) parseForIndex(f string) (pr *parser.ParseResult, ok bool) {
+func (s *Server) parseForIndex(f string) (pr *parser.ParseResult, stamp index.DiskStamp, ok bool) {
 	fileURI := uri.File(f)
 	if _, open := s.getDocument(fileURI); open {
-		return nil, false
+		return nil, stamp, false
 	}
+
+	stamp = s.diskStamp(f)
 
 	content, err := vfs.ReadString(s.FS, f)
 	if err != nil {
-		return nil, false
+		return nil, stamp, false
 	}
 
 	content, isText := cfpath.AsTextString(content)
 	if !isText {
-		return nil, false
+		return nil, stamp, false
 	}
 
-	return s.parseContentForIndex(fileURI, content), true
+	return s.parseContentForIndex(fileURI, content), stamp, true
 }
 
 func (s *Server) indexWorkspace() {
@@ -78,35 +83,55 @@ func (s *Server) indexWorkspaceInitial() {
 	s.indexWorkspaceWithMode(false)
 }
 
+// indexWorkspaceWithMode indexes the workspace, one run at a time. A re-index
+// asked for while one is running follows it, since the running one may have
+// read the files already: it used to be dropped.
 func (s *Server) indexWorkspaceWithMode(force bool) {
-	if !s.indexing.CompareAndSwap(false, true) {
-		return
+	if force {
+		s.reindexAgain.Store(true)
 	}
-	defer s.indexing.Store(false)
 
+	for s.indexing.CompareAndSwap(false, true) {
+		force = s.reindexAgain.Swap(false) || force
+
+		func() {
+			defer s.indexing.Store(false)
+
+			s.indexWorkspaceOnce(force)
+		}()
+
+		if !s.reindexAgain.Load() {
+			return
+		}
+	}
+}
+
+func (s *Server) indexWorkspaceOnce(force bool) {
 	defer indexingGC()()
 
 	files, source := s.workspaceCFCFiles()
 
-	if !force && s.sharedIndex && len(files) > 0 {
-		missing := make([]string, 0, len(files))
-		for _, f := range files {
-			if !s.index.HasFile(uri.File(f)) {
-				missing = append(missing, f)
-			}
-		}
+	// A session joining an index others filled reads what is new to it, or has
+	// changed since: whoever kept the index may not have been told of a change
+	// (an MCP client watches no files).
+	reuse := !force && s.sharedIndex
+	if reuse {
+		all := len(files)
 
-		if len(missing) == 0 {
-			cfmlFiles := cfpath.CollectCFML(s.FS, s.searchRoots())
-			s.enableCallerInference(cfmlFiles)
+		s.forgetDeletedFiles(files)
+
+		files = slices.DeleteFunc(slices.Clone(files), func(f string) bool {
+			return s.index.HasFile(uri.File(f)) && s.unchangedOnDisk(f)
+		})
+
+		if all > 0 && len(files) == 0 {
+			s.indexTemplates(reuse)
 			s.workspaceIndexed.Store(true)
 			s.scheduleRefresh()
-			s.log.Info("reusing shared workspace index", cflog.String("source", source), cflog.Int("totalFiles", len(files)))
+			s.log.Info("reusing shared workspace index", cflog.String("source", source), cflog.Int("totalFiles", all))
 
 			return
 		}
-
-		files = missing
 	}
 
 	total := len(files)
@@ -117,6 +142,7 @@ func (s *Server) indexWorkspaceWithMode(force bool) {
 	type parseResult struct {
 		fileURI uri.URI
 		pr      *parser.ParseResult
+		stamp   index.DiskStamp
 		file    string
 	}
 
@@ -162,7 +188,7 @@ func (s *Server) indexWorkspaceWithMode(force bool) {
 		defer indexWg.Done()
 
 		for r := range results {
-			if s.applyIndexResultRecovered(r.fileURI, r.file, r.pr) {
+			if s.applyIndexResultRecovered(r.fileURI, r.file, r.pr, r.stamp) {
 				indexed++
 			}
 		}
@@ -187,7 +213,7 @@ func (s *Server) indexWorkspaceWithMode(force bool) {
 				}
 			}()
 
-			pr, ok := s.parseForIndex(f)
+			pr, stamp, ok := s.parseForIndex(f)
 
 			parsed.Add(1)
 
@@ -195,7 +221,7 @@ func (s *Server) indexWorkspaceWithMode(force bool) {
 				return
 			}
 
-			results <- parseResult{fileURI: uri.File(f), pr: pr, file: f}
+			results <- parseResult{fileURI: uri.File(f), pr: pr, stamp: stamp, file: f}
 		}()
 	}
 
@@ -203,12 +229,7 @@ func (s *Server) indexWorkspaceWithMode(force bool) {
 	close(results)
 	indexWg.Wait()
 
-	// Walk the workspace once for both `.cfm`/`.cfc` include edges
-	// (IMPLICIT_SCOPE) and caller inference (every CFML file may call a
-	// function with an untyped argument).
-	cfmlFiles := cfpath.CollectCFML(s.FS, s.searchRoots())
-	lint.IndexIncludesFiles(s.getResolver(), cfmlFiles)
-	s.enableCallerInference(cfmlFiles)
+	s.indexTemplates(reuse)
 	stopProgress()
 
 	// Hand the scan's working memory back to the operating system.
@@ -264,6 +285,85 @@ func mb(b uint64) string {
 	return strconv.FormatFloat(float64(b)/(1<<20), 'f', 1, 64) + "MB"
 }
 
+// indexTemplates walks the workspace once for both `.cfm`/`.cfc` include edges
+// (IMPLICIT_SCOPE) and caller inference (every CFML file may call a function
+// with an untyped argument). With reuse, only the files whose includes the
+// index does not hold as they stand are read.
+func (s *Server) indexTemplates(reuse bool) {
+	files := cfpath.CollectCFML(s.FS, s.searchRoots())
+	read := files
+
+	if reuse {
+		read = slices.DeleteFunc(slices.Clone(files), func(f string) bool {
+			// An indexed component's includes came with its parse.
+			if cfpath.IsCFCFile(f) {
+				return s.index.HasFile(uri.File(f))
+			}
+
+			return s.unchangedOnDisk(f)
+		})
+	}
+
+	stamps := map[string]index.DiskStamp{}
+
+	if s.sharedIndex {
+		for _, f := range read {
+			if !cfpath.IsCFCFile(f) {
+				stamps[f] = s.diskStamp(f)
+			}
+		}
+	}
+
+	// Building the resolver reads files of its own; it can wait until asked for.
+	if len(read) > 0 {
+		lint.IndexIncludesFiles(s.getResolver(), read)
+	}
+
+	for f, stamp := range stamps {
+		s.index.SetDiskStamp(uri.File(f), stamp)
+	}
+
+	s.enableCallerInference(files)
+}
+
+// diskStamp is the version of the file at path, zero when it cannot be had.
+func (s *Server) diskStamp(path string) index.DiskStamp {
+	info, err := s.FS.Stat(path)
+	if err != nil {
+		return index.DiskStamp{}
+	}
+
+	return index.StampOf(info)
+}
+
+// unchangedOnDisk reports whether the index last read the file at path as it
+// stands now.
+func (s *Server) unchangedOnDisk(path string) bool {
+	stamp := s.diskStamp(path)
+
+	return stamp != index.DiskStamp{} && s.index.DiskStampOf(uri.File(path)) == stamp
+}
+
+// forgetDeletedFiles drops the components the index read from files that have
+// gone, given the ones that are there.
+func (s *Server) forgetDeletedFiles(present []string) {
+	here := make(map[string]bool, len(present))
+	for _, f := range present {
+		here[f] = true
+	}
+
+	for _, u := range s.index.ComponentFiles() {
+		path := cfpath.FromURI(string(u))
+		if here[path] || s.index.DiskStampOf(u) == (index.DiskStamp{}) {
+			continue
+		}
+
+		if _, err := s.FS.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			s.index.RemoveFile(u)
+		}
+	}
+}
+
 // applyIndexResult writes one parsed file into the index: its signatures and
 // component refs, its this-scoped vars, and its ORM entity registration when
 // the component is persistent: all in one write (Index.IndexParsedFile).
@@ -274,7 +374,7 @@ func mb(b uint64) string {
 // lets a later hop be added to one and forgotten at the others — a file picked
 // up by a watcher would then be indexed differently from the identical file
 // that happened to exist at startup.
-func (s *Server) applyIndexResult(fileURI uri.URI, pr *parser.ParseResult) {
+func (s *Server) applyIndexResult(fileURI uri.URI, pr *parser.ParseResult, stamp index.DiskStamp) {
 	// Keep this recoverable without relying on a Windows access violation.
 	if pr == nil {
 		panic("nil index parse result")
@@ -293,6 +393,7 @@ func (s *Server) applyIndexResult(fileURI uri.URI, pr *parser.ParseResult) {
 	s.index.IndexParsedFile(fileURI, index.ParsedFile{
 		PR:             pr,
 		Disk:           true,
+		Stamp:          stamp,
 		DelegatesKnown: !pr.IsShallow() || parser.IndexFold(pr.Content, "delegate") < 0,
 	})
 }
@@ -323,6 +424,8 @@ func (s *Server) indexRoot(root string) {
 			continue
 		}
 
+		stamp := s.diskStamp(path)
+
 		content, err := vfs.ReadString(s.FS, path)
 		if err != nil {
 			s.log.Warn("skipping file", cflog.String("path", path), cflog.Err(err))
@@ -335,7 +438,7 @@ func (s *Server) indexRoot(root string) {
 			continue
 		}
 
-		s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content))
+		s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content), stamp)
 	}
 }
 
@@ -388,7 +491,7 @@ func indexingGC() func() {
 // It runs on the goroutine draining the parse results, outside any handler's
 // recovery: a panic there ended the language server, and leaving the loop
 // would leave the parse workers blocked on a channel nobody reads.
-func (s *Server) applyIndexResultRecovered(fileURI uri.URI, file string, pr *parser.ParseResult) (ok bool) {
+func (s *Server) applyIndexResultRecovered(fileURI uri.URI, file string, pr *parser.ParseResult, stamp index.DiskStamp) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			cflog.Recovered(s.log, "panic applying an index result", r, cflog.String("file", file))
@@ -397,7 +500,7 @@ func (s *Server) applyIndexResultRecovered(fileURI uri.URI, file string, pr *par
 		}
 	}()
 
-	s.applyIndexResult(fileURI, pr)
+	s.applyIndexResult(fileURI, pr, stamp)
 
 	return true
 }

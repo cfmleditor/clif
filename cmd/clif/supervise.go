@@ -116,16 +116,17 @@ func (c *execChild) Wait() int {
 }
 
 // childPipes is a child's stdout and stdin as one connection. Closing it
-// closes both, and the child sees its stdin end.
+// closes the child's stdin alone, as supervise.Child's Stream asks; Wait closes
+// the stdout pipe once the child has gone.
 type childPipes struct {
-	io.ReadCloser
+	io.Reader
 	w io.WriteCloser
 }
 
 func (p childPipes) Write(b []byte) (int, error) { return p.w.Write(b) }
 
 func (p childPipes) Close() error {
-	return errors.Join(p.w.Close(), p.ReadCloser.Close())
+	return p.w.Close()
 }
 
 // reloadRequests is the server's RequestRestart for this process, and the

@@ -86,7 +86,8 @@ type Options struct {
 	// replayed initialize. Zero takes a minute.
 	ReplayTimeout time.Duration
 	// ExitGrace bounds how long the supervisor waits for the child to exit
-	// after the editor closes stdin before killing it. Zero takes 5 seconds.
+	// after the editor closes stdin before killing it, unless the child closes
+	// its stdout to say the session has ended. Zero takes 5 seconds.
 	ExitGrace time.Duration
 }
 
@@ -228,17 +229,13 @@ func (s *supervisor) watch(ctx context.Context, editorDone <-chan struct{}) (cod
 			// The editor has gone: let the server see its stdin close and
 			// end as it would have with no supervisor. If it ignores stdin
 			// EOF, kill it after ExitGrace rather than hanging forever.
+			//
+			// One that closes its own output has seen the session end and
+			// goes on for its own reasons: a daemon still serving the
+			// editors that joined it. Killing that cut them all off.
 			s.closeChild()
 
-			timer := time.NewTimer(s.opts.ExitGrace)
-			select {
-			case ev = <-s.exits:
-				timer.Stop()
-			case <-timer.C:
-				s.killChild()
-
-				ev = <-s.exits
-			}
+			ev = s.awaitExit()
 		}
 
 		s.mu.Lock()
@@ -315,6 +312,27 @@ func (s *supervisor) closeChild() {
 	s.mu.Unlock()
 
 	_ = stream.Close()
+}
+
+// awaitExit waits for a server whose stdin has been closed to exit, killing one
+// that has not acknowledged the end of the session within ExitGrace.
+func (s *supervisor) awaitExit() exitEvent {
+	s.mu.Lock()
+	acknowledged := s.dead
+	s.mu.Unlock()
+
+	timer := time.NewTimer(s.opts.ExitGrace)
+	defer timer.Stop()
+
+	select {
+	case ev := <-s.exits:
+		return ev
+	case <-acknowledged:
+	case <-timer.C:
+		s.killChild()
+	}
+
+	return <-s.exits
 }
 
 func (s *supervisor) killChild() {
@@ -893,7 +911,9 @@ func (s *supervisor) routeFromChild(msg jsonrpc2.Message, gen int) (out, toServe
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if gen != s.gen {
+	// To an editor that has gone nothing is relayed: its end of the pipe may be
+	// closed, and writing there would end this process.
+	if gen != s.gen || s.editorClosed {
 		return nil, nil, ""
 	}
 

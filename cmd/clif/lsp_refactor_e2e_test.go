@@ -88,6 +88,13 @@ func startLSP(t *testing.T, dir string) *lspClient {
 		t.Skipf("a .clif.json above %s (%s) would put the server in daemon mode", dir, cfg.Path)
 	}
 
+	return startLSPWith(t, dir)
+}
+
+// startLSPWith runs the server in dir with env added to its environment.
+func startLSPWith(t *testing.T, dir string, env ...string) *lspClient {
+	t.Helper()
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +105,7 @@ func startLSP(t *testing.T, dir string) *lspClient {
 	// The crash log and the file log go to the test's own directory, never the
 	// user's cache.
 	cmd.Env = append(os.Environ(), lspE2EEnv+"=1", "CLIF_LOG="+filepath.Join(t.TempDir(), "clif.log"))
+	cmd.Env = append(cmd.Env, env...)
 
 	c := &lspClient{t: t, cmd: cmd, pending: map[int]chan rpcResponse{}, done: make(chan struct{})}
 	cmd.Stderr = &c.stderr

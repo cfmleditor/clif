@@ -783,6 +783,7 @@ func (s *Server) noteChange(docURI uri.URI, now time.Time) int {
 	}
 
 	s.changeCount[docURI]++
+	s.editedDocs[docURI] = true
 
 	return s.changeCount[docURI]
 }
@@ -862,6 +863,8 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 	// lockDocOnly: a deferred reparse of a document being closed is wasted.
 	defer s.lockDocOnly(docURI)()
 
+	text, wasOpen := s.getDocument(docURI)
+
 	s.removeDocument(docURI)
 
 	// The completion cache goes with the document.
@@ -881,6 +884,9 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 	delete(s.changeCount, docURI)
 	delete(s.changeWindowStart, docURI)
 	delete(s.reparsePending, docURI)
+
+	edited := s.editedDocs[docURI]
+	delete(s.editedDocs, docURI)
 
 	// Both timers reach for this document's ParseResult, which is about to stop
 	// existing. Stopping them is also the only thing that bounds these maps: a
@@ -926,7 +932,60 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 	s.cancelRouteDiagnostics(ctx, docURI)
 	s.setDiagnostics(ctx, docURI, sourceParse, nil)
 
+	// Off the read goroutine: it waits for this handler's hold of the document.
+	if wasOpen {
+		s.safeGo("restoreFromDisk", func() { s.restoreFromDisk(docURI, text, edited) })
+	}
+
 	return nil, nil
+}
+
+// restoreFromDisk indexes a document that is no longer open from its file when
+// the index may hold text that was never saved: closing without saving left
+// completion and go-to-definition answering from the discarded edits, in every
+// session sharing the index, until something else wrote the file. text is the
+// buffer as it was closed, and edited whether it changed while it was open: a
+// buffer edited back to the file's text can still have indexed an edit between.
+func (s *Server) restoreFromDisk(docURI uri.URI, text string, edited bool) {
+	if !cfpath.IsCFMLFile(string(docURI)) {
+		return
+	}
+
+	defer s.lockDocOnly(docURI)()
+
+	if _, open := s.getDocument(docURI); open {
+		return
+	}
+
+	path := cfpath.FromURI(string(docURI))
+	stamp := s.diskStamp(path)
+
+	content, err := s.readDiskFile(path)
+	if err != nil {
+		s.removeWatchedFile(docURI)
+
+		return
+	}
+
+	if !edited && lex.NormalizeLineBreaks(content) == text {
+		return
+	}
+
+	content, isText := cfpath.AsTextString(content)
+	if !isText {
+		s.removeWatchedFile(docURI)
+
+		return
+	}
+
+	// Outside the workspace, as reindexFromParseResult does: it adds no entity.
+	if len(s.WorkspaceFolders) > 0 && !s.isIncludedPath(string(docURI)) {
+		s.reindexFromParseResult(docURI, s.parseContent(docURI, content))
+	} else {
+		s.applyIndexResult(docURI, s.parseContentForIndex(docURI, content), stamp)
+	}
+
+	s.dropFileCaches(docURI)
 }
 
 func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error) {
