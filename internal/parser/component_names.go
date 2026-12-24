@@ -106,7 +106,7 @@ func componentTokens(src string, base, header, open int, add func(name string, s
 			functionTypes(src, tokens, i, base, add)
 		case "property":
 			// The last property may have ended without a semicolon.
-			if afterStatement(tokens, i) || tokens[i-1].Kind == TokString {
+			if afterStatement(tokens, i) || tokens[i-1].Kind == TokString || NewlineEndsStatement(src, tokens[i-1], tokens[i]) {
 				propertyType(src, rest, base, add)
 			}
 		case "component", "extends", "implements":
@@ -255,7 +255,7 @@ func functionTypes(src string, tokens []Token, at, base int, add func(name strin
 	params := tokens[at+1:]
 
 	if len(params) > 0 && params[0].Kind == TokIdent {
-		if start := returnTypeStart(tokens, at); start < at {
+		if start := returnTypeStart(src, tokens, at); start < at {
 			name, offset, _ := dottedType(src, tokens[start:at])
 			addType(name, base+offset, add)
 		}
@@ -310,7 +310,7 @@ func isAttribute(tokens []Token) bool {
 // returnTypeStart is where the return type before tokens[at] starts, or at when
 // it has none. The words before `function` are a type only where a declaration
 // may start.
-func returnTypeStart(tokens []Token, at int) int {
+func returnTypeStart(src string, tokens []Token, at int) int {
 	i := at
 	if i > 2 && tokens[i-1].Kind == TokRBracket && tokens[i-2].Kind == TokLBracket {
 		i -= 2
@@ -325,7 +325,7 @@ func returnTypeStart(tokens []Token, at int) int {
 		i -= 2
 	}
 
-	if !afterStatement(tokens, i) && !functionModifiers[strings.ToLower(tokens[i-1].Value)] {
+	if !afterStatement(tokens, i) && !NewlineEndsStatement(src, tokens[i-1], tokens[i]) && !functionModifiers[strings.ToLower(tokens[i-1].Value)] {
 		return at
 	}
 

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // skipParens consumes a balanced (...) group from the current scanner position.
@@ -420,6 +421,46 @@ func looksLikeTagAttrs(sc *Scanner) bool {
 	}
 
 	return sc.PeekSkipComments().Kind == TokEquals
+}
+
+// endsExpression reports whether tok, a word, is the last operand of an
+// expression rather than the start of a statement: an operator comes before it
+// on its line. CFScript does not need the ";", so what follows on the next line
+// is a statement of its own. `this.mappings[ "/a" ] = root` before
+// `appKey = "x"` read as a tag `root` with an attribute `appKey`, which took
+// every line up to the next ";" with it, and `this.on = true` before a function
+// made `true` its return type.
+func (p *scriptParser) endsExpression(tok Token) bool {
+	src := p.sc.src
+	if tok.Offset > len(src) {
+		return false
+	}
+
+	lineStart := strings.LastIndexByte(src[:tok.Offset], '\n') + 1
+
+	before := strings.TrimRight(src[lineStart:tok.Offset], " \t")
+	if before == "" || strings.HasSuffix(before, "*/") {
+		return false
+	}
+
+	switch last := before[len(before)-1]; last {
+	case '=', '&', '|', '+', '-', '*', '/', '%', '?', '!', '^':
+		return true
+	case ':':
+		// A ternary's or an elvis operator's; a case label's has no "?".
+		return strings.IndexByte(before, '?') >= 0
+	default:
+		if !lex.IsWord(last) {
+			return false
+		}
+	}
+
+	start := len(before)
+	for start > 0 && lex.IsWord(before[start-1]) {
+		start--
+	}
+
+	return classify(before[start:])&wordOperator != 0
 }
 
 // parseScriptTagAttrs consumes the attribute list of a script-syntax CF tag —

@@ -369,7 +369,7 @@ func (p *scriptParser) parseDottedStatement(tok Token) bool {
 	}
 
 	next := p.sc.PeekSkipComments()
-	if next.Kind == TokIdent && identEq(next.Value, "function") {
+	if next.Kind == TokIdent && identEq(next.Value, "function") && !p.endsExpression(tok) {
 		p.sc.NextSkipComments()
 		p.parseFunction(tok, "", retVal.String())
 	} else if next.Kind == TokLParen && named {
@@ -489,7 +489,7 @@ func (p *scriptParser) parse() {
 			// Check for returnType function pattern (e.g. "string function getName()")
 			peek := p.sc.PeekSkipComments()
 			switch {
-			case peek.Kind == TokIdent && identEq(peek.Value, "function"):
+			case peek.Kind == TokIdent && identEq(peek.Value, "function") && !p.endsExpression(tok):
 				p.sc.NextSkipComments()
 				p.parseFunction(tok, "", tok.Value)
 			case peek.Kind == TokIdent && isFunctionModifier(tok.Value) && startsDeclaration(p.sc):
@@ -504,7 +504,7 @@ func (p *scriptParser) parse() {
 				p.parseStaticCall(tok)
 			case peek.Kind == TokLParen && !isKeyword(tok.Value):
 				p.recordBareCallAndChain(tok)
-			case !afterLT && peek.Kind == TokIdent && !isKeyword(tok.Value) && looksLikeTagAttrs(p.sc):
+			case !afterLT && peek.Kind == TokIdent && !isKeyword(tok.Value) && looksLikeTagAttrs(p.sc) && !p.endsExpression(tok):
 				p.parseScriptTagAttrs()
 			default:
 				p.checkAssignRef(tok)

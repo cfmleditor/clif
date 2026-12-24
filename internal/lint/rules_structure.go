@@ -585,7 +585,7 @@ func isControlOrDeclKeyword(s string) bool {
 		"return", "var", "function", "component", "interface", "property",
 		"import", "throw", "rethrow", "try", "catch", "finally", "break",
 		"continue", "param", "lock", "transaction", "savecontent", "include",
-		"abort", "exit", "public", "private", "package", "remote", "static", "final":
+		"abort", "exit", "public", "private", "package", "remote", "static", "final", "abstract":
 		return true
 	default:
 		return false

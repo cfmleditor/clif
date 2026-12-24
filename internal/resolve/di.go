@@ -1125,7 +1125,7 @@ func diApplyFrameworkAssignment(sc *parser.Scanner, previous []parser.Token, dep
 		return cfg, !frameworkReference && !diHasFrameworkReference(previous), false
 	}
 
-	if depth > 1 || start < 0 || start > 0 && previous[start-1].Kind != parser.TokLBrace && previous[start-1].Kind != parser.TokSemicolon {
+	if depth > 1 || start < 0 || start > 0 && previous[start-1].Kind != parser.TokLBrace && previous[start-1].Kind != parser.TokSemicolon && !sc.LineEndsStatement(previous[start-1], previous[start]) {
 		return cfg, false, false
 	}
 
@@ -1276,11 +1276,17 @@ func (p *diPolicy) configure(key string, value []parser.Token) {
 	}
 }
 
+// diReadValue reads the value assigned at sc, up to its semicolon or, as
+// CFScript needs none, the line break that ends the statement.
 func diReadValue(sc *parser.Scanner) []parser.Token {
 	value := []parser.Token{}
 	depth := 0
 
 	for {
+		if n := len(value); n > 0 && depth == 0 && sc.LineEndsStatement(value[n-1], sc.PeekSkipComments()) {
+			return value
+		}
+
 		tok := sc.NextSkipComments()
 		if tok.Kind == parser.TokEOF || tok.Kind == parser.TokSemicolon && depth == 0 {
 			return value
