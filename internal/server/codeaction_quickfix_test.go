@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -189,4 +190,76 @@ func TestCodeActionQuickFixSuppressLint_ContextAware(t *testing.T) {
 	if got := quickFixesFor(t, s, queryURI, []protocol.Diagnostic{parseDiag}); len(got) != 0 {
 		t.Fatalf("expected no suppress action for PARSE_ERROR, got %+v", got)
 	}
+}
+
+// TestSuppressLintLeavesTheCodeAsItWas: the comment went at the end of the line
+// or above it whatever was there, so it became part of a string, text on the
+// page after </cfscript>, or a comment among a tag's attributes.
+func TestSuppressLintLeavesTheCodeAsItWas(t *testing.T) {
+	s := newTestServer()
+
+	for i, tc := range []struct {
+		name, ext string
+		line      uint32
+		src, want string
+	}{
+		{"a string that goes on", "cfc", 1, "component {\n\tx = \"a\nb\";\n}", "component {\n\t// @CFLintIgnore R_X\n\tx = \"a\nb\";\n}"},
+		{"added to the comment above", "cfc", 2, "component {\n\t// @CFLintIgnore R_Y\n\tx = \"a\nb\";\n}", "component {\n\t// @CFLintIgnore R_Y,R_X\n\tx = \"a\nb\";\n}"},
+		{"the end of that string", "cfc", 2, "component {\n\tx = \"a\nb\";\n}", "component {\n\tx = \"a\nb\"; // cflint ignore:R_X\n}"},
+		{"inside a string", "cfc", 2, "component {\n\tx = \"a\nb\nc\";\n}", ""},
+		{"a line comment", "cfc", 1, "component {\n\tx = 1; // why\n}", "component {\n\tx = 1; // why // cflint ignore:R_X\n}"},
+		{"script on one line", "cfm", 0, "<cfscript>x = 1;</cfscript>\n<b>", "<!--- @CFLintIgnore R_X --->\n<cfscript>x = 1;</cfscript>\n<b>"},
+		{"the first line of script", "cfm", 0, "<cfscript>x = 1;\ny = 2;\n</cfscript>", "<cfscript>x = 1; // cflint ignore:R_X\ny = 2;\n</cfscript>"},
+		{"the last line of script", "cfm", 1, "<cfscript>\ny = 2;</cfscript>", "<cfscript>\n// @CFLintIgnore R_X\ny = 2;</cfscript>"},
+		{"among a tag's attributes", "cfm", 1, "<cfquery name=\"q\"\n\tdatasource=\"d\">\n</cfquery>", "<!--- @CFLintIgnore R_X --->\n<cfquery name=\"q\"\n\tdatasource=\"d\">\n</cfquery>"},
+		{"in a tag that does not begin its line", "cfm", 1, "<p><cfset x = {\n\ta : 1 }>", ""},
+	} {
+		u := uri.File("/workspace/place" + strconv.Itoa(i) + "." + tc.ext)
+		openDoc(t, s, u, tc.src)
+
+		pos := protocol.Position{Line: tc.line}
+		got := ""
+
+		for _, a := range quickFixesFor(t, s, u, []protocol.Diagnostic{{Range: protocol.Range{Start: pos, End: pos}, Code: protocol.String("R_X"), Source: protocol.NewOptional("lint")}}) {
+			got = applyAt(tc.src, a.Edit.Changes[u][0])
+		}
+
+		if got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestRemoveDuplicateArgumentKeepsTheRestOfItsLine: the whole line was deleted,
+// with the other arguments or the code it held.
+func TestRemoveDuplicateArgumentKeepsTheRestOfItsLine(t *testing.T) {
+	s := newTestServer()
+
+	for i, tc := range []struct{ line, want string }{
+		{`<cfargument name="a"><cfargument name="b"><cfargument name="A">`, `<cfargument name="a"><cfargument name="b">`},
+		{`<cfargument name="A"><cfset x = 1>`, `<cfset x = 1>`},
+		{`<cfargument name="A"></cfargument>`, ``},
+	} {
+		src := "<cffunction name=\"f\">\n" + tc.line + "\n</cffunction>"
+		u := uri.File("/workspace/dup" + strconv.Itoa(i) + ".cfc")
+		openDoc(t, s, u, src)
+
+		pos := protocol.Position{Line: 1, Character: uint32(strings.Index(tc.line, `"A"`))}
+		got := ""
+
+		for _, a := range quickFixesFor(t, s, u, []protocol.Diagnostic{{Range: protocol.Range{Start: pos, End: pos}, Code: protocol.String("duplicate-argument")}}) {
+			got = strings.Split(applyAt(src, a.Edit.Changes[u][0]), "\n")[1]
+		}
+
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.line, got, tc.want)
+		}
+	}
+}
+
+// applyAt applies one edit to text of single-byte characters.
+func applyAt(text string, e protocol.TextEdit) string {
+	offset := func(p protocol.Position) int { return lineStartOffset(text, int(p.Line)) + int(p.Character) }
+
+	return text[:offset(e.Range.Start)] + e.NewText + text[offset(e.Range.End):]
 }

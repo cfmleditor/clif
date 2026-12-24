@@ -30,6 +30,10 @@
 - **Formatting a selection no longer deletes or repeats code.** Where lines repeat, blank ones included, it could match one with another and apply only half of a change: about 7% of random selections in the test projects lost or doubled lines.
 - **Renaming a variable reaches it in `"#list.toList( ", " )#"`.** Uses inside a `#...#` that has quotes of its own kept the old name, with no warning.
 - **Signature help, the outline and completion follow edits as you type.** Changing arguments written on lines of their own, splitting a function in two, or adding a function or a `variables.` name wasn't noticed until the file was saved.
+- **Renaming or moving a component file updates every way it is named.** Only names written from the workspace root (`models.User`) were changed. `new User()` or `extends="Base"` in the same folder, and names through a mapping, kept the old name, and a component moved to another folder lost what it named beside itself.
+- **The lint "Suppress" quick fix no longer changes code.** On a line that ends inside a string or comment, after `</cfscript>`, or among a tag's attributes, its comment became part of the string or the page, or broke the tag. It now goes on a line above, or isn't offered where no comment can stand.
+- **"Remove duplicate `<cfargument>`" keeps the rest of its line**, such as the other arguments written on it.
+- **"Implement interface methods" writes tag defaults that compile**: quotes inside `#...#` were doubled.
 
 ## [0.9.10]
 

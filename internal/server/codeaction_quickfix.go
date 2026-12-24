@@ -6,7 +6,6 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
-	"github.com/cfmleditor/clif/internal/lint"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -81,37 +80,10 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 	}
 
 	var (
-		out     []protocol.CodeAction
-		regions []parser.Region
-		parsed  bool
-		lines   = lineLookup{content: content}
+		out   []protocol.CodeAction
+		lines = lineLookup{content: content}
+		place = suppressPlacer{path: fileuri.Path(docURI), content: content}
 	)
-
-	lineInScript := func(lineIdx int) bool {
-		if !parsed {
-			regions = lint.FileRegions(fileuri.Path(docURI), content)
-			parsed = true
-		}
-
-		inScript := false
-
-		for _, r := range regions {
-			endLine := r.StartLine + strings.Count(r.Text, "\n")
-			if lineIdx < r.StartLine || lineIdx > endLine {
-				continue
-			}
-
-			if r.Kind == parser.RegionTag && r.Island {
-				return false
-			}
-
-			if r.Kind == parser.RegionScript {
-				inScript = true
-			}
-		}
-
-		return inScript
-	}
 
 	for i := range diags {
 		d := &diags[i]
@@ -138,7 +110,7 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 		}
 
 		if isSuppressibleLintDiag(d, code) {
-			if act, ok := s.fixSuppressLint(docURI, &lines, d, code, lineInScript(int(d.Range.Start.Line))); ok {
+			if act, ok := s.fixSuppressLint(docURI, &lines, d, code, &place); ok {
 				out = append(out, act)
 			}
 		}
@@ -167,20 +139,21 @@ func (s *Server) fixDuplicateArgument(docURI uri.URI, lines *lineLookup, d *prot
 		return protocol.CodeAction{}, false
 	}
 
-	trimmed := strings.TrimSpace(lineText)
-	if !lex.HasPrefixFold(trimmed, "<cfargument") || !strings.HasSuffix(trimmed, ">") {
+	tag, ok := argumentTagAt(lineText, byteCol(lineText, 0, d.Range.Start.Character))
+	if !ok {
 		return protocol.CodeAction{}, false
 	}
 
-	delRange := protocol.Range{
-		Start: protocol.Position{Line: d.Range.Start.Line, Character: 0},
-		End:   protocol.Position{Line: d.Range.Start.Line + 1, Character: 0},
-	}
-	if isLast {
-		delRange.End = protocol.Position{
-			Line:      d.Range.Start.Line,
-			Character: conv.Uint32(lex.UTF16Len(lineText)),
-		}
+	line := d.Range.Start.Line
+	delRange := protocol.Range{Start: protocol.Position{Line: line}, End: protocol.Position{Line: line + 1}}
+
+	// The tag alone when the line holds anything else, another argument among
+	// them; the line with it when not.
+	if strings.TrimSpace(lineText) != tag.Text() {
+		delRange.Start.Character = lineCol(lineText, tag.Start)
+		delRange.End = protocol.Position{Line: line, Character: lineCol(lineText, tag.End)}
+	} else if isLast {
+		delRange.End = protocol.Position{Line: line, Character: conv.Uint32(lex.UTF16Len(lineText))}
 	}
 
 	preferred := true
@@ -192,6 +165,26 @@ func (s *Server) fixDuplicateArgument(docURI uri.URI, lines *lineLookup, d *prot
 		IsPreferred: &preferred,
 		Edit:        s.documentEdit(docURI, []protocol.TextEdit{{Range: delRange, NewText: ""}}),
 	}, true
+}
+
+// argumentTagAt is the <cfargument> on line that holds the byte column at, when
+// the whole of it is there: not one that goes on to the next line, nor one with
+// a closing tag that would be left behind.
+func argumentTagAt(line string, at int) (parser.CFTag, bool) {
+	tags := parser.CFTags(line, "cfargument")
+	for i, tag := range tags {
+		if tag.Close || at < tag.Start || at >= tag.End {
+			continue
+		}
+
+		if !strings.HasSuffix(tag.Text(), ">") || (i+1 < len(tags) && tags[i+1].Close) {
+			break
+		}
+
+		return tag, true
+	}
+
+	return parser.CFTag{}, false
 }
 
 func (s *Server) fixDuplicateAttribute(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic) (protocol.CodeAction, bool) {
@@ -327,47 +320,50 @@ func isSuppressibleLintDiag(d *protocol.Diagnostic, code string) bool {
 	return true
 }
 
-// fixSuppressLint produces a context-aware ignore comment edit:
-//   - in CFScript: appends ` // cflint ignore:<CODE>` at the end of the line
-//     (or appends `,<CODE>` to an existing `// cflint ignore:` on that line);
-//   - in Tag CFML / `<cfquery>`: inserts `<!--- @CFLintIgnore <CODE> --->` on
-//     the line directly above, matching the line's indentation (or appends
-//     `,<CODE>` to an existing `@CFLintIgnore` on the previous line).
-func (s *Server) fixSuppressLint(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic, code string, inScript bool) (protocol.CodeAction, bool) {
-	lineIdx := int(d.Range.Start.Line)
+// fixSuppressLint produces a context-aware ignore comment edit, where
+// suppressPlacer says a comment can stand:
+//   - at the end of a line of script: ` // cflint ignore:<CODE>` (or `,<CODE>`
+//     added to one already there);
+//   - above a line, matching its indentation: `// @CFLintIgnore <CODE>` in
+//     script and `<!--- @CFLintIgnore <CODE> --->` in markup or a `<cfquery>`
+//     (or `,<CODE>` added to one already there).
+func (s *Server) fixSuppressLint(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic, code string, place *suppressPlacer) (protocol.CodeAction, bool) {
+	lineIdx, how := place.at(int(d.Range.Start.Line))
+	if how == suppressNowhere {
+		return protocol.CodeAction{}, false
+	}
 
 	rawLine, rawPrev, _, ok := lines.get(lineIdx)
 	if !ok {
 		return protocol.CodeAction{}, false
 	}
 
+	line := conv.Uint32(lineIdx)
 	lineText := strings.TrimSuffix(rawLine, "\r")
+
+	insert := func(line uint32, text string, at int, added string) protocol.TextEdit {
+		pos := protocol.Position{Line: line, Character: conv.Uint32(lex.UTF16Len(text[:at]))}
+
+		return protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: added}
+	}
 
 	var edit protocol.TextEdit
 
-	switch {
-	case inScript:
-		if insByte, ok := existingLineIgnoreEnd(lineText); ok {
-			col := conv.Uint32(lex.UTF16Len(lineText[:insByte]))
-			pos := protocol.Position{Line: d.Range.Start.Line, Character: col}
-			edit = protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: "," + code}
+	if how == suppressAtLineEnd {
+		if end, ok := existingLineIgnoreEnd(lineText); ok {
+			edit = insert(line, lineText, end, ","+code)
 		} else {
-			col := conv.Uint32(lex.UTF16Len(lineText))
-			pos := protocol.Position{Line: d.Range.Start.Line, Character: col}
-			edit = protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: " // cflint ignore:" + code}
+			edit = insert(line, lineText, len(lineText), " // cflint ignore:"+code)
 		}
-	case lineIdx > 0:
+	} else {
+		script := how == suppressAboveScript
 		prevLine := strings.TrimSuffix(rawPrev, "\r")
 
-		if insByte, ok := existingTagIgnoreEnd(prevLine); ok {
-			col := conv.Uint32(lex.UTF16Len(prevLine[:insByte]))
-			pos := protocol.Position{Line: d.Range.Start.Line - 1, Character: col}
-			edit = protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: "," + code}
+		if end, ok := existingTagIgnoreEnd(prevLine, script); ok && lineIdx > 0 {
+			edit = insert(line-1, prevLine, end, ","+code)
 		} else {
-			edit = insertTagIgnoreAbove(d.Range.Start.Line, lineText, code)
+			edit = insertIgnoreAbove(line, lineText, code, script)
 		}
-	default:
-		edit = insertTagIgnoreAbove(d.Range.Start.Line, lineText, code)
 	}
 
 	return protocol.CodeAction{
@@ -378,7 +374,7 @@ func (s *Server) fixSuppressLint(docURI uri.URI, lines *lineLookup, d *protocol.
 	}, true
 }
 
-func insertTagIgnoreAbove(line uint32, lineText, code string) protocol.TextEdit {
+func insertIgnoreAbove(line uint32, lineText, code string, script bool) protocol.TextEdit {
 	indentLen := 0
 	for indentLen < len(lineText) && (lineText[indentLen] == ' ' || lineText[indentLen] == '\t') {
 		indentLen++
@@ -386,10 +382,12 @@ func insertTagIgnoreAbove(line uint32, lineText, code string) protocol.TextEdit 
 
 	pos := protocol.Position{Line: line, Character: 0}
 
-	return protocol.TextEdit{
-		Range:   protocol.Range{Start: pos, End: pos},
-		NewText: lineText[:indentLen] + "<!--- @CFLintIgnore " + code + " --->\n",
+	comment := "<!--- @CFLintIgnore " + code + " --->\n"
+	if script {
+		comment = "// @CFLintIgnore " + code + "\n"
 	}
+
+	return protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: lineText[:indentLen] + comment}
 }
 
 func existingLineIgnoreEnd(line string) (int, bool) {
@@ -421,12 +419,22 @@ func existingLineIgnoreEnd(line string) (int, bool) {
 	return 0, false
 }
 
-func existingTagIgnoreEnd(line string) (int, bool) {
+// existingTagIgnoreEnd is where the rules of the @CFLintIgnore on line end, for
+// one in a comment of the kind that stands above script or markup.
+func existingTagIgnoreEnd(line string, script bool) (int, bool) {
 	const tag = "@CFLintIgnore"
 
-	// Only a mention inside a CFML comment is a suppression.
 	at := strings.Index(line, tag)
-	if at < 0 || strings.LastIndex(line[:at], "<!---") < 0 || strings.Contains(line[strings.LastIndex(line[:at], "<!---"):at], "--->") {
+	if at < 0 {
+		return 0, false
+	}
+
+	if script {
+		// A comment line of its own: one after code ends that code's line.
+		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "//") {
+			return 0, false
+		}
+	} else if open := strings.LastIndex(line[:at], "<!---"); open < 0 || strings.Contains(line[open:at], "--->") {
 		return 0, false
 	}
 

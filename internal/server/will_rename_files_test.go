@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -132,7 +133,7 @@ func TestRenameComponentCodeOnly(t *testing.T) {
 		}
 	}`
 
-	edits := findComponentPathEdits(src, "models.User", "models.Account")
+	edits := findComponentPathEdits(src, userToAccount)
 	if len(edits) != 2 || edits[0].Range.Start.Line != 0 || edits[1].Range.Start.Line != 6 {
 		t.Fatalf("expected only extends and new, got %+v", edits)
 	}
@@ -234,7 +235,7 @@ func TestRenameTagReferences(t *testing.T) {
 <cfset payload.extends = "models.User">
 </cfcomponent>`
 
-	edits := findComponentPathEdits(src, "models.User", "models.Account")
+	edits := findComponentPathEdits(src, userToAccount)
 	if len(edits) != 3 || edits[0].Range.Start.Line != 0 || edits[1].Range.Start.Line != 2 || edits[2].Range.Start.Line != 3 {
 		t.Fatalf("expected implements, cfinvoke and createObject, got %+v", edits)
 	}
@@ -335,5 +336,103 @@ func TestWillRenameFilesInAFileWithAByteOrderMark(t *testing.T) {
 
 	if got := src[edits[0].Range.Start.Character:edits[0].Range.End.Character]; got != "models.User" {
 		t.Errorf("the edit replaces %q, want models.User", got)
+	}
+}
+
+func userToAccount(name string) string {
+	if name == "models.User" {
+		return "models.Account"
+	}
+
+	return ""
+}
+
+// TestWillRenameFilesUpdatesEveryWayToNameAComponent: only names written from
+// the workspace root were updated, so renaming a component broke the ones in
+// its own folder and those that name it through a mapping, and moving one broke
+// what it named beside itself.
+func TestWillRenameFilesUpdatesEveryWayToNameAComponent(t *testing.T) {
+	files := map[string]string{
+		"models/User.cfc":     `component extends="Base" { function f(){ return new Address(); } }`,
+		"models/Base.cfc":     `component {}`,
+		"models/Address.cfc":  `component extends="models.Base" {}`,
+		"models/sub/Deep.cfc": `component extends="models.User" {}`,
+		"index.cfm":           `<cfset u = new models.User()><cfset a = new acme.Address()>`,
+	}
+
+	for _, c := range []struct {
+		name  string
+		moves map[string]string
+		want  map[string]string // file: its text afterwards
+	}{
+		{"renamed where it is", map[string]string{"models/Address.cfc": "models/Place.cfc"}, map[string]string{
+			"models/User.cfc": `component extends="Base" { function f(){ return new Place(); } }`,
+			"index.cfm":       `<cfset u = new models.User()><cfset a = new acme.Place()>`,
+		}},
+		{"moved below", map[string]string{"models/Address.cfc": "models/sub/Place.cfc"}, map[string]string{
+			"models/User.cfc": `component extends="Base" { function f(){ return new sub.Place(); } }`,
+			"index.cfm":       `<cfset u = new models.User()><cfset a = new acme.sub.Place()>`,
+		}},
+		{"moved elsewhere", map[string]string{"models/User.cfc": "people/User.cfc"}, map[string]string{
+			"models/User.cfc":     `component extends="models.Base" { function f(){ return new models.Address(); } }`,
+			"models/sub/Deep.cfc": `component extends="people.User" {}`,
+			"index.cfm":           `<cfset u = new people.User()><cfset a = new acme.Address()>`,
+		}},
+		{"moved together", map[string]string{"models/User.cfc": "people/User.cfc", "models/Base.cfc": "people/Base.cfc", "models/Address.cfc": "people/Address.cfc"}, map[string]string{
+			"models/Address.cfc":  `component extends="people.Base" {}`,
+			"models/sub/Deep.cfc": `component extends="people.User" {}`,
+			"index.cfm":           `<cfset u = new people.User()><cfset a = new people.Address()>`,
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			s := newTestServer()
+			s.WorkspaceFolders = []string{root}
+			s.Mappings = map[string]string{"acme": filepath.Join(root, "models")}
+
+			for name, text := range files {
+				p := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var params protocol.RenameFilesParams
+			for from, to := range c.moves {
+				params.Files = append(params.Files, protocol.FileRename{OldURI: string(cfpath.ToURI(filepath.Join(root, from))), NewURI: string(cfpath.ToURI(filepath.Join(root, to)))})
+			}
+
+			result, err := s.handleWillRenameFiles(context.Background(), mustMarshal(params))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			w, ok := result.(*protocol.WorkspaceEdit)
+			if !ok || w == nil {
+				t.Fatalf("no edit: %+v", result)
+			}
+
+			for name, text := range files {
+				want := c.want[name]
+				if want == "" {
+					want = text
+				}
+
+				got := text
+
+				edits := w.Changes[cfpath.ToURI(filepath.Join(root, filepath.FromSlash(name)))]
+				for _, e := range slices.Backward(edits) {
+					got = got[:e.Range.Start.Character] + e.NewText + got[e.Range.End.Character:]
+				}
+
+				if got != want {
+					t.Errorf("%s:\n got %s\nwant %s", name, got, want)
+				}
+			}
+		})
 	}
 }
