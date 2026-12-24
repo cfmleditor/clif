@@ -156,10 +156,16 @@ type fileSpans[T any] struct {
 	spans   []T
 }
 
+// spanCacheMaxBytes bounds the aggregate source text a single spanCache retains
+// across files so read-only browsing or repeated scans without a save cannot
+// pin hundreds of megabytes of file content.
+const spanCacheMaxBytes = 16 << 20
+
 // spanCache is a per-file cache of fileSpans, guarded by the resolver's mu.
 type spanCache[T any] struct {
-	files map[string]fileSpans[T]
-	held  int // spans held across files, for getWithin
+	files        map[string]fileSpans[T]
+	held         int // spans held across files, for getWithin
+	contentBytes int // aggregate len(content) across files
 }
 
 // get answers find for pr from the cache while pr's text is what it was last
@@ -169,10 +175,11 @@ func (c *spanCache[T]) get(mu *sync.RWMutex, pr *parser.ParseResult, find func()
 }
 
 // getWithin is get holding at most maxHeld spans across all files, when
-// maxHeld is positive, as well as at most 4,096 files: the token cache holds
-// whole files' tokens. A file whose spans alone exceed maxHeld is answered
-// but not kept: kept, it would empty the cache for itself and be emptied out
-// by the next file, re-reading every file each time.
+// maxHeld is positive, as well as at most 4,096 files and spanCacheMaxBytes of
+// source text: the token cache holds whole files' tokens. A file whose spans
+// alone exceed maxHeld (or whose text alone exceeds spanCacheMaxBytes) is
+// answered but not kept: kept, it would empty the cache for itself and be
+// emptied out by the next file, re-reading every file each time.
 func (c *spanCache[T]) getWithin(mu *sync.RWMutex, pr *parser.ParseResult, find func() []T, maxHeld int) []T {
 	key := string(pr.URI)
 
@@ -188,17 +195,20 @@ func (c *spanCache[T]) getWithin(mu *sync.RWMutex, pr *parser.ParseResult, find 
 
 	spans := find()
 
-	if maxHeld > 0 && len(spans) > maxHeld {
+	if (maxHeld > 0 && len(spans) > maxHeld) || len(pr.Content) > spanCacheMaxBytes {
 		return spans
 	}
 
 	mu.Lock()
-	if c.files == nil || len(c.files) >= 4096 || maxHeld > 0 && c.held+len(spans) > maxHeld {
+	if c.files == nil || len(c.files) >= 4096 || (maxHeld > 0 && c.held+len(spans) > maxHeld) || c.contentBytes+len(pr.Content) > spanCacheMaxBytes {
 		c.files = make(map[string]fileSpans[T])
 		c.held = 0
+		c.contentBytes = 0
 	}
 
-	c.held += len(spans) - len(c.files[key].spans)
+	prev := c.files[key]
+	c.held += len(spans) - len(prev.spans)
+	c.contentBytes += len(pr.Content) - len(prev.content)
 	c.files[key] = fileSpans[T]{content: pr.Content, spans: spans}
 	mu.Unlock()
 

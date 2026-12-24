@@ -96,6 +96,18 @@ type zapLogger struct {
 	sink Sink
 }
 
+// Fork returns a Logger that writes to the same underlying outputs as log but
+// has an independent Teeable sink slot. Each daemon session forks the daemon's
+// logger so attaching or detaching one client's window/logMessage sink neither
+// overwrites another client's sink nor pins a disconnected server in memory.
+func Fork(log Logger) Logger {
+	if z, ok := log.(*zapLogger); ok {
+		return &zapLogger{l: z.l, debug: z.debug}
+	}
+
+	return log
+}
+
 // LocalDebug returns the debug writer for stderr and the configured log file,
 // without forwarding its records to the attached sink. It is nil when debug
 // logging is disabled so callers can skip preparing expensive fields.

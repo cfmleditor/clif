@@ -68,10 +68,15 @@ func startServerChild() (supervise.Child, error) {
 
 	out, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = in.Close()
+
 		return nil, err
 	}
 
 	if err := cmd.Start(); err != nil {
+		_ = in.Close()
+		_ = out.Close()
+
 		return nil, err
 	}
 

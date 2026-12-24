@@ -258,7 +258,7 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 
 	stream := jsonrpc2.NewStream(vfs.Stdio())
 	conn := jsonrpc2.NewConn(stream)
-	srv := server.NewServer(conn, log, sharedIndex)
+	srv := server.NewServer(conn, cflog.Fork(log), sharedIndex)
 	srv.Version = version
 	settings.Apply(srv)
 
@@ -276,7 +276,7 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 
 	end := func() {
 		endSession.Do(func() {
-			srv.StopDiagnostics()
+			srv.Close()
 			ct.Remove()
 		})
 	}
@@ -344,7 +344,7 @@ func runStandalone(log cflog.Logger) {
 
 	select {
 	case <-conn.Done():
-		srv.StopDiagnostics()
+		srv.Close()
 
 		// A supervisor closes the stream as soon as it has passed exit on,
 		// which can end it before OnExit runs: the code is still exit's.
@@ -352,10 +352,10 @@ func runStandalone(log cflog.Logger) {
 			exit(code)
 		}
 	case code := <-exited:
-		srv.StopDiagnostics()
+		srv.Close()
 		exit(code)
 	case <-reload:
-		srv.StopDiagnostics()
+		srv.Close()
 		exit(supervise.ExitReload)
 	}
 }

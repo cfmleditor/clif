@@ -158,6 +158,9 @@ type Server struct {
 	discoveryDependencies *resolve.DiscoveryDependencies
 	beansResolver         *resolve.Resolver // resolver whose bean roots the index contains
 	index                 *index.Index
+	sharedIndex           bool // true when index is shared across daemon sessions
+	indexing              atomic.Bool
+	watchedMu             sync.Mutex // serializes applyWatchedFileChanges bursts
 	resolver              *resolve.Resolver
 	// inferArgsFiles are the workspace's CFML files, recorded once indexing
 	// completes: the places an untyped argument's callers are searched for
@@ -223,6 +226,75 @@ type Server struct {
 	lastResolveDef   *parser.FunctionDef             // cached result
 }
 
+// stopBackgroundWork halts all session-scoped timers, in-flight lint scans,
+// refreshers, log forwarding, and diagnostic delivery. Safe to call repeatedly.
+func (s *Server) stopBackgroundWork() {
+	s.detachLogSink()
+	s.stopStructureDiagnostics()
+	s.stopRouteDiagnostics()
+	s.stopRefresh()
+	s.stopDiagnosticRefresh()
+	s.stopDiagSender()
+
+	s.mu.Lock()
+	for _, timers := range []map[uri.URI]*time.Timer{s.cacheTimers, s.reindexTimers, s.lintTimers} {
+		for u, t := range timers {
+			t.Stop()
+			delete(timers, u)
+		}
+	}
+
+	for u, scan := range s.lintCancels {
+		scan.cancel()
+		delete(s.lintCancels, u)
+	}
+	s.mu.Unlock()
+}
+
+// Close releases all session-scoped resources (background timers, in-flight
+// scans, log sink, open-document buffers, caches, and resolver). Safe to call
+// repeatedly on shutdown, exit, or abrupt disconnect.
+func (s *Server) Close() {
+	s.stopBackgroundWork()
+
+	s.mu.Lock()
+	openURIs := make([]uri.URI, 0, len(s.documents))
+	openTexts := make([]string, 0, len(s.documents))
+
+	for u, text := range s.documents {
+		openURIs = append(openURIs, u)
+		openTexts = append(openTexts, text)
+	}
+
+	clear(s.documents)
+	clear(s.parseResults)
+	clear(s.semTokenResults)
+	clear(s.funcRanges)
+	clear(s.crOnlyDocs)
+	clear(s.docVersions)
+	clear(s.lifecycleCache)
+	clear(s.changeCount)
+	clear(s.changeWindowStart)
+	clear(s.reparsePending)
+	s.routeScanKey = ""
+	s.routeScanRefs = nil
+	s.lastResolveKey = ""
+	s.lastResolveDef = nil
+	s.mu.Unlock()
+
+	for _, text := range openTexts {
+		resolve.ForgetText(text)
+	}
+
+	if s.compCache != nil {
+		for _, u := range openURIs {
+			s.compCache.Invalidate(u)
+		}
+	}
+
+	s.invalidateResolver()
+}
+
 // ExitCode is the code the client's exit gives the process (0 after a
 // shutdown request, 1 without one), and false when the client has not sent
 // exit. A process whose stream ended reads it to tell an editor's exit,
@@ -240,8 +312,11 @@ func (s *Server) ExitCode() (int, bool) {
 // instead of creating a private index, allowing multiple sessions to share one.
 func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index) *Server {
 	idx := index.New()
+	isShared := false
+
 	if len(sharedIndex) > 0 && sharedIndex[0] != nil {
 		idx = sharedIndex[0]
+		isShared = true
 	}
 
 	// The documented defaults for the `completions` block, so that a session
@@ -269,6 +344,7 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		Features:                 feat,
 		documents:                make(map[uri.URI]string),
 		index:                    idx,
+		sharedIndex:              isShared,
 		lintCancels:              make(map[uri.URI]*lintScan),
 		lintTimers:               make(map[uri.URI]*time.Timer),
 		compCache:                cache.New(),

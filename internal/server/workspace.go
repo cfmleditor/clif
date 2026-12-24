@@ -71,9 +71,43 @@ func (s *Server) parseForIndex(f string) (pr *parser.ParseResult, ok bool) {
 }
 
 func (s *Server) indexWorkspace() {
+	s.indexWorkspaceWithMode(true)
+}
+
+func (s *Server) indexWorkspaceInitial() {
+	s.indexWorkspaceWithMode(false)
+}
+
+func (s *Server) indexWorkspaceWithMode(force bool) {
+	if !s.indexing.CompareAndSwap(false, true) {
+		return
+	}
+	defer s.indexing.Store(false)
+
 	defer indexingGC()()
 
 	files, source := s.workspaceCFCFiles()
+
+	if !force && s.sharedIndex && len(files) > 0 {
+		missing := make([]string, 0, len(files))
+		for _, f := range files {
+			if !s.index.HasFile(uri.File(f)) {
+				missing = append(missing, f)
+			}
+		}
+
+		if len(missing) == 0 {
+			cfmlFiles := cfpath.CollectCFML(s.FS, s.searchRoots())
+			s.enableCallerInference(cfmlFiles)
+			s.workspaceIndexed.Store(true)
+			s.scheduleRefresh()
+			s.log.Info("reusing shared workspace index", cflog.String("source", source), cflog.Int("totalFiles", len(files)))
+
+			return
+		}
+
+		files = missing
+	}
 
 	total := len(files)
 	s.log.Info("indexing workspace", cflog.String("source", source), cflog.Int("totalFiles", total), cflog.Any("paths", s.WorkspaceFolders))

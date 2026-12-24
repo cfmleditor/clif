@@ -290,7 +290,7 @@ func (r *Resolver) adoptSourceInfo(path string, src sourceInfo, epoch uint64) so
 		return src
 	}
 
-	if r.sourceInfos == nil {
+	if r.sourceInfos == nil || (!r.SnapshotScan && len(r.sourceInfos) >= maxEditorSourceInfos) {
 		r.sourceInfos = make(map[string]sourceInfo)
 	}
 
@@ -304,6 +304,11 @@ func (r *Resolver) adoptSourceInfo(path string, src sourceInfo, epoch uint64) so
 
 	return src
 }
+
+// maxEditorSourceInfos bounds Resolver.sourceInfos in long-lived resolvers
+// (editor/MCP) whose files are browsed without saves; batch SnapshotScan runs
+// keep all sources for the duration of the single scan.
+const maxEditorSourceInfos = 256
 
 // sourceDerived holds what is read from a source's content once, the first
 // time it is asked for, and shared by every copy of its sourceInfo.

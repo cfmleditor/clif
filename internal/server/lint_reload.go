@@ -5,12 +5,15 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/lint"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 )
 
 // lintSettings is the part of a resolved config that decides how files are
@@ -96,6 +99,8 @@ func (s *Server) reloadLintConfig(ctx context.Context, fileCfg *config.JSON) {
 
 	s.initLinter()
 
+	var toRelint []uri.URI
+
 	for _, u := range open {
 		if !next.Linting {
 			s.setDiagnostics(ctx, u, sourceLint, []protocol.Diagnostic{})
@@ -103,7 +108,28 @@ func (s *Server) reloadLintConfig(ctx context.Context, fileCfg *config.JSON) {
 			continue
 		}
 
-		s.safeGo("relint", func() { s.runDiagnostics(ctx, u) })
+		toRelint = append(toRelint, u)
+	}
+
+	if len(toRelint) > 0 {
+		s.safeGo("relint", func() {
+			workers := min(len(toRelint), max(1, min(runtime.GOMAXPROCS(0), 4)))
+			sem := make(chan struct{}, workers)
+
+			var wg sync.WaitGroup
+
+			for _, u := range toRelint {
+				sem <- struct{}{}
+
+				wg.Go(func() {
+					defer func() { <-sem }()
+
+					s.runDiagnostics(ctx, u)
+				})
+			}
+
+			wg.Wait()
+		})
 	}
 }
 

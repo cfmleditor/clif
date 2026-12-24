@@ -73,6 +73,25 @@ func SharedTokenLimit() int {
 	return sharedTokens.limit
 }
 
+// ForgetSharedTokens drops text from the shared token cache when it is held,
+// releasing superseded or closed open-document text and its token slice
+// immediately instead of waiting for newer entries to push it out.
+func ForgetSharedTokens(text string) {
+	if len(text) < sharedTokenMin {
+		return
+	}
+
+	sharedTokens.mu.Lock()
+	defer sharedTokens.mu.Unlock()
+
+	for i := range sharedTokens.slots {
+		if s := &sharedTokens.slots[i]; s.toks != nil && len(s.text) == len(text) && s.text == text {
+			sharedTokens.held -= s.bytes
+			*s = sharedTokenSlot{}
+		}
+	}
+}
+
 // find is text's list, if held. The lock is held.
 func (c *tokenShare) find(text string) *[]Token {
 	for i := range c.slots {

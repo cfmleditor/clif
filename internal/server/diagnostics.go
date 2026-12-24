@@ -128,7 +128,7 @@ func (s *Server) storeDiagnostics(u uri.URI, source string, d []protocol.Diagnos
 	}
 
 	merged := st.mergedLocked(key, f)
-	if len(f.bySource) == 0 && len(f.ran) == 0 {
+	if len(f.bySource) == 0 && (len(f.ran) == 0 || !st.open[key]) {
 		delete(st.files, key)
 	}
 
@@ -248,11 +248,16 @@ func (s *Server) diagnosticsOpened(ctx context.Context, u uri.URI) {
 // out.
 func (s *Server) diagnosticsClosed(u uri.URI) {
 	st := &s.diag
+	key := diagKey(u)
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	delete(st.open, diagKey(u))
+	delete(st.open, key)
+
+	if f := st.files[key]; f != nil && len(f.bySource) == 0 {
+		delete(st.files, key)
+	}
 }
 
 // isDiagnosticsOpen reports whether the client has u open.
