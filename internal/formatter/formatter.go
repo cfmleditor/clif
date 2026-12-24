@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cfmleditor/clif/internal/lex"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -747,7 +748,7 @@ func (f *Formatter) walkAttrs(n *sitter.Node, attrs *[]cfAttr, hdrEnd int) {
 				case "cf_attribute_name":
 					name := f.text(gc)
 					if f.opts.LowercaseAttributes {
-						name = strings.ToLower(name)
+						name = lowerText(name)
 					}
 
 					attr.name = name
@@ -1225,7 +1226,7 @@ func (f *Formatter) tagName(n *sitter.Node) string {
 		for i := range n.ChildCount() {
 			c := n.Child(i)
 			if c.Kind() == "cf_tag_name" {
-				return "cf" + strings.ToLower(f.text(c))
+				return "cf" + lowerText(f.text(c))
 			}
 
 			if c.Kind() == "cf_start_tag" || c.Kind() == "cf_start_tag_with_selfclose" {
@@ -1245,7 +1246,7 @@ func (f *Formatter) tagName(n *sitter.Node) string {
 				name = rest[:end]
 			}
 
-			return "cf" + strings.ToLower(name)
+			return "cf" + lowerText(name)
 		}
 	}
 
@@ -1785,4 +1786,20 @@ func trimSpace(s string) string {
 // trimSpaceBytes is bytes.TrimSpace for ASCII whitespace only.
 func trimSpaceBytes(b []byte) []byte {
 	return bytes.Trim(b, asciiSpace)
+}
+
+// lowerText is s in lower case. Text that is not UTF-8, as in a file in
+// Windows-1252, has only its ASCII letters lowered: strings.ToLower would
+// replace each byte it cannot read with U+FFFD.
+func lowerText(s string) string {
+	if utf8.ValidString(s) {
+		return strings.ToLower(s)
+	}
+
+	b := []byte(s)
+	for i := range b {
+		b[i] = lex.LowerASCII(b[i])
+	}
+
+	return string(b)
 }

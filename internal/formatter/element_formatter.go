@@ -336,7 +336,9 @@ func holdsLineComment(text string) bool {
 	return false
 }
 
-// collapseWhitespace replaces runs of whitespace with a single space.
+// collapseWhitespace replaces runs of whitespace with a single space. It
+// copies bytes: a file in Windows-1252 has some that are no character of
+// UTF-8, and writing those as characters would replace each with U+FFFD.
 func collapseWhitespace(s string) string {
 	var b strings.Builder
 
@@ -344,15 +346,15 @@ func collapseWhitespace(s string) string {
 
 	inWS := false
 
-	for _, r := range s {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+	for i := range len(s) {
+		if isWS(s[i]) {
 			if !inWS {
 				b.WriteByte(' ')
 
 				inWS = true
 			}
 		} else {
-			b.WriteRune(r)
+			b.WriteByte(s[i])
 
 			inWS = false
 		}

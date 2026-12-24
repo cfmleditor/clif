@@ -109,7 +109,7 @@ func (f *Formatter) formatQueryNode(n *sitter.Node, first *bool) {
 
 	case "query_function_name":
 		f.querySeparator(first)
-		f.write(strings.ToLower(f.text(n)))
+		f.write(lowerText(f.text(n)))
 
 	case "query_function":
 		f.formatQueryFunction(n, first)
@@ -413,7 +413,7 @@ func (f *Formatter) formatQueryIdentifier(n *sitter.Node, first *bool) {
 			f.write(" ")
 		}
 
-		f.write(strings.ToLower(text))
+		f.write(lowerText(text))
 	}
 }
 
@@ -439,13 +439,13 @@ func (f *Formatter) formatQueryFunction(n *sitter.Node, first *bool) {
 
 			isClauseKW = sqlClauseKeywords[strings.ToUpper(f.text(nameNode))]
 		case "query_function_name":
-			nameText = strings.ToLower(f.text(nameNode))
+			nameText = lowerText(f.text(nameNode))
 		default:
 			// Adjacent name( = function call (preserve case), name ( = table (lowercase)
 			if argsNode != nil && nameNode.EndByte() == argsNode.StartByte() {
 				nameText = f.text(nameNode)
 			} else {
-				nameText = strings.ToLower(f.text(nameNode))
+				nameText = lowerText(f.text(nameNode))
 			}
 		}
 	}
@@ -981,16 +981,16 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 				f.write(text)
 			}
 		} else {
-			f.write(strings.ToLower(text))
+			f.write(lowerText(text))
 		}
 	case "query_function_name":
-		f.write(strings.ToLower(f.text(n)))
+		f.write(lowerText(f.text(n)))
 	case "query_function":
 		nameNode := n.ChildByFieldName("name")
 		argsNode := n.ChildByFieldName("arguments")
 
 		if nameNode != nil {
-			f.write(strings.ToLower(f.text(nameNode)))
+			f.write(lowerText(f.text(nameNode)))
 		}
 
 		if argsNode != nil {
