@@ -188,21 +188,40 @@ func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 
 	started := time.Now()
 	resolver := NewResolver(fsys, files, opt)
-	opt.tally = &ruleTally{}
+	indexTime := time.Since(started)
 
-	opt.suppress = nil
-	if !opt.NoSuppress {
-		opt.suppress = newSuppressions()
+	rep := ScanWithResolver(fsys, resolver, files, targets, opt)
+	rep.IndexTime = indexTime
+
+	return rep
+}
+
+// ScanWithResolver runs an unresolved-call scan using an already-indexed
+// resolver. It copies opt locally before attaching per-scan tally/suppression
+// state so long-lived callers (such as the MCP server) can reuse a workspace
+// resolver across calls without mutating shared options or rebuilding the
+// workspace index on every request.
+func ScanWithResolver(fsys vfs.FS, resolver *resolve.Resolver, files, targets []string, opt *Options) Report {
+	var scanOpt Options
+	if opt != nil {
+		scanOpt = *opt
 	}
 
-	rep := Report{Indexed: len(files), IndexTime: time.Since(started)}
+	scanOpt.tally = &ruleTally{}
+
+	scanOpt.suppress = nil
+	if !scanOpt.NoSuppress {
+		scanOpt.suppress = newSuppressions()
+	}
+
+	rep := Report{Indexed: len(files)}
 
 	if len(targets) == 0 {
 		targets = files
 	}
 
 	rep.Scanned = len(targets)
-	started = time.Now()
+	started := time.Now()
 
 	var (
 		mu         sync.Mutex
@@ -222,7 +241,7 @@ func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			calls, resolved, open, err := scanFileRecovered(fsys, opt.resolverFor(resolver, file), file, opt)
+			calls, resolved, open, err := scanFileRecovered(fsys, scanOpt.resolverFor(resolver, file), file, &scanOpt)
 
 			mu.Lock()
 
@@ -244,18 +263,18 @@ func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 	slices.SortFunc(readErrors, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	rep.Err = errors.Join(readErrors...)
 
-	settlePending(&rep, pending, opt)
+	settlePending(&rep, pending, &scanOpt)
 
-	if opt.suppress != nil {
-		rep.Calls, rep.Suppressed = opt.suppress.drop(rep.Calls)
+	if scanOpt.suppress != nil {
+		rep.Calls, rep.Suppressed = scanOpt.suppress.drop(rep.Calls)
 	}
 
-	if opt.Candidates || opt.Confidence {
-		annotateAll(fsys, resolver, files, rep.Calls, opt)
+	if scanOpt.Candidates || scanOpt.Confidence {
+		annotateAll(fsys, resolver, files, rep.Calls, &scanOpt)
 	}
 
 	rep.ScanTime = time.Since(started)
-	rep.Rules = opt.tally.snapshot()
+	rep.Rules = scanOpt.tally.snapshot()
 
 	// Every field takes part, so two calls on one line come out in the same
 	// order whichever goroutine finished first: a report is diffed against

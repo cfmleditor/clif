@@ -767,6 +767,25 @@ func CollectCFML(fsys vfs.FS, roots []string) []string {
 	return Collect(fsys, roots, IsCFMLFile)
 }
 
+// WalkCFML visits every CFML file under roots (skipping [SkipScanDir] entries),
+// passing the os.FileInfo already obtained by the directory walk so callers
+// needing size/modTime do not issue a second os.Stat per file.
+func WalkCFML(fsys vfs.FS, roots []string, fn func(path string, info os.FileInfo)) {
+	for _, root := range roots {
+		_ = fsys.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if info != nil && info.IsDir() && path != root && SkipScanDir(info.Name()) {
+				return filepath.SkipDir
+			}
+
+			if err == nil && info != nil && !info.IsDir() && IsCFMLFile(path) {
+				fn(path, info)
+			}
+
+			return nil
+		})
+	}
+}
+
 // CollectCFC is [CollectCFML] for components alone, which is what the editor's
 // index holds.
 func CollectCFC(fsys vfs.FS, roots []string) []string {

@@ -847,13 +847,21 @@ func wrap[T any](field string, items []T) map[string]any {
 	return map[string]any{field: items, "count": len(items)}
 }
 
-// defaultTaskLimit caps a task tool's list. A whole-workspace unresolved scan
-// can find thousands, and every one of them lands in the model's context.
-const defaultTaskLimit = 200
+// defaultTaskLimit and maxTaskLimit bound a task tool's list. A whole-workspace
+// unresolved scan can find thousands, and every one of them lands in the
+// model's context.
+const (
+	defaultTaskLimit = 200
+	maxTaskLimit     = 1000
+)
 
 func limitOr(n int) int {
 	if n <= 0 {
 		return defaultTaskLimit
+	}
+
+	if n > maxTaskLimit {
+		return maxTaskLimit
 	}
 
 	return n

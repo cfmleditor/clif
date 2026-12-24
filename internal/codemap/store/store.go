@@ -102,10 +102,16 @@ CREATE TABLE IF NOT EXISTS file_cache (
 
 // Open opens or creates a database at path.
 func Open(path string) (*Store, error) {
-	db, err := open(path, "")
+	// Setting synchronous=NORMAL in the DSN ensures every pooled connection
+	// inherits it, and a single writer connection eliminates lock contention
+	// between concurrent cache flushes while minimizing open FDs and page caches.
+	db, err := open(path, "&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
+
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
@@ -121,10 +127,13 @@ func Open(path string) (*Store, error) {
 // is what lets the MCP server say it writes nothing: Open ran the schema's
 // DDL and its journal_mode pragma against the file on every start.
 func OpenReadOnly(path string) (*Store, error) {
-	db, err := open(path, "&_pragma=query_only(1)")
+	db, err := open(path, "&_pragma=query_only(1)&_pragma=cache_size(-8000)")
 	if err != nil {
 		return nil, err
 	}
+
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
 
 	return &Store{db: db}, nil
 }

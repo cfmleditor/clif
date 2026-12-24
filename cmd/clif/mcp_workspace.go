@@ -66,6 +66,19 @@ func (w *mcpWorkspace) get() (*explainEnv, *daemon.Config, error) {
 	return w.env, w.cfg, nil
 }
 
+// files returns a snapshot of the workspace CFML paths already collected by get.
+func (w *mcpWorkspace) files() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	out := make([]string, 0, len(w.fileModTime))
+	for f := range w.fileModTime {
+		out = append(out, f)
+	}
+
+	return out
+}
+
 func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath string, cfgMod time.Time) (*explainEnv, *daemon.Config, error) {
 	fsys := vfs.OS{}
 	env := newExplainEnv(absRoot, true, &unresolvedFlags{})
@@ -74,14 +87,17 @@ func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath
 		return nil, nil, fmt.Errorf("could not index the workspace at %s", w.root)
 	}
 
-	files := cfpath.CollectCFML(fsys, env.opt.WorkspaceFolders)
-	mtimes := make(map[string]fileStamp, len(files))
+	// Drop the frozen vfs.CacheMetadata (up to 128 MiB) and disable SnapshotScan
+	// now that bulk indexing is complete, so subsequent incremental refreshes
+	// read current disk bytes and caches remain bounded over long MCP sessions.
+	env.resolver.EndBatchMode(fsys)
+	env.opt.ResolverFor = perFileResolver(cfg)
 
-	for _, f := range files {
-		if info, err := os.Stat(f); err == nil {
-			mtimes[f] = fileStamp{size: info.Size(), modTime: info.ModTime()}
-		}
-	}
+	mtimes := make(map[string]fileStamp)
+
+	cfpath.WalkCFML(fsys, env.opt.WorkspaceFolders, func(path string, info os.FileInfo) {
+		mtimes[path] = fileStamp{size: info.Size(), modTime: info.ModTime()}
+	})
 
 	w.env = env
 	w.cfg = cfg
@@ -94,18 +110,12 @@ func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath
 
 func (w *mcpWorkspace) refreshLocked() {
 	fsys := vfs.OS{}
-	files := cfpath.CollectCFML(fsys, w.env.opt.WorkspaceFolders)
-	seen := make(map[string]struct{}, len(files))
+	seen := make(map[string]struct{}, len(w.fileModTime))
 
 	var changed []string
 
-	for _, f := range files {
+	cfpath.WalkCFML(fsys, w.env.opt.WorkspaceFolders, func(f string, info os.FileInfo) {
 		seen[f] = struct{}{}
-
-		info, err := os.Stat(f)
-		if err != nil {
-			continue
-		}
 
 		// The size too: two writes within one tick of a coarse clock leave the
 		// time as it was.
@@ -114,16 +124,28 @@ func (w *mcpWorkspace) refreshLocked() {
 			changed = append(changed, f)
 			w.fileModTime[f] = now
 		}
-	}
+	})
+
+	removed := false
 
 	for f := range w.fileModTime {
 		if _, ok := seen[f]; !ok {
 			w.env.resolver.Index.RemoveFile(cfpath.ToURI(f))
 			delete(w.fileModTime, f)
+
+			removed = true
 		}
+	}
+
+	if len(changed) > 0 || removed {
+		w.env.resolver.InvalidatePaths()
 	}
 
 	if len(changed) > 0 {
 		w.env.resolver.IndexFiles(changed, nil)
+
+		for _, f := range changed {
+			w.env.resolver.CallerFileChanged(f)
+		}
 	}
 }

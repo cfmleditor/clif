@@ -31,17 +31,23 @@ type mcpMapWatcher struct {
 	debounce     time.Duration
 	build        func() error // rebuild, unless a test replaces it
 
-	mu         sync.Mutex
-	stamps     map[string]fileStamp
-	pending    map[string]struct{}
-	syncing    bool
-	lastSynced time.Time
-	syncCount  int
-	lastErr    string
-	dirtySince time.Time
-	cancel     context.CancelFunc
-	done       chan struct{}
+	mu              sync.Mutex
+	stamps          map[string]fileStamp
+	pending         map[string]struct{}
+	syncing         bool
+	lastSynced      time.Time
+	syncCount       int
+	lastErr         string
+	consecutiveErrs int
+	nextRetry       time.Time
+	dirtySince      time.Time
+	cancel          context.CancelFunc
+	done            chan struct{}
 }
+
+// maxWatchBackoff caps exponential retry backoff when background --watch
+// rebuilds fail persistently, avoiding a tight full-repo rebuild loop every 3s.
+const maxWatchBackoff = 60 * time.Second
 
 func newMCPMapWatcher(root, dbPath string) *mcpMapWatcher {
 	w := &mcpMapWatcher{
@@ -115,9 +121,13 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 		}
 
 		w.dirtySince = now
+		w.consecutiveErrs = 0
+		w.nextRetry = time.Time{}
 	}
 
-	shouldSync := len(w.pending) > 0 && !w.syncing && !w.dirtySince.IsZero() && now.Sub(w.dirtySince) >= w.debounce
+	retryReady := w.nextRetry.IsZero() || !now.Before(w.nextRetry)
+	shouldSync := len(w.pending) > 0 && !w.syncing && !w.dirtySince.IsZero() && now.Sub(w.dirtySince) >= w.debounce && retryReady
+
 	if shouldSync {
 		w.syncing = true
 	}
@@ -141,11 +151,30 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 
 	if err != nil {
 		w.lastErr = err.Error()
-		fmt.Fprintf(os.Stderr, "clif mcp --watch: sync failed: %v\n", err)
+		w.consecutiveErrs++
+
+		backoff := w.pollInterval
+		if backoff <= 0 {
+			backoff = 3 * time.Second
+		}
+
+		for range min(w.consecutiveErrs-1, 5) {
+			backoff *= 2
+			if backoff >= maxWatchBackoff {
+				backoff = maxWatchBackoff
+
+				break
+			}
+		}
+
+		w.nextRetry = time.Now().Add(backoff)
+		fmt.Fprintf(os.Stderr, "clif mcp --watch: sync failed: %v (retrying in %s)\n", err, backoff)
 	} else {
 		w.lastErr = ""
 		w.lastSynced = time.Now()
 		w.syncCount++
+		w.consecutiveErrs = 0
+		w.nextRetry = time.Time{}
 
 		clear(w.pending)
 
@@ -171,10 +200,11 @@ func (w *mcpMapWatcher) buildRecovered() (panicked bool, err error) {
 
 func (w *mcpMapWatcher) rebuild() error {
 	flags := graphFlags{
-		db:    w.dbPath,
-		quiet: true,
-		level: "function",
-		paths: []string{w.root},
+		db:       w.dbPath,
+		quiet:    true,
+		noVacuum: true,
+		level:    "function",
+		paths:    []string{w.root},
 	}
 
 	_, err := buildGraph(&flags)
@@ -217,14 +247,11 @@ func (w *mcpMapWatcher) status() map[string]any {
 }
 
 func snapshotCFMLStamps(root string) map[string]fileStamp {
-	files := cfpath.CollectCFML(vfs.OS{}, []string{root})
-	out := make(map[string]fileStamp, len(files)+1)
+	out := make(map[string]fileStamp)
 
-	for _, f := range files {
-		if info, err := os.Stat(f); err == nil {
-			out[f] = fileStamp{size: info.Size(), modTime: info.ModTime()}
-		}
-	}
+	cfpath.WalkCFML(vfs.OS{}, []string{root}, func(path string, info os.FileInfo) {
+		out[path] = fileStamp{size: info.Size(), modTime: info.ModTime()}
+	})
 
 	for _, cfgPath := range config.CandidatesIn(root) {
 		if info, err := os.Stat(cfgPath); err == nil {

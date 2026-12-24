@@ -687,7 +687,7 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 		defResults = append(defResults, entry)
 	}
 
-	refsRes, _ := mcpFindRefsWithWorkspace(ws, root, query, []string{root}, 30)
+	refsRes, _ := mcpFindRefsWithResolver(env.resolver, root, query, []string{root}, 30)
 
 	return map[string]any{
 		"query":       query,
