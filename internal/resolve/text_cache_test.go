@@ -3,7 +3,9 @@ package resolve
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -77,5 +79,29 @@ func TestTokenizeReturnsItsOwnTokens(t *testing.T) {
 
 	if len(first) != cap(first) || len(first) != 6 || first[5].Kind != parser.TokSemicolon {
 		t.Errorf("%d tokens with room for %d, want 6 and 6", len(first), cap(first))
+	}
+}
+
+// A file read again is equal text at another address. The cache takes the new
+// copy, so the lookups after it compare pointers rather than the whole text.
+func TestATextCacheKeepsTheLatestCopyOfAText(t *testing.T) {
+	c := &textCache[int]{}
+	builds := 0
+	build := func(string) int {
+		builds++
+
+		return 7
+	}
+
+	first, second := strings.Repeat("x", 100), strings.Repeat("x", 100)
+
+	c.of(first, build)
+
+	if got := c.of(second, build); got != 7 || builds != 1 {
+		t.Fatalf("the second copy answered %d after %d builds, want 7 after 1", got, builds)
+	}
+
+	if unsafe.StringData(c.slots[0].content) != unsafe.StringData(second) {
+		t.Error("the cache still holds the first copy")
 	}
 }

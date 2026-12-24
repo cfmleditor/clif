@@ -547,6 +547,12 @@ func (c *textCache[T]) of(content string, build func(string) T) T {
 	c.mu.Lock()
 	for i := range c.slots {
 		if s := &c.slots[i]; s.set && len(s.content) == len(content) && s.content == content {
+			// The caller's copy is kept from here on. A file read again is
+			// equal text at another address, and comparing the two costs a walk
+			// of the whole text at every lookup, for as long as the older copy
+			// stayed: a second scan of one large file took four times the first.
+			s.content = content
+
 			v := s.value
 			s.used = true
 			c.mu.Unlock()
