@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Performance
+
+- **Looking at an unchanged file again is as quick as the first time.** Once a large file had been read a second time, in the editor or over MCP, every lookup in it compared the whole text: a repeat scan of a 12,000-line component took three to four times as long as the first.
+
 ### Fixed
 
 - **`clif mcp` stops on SIGTERM and SIGINT again.** Since 0.9.10 it ignored both while it waited for a request, so a client that signalled it without closing the pipe left it running. A second signal now ends it at once.
