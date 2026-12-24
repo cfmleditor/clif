@@ -120,8 +120,8 @@ func Serve(ctx context.Context, sockPath string, log cflog.Logger, idx *index.In
 			stream := jsonrpc2.NewStream(c)
 			conn := jsonrpc2.NewConn(stream)
 
-			srv := server.NewServer(conn, log, idx)
-			defer srv.StopDiagnostics()
+			srv := server.NewServer(conn, cflog.Fork(log), idx)
+			defer srv.Close()
 
 			settings.Apply(srv)
 

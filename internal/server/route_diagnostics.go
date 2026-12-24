@@ -102,10 +102,12 @@ func (s *Server) stopRouteDiagnostics() {
 
 	s.routeDiagStopped = true
 
-	for _, st := range s.routeDiag {
+	for u, st := range s.routeDiag {
 		if st.timer != nil {
 			st.timer.Stop()
 		}
+
+		delete(s.routeDiag, u)
 	}
 }
 

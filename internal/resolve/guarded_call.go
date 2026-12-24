@@ -397,6 +397,8 @@ func ForgetText(text string) {
 	for _, c := range assignmentMemo {
 		c.forget(text)
 	}
+
+	parser.ForgetSharedTokens(text)
 }
 
 // longLivedTokenBytes is the bound LimitTextCaches set on the parser's shared

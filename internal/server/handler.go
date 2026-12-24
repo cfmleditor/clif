@@ -200,24 +200,12 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 		case protocol.MethodShutdown:
 			s.shutdownRequested.Store(true)
 
-			// Stop forwarding before the connection goes: a notification written
-			// to a closing connection is at best ignored and at worst an error
-			// logged about logging.
-			s.detachLogSink()
-			s.stopStructureDiagnostics()
-			s.stopRouteDiagnostics()
-			s.stopRefresh()
-			s.stopDiagnosticRefresh()
-			s.stopDiagSender()
+			// Stop forwarding and background timers/scans before the connection goes.
+			s.stopBackgroundWork()
 
 			return nil, nil
 		case protocol.MethodExit:
-			s.detachLogSink()
-			s.stopStructureDiagnostics()
-			s.stopRouteDiagnostics()
-			s.stopRefresh()
-			s.stopDiagnosticRefresh()
-			s.stopDiagSender()
+			s.Close()
 
 			code := 1
 			if s.shutdownRequested.Load() {
@@ -444,7 +432,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	// session, so the first line a reader sees is the one below.
 	s.attachLogSink()
 
-	s.safeGo("indexWorkspace", s.indexWorkspace)
+	s.safeGo("indexWorkspace", s.indexWorkspaceInitial)
 	s.safeGo("initLinter", s.initLinter)
 
 	// The switches as resolved, not as written: a feature that looks off in the
@@ -594,6 +582,10 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 
 	s.safeGo("rebuildFileCompletionCacheFromPR", func() {
 		defer s.lockDoc(docURI)()
+
+		if _, open := s.getDocument(docURI); !open {
+			return
+		}
 
 		s.rebuildFileCompletionCacheFromPR(docURI, pr)
 	})
@@ -899,6 +891,16 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 			t.Stop()
 			delete(timers, docURI)
 		}
+	}
+
+	if scan, ok := s.lintCancels[docURI]; ok {
+		scan.cancel()
+		delete(s.lintCancels, docURI)
+	}
+
+	if strings.HasPrefix(s.lastResolveKey, string(docURI)+":") {
+		s.lastResolveKey = ""
+		s.lastResolveDef = nil
 	}
 
 	s.mu.Unlock()

@@ -97,27 +97,18 @@ type Resolver struct {
 	// scan of several configs (ShareCallerHomes); nil parses a caller under
 	// the resolver asking. Outside pathCaches, as the caller index's sharing is
 	// for the whole run. Read and written under mu, on the owner.
-	callerHome      func(path string) *Resolver
-	tagSitesBuild   sync.Mutex        // one customTagSites build at a time
-	exprKeys        []string          // ExpressionMappings' keys in the order they apply
-	resolverSets    sync.Map          // resolverSetKey → *parser.ResolverSet, every parse with that slice sharing it (parseResolverSet)
-	attached        sync.Map          // what other packages keep with the resolver (Attached)
-	mappingsKey     string            // a view's callerMappings as a key; see leafSubclasses
-	beanPathsCache  map[string]string // merged application/configured bean roots
-	diOnce          sync.Once
-	diCache         *diSharedCache
-	diPolicies      []diPolicy // source-backed DI/1 injection contracts
-	discoveringDI   bool       // private policy discovery never re-enters injection lookup
-	sourceFacts     spanCache[lexicalSourceFacts]
-	loopCache       spanCache[loopsByName]       // file URI → every loop its current text holds (loopsOf)
-	javaImportCache spanCache[javaImportSpan]    // file URI → every script import its current text holds (importedJavaStub)
-	typeGuardCache  spanCache[receiverTypeGuard] // exact builtin checks in current source
-	closureCache    spanCache[closureSpan]       // file URI → every function literal its current text holds (closuresOf)
-	// file URI → one element when its current text has closure syntax (mayHoldClosure)
-	closureSyntaxCache spanCache[struct{}]
-	fw1SetViewCache    spanCache[fw1SetView]     // file URI → every setView call its current text holds (fw1SetViews)
-	registryCache      spanCache[[]registryFact] // file URI → every registry recipe its current text holds (registriesOf)
-	pathCaches                                   // what InvalidatePaths clears
+	callerHome     func(path string) *Resolver
+	tagSitesBuild  sync.Mutex        // one customTagSites build at a time
+	exprKeys       []string          // ExpressionMappings' keys in the order they apply
+	resolverSets   sync.Map          // resolverSetKey → *parser.ResolverSet, every parse with that slice sharing it (parseResolverSet)
+	attached       sync.Map          // what other packages keep with the resolver (Attached)
+	mappingsKey    string            // a view's callerMappings as a key; see leafSubclasses
+	beanPathsCache map[string]string // merged application/configured bean roots
+	diOnce         sync.Once
+	diCache        *diSharedCache
+	diPolicies     []diPolicy // source-backed DI/1 injection contracts
+	discoveringDI  bool       // private policy discovery never re-enters injection lookup
+	pathCaches                // what InvalidatePaths clears
 
 	// What follows InvalidatePaths must not replace, as it does pathCaches:
 	// each is used without mu, or by a lookup that is part way through. A lock
@@ -138,13 +129,21 @@ type Resolver struct {
 // the index: InvalidatePaths starts them all again at once by resetting this
 // struct, so a cache added here cannot be left out of the reset.
 type pathCaches struct {
-	appRootCache   map[string]string // dir → Application.cfc root
-	appNameCache   map[string]bool   // dir → an Application file there names an application
-	slugCache      map[string]string // dir → its box.json slug, "" for none
-	includeCache   map[string]string // include path+"\t"+including directory → template
-	interfaceCache map[string]bool   // component file → whether it declares an interface
-	dirCache       *cfpath.DirCache  // directory listings behind those resolutions
-	incGraph       *includeGraph     // the index's cfincludes, rebuilt when they change
+	sourceFacts        spanCache[lexicalSourceFacts]
+	loopCache          spanCache[loopsByName]       // file URI → every loop its current text holds (loopsOf)
+	javaImportCache    spanCache[javaImportSpan]    // file URI → every script import its current text holds (importedJavaStub)
+	typeGuardCache     spanCache[receiverTypeGuard] // exact builtin checks in current source
+	closureCache       spanCache[closureSpan]       // file URI → every function literal its current text holds (closuresOf)
+	closureSyntaxCache spanCache[struct{}]          // file URI → one element when its current text has closure syntax (mayHoldClosure)
+	fw1SetViewCache    spanCache[fw1SetView]        // file URI → every setView call its current text holds (fw1SetViews)
+	registryCache      spanCache[[]registryFact]    // file URI → every registry recipe its current text holds (registriesOf)
+	appRootCache       map[string]string            // dir → Application.cfc root
+	appNameCache       map[string]bool              // dir → an Application file there names an application
+	slugCache          map[string]string            // dir → its box.json slug, "" for none
+	includeCache       map[string]string            // include path+"\t"+including directory → template
+	interfaceCache     map[string]bool              // component file → whether it declares an interface
+	dirCache           *cfpath.DirCache             // directory listings behind those resolutions
+	incGraph           *includeGraph                // the index's cfincludes, rebuilt when they change
 	// Tasks are read once per workspace configuration.
 	commandTasks        map[string]bool
 	implicitCache       map[string]string                     // path → ImplicitExtends(path)

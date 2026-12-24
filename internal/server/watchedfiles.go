@@ -125,6 +125,9 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 		return
 	}
 
+	s.watchedMu.Lock()
+	defer s.watchedMu.Unlock()
+
 	var indexed, removed, skipped, appChanged, mappingChanged, openChanged int
 
 	discoveryChanged := false

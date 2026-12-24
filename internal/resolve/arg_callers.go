@@ -104,6 +104,31 @@ func (idx *callerIndex) add(path string, names map[string]bool) {
 	}
 }
 
+// addUnique records path under each of names without appending duplicate file
+// IDs on repeated saves of an already-indexed file. The caller holds idx.mu.
+func (idx *callerIndex) addUnique(path string, names map[string]bool) {
+	id, ok := idx.ids[path]
+	if !ok {
+		id = uint32(len(idx.paths)) //nolint:gosec // a workspace has far fewer than 2^32 files
+		idx.ids[path] = id
+		idx.paths = append(idx.paths, path)
+	}
+
+	idx.adds++
+
+	for name := range names {
+		if ok && slices.Contains(idx.byName[name], id) {
+			continue
+		}
+
+		idx.byName[name] = append(idx.byName[name], id)
+
+		if len(idx.sorted) > 0 {
+			delete(idx.sorted, name)
+		}
+	}
+}
+
 // files is name's files in path order, without repeats. The first ask for a
 // name sorts it outside the lock, which every worker shares, and keeps the
 // result unless a file was added under the name meanwhile; later asks copy it.
@@ -237,7 +262,7 @@ func (r *Resolver) CallerFileChanged(path string) {
 	seen := callerNames(text)
 
 	idx.mu.Lock()
-	idx.add(path, seen)
+	idx.addUnique(path, seen)
 	idx.mu.Unlock()
 }
 

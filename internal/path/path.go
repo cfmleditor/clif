@@ -213,6 +213,7 @@ func InvalidateAppMappingsCache() {
 	serverFactsCache.Clear()
 	probeReads.Clear()
 	appFacts.Clear()
+	assumedSourceMemo.Clear()
 }
 
 // LoadAppBeanPaths returns cached Application.cfc bean paths for appDir.

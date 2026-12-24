@@ -85,6 +85,9 @@ type Options struct {
 	// ReplayTimeout bounds how long a new server may take to answer the
 	// replayed initialize. Zero takes a minute.
 	ReplayTimeout time.Duration
+	// ExitGrace bounds how long the supervisor waits for the child to exit
+	// after the editor closes stdin before killing it. Zero takes 5 seconds.
+	ExitGrace time.Duration
 }
 
 // contentModified is LSP's ContentModified: an editor retries the request or
@@ -171,6 +174,10 @@ func Run(ctx context.Context, opts Options) int {
 		opts.ReplayTimeout = time.Minute
 	}
 
+	if opts.ExitGrace == 0 {
+		opts.ExitGrace = 5 * time.Second
+	}
+
 	s := &supervisor{
 		opts:          opts,
 		docs:          map[string]*document{},
@@ -219,10 +226,19 @@ func (s *supervisor) watch(ctx context.Context, editorDone <-chan struct{}) (cod
 		case ev = <-s.exits:
 		case <-editorDone:
 			// The editor has gone: let the server see its stdin close and
-			// end as it would have with no supervisor.
+			// end as it would have with no supervisor. If it ignores stdin
+			// EOF, kill it after ExitGrace rather than hanging forever.
 			s.closeChild()
 
-			ev = <-s.exits
+			timer := time.NewTimer(s.opts.ExitGrace)
+			select {
+			case ev = <-s.exits:
+				timer.Stop()
+			case <-timer.C:
+				s.killChild()
+
+				ev = <-s.exits
+			}
 		}
 
 		s.mu.Lock()
@@ -299,6 +315,16 @@ func (s *supervisor) closeChild() {
 	s.mu.Unlock()
 
 	_ = stream.Close()
+}
+
+func (s *supervisor) killChild() {
+	s.mu.Lock()
+	child := s.child
+	s.mu.Unlock()
+
+	if child != nil {
+		child.Kill()
+	}
 }
 
 // restart starts a new server after one exited with code, and replays the
