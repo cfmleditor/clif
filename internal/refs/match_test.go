@@ -37,7 +37,7 @@ func TestMatcherFollowsACallAsTheReportDoes(t *testing.T) {
 		{"new models.Gone().save();", no},
 		{"if ( x ){ var e = new Svc(); } else { var e = new Other(); } e.save();", yes}, // on either
 		{"var p = new Plain(); p.save();", maybe},                                       // Plain has none: read wrongly, or a mistake
-		{"save();", no}, // its own
+		{"save();", no},                                                                 // its own
 	}
 
 	var body strings.Builder
