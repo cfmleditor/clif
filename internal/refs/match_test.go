@@ -35,9 +35,12 @@ func TestMatcherFollowsACallAsTheReportDoes(t *testing.T) {
 		{"get().unknown().save();", maybe},
 		{"var m = new models.Svc(); m.save();", maybe},
 		{"new models.Gone().save();", no},
-		{"if ( x ){ var e = new Svc(); } else { var e = new Other(); } e.save();", yes}, // on either
-		{"var p = new Plain(); p.save();", maybe},                                       // Plain has none: read wrongly, or a mistake
-		{"save();", no},                                                                 // its own
+		// It is on either.
+		{"if ( x ){ var e = new Svc(); } else { var e = new Other(); } e.save();", yes},
+		// Plain has none: read wrongly, or a mistake.
+		{"var p = new Plain(); p.save();", maybe},
+		// Its own.
+		{"save();", no},
 	}
 
 	var body strings.Builder
