@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/cfmleditor/clif/internal/codemap/mcp"
 	"github.com/cfmleditor/clif/internal/codemap/store"
@@ -220,7 +222,7 @@ func mcpServer(f *mcpFlags, db *store.Store) *mcp.Server {
 		return mcpLiveExplore(ws, root, query, includeSource)
 	}
 	srv.Unresolved = func(paths []string, globalDefs bool, limit int) (any, error) {
-		return mcpUnresolved(root, paths, globalDefs, limit)
+		return mcpUnresolvedWithWorkspace(ws, root, paths, globalDefs, limit)
 	}
 	srv.FindRefs = func(target string, paths []string, limit int) (any, error) {
 		return mcpFindRefsWithWorkspace(ws, root, target, paths, limit)
@@ -246,7 +248,7 @@ func mcpServer(f *mcpFlags, db *store.Store) *mcp.Server {
 	}
 
 	if f.allowLint {
-		srv.Lint = newMCPLinter(root)
+		srv.Lint = newMCPLinterWithWorkspace(ws, root)
 	}
 
 	if f.allowDebug {
@@ -281,6 +283,9 @@ func cmdMCP(args []string) {
 
 	limitLongLivedCaches()
 
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
 	var db *store.Store
 	if f.db != "" {
 		db = openMap(f.db)
@@ -294,7 +299,7 @@ func cmdMCP(args []string) {
 	if f.watch {
 		watcher = newMCPMapWatcher(mcpRoot(&f, db), f.db)
 
-		watcher.Start(context.Background())
+		watcher.Start(sigCtx)
 		defer watcher.Stop()
 
 		srv.SyncStatus = watcher.status
@@ -328,7 +333,14 @@ func cmdMCP(args []string) {
 		defer srv.CloseDebug()
 	}
 
-	if err := srv.Serve(os.Stdin, os.Stdout); err != nil {
+	// On SIGINT/SIGTERM, close stdin so srv.Serve exits cleanly and runs all
+	// defers (detach debug session, stop watcher, close daemon socket & WAL DB).
+	stopStdin := context.AfterFunc(sigCtx, func() {
+		_ = os.Stdin.Close()
+	})
+	defer stopStdin()
+
+	if err := srv.Serve(os.Stdin, os.Stdout); err != nil && sigCtx.Err() == nil {
 		// Drain any in-flight sync, detach any live debug session, close the
 		// daemon socket, and close the WAL DB before exiting, because os.Exit skips defers.
 		if srv.CloseDebug != nil {

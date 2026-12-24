@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 
+	"github.com/cfmleditor/clif/internal/codemap/mcp"
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/unresolved"
 )
@@ -12,6 +13,14 @@ import (
 
 func mcpFindRefs(root, target string, paths []string, limit int) (any, error) {
 	return mcpFindRefsWithWorkspace(nil, root, target, paths, limit)
+}
+
+func mcpUnresolved(root string, paths []string, globalDefs bool, limit int) (any, error) {
+	return mcpUnresolvedWithWorkspace(nil, root, paths, globalDefs, limit)
+}
+
+func newMCPLinter(root string) mcp.Linter {
+	return newMCPLinterWithWorkspace(nil, root)
 }
 
 // unresolvedOptions builds the scan's options from the config, or from the

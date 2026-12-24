@@ -52,6 +52,27 @@ func scanSymbols(rows *sql.Rows) ([]Symbol, error) {
 	return out, rows.Err()
 }
 
+const (
+	// maxQueryLimit bounds every store query result set so an MCP client passing
+	// a huge limit cannot force unbounded memory/JSON allocation.
+	maxQueryLimit = 1000
+	// maxImpactVisited bounds reverse-BFS expansion in Impact so high-fan-in
+	// core utilities do not materialize tens of thousands of nodes into RAM.
+	maxImpactVisited = 5000
+)
+
+func clampLimit(limit, def int) int {
+	if limit <= 0 {
+		return def
+	}
+
+	if limit > maxQueryLimit {
+		return maxQueryLimit
+	}
+
+	return limit
+}
+
 // SearchSymbols finds nodes matching the options.
 //
 // A blank query lists by the other filters, which is what makes "every unreachable
@@ -59,10 +80,7 @@ func scanSymbols(rows *sql.Rows) ([]Symbol, error) {
 // filter. The text match goes through the FTS5 trigram index when there is a
 // query, and falls back to the plain table when there is not.
 func (s *Store) SearchSymbols(opts *SearchOptions) ([]Symbol, error) {
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 50
-	}
+	limit := clampLimit(opts.Limit, 50)
 
 	var (
 		where []string
@@ -182,9 +200,7 @@ const (
 )
 
 func (s *Store) neighbours(query, id string, limit int) ([]Neighbour, error) {
-	if limit <= 0 {
-		limit = 200
-	}
+	limit = clampLimit(limit, 200)
 
 	rows, err := s.db.Query(query, id, limit)
 	if err != nil {
@@ -382,9 +398,7 @@ func (s *Store) Impact(id string, maxDepth, limit int) (*ImpactResult, error) {
 		maxDepth = 10
 	}
 
-	if limit <= 0 {
-		limit = 100
-	}
+	limit = clampLimit(limit, 100)
 
 	target, err := s.Node(id)
 	if err != nil {
@@ -399,11 +413,12 @@ func (s *Store) Impact(id string, maxDepth, limit int) (*ImpactResult, error) {
 
 	visited := map[string]impactMeta{id: {depth: 0}}
 	frontier := []string{id}
+	bfsCapped := false
 
-	for depth := 1; depth <= maxDepth && len(frontier) > 0; depth++ {
+	for depth := 1; depth <= maxDepth && len(frontier) > 0 && !bfsCapped; depth++ {
 		var next []string
 
-		for start := 0; start < len(frontier); start += sqlBatch {
+		for start := 0; start < len(frontier) && !bfsCapped; start += sqlBatch {
 			end := min(start+sqlBatch, len(frontier))
 			batch := frontier[start:end]
 
@@ -417,8 +432,13 @@ func (s *Store) Impact(id string, maxDepth, limit int) (*ImpactResult, error) {
 				return nil, fmt.Errorf("expanding impact frontier: %w", qerr)
 			}
 
-			if cerr := collectReverseFrontier(rows, depth, visited, &next); cerr != nil {
+			capped, cerr := collectReverseFrontier(rows, depth, visited, &next, maxImpactVisited)
+			if cerr != nil {
 				return nil, cerr
+			}
+
+			if capped {
+				bfsCapped = true
 			}
 		}
 
@@ -488,10 +508,18 @@ func (s *Store) Impact(id string, maxDepth, limit int) (*ImpactResult, error) {
 	slices.Sort(entryPoints)
 
 	total := len(nodes)
-	truncated := total > limit
+	truncated := bfsCapped || total > limit || len(affectedFiles) > limit || len(entryPoints) > limit
 
-	if truncated {
+	if len(nodes) > limit {
 		nodes = nodes[:limit]
+	}
+
+	if len(affectedFiles) > limit {
+		affectedFiles = affectedFiles[:limit]
+	}
+
+	if len(entryPoints) > limit {
+		entryPoints = entryPoints[:limit]
 	}
 
 	return &ImpactResult{
@@ -512,24 +540,28 @@ func collectReverseFrontier[M ~struct {
 	depth    int
 	edgeKind string
 	via      string
-}](rows *sql.Rows, depth int, visited map[string]M, next *[]string) error {
+}](rows *sql.Rows, depth int, visited map[string]M, next *[]string, maxVisited int) (bool, error) {
 	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var fromID, toID, kind string
 		if err := rows.Scan(&fromID, &toID, &kind); err != nil {
-			return fmt.Errorf("scanning reverse edge: %w", err)
+			return false, fmt.Errorf("scanning reverse edge: %w", err)
 		}
 
 		if _, seen := visited[fromID]; seen {
 			continue
 		}
 
+		if maxVisited > 0 && len(visited) >= maxVisited {
+			return true, nil
+		}
+
 		visited[fromID] = M{depth: depth, edgeKind: kind, via: toID}
 		*next = append(*next, fromID)
 	}
 
-	return rows.Err()
+	return false, rows.Err()
 }
 
 func (s *Store) nodesByIDs(ids []string) ([]Symbol, error) {
@@ -567,9 +599,7 @@ func (s *Store) nodesByIDs(ids []string) ([]Symbol, error) {
 // only those no entry point reaches — the detached trees, which is the list worth
 // reading first on a codebase nobody has mapped before.
 func (s *Store) Islands(detachedOnly bool, limit int) ([]IslandSummary, error) {
-	if limit <= 0 {
-		limit = 50
-	}
+	limit = clampLimit(limit, 50)
 
 	query := `SELECT island, COUNT(*),
 	                 SUM(kind = 'function'), SUM(kind = 'file'), MAX(reachable)
@@ -606,6 +636,10 @@ func (s *Store) Islands(detachedOnly bool, limit int) ([]IslandSummary, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+
+	// Release the cursor before running nested islandRoots queries on the single
+	// writer connection (database/sql rows.Close is idempotent with the defer).
+	_ = rows.Close()
 
 	for i := range out {
 		roots, err := s.islandRoots(out[i].ID)

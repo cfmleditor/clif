@@ -140,6 +140,29 @@ func NewBatchResolver(fsys vfs.FS, idx *index.Index, s *Settings) *Resolver {
 	return r
 }
 
+// EndBatchMode transitions a batch-indexed resolver to a live filesystem for a
+// long-lived process (such as the MCP server). Replacing the frozen
+// vfs.CacheMetadata wrapper releases up to 128 MiB of cached file text and
+// ensures subsequent refreshes read current disk bytes; clearing SnapshotScan
+// re-enables bounded caches and live directory invalidation.
+func (r *Resolver) EndBatchMode(fsys vfs.FS) {
+	if r == nil {
+		return
+	}
+
+	r.mu.Lock()
+	r.FS = fsys
+	r.SnapshotScan = false
+	views := r.contextViews
+	r.mu.Unlock()
+
+	r.InvalidatePaths()
+
+	for _, view := range views {
+		view.EndBatchMode(fsys)
+	}
+}
+
 // NewResolver is the resolver the settings describe, over idx. A batch run
 // goes through [NewBatchResolver], which adds what only a run over files that
 // do not change can have; the editor's live resolver adds its own (it tracks

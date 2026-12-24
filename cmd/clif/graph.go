@@ -93,6 +93,7 @@ type graphFlags struct {
 	workers     int
 	limit       int
 	quiet       bool
+	noVacuum    bool
 	paths       []string
 }
 
@@ -300,8 +301,15 @@ func finishGraph(f *graphFlags, m *codemap.Map, db *store.Store, cache *store.Ca
 		return err
 	}
 
-	if err := db.PruneCache(m.Fingerprint); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: could not prune old cache generations: %v\n", err)
+	var pruneErr error
+	if f.noVacuum {
+		pruneErr = db.PruneCacheNoVacuum(m.Fingerprint)
+	} else {
+		pruneErr = db.PruneCache(m.Fingerprint)
+	}
+
+	if pruneErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not prune old cache generations: %v\n", pruneErr)
 	}
 
 	if !f.quiet {

@@ -99,13 +99,57 @@ type missingBase struct {
 	Calls     int    `json:"calls"`
 }
 
-func mcpUnresolved(root string, paths []string, globalDefs bool, limit int) (any, error) {
+func sameConfigPath(a, b *daemon.Config) bool {
+	var pa, pb string
+	if a != nil {
+		pa = a.Path
+	}
+
+	if b != nil {
+		pb = b.Path
+	}
+
+	return pa == pb
+}
+
+func mcpUnresolvedWithWorkspace(ws *mcpWorkspace, root string, paths []string, globalDefs bool, limit int) (any, error) {
 	abs, err := absPaths(root, paths)
 	if err != nil {
 		return nil, err
 	}
 
-	rep, cfg, searchDir := scanUnresolved(abs, &unresolvedFlags{globalDefs: globalDefs})
+	var (
+		rep       unresolved.Report
+		cfg       *daemon.Config
+		searchDir string
+		usedWS    bool
+	)
+
+	if ws != nil {
+		searchDir = abs[0]
+		if info, statErr := os.Stat(searchDir); statErr == nil && !info.IsDir() {
+			searchDir = filepath.Dir(searchDir)
+		}
+
+		subCfg, _ := daemon.FindConfig(searchDir)
+
+		if env, wsCfg, wsErr := ws.get(); wsErr == nil && env != nil && sameConfigPath(wsCfg, subCfg) {
+			fsys := env.resolver.FS
+			configuredRoots := wsCfg != nil && len(wsCfg.WorkspaceFolders()) > 0
+			scanFiles, targetErr := scanTargets(fsys, abs, configuredRoots)
+			opt := *env.opt
+			opt.GlobalDefs = globalDefs
+			rep = unresolved.ScanWithResolver(fsys, env.resolver, ws.files(), scanFiles, &opt)
+			rep.Err = errors.Join(targetErr, rep.Err)
+			cfg = wsCfg
+			usedWS = true
+		}
+	}
+
+	if !usedWS {
+		rep, cfg, searchDir = scanUnresolved(abs, &unresolvedFlags{globalDefs: globalDefs})
+	}
+
 	if rep.Err != nil {
 		return nil, rep.Err
 	}
@@ -130,8 +174,13 @@ func mcpUnresolved(root string, paths []string, globalDefs bool, limit int) (any
 	}
 
 	if bases := unresolved.MissingBases(rep.Calls); len(bases) > 0 {
-		list := make([]missingBase, 0, len(bases))
-		for _, b := range bases {
+		capLen := len(bases)
+		if limit > 0 && capLen > limit {
+			capLen = limit
+		}
+
+		list := make([]missingBase, 0, capLen)
+		for _, b := range bases[:capLen] {
 			list = append(list, missingBase{Component: b.Component, Files: b.Files, Calls: b.Calls})
 		}
 
@@ -159,14 +208,6 @@ type reference struct {
 }
 
 func mcpFindRefsWithWorkspace(ws *mcpWorkspace, root, target string, paths []string, limit int) (any, error) {
-	abs, err := absPaths(root, paths)
-	if err != nil {
-		return nil, err
-	}
-
-	target = strings.TrimSpace(target)
-	fsys := vfs.OS{}
-
 	var resolver *resolve.Resolver
 
 	if ws != nil {
@@ -174,6 +215,18 @@ func mcpFindRefsWithWorkspace(ws *mcpWorkspace, root, target string, paths []str
 			resolver = env.resolver
 		}
 	}
+
+	return mcpFindRefsWithResolver(resolver, root, target, paths, limit)
+}
+
+func mcpFindRefsWithResolver(resolver *resolve.Resolver, root, target string, paths []string, limit int) (any, error) {
+	abs, err := absPaths(root, paths)
+	if err != nil {
+		return nil, err
+	}
+
+	target = strings.TrimSpace(target)
+	fsys := vfs.OS{}
 
 	if resolver == nil {
 		resolver = workspaceResolver(abs, cfpath.CollectCFML(fsys, abs))
@@ -208,14 +261,84 @@ func mcpFindRefsWithWorkspace(ws *mcpWorkspace, root, target string, paths []str
 	return out, nil
 }
 
-// newMCPLinter builds the lint tool. The runner is made on the first call,
-// since making it downloads CFLint when it is not cached, and a server most
-// sessions never ask to lint should not pay that at startup. Its minimum
-// severity is the config's above the first path of that call.
-func newMCPLinter(root string) mcp.Linter {
+// initMCPLintEngine builds the lint engine for the MCP lint tool, sharing the
+// live mcpWorkspace resolver when it governs the same config.
+func initMCPLintEngine(ws *mcpWorkspace, root string, abs []string) (lint.Engine, bool, error) {
+	minSeverity := ""
+	engineName := ""
+
 	var (
-		mu     sync.Mutex
-		runner lint.Engine
+		lintOverrides lint.ConfigOverrides
+		resolved      *config.Resolved
+		cfg           *daemon.Config
+	)
+
+	wsRoots := []string{root}
+
+	dir := abs[0]
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+
+	if cfg, _ = daemon.FindConfig(dir); cfg != nil {
+		minSeverity = cfg.LintMinSeverity()
+		engineName = cfg.LintEngine()
+		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
+		resolved = cfg.Resolved()
+		wsRoots = report.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
+	}
+
+	// Stderr: stdout is the protocol's.
+	if notice := config.LintEngineDeprecation(engineName); notice != "" {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
+	}
+
+	r, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
+	if err != nil {
+		return nil, false, fmt.Errorf("linter unavailable: %w", err)
+	}
+
+	lint.AttachConfigOverrides(r, lintOverrides)
+
+	sharedWS := false
+
+	// Share the live mcpWorkspace resolver when it governs the same config,
+	// avoiding two extra full workspace indexes + metadataCaches in RAM.
+	if ws != nil {
+		if env, wsCfg, wsErr := ws.get(); wsErr == nil && env != nil && sameConfigPath(wsCfg, cfg) {
+			sharedWS = true
+
+			attachMCPLintWorkspace(r, env)
+		}
+	}
+
+	if !sharedWS {
+		lint.AttachResolver(r, lint.WorkspaceResolver(resolved, wsRoots))
+		lint.AttachUnresolvedChecker(r, lintUnresolved(wsRoots))
+	}
+
+	if resolved != nil {
+		lint.AttachCFMLEngine(r, resolved.CFMLEngine)
+	}
+
+	return r, sharedWS, nil
+}
+
+func attachMCPLintWorkspace(r lint.Engine, env *explainEnv) {
+	lint.AttachResolver(r, env.resolver)
+	lint.AttachUnresolvedChecker(r, unresolved.LintChecker(func() (*resolve.Resolver, *unresolved.Options) {
+		return env.resolver, env.opt
+	}))
+}
+
+// newMCPLinterWithWorkspace builds the lint tool. The runner is made on the
+// first call, since making it downloads CFLint when it is not cached, and a
+// server most sessions never ask to lint should not pay that at startup.
+func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
+	var (
+		mu       sync.Mutex
+		runner   lint.Engine
+		sharedWS bool
 	)
 
 	return func(paths []string, limit int) (any, error) {
@@ -228,48 +351,18 @@ func newMCPLinter(root string) mcp.Linter {
 		defer mu.Unlock()
 
 		if runner == nil {
-			minSeverity := ""
-			engineName := ""
-
-			var (
-				lintOverrides lint.ConfigOverrides
-				resolved      *config.Resolved
-			)
-
-			wsRoots := []string{root}
-
-			dir := abs[0]
-			if info, err := os.Stat(dir); err == nil && !info.IsDir() {
-				dir = filepath.Dir(dir)
+			r, shared, initErr := initMCPLintEngine(ws, root, abs)
+			if initErr != nil {
+				return nil, initErr
 			}
 
-			if cfg, _ := daemon.FindConfig(dir); cfg != nil {
-				minSeverity = cfg.LintMinSeverity()
-				engineName = cfg.LintEngine()
-				lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
-				resolved = cfg.Resolved()
-				wsRoots = report.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
+			runner, sharedWS = r, shared
+		} else if sharedWS && ws != nil {
+			// Refresh the shared live workspace before linting so edited files
+			// on disk are reflected without rebuilding a separate index.
+			if env, _, wsErr := ws.get(); wsErr == nil && env != nil {
+				attachMCPLintWorkspace(runner, env)
 			}
-
-			// Stderr: stdout is the protocol's.
-			if notice := config.LintEngineDeprecation(engineName); notice != "" {
-				fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
-			}
-
-			r, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
-			if err != nil {
-				return nil, fmt.Errorf("linter unavailable: %w", err)
-			}
-
-			lint.AttachConfigOverrides(r, lintOverrides)
-			lint.AttachResolver(r, lint.WorkspaceResolver(resolved, wsRoots))
-			lint.AttachUnresolvedChecker(r, lintUnresolved(wsRoots))
-
-			if resolved != nil {
-				lint.AttachCFMLEngine(r, resolved.CFMLEngine)
-			}
-
-			runner = r
 		}
 
 		files := cfpath.CollectCFML(vfs.OS{}, abs)

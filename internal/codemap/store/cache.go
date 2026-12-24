@@ -27,6 +27,8 @@ type Cache struct {
 	pending []cacheRow
 	hits    int
 	misses  int
+
+	writeMu sync.Mutex // serializes batched SQLite transactions
 }
 
 type cacheRow struct {
@@ -119,6 +121,9 @@ func (c *Cache) write(batch []cacheRow) error {
 		return nil
 	}
 
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
 	tx, err := c.store.db.Begin()
 	if err != nil {
 		return fmt.Errorf("beginning cache write: %w", err)
@@ -142,7 +147,8 @@ func (c *Cache) write(batch []cacheRow) error {
 	return tx.Commit()
 }
 
-// PruneCache drops every cache row not belonging to the given fingerprint.
+// PruneCache drops every cache row not belonging to the given fingerprint and
+// compacts the database with VACUUM.
 //
 // Without this the table grows by a full workspace every time any .cfc changes,
 // since each edit produces a new fingerprint and none of the old rows will ever
@@ -150,16 +156,29 @@ func (c *Cache) write(batch []cacheRow) error {
 // be hit, because the fingerprint that would select it no longer describes the
 // workspace.
 func (s *Store) PruneCache(keep string) error {
+	return s.pruneCache(keep, true)
+}
+
+// PruneCacheNoVacuum drops obsolete cache rows without running VACUUM, for
+// background --watch syncs running alongside a live read-only MCP connection
+// (VACUUM acquires an exclusive lock and writes a full temporary DB copy).
+func (s *Store) PruneCacheNoVacuum(keep string) error {
+	return s.pruneCache(keep, false)
+}
+
+func (s *Store) pruneCache(keep string, compact bool) error {
 	res, err := s.db.Exec(`DELETE FROM file_cache WHERE fingerprint != ?`, keep)
 	if err != nil {
 		return fmt.Errorf("pruning cache: %w", err)
 	}
 
-	if n, err := res.RowsAffected(); err == nil && n > 0 {
-		// VACUUM cannot run inside a transaction, and there is none here. Freeing
-		// the pages matters: a cached workspace is tens of megabytes per generation.
-		if _, err := s.db.Exec(`VACUUM`); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			return fmt.Errorf("compacting after prune: %w", err)
+	if compact {
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			// VACUUM cannot run inside a transaction, and there is none here. Freeing
+			// the pages matters: a cached workspace is tens of megabytes per generation.
+			if _, err := s.db.Exec(`VACUUM`); err != nil && !errors.Is(err, sql.ErrTxDone) {
+				return fmt.Errorf("compacting after prune: %w", err)
+			}
 		}
 	}
 
