@@ -816,6 +816,10 @@ func (s *Scanner) scanIdent(start int, startLine int32) Token {
 	return Token{Kind: TokIdent, Value: src[start:pos], Offset: start, Line: startLine}
 }
 
+// LineEndsStatement is NewlineEndsStatement over the scanner's own source: prev
+// and t are tokens it read, t the one after prev.
+func (s *Scanner) LineEndsStatement(prev, t Token) bool { return NewlineEndsStatement(s.src, prev, t) }
+
 // Rest returns the remaining unscanned source from current position.
 func (s *Scanner) Rest() string {
 	if s.pos >= len(s.src) {

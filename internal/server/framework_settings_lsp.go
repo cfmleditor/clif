@@ -596,6 +596,11 @@ func parsePropertyNameAndInject(toks []parser.Token, start int) (name, inject st
 			break
 		}
 
+		// The next property, after one with no semicolon.
+		if i > start && k == parser.TokIdent && strings.EqualFold(toks[i].Value, "property") && i+1 < n && toks[i+1].Kind == parser.TokIdent {
+			break
+		}
+
 		if k == parser.TokIdent && i+2 < n && toks[i+1].Kind == parser.TokEquals {
 			attr := toks[i].Value
 			if val, ok := unquoteToken(toks[i+2]); ok {

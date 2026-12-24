@@ -39,7 +39,7 @@ func (p *scriptParser) parseProperty(startTok Token) {
 	endTok := startTok
 	inHash := false // between the hashes of an unquoted `default=#f()#`
 
-	for {
+	for inHash || len(tokens) == 0 || !p.propertyEnds(tokens[len(tokens)-1]) {
 		tok := p.sc.NextSkipComments()
 		if tok.Kind == TokEOF {
 			break
@@ -130,6 +130,37 @@ func (p *scriptParser) parseProperty(startTok Token) {
 	}
 
 	p.properties = append(p.properties, p.buildPropertyDef(name, typeName, line, startTok, endTok, nameTok, hasNameTok, attrs))
+}
+
+// propertyEnds reports whether a property whose last token was last, written
+// without its semicolon, ends before the next token: at the component's closing
+// brace, or at a line break that no attribute follows. An attribute may stand
+// on a line of its own, `type="string"` or a flag alone (`required`); anything
+// else there is the next statement. Read on to the next semicolon, the property
+// took the ones after it and the functions between with it.
+func (p *scriptParser) propertyEnds(last Token) bool {
+	next := p.sc.PeekSkipComments()
+	if next.Kind == TokRBrace {
+		return true
+	}
+
+	if !NewlineEndsStatement(p.sc.src, last, next) {
+		return false
+	}
+
+	saved := p.sc.Save()
+	defer p.sc.Restore(saved)
+
+	p.sc.NextSkipComments()
+
+	after := p.sc.PeekSkipComments()
+
+	if after.Kind == TokEquals || after.Kind == TokSemicolon {
+		return false
+	}
+
+	// The next property may have its name on the line below.
+	return after.Line == next.Line || identEq(next.Value, "property")
 }
 
 func positionalPropertyName(tokens []Token, flags int) (typeName, name string, nameTok Token, hasNameTok bool) {

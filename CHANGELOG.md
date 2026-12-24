@@ -62,6 +62,7 @@
 - **`clif graph --level` refuses a level it doesn't know.** It drew the default one.
 - **Lint leaves the argument names of a call alone.** The variable-name rules reported `id` in `foo( id = 1 )` as a variable too short, though the name is the called function's. CFLint does not.
 - **A component's attributes may sit on lines of their own.** `threadSafe` or `singleton` alone on a line of the header, or an attribute with no value of a property or a script tag, was reported as `MISSING_SEMI`, an error.
+- **A component written without semicolons is read whole.** A `property` with no `;` ran on to the next one, and took the properties after it, their getters and any function between with it, so their calls were reported as unresolved and lint skipped those functions. The settings of a ColdBox module's `ModuleConfig.cfc` (`this.modelNamespace`, `this.cfmapping`) had the same trouble, as did renaming a component named as such a property's type.
 - **Lines without a semicolon are read one at a time in two more places.** After `this.mappings[ "/a" ] = root`, or a value ending in a word after an operator, assignments up to the next `;` were lost, and lint reported their variables as undefined. After `this.autoMap = true`, the function on the next line had the return type `true`.
 
 
