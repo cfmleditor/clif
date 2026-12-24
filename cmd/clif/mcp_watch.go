@@ -102,7 +102,7 @@ func (w *mcpMapWatcher) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			w.tick(ctx)
+			cflog.Guard(nil, "mcp map watch panic", func() { w.tick(ctx) })
 		}
 	}
 }

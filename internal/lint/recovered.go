@@ -21,17 +21,7 @@ const PluginErrorCode = "PLUGIN_ERROR"
 
 // recovering runs fn and reports whether it finished, recording a panic.
 func recovering(what, file string, fn func()) (panicked any) {
-	defer func() {
-		if r := recover(); r != nil {
-			cflog.Recovered(nil, what, r, cflog.String("file", file))
-
-			panicked = r
-		}
-	}()
-
-	fn()
-
-	return nil
+	return cflog.Guard(nil, what, fn, cflog.String("file", file))
 }
 
 // pluginError is the finding for what, a rule or a file, that could not be

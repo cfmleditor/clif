@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/cfdebug"
+	cflog "github.com/cfmleditor/clif/internal/log"
 )
 
 // debugger is the part of cfdebug.Session the adapter uses.
@@ -311,7 +312,9 @@ func (s *Server) Run(in io.Reader) error {
 			continue
 		}
 
-		s.handle(&r)
+		if v := cflog.Guard(nil, "debug adapter panic", func() { s.handle(&r) }, cflog.String("command", r.Command)); v != nil {
+			s.reply(&r, nil, fmt.Errorf("internal error: %v", v))
+		}
 
 		s.mu.Lock()
 		done := s.exiting

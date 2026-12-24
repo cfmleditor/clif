@@ -288,10 +288,15 @@ func RunPerFile(ctx context.Context, engine Engine, files []string, sources []re
 					continue
 				}
 
-				if sources != nil {
-					results[idx], errs[idx] = engine.LintContent(ctx, []report.Source{sources[idx]})
-				} else {
-					results[idx], errs[idx] = engine.Lint(ctx, []string{files[idx]})
+				r := recovering("lint comparison panic", "", func() {
+					if sources != nil {
+						results[idx], errs[idx] = engine.LintContent(ctx, []report.Source{sources[idx]})
+					} else {
+						results[idx], errs[idx] = engine.Lint(ctx, []string{files[idx]})
+					}
+				})
+				if r != nil {
+					errs[idx] = fmt.Errorf("internal error: %v", r)
 				}
 			}
 		})

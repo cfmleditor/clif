@@ -13,6 +13,7 @@ import (
 	"github.com/cfmleditor/clif/internal/codemap/store"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
+	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -333,14 +334,12 @@ func cmdMCP(args []string) {
 		defer srv.CloseDebug()
 	}
 
-	// On SIGINT/SIGTERM, close stdin so srv.Serve exits cleanly and runs all
-	// defers (detach debug session, stop watcher, close daemon socket & WAL DB).
-	stopStdin := context.AfterFunc(sigCtx, func() {
-		_ = os.Stdin.Close()
-	})
-	defer stopStdin()
+	err := serveUntil(sigCtx, func() error { return srv.Serve(os.Stdin, os.Stdout) })
 
-	if err := srv.Serve(os.Stdin, os.Stdout); err != nil && sigCtx.Err() == nil {
+	// What is left is the cleanup. A second signal ends the process if that hangs.
+	stopSignals()
+
+	if err != nil {
 		// Drain any in-flight sync, detach any live debug session, close the
 		// daemon socket, and close the WAL DB before exiting, because os.Exit skips defers.
 		if srv.CloseDebug != nil {
@@ -360,6 +359,34 @@ func cmdMCP(args []string) {
 		}
 
 		fatalf("%v\n", err)
+	}
+}
+
+// serveUntil runs serve until it returns or ctx is done, whichever is first.
+// serve is left running when ctx ends it: closing stdin does not wake a read
+// blocked on it, so waiting for serve kept the process after a signal. The
+// caller cleans up and the process exits.
+func serveUntil(ctx context.Context, serve func() error) error {
+	done := make(chan error, 1)
+
+	go func() {
+		var err error
+
+		// Returned as an error, a panic still reaches the caller's cleanup: a
+		// debug session left attached would keep requests on that server
+		// stopped.
+		if r := cflog.Guard(nil, "mcp server panic", func() { err = serve() }); r != nil {
+			err = fmt.Errorf("internal error: %v", r)
+		}
+
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return nil
 	}
 }
 

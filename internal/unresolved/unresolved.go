@@ -241,7 +241,7 @@ func ScanWithResolver(fsys vfs.FS, resolver *resolve.Resolver, files, targets []
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			calls, resolved, open, err := scanFileRecovered(fsys, scanOpt.resolverFor(resolver, file), file, &scanOpt)
+			calls, resolved, open, err := scanFileRecovered(fsys, resolver, file, &scanOpt)
 
 			mu.Lock()
 
@@ -314,7 +314,7 @@ func scanFileRecovered(fsys vfs.FS, resolver *resolve.Resolver, file string, opt
 		}
 	}()
 
-	return scanFile(fsys, resolver, file, opt)
+	return scanFile(fsys, opt.resolverFor(resolver, file), file, opt)
 }
 
 // ScanFailedReason begins the reason of the entry for a file the scan could

@@ -395,8 +395,8 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 	// it runs on the element the family proves, dynamic as it is.
 	for i, c := range calls {
 		if isReduceMethod(c.name) && !r.isCustomComponentMethod(comp, c.name, baseDir) {
-			if initComp := r.reduceInitialComponent(c.args, 1, line, beforeByte, caller, pr, baseDir, ctx.depth); initComp != "" {
-				comp = initComp
+			if reduced := r.reduceResult(c.args, 1, line, beforeByte, caller, pr, baseDir, ctx.depth); reduced != "" {
+				comp = reduced
 
 				continue
 			}
@@ -514,7 +514,7 @@ func (r *Resolver) typeBareCallExpr(method, args string, line uint32, beforeByte
 		}
 
 		if isGlobalReduceBuiltin(method) {
-			if comp := r.reduceInitialComponent(args, 2, line, beforeByte, caller, pr, baseDir, 0); comp != "" {
+			if comp := r.reduceResult(args, 2, line, beforeByte, caller, pr, baseDir, 0); comp != "" {
 				return comp
 			}
 		}

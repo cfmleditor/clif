@@ -108,7 +108,10 @@ type Resolver struct {
 	diCache        *diSharedCache
 	diPolicies     []diPolicy // source-backed DI/1 injection contracts
 	discoveringDI  bool       // private policy discovery never re-enters injection lookup
-	pathCaches                // what InvalidatePaths clears
+	// commandTasks are the CommandBox tasks the workspace's scripts name, read
+	// once by NewResolver. Outside pathCaches: nothing reads them again.
+	commandTasks map[string]bool
+	pathCaches   // what InvalidatePaths clears
 
 	// What follows InvalidatePaths must not replace, as it does pathCaches:
 	// each is used without mu, or by a lookup that is part way through. A lock
@@ -129,23 +132,21 @@ type Resolver struct {
 // the index: InvalidatePaths starts them all again at once by resetting this
 // struct, so a cache added here cannot be left out of the reset.
 type pathCaches struct {
-	sourceFacts        spanCache[lexicalSourceFacts]
-	loopCache          spanCache[loopsByName]       // file URI → every loop its current text holds (loopsOf)
-	javaImportCache    spanCache[javaImportSpan]    // file URI → every script import its current text holds (importedJavaStub)
-	typeGuardCache     spanCache[receiverTypeGuard] // exact builtin checks in current source
-	closureCache       spanCache[closureSpan]       // file URI → every function literal its current text holds (closuresOf)
-	closureSyntaxCache spanCache[struct{}]          // file URI → one element when its current text has closure syntax (mayHoldClosure)
-	fw1SetViewCache    spanCache[fw1SetView]        // file URI → every setView call its current text holds (fw1SetViews)
-	registryCache      spanCache[[]registryFact]    // file URI → every registry recipe its current text holds (registriesOf)
-	appRootCache       map[string]string            // dir → Application.cfc root
-	appNameCache       map[string]bool              // dir → an Application file there names an application
-	slugCache          map[string]string            // dir → its box.json slug, "" for none
-	includeCache       map[string]string            // include path+"\t"+including directory → template
-	interfaceCache     map[string]bool              // component file → whether it declares an interface
-	dirCache           *cfpath.DirCache             // directory listings behind those resolutions
-	incGraph           *includeGraph                // the index's cfincludes, rebuilt when they change
-	// Tasks are read once per workspace configuration.
-	commandTasks        map[string]bool
+	sourceFacts         spanCache[lexicalSourceFacts]
+	loopCache           spanCache[loopsByName]                // file URI → every loop its current text holds (loopsOf)
+	javaImportCache     spanCache[javaImportSpan]             // file URI → every script import its current text holds (importedJavaStub)
+	typeGuardCache      spanCache[receiverTypeGuard]          // exact builtin checks in current source
+	closureCache        spanCache[closureSpan]                // file URI → every function literal its current text holds (closuresOf)
+	closureSyntaxCache  spanCache[struct{}]                   // file URI → one element when its current text has closure syntax (mayHoldClosure)
+	fw1SetViewCache     spanCache[fw1SetView]                 // file URI → every setView call its current text holds (fw1SetViews)
+	registryCache       spanCache[[]registryFact]             // file URI → every registry recipe its current text holds (registriesOf)
+	appRootCache        map[string]string                     // dir → Application.cfc root
+	appNameCache        map[string]bool                       // dir → an Application file there names an application
+	slugCache           map[string]string                     // dir → its box.json slug, "" for none
+	includeCache        map[string]string                     // include path+"\t"+including directory → template
+	interfaceCache      map[string]bool                       // component file → whether it declares an interface
+	dirCache            *cfpath.DirCache                      // directory listings behind those resolutions
+	incGraph            *includeGraph                         // the index's cfincludes, rebuilt when they change
 	implicitCache       map[string]string                     // path → ImplicitExtends(path)
 	helpers             *helperSet                            // application helper templates, per set of config files
 	wb                  *wireboxWorkspace                     // what ModuleConfig.cfc and config/WireBox.cfc say about ids, per set of files

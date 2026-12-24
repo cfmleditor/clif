@@ -604,14 +604,13 @@ func (r *Resolver) localElementOf(name, self string, header, start, beforeByte i
 		return comp, true
 	}
 
-	useLimit := beforeByte
-	if useLimit <= 0 {
-		if off, hasLine := lineOffset(pr.Content, header); hasLine {
-			useLimit = off
-		}
+	// With no byte to go by, the use may be anywhere on its line.
+	use := byteSpan{beforeByte, beforeByte}
+	if beforeByte <= 0 {
+		use = lineSpan(pr.Content, header)
 	}
 
-	if strings.HasPrefix(strings.TrimSpace(rhs), "[") && arrayMutatedBetween(pr.Content, name, assignedEnd, useLimit) {
+	if builtHere(rhs) && !r.heldUntil(pr, name, assignedAt, assignedEnd, use) {
 		return "", true
 	}
 

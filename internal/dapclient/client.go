@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	cflog "github.com/cfmleditor/clif/internal/log"
 )
 
 // Event is an adapter's event.
@@ -293,7 +295,7 @@ func (c *Client) drain() {
 
 		for _, e := range q {
 			if c.onEvent != nil {
-				c.onEvent(e)
+				cflog.Guard(nil, "debugger event callback panic", func() { c.onEvent(e) })
 			}
 		}
 	}

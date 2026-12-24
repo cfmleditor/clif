@@ -1251,15 +1251,14 @@ func (s *Server) recoverPanic(label string) {
 
 // safeGo runs fn in a goroutine with panic recovery.
 func (s *Server) safeGo(label string, fn func()) {
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				cflog.Recovered(s.log, "goroutine panic", r, cflog.String("label", label))
-			}
-		}()
+	go s.recovering(label, fn)
+}
 
-		fn()
-	}()
+// recovering runs fn, logging a panic in it rather than ending the server. A
+// goroutine started inside a safeGo needs its own: the outer recover does not
+// reach it.
+func (s *Server) recovering(label string, fn func()) {
+	cflog.Guard(s.log, "goroutine panic", fn, cflog.String("label", label))
 }
 
 // fileToPackage converts a file path to a CFML dot-path relative to workspace.

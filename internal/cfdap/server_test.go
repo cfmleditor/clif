@@ -31,6 +31,7 @@ type fakeDbg struct {
 	paused    []cfdebug.ThreadID
 	detached  atomic.Bool
 	idle      bool // no request is running or stopped
+	broken    bool // Threads panics
 	watched   []string
 	unwatched []int
 	mu        sync.Mutex
@@ -69,6 +70,10 @@ func (f *fakeDbg) DeleteBreakpoint(id int) int {
 }
 
 func (f *fakeDbg) Threads() ([]cfdebug.ThreadInfo, error) {
+	if f.broken {
+		panic("boom")
+	}
+
 	if f.idle {
 		return []cfdebug.ThreadInfo{{ID: 8, Name: "idle"}}, nil
 	}
@@ -925,4 +930,20 @@ func TestDataBreakpoints(t *testing.T) {
 	if st["reason"] != "data breakpoint" || st["text"] != "total changed from 0 to 1" {
 		t.Fatalf("stopped = %v", st)
 	}
+}
+
+// A panic in one request is that request's error: it ended the adapter, and
+// the editor's debug session with it.
+func TestAPanickingRequestIsAnsweredWithAnError(t *testing.T) {
+	c, fake := start(t)
+	fake.broken = true
+
+	ok(t, c.send("attach", map[string]any{}))
+	c.event("initialized")
+
+	if m := c.send("threads", nil); !failed(m) || !strings.Contains(fmt.Sprint(m["message"]), "boom") {
+		t.Errorf("threads answered %v, want an error naming the panic", m)
+	}
+
+	ok(t, c.send("configurationDone", nil))
 }
