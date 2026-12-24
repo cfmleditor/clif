@@ -18,7 +18,9 @@ the *formatter*, not the parser.
   and memoize per function, keyed `"start:end"`.
 - **Incremental edits** (`incremental.go`): `ParseResult.ApplyEdit` classifies an edit as
   `EditInFunc` (shift line numbers + invalidate that one function's caches), `EditGlobal`
-  (`reparseShallow()` of signatures), or `EditFull`. Parse entry points recover from panics and
+  (`reparseShallow()` of signatures), or `EditFull`. An `EditInFunc` keeps the signatures and the
+  functions' ends as they were; `noteOutlineEdit` (`outline.go`) flags one that could have changed
+  them, and the server reparses when typing pauses, unless a brace is still open. Parse entry points recover from panics and
   fall back to a shallow re-parse rather than crashing the daemon.
 - `edit_parser.go` holds cursor-context helpers (`FindCallContext`) used by signature help and
   completion.

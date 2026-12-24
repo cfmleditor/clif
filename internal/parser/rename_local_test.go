@@ -52,6 +52,7 @@ func TestPlanLocalRename(t *testing.T) {
 		{"a single-parameter arrow", "component {\n function f( a ) {\n  arrayEach( a, i => { var ¦t = i; g( t ); } );\n }\n}", "component {\n function f( a ) {\n  arrayEach( a, i => { var N = i; g( N ); } );\n }\n}"},
 		{"an assignment after else, a type and a condition is not a label", "component {\n function f( a ) {\n  var numeric ¦count = 0;\n  if ( a ) count = 1; else count = 2;\n  return count;\n }\n}", "component {\n function f( a ) {\n  var numeric N = 0;\n  if ( a ) N = 1; else N = 2;\n  return N;\n }\n}"},
 		{"a nested quote in a hash expression", "component {\n function f() {\n  var x = 1;\n  return \"#g( '#¦x#' )#\";\n }\n}", "component {\n function f() {\n  var N = 1;\n  return \"#g( '#N#' )#\";\n }\n}"},
+		{"a hash expression with quotes of its string's kind", "component {\n function f( m ) {\n  var ¦x = 1;\n  return \"a #x# [#m[ x ].toList( \", \" )#] #g( x )#\";\n }\n}", "component {\n function f( m ) {\n  var N = 1;\n  return \"a #N# [#m[ N ].toList( \", \" )#] #g( N )#\";\n }\n}"},
 		{"a var with no semicolon ends at its line", "component {\n function f() {\n  var ¦x\n  y = 1\n  return x\n }\n}", "component {\n function f() {\n  var N\n  y = 1\n  return N\n }\n}"},
 		{"a static call's qualifier is a component", "component {\n function f( id ) {\n  var user = User::find( id );\n  return ¦user;\n }\n}", "component {\n function f( id ) {\n  var N = User::find( id );\n  return N;\n }\n}"},
 		{"a braced case block's assignments are statements", "component {\n function f( k ) {\n  var ¦count = 0;\n  switch ( k ) { case 1: { count = count + 1; break; } }\n  return count;\n }\n}", "component {\n function f( k ) {\n  var N = 0;\n  switch ( k ) { case 1: { N = N + 1; break; } }\n  return N;\n }\n}"},
@@ -259,7 +260,8 @@ func TestRangeAtIncludesTheEndOfTheName(t *testing.T) {
 func TestStringContentOfACutOffString(t *testing.T) {
 	for in, want := range map[string]string{
 		`"abc"`: "abc", `'abc'`: "abc", `""`: "", `"abc`: "abc", `"#x#`: "#x#", `"`: "", ``: "", `'a"`: `a"`,
-		`"a""b"`: `a""b`, `"a""`: `a""`, `'it''s'`: `it''s`, `'#x#''`: `#x#''`, `"a""b`: `a""b`,
+		`"a""b"`:             `a""b`,
+		`"[#k( n, ", " )#]"`: `[#k( n, ", " )#]`, `'#k( ',' )#'`: `#k( ',' )#`, `"# a"`: `# a`, `"a""`: `a""`, `'it''s'`: `it''s`, `'#x#''`: `#x#''`, `"a""b`: `a""b`,
 	} {
 		if got := stringContent(in); got != want {
 			t.Errorf("stringContent(%q) = %q, want %q", in, got, want)

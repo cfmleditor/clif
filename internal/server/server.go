@@ -654,7 +654,38 @@ func (s *Server) scheduleReparse(docURI uri.URI) {
 	defer s.mu.Unlock()
 
 	s.reparsePending[docURI] = true
+	s.armReparseLocked(docURI)
+}
 
+// scheduleOutlineReparse arms the same timer for a document whose edits inside
+// a function may have changed its functions. Nothing waits for that reparse:
+// the parse is in step with the text otherwise, and the next request answers
+// from it as it is. The caller holds the document's lock.
+func (s *Server) scheduleOutlineReparse(docURI uri.URI) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.armReparseLocked(docURI)
+}
+
+// reparseOutline marks docURI for a reparse when its functions may have changed
+// and its text is whole enough to say how. The caller holds the document's lock.
+func (s *Server) reparseOutline(docURI uri.URI) {
+	s.mu.RLock()
+	pr := s.parseResults[docURI]
+	s.mu.RUnlock()
+
+	if pr == nil || !pr.OutlineDue() || !pr.OutlineSettled() {
+		return
+	}
+
+	s.mu.Lock()
+	s.reparsePending[docURI] = true
+	s.mu.Unlock()
+}
+
+// armReparseLocked starts docURI's reparse timer again. The caller holds s.mu.
+func (s *Server) armReparseLocked(docURI uri.URI) {
 	if timer, ok := s.reindexTimers[docURI]; ok {
 		timer.Stop()
 	}
@@ -671,7 +702,20 @@ func (s *Server) scheduleReparse(docURI uri.URI) {
 		delete(s.changeWindowStart, docURI)
 		s.mu.Unlock()
 
-		s.lockDoc(docURI)() // lockDoc runs the reparse
+		defer s.lockDocOnly(docURI)()
+
+		s.reparseOutline(docURI)
+		s.flushReparse(docURI)
+
+		// A function or a scoped variable written since is offered from now on,
+		// not from the next save.
+		s.mu.RLock()
+		pr, open := s.parseResults[docURI], s.documents[docURI]
+		s.mu.RUnlock()
+
+		if pr != nil && open != "" {
+			s.rebuildFileCompletionCacheFromPR(docURI, pr)
+		}
 	})
 }
 
@@ -684,8 +728,7 @@ func (s *Server) reparseIsPending(docURI uri.URI) bool {
 }
 
 // flushReparse brings docURI's ParseResult up to the document's text if
-// didChange deferred that. The caller holds the document's lock; lockDoc is
-// the only caller.
+// didChange deferred that. The caller holds the document's lock.
 func (s *Server) flushReparse(docURI uri.URI) {
 	s.mu.Lock()
 	pending := s.reparsePending[docURI]

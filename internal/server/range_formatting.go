@@ -10,6 +10,7 @@ import (
 	"go.lsp.dev/uri"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/textdiff"
 )
@@ -167,7 +168,7 @@ func rangesEdits(content, formatted string, spans []lineRange) []protocol.TextEd
 		}
 	}
 
-	for _, h := range textdiff.Hunks(srcKeys, dstKeys) {
+	for _, h := range wholeHunks(textdiff.Hunks(srcKeys, dstKeys), srcKeys, dstKeys) {
 		emitGap(h.AStart, h.BStart)
 		candidates = append(candidates, lineEdit{aStart: h.AStart, aEnd: h.AEnd, lines: dst[h.BStart:h.BEnd]})
 		srcPos, dstPos = h.AEnd, h.BEnd
@@ -175,7 +176,77 @@ func rangesEdits(content, formatted string, spans []lineRange) []protocol.TextEd
 
 	emitGap(len(src), len(dst))
 
-	return textEdits(coalesce(inRanges(candidates, spans, len(src))))
+	return textEdits(coalesce(inRanges(candidates, spans, len(src))), len(src))
+}
+
+// wholeHunks merges hunks until each one replaces code with the same code.
+//
+// The diff pairs lines by their text, and where lines repeat (a `timeout: 10,`
+// in each of three structs, a `</cfif>`) it can pair one with another's. A line
+// then goes in one hunk and comes back in the next, which is the same document
+// when both are applied and lost or doubled code when a selection takes one.
+// So a hunk is joined with those after it, and the lines between, until what
+// they remove and what they write hold the same code.
+func wholeHunks(hunks []textdiff.Hunk, src, dst []string) []textdiff.Hunk {
+	out := hunks[:0:0]
+
+	for i := 0; i < len(hunks); {
+		group := hunks[i]
+
+		var was, now codeText
+
+		was.add(src[group.AStart:group.AEnd])
+		now.add(dst[group.BStart:group.BEnd])
+
+		for i++; i < len(hunks) && !was.same(&now); i++ {
+			was.add(src[group.AEnd:hunks[i].AEnd])
+			now.add(dst[group.BEnd:hunks[i].BEnd])
+
+			group.AEnd, group.BEnd = hunks[i].AEnd, hunks[i].BEnd
+		}
+
+		out = append(out, group)
+	}
+
+	return out
+}
+
+// codeText is code as the formatter keeps it: without what it may add, take
+// away or rewrite, which is whitespace, letter case, semicolons, quote marks, a
+// tag's closing slash and a statement's braces. The braces are counted, so that
+// one moved from a line to another is seen to be gone from the first.
+type codeText struct {
+	text  []byte // what same has not yet matched
+	depth int
+}
+
+func (c *codeText) add(lines []string) {
+	for _, line := range lines {
+		for i := range len(line) {
+			switch b := line[i]; b {
+			case ' ', '\t', '\r', '\v', '\f', ';', '"', '\'', '/':
+			case '{':
+				c.depth++
+			case '}':
+				c.depth--
+			default:
+				c.text = append(c.text, lex.LowerASCII(b))
+			}
+		}
+	}
+}
+
+// same reports whether c and o hold the same code, and drops what they have in
+// common, so that asking again after adding to them reads only what is new.
+func (c *codeText) same(o *codeText) bool {
+	n := 0
+	for n < len(c.text) && n < len(o.text) && c.text[n] == o.text[n] {
+		n++
+	}
+
+	c.text, o.text = c.text[n:], o.text[n:]
+
+	return len(c.text) == 0 && len(o.text) == 0 && c.depth == o.depth
 }
 
 // lineEdit replaces source lines [aStart,aEnd) with lines. An empty source
@@ -289,13 +360,19 @@ func coalesce(edits []lineEdit) []lineEdit {
 	return merged
 }
 
-func textEdits(edits []lineEdit) []protocol.TextEdit {
+// textEdits is edits to a document of nLines lines as the protocol writes them.
+func textEdits(edits []lineEdit, nLines int) []protocol.TextEdit {
 	out := make([]protocol.TextEdit, 0, len(edits))
 
 	for _, e := range edits {
 		text := ""
 		if len(e.lines) > 0 {
-			text = strings.Join(e.lines, "\n") + "\n"
+			text = strings.Join(e.lines, "\n")
+
+			// The document's last line has no line break for this to replace.
+			if e.aEnd < nLines || e.aStart == e.aEnd {
+				text += "\n"
+			}
 		}
 
 		out = append(out, protocol.TextEdit{

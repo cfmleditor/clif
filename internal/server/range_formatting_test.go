@@ -11,6 +11,8 @@ import (
 
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
+
+	"github.com/cfmleditor/clif/internal/textdiff"
 )
 
 // applyEdits applies LSP text edits the way a client does: all coordinates
@@ -333,5 +335,69 @@ func TestRangesFormattingRequestLeavesTheGapAlone(t *testing.T) {
 		if containsLine(strings.Split(got, "\n"), src[line]) {
 			t.Errorf("line %d, %q, inside a range, was not formatted:\n%s", line, src[line], got)
 		}
+	}
+}
+
+// TestRangeFormattingKeepsTheCode: the diff can pair a line with another like
+// it, a blank one above all, and a selection holding only half of the change
+// then deleted code or wrote it twice. Selecting the blank line above the first
+// of these pasted a second copy of what follows it.
+func TestRangeFormattingKeepsTheCode(t *testing.T) {
+	code := func(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, ";", "")), "") }
+
+	for _, src := range []string{
+		"\n\t\tpool = {\n}\n",
+		"\n\t\t\t\texpect(r.controller).toBe(\"pages\");\n}\n",
+		"component {\n\n\tfunction f(){\n\n\t\tvar m = {\n\t\t\ta : { x : 1,\n\n\t\t\ty : 2 },\n\t\t\tb : { x : 1,\n\n\t\t\ty : 2 }\n\t\t};\n\n\n\t\treturn m;\n\t}\n\tfunction g(){\n\t\treturn 1;\n\n\t}\n}\n",
+	} {
+		cfg := newTestServer().Formatting
+
+		formatted, err := formatDocument(src, protocol.FormattingOptions{TabSize: 4}, &cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if code(formatted) != code(src) {
+			t.Fatalf("formatting the document changes its code:\n%s", formatted)
+		}
+
+		lines := strings.Count(src, "\n") + 1
+
+		for first := range lines {
+			for last := first; last < lines; last++ {
+				edits := rangesEdits(src, formatted, []lineRange{{first, last}})
+				assertNoOverlap(t, edits)
+
+				if got := applyEdits(t, src, edits); code(got) != code(src) {
+					t.Errorf("formatting lines %d to %d changes the code of\n%s\nto\n%s", first, last, src, got)
+				}
+			}
+		}
+	}
+}
+
+func TestWholeHunks(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		src, dst []string
+		hunks    []textdiff.Hunk
+		want     int
+	}{
+		{"changes that keep their code stay apart", []string{"f( a )", "x", "g( b )"}, []string{"f(a);", "x", "g(b);"}, []textdiff.Hunk{{AStart: 0, AEnd: 1, BStart: 0, BEnd: 1}, {AStart: 2, AEnd: 3, BStart: 2, BEnd: 3}}, 2},
+		{"a line gone from one and back in the next", []string{"a", "b", "a"}, []string{"b", "a", "a"}, []textdiff.Hunk{{AStart: 0, AEnd: 1}, {AStart: 2, AEnd: 2, BStart: 1, BEnd: 2}}, 1},
+		{"braces added around a statement", []string{"if ( a )", "b()", "c()"}, []string{"if (a) {", "b()", "}", "c();"}, []textdiff.Hunk{{AStart: 0, AEnd: 1, BStart: 0, BEnd: 1}, {AStart: 2, AEnd: 2, BStart: 2, BEnd: 3}, {AStart: 2, AEnd: 3, BStart: 3, BEnd: 4}}, 2},
+	} {
+		if got := wholeHunks(c.hunks, c.src, c.dst); len(got) != c.want {
+			t.Errorf("%s: %+v, want %d hunks", c.name, got, c.want)
+		}
+	}
+}
+
+func TestRangeFormattingToTheEndOfAFileWithNoLineBreak(t *testing.T) {
+	const src = "<cfset  a  =  1>"
+
+	edits := rangesEdits(src, "<cfset a = 1 />\n", []lineRange{{0, 0}})
+	if len(edits) != 1 || edits[0].NewText != "<cfset a = 1 />\n" {
+		t.Errorf("edits = %+v, want the line and one line break", edits)
 	}
 }
