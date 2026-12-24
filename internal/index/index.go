@@ -27,6 +27,7 @@ type Index struct {
 	implements    map[string][]string                          // lowercase URI -> the interfaces it implements; kept and dropped with extends
 	delegates     map[string][]parser.Delegate                 // lowercase URI -> the WireBox delegations it declares; kept and dropped with extends
 	fileURIs      map[string]uri.URI                           // lowercase URI -> the file's URI as indexed, in its real case; kept with fileFuncs
+	diskStamps    map[string]DiskStamp                         // each file's size and time when last read; see DiskStampOf
 	diskRevisions map[string]uint64                            // disk source revisions; kept with fileURIs
 	beans         map[string]string                            // lowercase bean name -> dot-path
 	// entities holds every file declaring an entity name: several

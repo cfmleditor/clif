@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -18,7 +19,9 @@ func TestAReaderNeverSeesAFileHalfIndexed(t *testing.T) {
 	const src = "component extends=\"Base\" {\n  this.price = 0;\n  function calculateTax() {}\n}"
 
 	doors := map[string]func(s *Server, pr *parser.ParseResult){
-		"scan":   func(s *Server, pr *parser.ParseResult) { s.applyIndexResult(cfpath.ToURI("/w/Product.cfc"), pr) },
+		"scan": func(s *Server, pr *parser.ParseResult) {
+			s.applyIndexResult(cfpath.ToURI("/w/Product.cfc"), pr, index.DiskStamp{})
+		},
 		"buffer": func(s *Server, pr *parser.ParseResult) { s.reindexFromParseResult(cfpath.ToURI("/w/Product.cfc"), pr) },
 	}
 

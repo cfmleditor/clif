@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -72,6 +73,9 @@ type ParsedFile struct {
 	// Disk is a parse of the file as it is on disk, which marks the disk
 	// revision source metadata is validated against; false for an editor buffer.
 	Disk bool
+
+	// Stamp is the version on disk PR was parsed from, when the caller has it.
+	Stamp DiskStamp
 
 	// DelegatesKnown is whether PR's delegates are the file's. A shallow parse
 	// does not read them, and a file it cannot vouch for is left with none
@@ -165,6 +169,7 @@ func (idx *Index) indexWhole(fileURI uri.URI, f ParsedFile, includes []string) {
 	}
 
 	idx.storeFileLocked(fileURI, fk, funcs, refs, f.Disk)
+	idx.setDiskStampLocked(fk, f.Stamp)
 }
 
 // entityWasRead reports whether the index has read this file's ORM entity.
@@ -256,6 +261,7 @@ func (idx *Index) RemoveFile(fileURI uri.URI) {
 
 	idx.removeFileEntries(fileURI)
 	delete(idx.diskRevisions, fk)
+	delete(idx.diskStamps, fk)
 	// Not in removeFileEntries: every re-index runs that first, and a file
 	// re-indexed with the includes it already had must not move the generation
 	// and make the resolver rebuild its include graph. The writers that
@@ -349,6 +355,9 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 			delete(idx.scopeRefs, key)
 		}
 	}
+
+	// A template read for its includes has a stamp and no functions.
+	maps.DeleteFunc(idx.diskStamps, func(key string, _ DiskStamp) bool { return remove(key) })
 
 	idx.sweepHierarchyLocked(remove)
 

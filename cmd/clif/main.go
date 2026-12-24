@@ -278,6 +278,10 @@ func runDaemon(cfg *daemon.Config, log cflog.Logger) {
 		endSession.Do(func() {
 			srv.Close()
 			ct.Remove()
+
+			// Tells the supervisor the session is over (supervise.Options'
+			// ExitGrace): this process goes on while other editors use it.
+			_ = os.Stdout.Close()
 		})
 	}
 	srv.OnExit = func(int) { end() }

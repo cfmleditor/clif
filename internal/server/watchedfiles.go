@@ -300,6 +300,8 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 		return watchedSkipped
 	}
 
+	stamp := s.diskStamp(path)
+
 	content, err := vfs.ReadString(s.FS, path)
 	if err != nil {
 		// Created-then-deleted inside one batch, or a file the watcher saw
@@ -313,7 +315,7 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 		return s.removeWatchedFile(fileURI)
 	}
 
-	s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content))
+	s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content), stamp)
 	s.dropFileCaches(fileURI)
 
 	return watchedIndexed

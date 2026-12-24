@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 
@@ -215,7 +216,7 @@ func TestTheEditorsEntityWritersAgree(t *testing.T) {
 	srv := newTestServer()
 	srv.WorkspaceFolders = []string{dir}
 
-	srv.applyIndexResult(docURI, srv.parseContentForIndex(docURI, text))
+	srv.applyIndexResult(docURI, srv.parseContentForIndex(docURI, text), index.DiskStamp{})
 	srv.reindexFromParseResult(docURI, parser.Parse(docURI, text))
 
 	if got := srv.index.NamedEntities("Author"); len(got) != 1 {
