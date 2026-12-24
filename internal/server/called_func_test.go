@@ -282,6 +282,37 @@ func TestCompletionOffersInheritedFunctionsAndTheirArguments(t *testing.T) {
 	}
 }
 
+// An open component looks for its parent at once. One created after that, and
+// opened before the file watcher reports it, was remembered as missing.
+func TestAParentCreatedLaterIsFound(t *testing.T) {
+	root := t.TempDir()
+	s := newTestServer()
+	s.WorkspaceFolders = []string{root}
+
+	child, base := filepath.Join(root, "Child.cfc"), filepath.Join(root, "Base.cfc")
+
+	const childSrc = `component extends="Base" { function f() { this.late(); } }`
+
+	const baseSrc = `component { function late() {} }`
+
+	writeCFC(t, child, childSrc)
+	openDoc(t, s, cfpath.ToURI(child), childSrc)
+
+	// What the rebuild after an open asks, done here so that it is certain to
+	// have been asked.
+	if bases := s.basesOf(cfpath.ToURI(child)); len(bases) != 0 {
+		t.Fatalf("Base.cfc is found before it exists: %v", bases)
+	}
+
+	writeCFC(t, base, baseSrc)
+	openDoc(t, s, cfpath.ToURI(base), baseSrc)
+
+	line, col := cursorPosition(t, childSrc, "this.|late()")
+	if got := conformanceLocations(t, definitionAt(t, s, cfpath.ToURI(child), line, col)); len(got) != 1 || got[0].URI != cfpath.ToURI(base) {
+		t.Errorf("definition of the parent's method = %+v", got)
+	}
+}
+
 func completedLabels(t *testing.T, s *Server, raw []byte) []string {
 	t.Helper()
 
