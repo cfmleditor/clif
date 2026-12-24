@@ -5,6 +5,7 @@
 ### Performance
 
 - **Looking at an unchanged file again is as quick as the first time.** Once a large file had been read a second time, in the editor or over MCP, every lookup in it compared the whole text: a repeat scan of a 12,000-line component took three to four times as long as the first.
+- **Many `isInstanceOf` checks in one function no longer stall a scan.** Every call read the code after each earlier check again: 400 checks took five seconds, and 2,000 over forty. They now take a fifth of a second.
 
 ### Fixed
 
@@ -18,6 +19,8 @@
 - **An array a function builds is typed only while its contents are known.** `a = [ new A() ]` still typed `a[ 1 ]` after a function appended to it, through another variable holding it, later in the same loop, or when it was replaced in only one branch, and calls on its elements were reported as missing from `A`.
 - **A panic while open files are linted again no longer ends the server.** It is logged, and only the file it happened in goes without its results.
 - **A panic in the debugger no longer ends `clif debug`, the editor's debug adapter or `clif mcp`.** A request that fails is answered with an error, and a web request stopped when it happened is let go rather than left hanging on the server. `clif scan`, `clif routes`, `clif mcp --watch` and the setup steps of the lint and unresolved scans recover the same way.
+- **A type check only covers the calls it really covers.** After `if ( !isInstanceOf( v, "A" ) ) return;`, `v` was still taken for an `A` when the check sat unbraced inside another `if` or a loop, or when `v` was replaced later in the same loop, and calls on it were reported as missing from `A`. A value that passed two checks is now both types.
+- **A callback's own names are no longer mixed up with the function's around it.** What a `map()` or `reduce()` callback returned, or an array read inside a callback, was typed from an outer variable that happened to share the name. A loop variable given another value before the call is no longer taken for the loop's element either.
 
 ## [0.9.10]
 
