@@ -45,6 +45,10 @@ type Entry struct {
 	// JSON report, which keeps the shape it had.
 	Start    int  `json:"-"`
 	HasStart bool `json:"-"`
+
+	// Shared is set on a call that is as well a call of another component's
+	// function: its receiver is given either. Renaming it breaks the other.
+	Shared bool `json:"-"`
 }
 
 // Options configures what to search for.
@@ -234,41 +238,23 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 		return nil
 	}
 
-	spec := resolve.ParseSpec{Calls: true, AllScopes: true, ByResolversOnly: true, FindCalls: matched}
-	pr := r.ParseFile(f, content, spec)
-
-	if len(pr.Calls) == 0 {
+	m := newMatcher(r, f, content, matched)
+	if len(m.pr.Calls) == 0 {
 		return nil
 	}
 
 	out := make(map[string][]Entry)
 
-	// For calls already typed by the parse, only the component and
-	// method decide membership in this file's fixed source set. Keep one
-	// result local to this scan. Inferred receivers still depend on the line.
-	var (
-		lastComponent, lastMethod string
-		lastMatch                 bool
-	)
-
-	for j := range pr.Calls {
-		call := &pr.Calls[j]
+	for j := range m.pr.Calls {
+		call := &m.pr.Calls[j]
 		key := strings.ToLower(call.FuncName)
 
 		// Per function: the related files are those of the name called.
 		opts := &Options{SourceFile: sourceFile, AlsoSources: also[key], Resolver: r}
 
-		resolved, ok := call.Resolved, lastMatch
-		if call.Component == "" || call.Component != lastComponent || call.FuncName != lastMethod {
-			resolved, ok = matchCall(call, pr, f, opts)
-			lastComponent, lastMethod, lastMatch = call.Component, call.FuncName, ok
+		if resolved, ok := m.match(call, opts); ok {
+			out[key] = append(out[key], callEntry(call, m.pr, f, resolved, opts))
 		}
-
-		if !ok {
-			continue
-		}
-
-		out[key] = append(out[key], callEntry(call, pr, f, resolved, opts))
 	}
 
 	return out
@@ -346,23 +332,14 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 		return nil
 	}
 
-	absPath := f
-
-	// Parsed once, as the workspace types a file, with every scope's calls. A
-	// call is typed by the configured resolvers and not by what the called
-	// function declares it returns: a reference is to the component the
-	// resolver names, not to `any`.
-	spec := resolve.ParseSpec{Calls: true, AllScopes: true, ByResolversOnly: true}
-	if funcTarget != "" {
-		spec.FindCalls = []string{opts.FuncName}
-	}
-
-	pr := opts.Resolver.ParseFile(f, content, spec)
-
+	// The refs are those the configured resolvers name: a reference is to the
+	// component the resolver names, not to the `any` the called function
+	// declares it returns.
 	var entries []Entry
 
-	// Component ref matching (from parsed refs — includes all scopes)
 	if compTarget != "" {
+		pr := opts.Resolver.ParseFile(f, content, resolve.ParseSpec{AllScopes: true, ByResolversOnly: true})
+
 		for i := range pr.ComponentRefs {
 			ref := &pr.ComponentRefs[i]
 
@@ -379,15 +356,16 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 	}
 
 	// Function call matching (from parsed call sites — includes all scopes)
-	for j := range pr.Calls {
-		call := &pr.Calls[j]
+	m := newMatcher(opts.Resolver, f, content, []string{opts.FuncName})
 
-		resolved, ok := matchCall(call, pr, absPath, opts)
-		if !ok {
-			continue
+	for j := range m.pr.Calls {
+		call := &m.pr.Calls[j]
+
+		if resolved, ok := m.match(call, opts); ok {
+			e := callEntry(call, m.pr, f, resolved, opts)
+			e.Shared = m.shared(call, opts)
+			entries = append(entries, e)
 		}
-
-		entries = append(entries, callEntry(call, pr, f, resolved, opts))
 	}
 
 	return entries
@@ -423,74 +401,6 @@ func (o *Options) componentCalls(component, funcName, dir string) bool {
 	}
 
 	return false
-}
-
-// namesFiles reports whether every alternative of component resolves to a file.
-func namesFiles(r *resolve.Resolver, component, dir string) bool {
-	for alt := range strings.SplitSeq(component, "|") {
-		if r.ComponentPath(alt, dir) == "" {
-			return false
-		}
-	}
-
-	return true
-}
-
-// matchCall reports whether call is a reference to the function being
-// searched for, and whether it resolved.
-func matchCall(call *parser.CallSite, pr *parser.ParseResult, absPath string, opts *Options) (resolved, ok bool) {
-	component, typed := call.Component, false
-
-	// A receiver the parse left untyped (a script `var s = new Foo()`, which
-	// only the resolver follows from the variable to its declaration) is typed
-	// by the same lookup `unresolved` runs. One it cannot type stays a
-	// candidate, below.
-	if component == "" && call.Variable != "" {
-		dir := filepath.Dir(absPath)
-
-		// Only a type that names files: a WireBox id (`authorService@contentbox`)
-		// resolves the call but is no file to compare with the target.
-		if c := opts.Resolver.ComponentOf(call.Variable, call.Line, pr, dir); c != "" && namesFiles(opts.Resolver, c, dir) {
-			component, typed = c, true
-		}
-	}
-
-	if component != "" && !opts.componentCalls(component, call.FuncName, filepath.Dir(absPath)) {
-		return false, false
-	}
-
-	if call.Resolved || call.Component != "" {
-		return call.Resolved, true
-	}
-
-	if typed {
-		return true, true
-	}
-
-	// Check if the function exists in the same file
-	sameFile := false
-
-	for i := range pr.Funcs {
-		fn := &pr.Funcs[i]
-
-		if strings.EqualFold(fn.Name, call.FuncName) {
-			sameFile = true
-
-			break
-		}
-	}
-
-	if sameFile {
-		// Same-file call — only a match if this IS the source file
-		if !opts.isSource(absPath) {
-			return false, false
-		}
-
-		return true, true
-	}
-
-	// Truly unqualified, function not in this file — skip
-	return false, call.Variable != ""
 }
 
 // callEntry is the report entry for a matched call.

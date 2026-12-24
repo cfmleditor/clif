@@ -64,12 +64,19 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   needs `features.rename`): a component's method or property, across the workspace. A method is
   renamed together with every declaration of it in its family (`methodHierarchyFiles`: the ancestors
   and interfaces that declare it, and all subtypes below them, through `extends` and `implements`),
-  and every call that resolves to any member (`refs.Trace` with `Options.AlsoSources`). It
+  and every call that resolves to any member (`refs.Find` with `Options.AlsoSources`), placed by the
+  parse's own span. It
   **refuses**, naming why, when a call cannot be resolved safely, when a family member already
   declares the new name, when a declaration has no located name range, and, in
   `renameFamilyBlocker`, when a family member is a bundled framework stub (`frameworkapi.IsStub`: a
   virtual file for code the project does not own, which the framework calls by name) or lies outside
-  the workspace roots (its callers cannot all be found). A new family-wide edit must keep to files
+  the workspace roots (its callers cannot all be found). `renameNamedCalls` (`rename_named.go`) finds the
+  uses that are no call: `<cfinvoke method="x">` is edited when its component resolves, and
+  `invoke( o, "x" )`, `o[ "x" ]()` and `this.x` as a value are refused with their line. A property is
+  renamed bare, scoped and inside strings, and refused when it is read by name, when the component is
+  persistent, or when a component related by `extends` uses it. A call on a variable also given another
+  component that has the method (`refs.Entry.Shared`) is refused. The one use still not seen is a method
+  passed as a value from another component's file (`s.save` with no call). A new family-wide edit must keep to files
   the user owns: the stub case produced an edit to a file that does not exist.
 - **Query columns** complete after `name.` when the document declares the query
   (`parser.QueryColumns`, `queryColumnItems` in `completion.go`): a `<cfquery name>` whose SELECT list

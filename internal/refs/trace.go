@@ -12,7 +12,6 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -25,6 +24,10 @@ type traceFuncRef struct {
 	name  string
 	file  string
 	depth int
+
+	// uncertain is set when what the function calls was not resolved, so that
+	// it may not reach the traced function at all: nor may its callers.
+	uncertain bool
 }
 
 // TraceResult holds the output of a recursive reference trace.
@@ -63,6 +66,8 @@ func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
 
 		var newFuncs []traceFuncRef
 
+		at := map[string]int{} // where in newFuncs each function stands
+
 		for i := range entries {
 			if len(tracedFuncs) >= maxTracedFuncs {
 				break
@@ -74,7 +79,11 @@ func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
 			if e.Function != "" && !tracedFuncs[key] {
 				tracedFuncs[key] = true
 
-				newFuncs = append(newFuncs, traceFuncRef{name: e.Function, file: e.File, depth: e.Depth + 1})
+				at[key] = len(newFuncs)
+
+				newFuncs = append(newFuncs, traceFuncRef{name: e.Function, file: e.File, depth: e.Depth + 1, uncertain: !e.Resolved})
+			} else if j, found := at[key]; found && e.Resolved {
+				newFuncs[j].uncertain = false
 			}
 		}
 
@@ -97,6 +106,7 @@ func Trace(fsys vfs.FS, roots []string, opts *Options) []Entry {
 				extra[i].Depth = fr.depth
 				extra[i].Via = fr.name
 				extra[i].ViaFile = fr.file
+				extra[i].doubt(fr)
 			}
 
 			entries = append(entries, extra...)
@@ -202,12 +212,8 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 		return nil
 	}
 
-	spec := resolve.ParseSpec{Calls: true, AllScopes: true, ByResolversOnly: true, FindCalls: matched}
-	pr := baseOpts.Resolver.ParseFile(f, content, spec)
-
-	if len(pr.Calls) == 0 {
-		return nil
-	}
+	m := newMatcher(baseOpts.Resolver, f, content, matched)
+	pr := m.pr
 
 	var out []Entry
 
@@ -218,7 +224,7 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 			hopOpts.FuncName = fr.name
 			hopOpts.SourceFile = fr.file
 
-			resolved, ok := matchCall(call, pr, f, &hopOpts)
+			resolved, ok := m.match(call, &hopOpts)
 			if !ok {
 				continue
 			}
@@ -227,11 +233,21 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 			e.Depth = fr.depth
 			e.Via = fr.name
 			e.ViaFile = fr.file
+			e.doubt(fr)
 			out = append(out, e)
 		}
 	}
 
 	return out
+}
+
+// doubt marks an entry found by way of a call that was not resolved: it is a
+// call of fr, but fr may not reach the function traced.
+func (e *Entry) doubt(fr traceFuncRef) {
+	if fr.uncertain && e.Resolved {
+		e.Resolved = false
+		e.Reason = "a call of '" + fr.name + "', which was not resolved to the traced function"
+	}
 }
 
 // dedupEntries drops exact repeats of the same call site. These arise because

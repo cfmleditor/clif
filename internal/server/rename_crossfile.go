@@ -14,7 +14,6 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
-	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -202,7 +201,27 @@ func checkCrossFileIdentifier(name string) error {
 	return nil
 }
 
+// engineCalls reports whether the engine itself calls the method name of the
+// component in path: a constructor, a missing method's handler, and the events
+// of an Application.cfc.
+func engineCalls(path, name string) bool {
+	switch strings.ToLower(name) {
+	case "init", "onmissingmethod":
+		return true
+	case "onapplicationstart", "onapplicationend", "onsessionstart", "onsessionend",
+		"onrequeststart", "onrequest", "onrequestend", "oncfcrequest", "onerror",
+		"onabort", "onmissingtemplate":
+		return strings.EqualFold(filepath.Base(path), "Application.cfc")
+	}
+
+	return false
+}
+
 func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget, newName string) (*protocol.WorkspaceEdit, error) {
+	if engineCalls(t.filePath, t.name) {
+		return nil, fmt.Errorf("cannot rename '%s': the CFML engine calls it by that name", t.name)
+	}
+
 	res := s.getResolver()
 	familyFiles := s.methodHierarchyFiles(t.filePath, t.name)
 
@@ -262,9 +281,9 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 	}
 
 	// Collect workspace-wide call sites targeting any type in the method's
-	// hierarchy using refs.Trace (full parse, not ByResolversOnly) so local
-	// `new` / `createObject` receivers resolve accurately.
-	entries := refs.Trace(s.refsFS(), s.searchRoots(), &refs.Options{
+	// hierarchy: the calls of it, and not of what calls it (a wrapper keeps
+	// its name).
+	entries := refs.Find(s.refsFS(), s.searchRoots(), &refs.Options{
 		FuncName:    t.name,
 		SourceFile:  t.filePath,
 		AlsoSources: alsoSources,
@@ -272,80 +291,43 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 		Explain:     true,
 	})
 
-	// Each caller file is read and split once, and each line of it asked once
-	// per receiver: an entry per call, with many calls on a file or on one line,
-	// otherwise read the file and split it again for every one of them, and
-	// answered a line's every call again for each call on it.
-	type callLine struct {
-		file     uri.URI
-		line     uint32
-		receiver string
-	}
-
-	type callerFile struct {
-		text  string
-		table parser.LineTable
-	}
-
-	var (
-		callerFiles = map[uri.URI]*callerFile{}
-		asked       = map[callLine]bool{}
-	)
+	// Each caller file is read and split once, however many calls it holds.
+	callerFiles := map[string]*entryFile{}
 
 	for i := range entries {
 		e := &entries[i]
-		if !e.Resolved && e.Component == "" && e.Reason != "" {
+		if !e.Resolved {
+			if e.Reason == "" {
+				e.Reason = "what it is called on is only known when it runs"
+			}
+
 			return nil, fmt.Errorf("cannot safely rename '%s': unresolved/ambiguous call at %s:%d (%s)", t.name, filepath.Base(e.File), e.Line+1, e.Reason)
 		}
 
-		callerURI := cfpath.ToURI(e.File)
+		if e.Shared {
+			return nil, fmt.Errorf("cannot safely rename '%s': the call at %s:%d may also be on another component that has the method", t.name, filepath.Base(e.File), e.Line+1)
+		}
 
-		cf, read := callerFiles[callerURI]
+		cf, read := callerFiles[e.File]
 		if !read {
-			callerContent, ok := s.getDocument(callerURI)
-			if !ok {
-				if text, rerr := vfs.ReadString(s.FS, e.File); rerr == nil {
-					callerContent, ok = text, true
-				}
-			}
-
-			if ok {
-				cf = &callerFile{
-					text:  callerContent,
-					table: parser.NewLineTable(callerContent),
-				}
-			}
-
-			callerFiles[callerURI] = cf
+			cf = s.entryFile(e.File)
+			callerFiles[e.File] = cf
 		}
 
-		if cf == nil {
-			continue
+		// Where the parse placed the call, whatever its receiver and however
+		// many lines it is written over. One it could not place is not left
+		// behind in silence.
+		rng, placed := cf.spanRange(e.Start, t.name)
+		if !e.HasStart || !placed {
+			return nil, fmt.Errorf("cannot safely rename '%s': the call at %s:%d could not be placed", t.name, filepath.Base(e.File), e.Line+1)
 		}
 
-		key := callLine{callerURI, e.Line, e.Variable}
-		if asked[key] {
-			continue
-		}
+		callerURI := cfpath.ToURI(e.File)
+		editsByURI[callerURI] = append(editsByURI[callerURI], protocol.TextEdit{Range: rng, NewText: newName})
+	}
 
-		asked[key] = true
-
-		lineText, ok := cf.table.Line(cf.text, int(e.Line))
-		if !ok {
-			continue
-		}
-
-		rngs := callNameRangesInLine(lineText, e.Line, t.name, e.Variable)
-		if len(rngs) > 1 && e.Variable == "" {
-			return nil, fmt.Errorf("cannot safely rename '%s': multiple calls on %s:%d", t.name, filepath.Base(e.File), e.Line+1)
-		}
-
-		for _, rng := range rngs {
-			editsByURI[callerURI] = append(editsByURI[callerURI], protocol.TextEdit{
-				Range:   rng,
-				NewText: newName,
-			})
-		}
+	if err := s.renameNamedCalls(t.name, newName, familyFiles, editsByURI); err != nil {
+		return nil, err
 	}
 
 	return s.multiDocumentEdit(editsByURI), nil
@@ -356,6 +338,10 @@ func (s *Server) renameComponentProperty(docURI uri.URI, t *crossFileRenameTarge
 		return nil, fmt.Errorf("cannot safely rename property '%s': component has accessors=true (generated getter/setter callers would break)", t.name)
 	}
 
+	if t.pr.Persistent {
+		return nil, fmt.Errorf("cannot safely rename property '%s': the component is a persistent entity, whose property names its column, its accessors and its queries", t.name)
+	}
+
 	if !strings.EqualFold(t.name, newName) {
 		for _, p := range t.pr.PropertySymbols() {
 			if strings.EqualFold(p.Name, newName) {
@@ -364,115 +350,21 @@ func (s *Server) renameComponentProperty(docURI uri.URI, t *crossFileRenameTarge
 		}
 	}
 
+	if err := s.propertyRenameBlocker(docURI, t, newName); err != nil {
+		return nil, err
+	}
+
 	edits := []protocol.TextEdit{{Range: t.declRng, NewText: newName}}
-	lines := parser.NewLineTable(t.content)
-	posOf := rangePositioner(t.content, lines)
-	lowerProp := strings.ToLower(t.name)
+	posOf := rangePositioner(t.content, parser.NewLineTable(t.content))
 
-	// Find all `this.<prop>` and `variables.<prop>` references in script regions.
-	// If a tag region also mentions the property name outside the declaration,
-	// refuse rather than silently missing tag-based references.
-	for _, r := range parser.ClassifyRegions(t.content) {
-		if r.Kind == parser.RegionTag {
-			if strings.Contains(strings.ToLower(r.Text), "."+lowerProp) {
-				return nil, fmt.Errorf("cannot safely rename property '%s': referenced inside tag markup", t.name)
-			}
-
-			continue
-		}
-
-		if r.Kind != parser.RegionScript {
-			continue
-		}
-
-		sc := parser.NewSourceScanner(r.Text)
-
-		var prev2, prev1 parser.Token
-
-		for {
-			cur := sc.NextSkipComments()
-			if cur.Kind == parser.TokEOF {
-				break
-			}
-
-			if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, t.name) &&
-				prev1.Kind == parser.TokDot &&
-				prev2.Kind == parser.TokIdent &&
-				(strings.EqualFold(prev2.Value, "this") || strings.EqualFold(prev2.Value, "variables")) {
-				start := r.Offset + cur.Offset
-				end := start + len(cur.Value)
-				edits = append(edits, protocol.TextEdit{
-					Range:   protocol.Range{Start: posOf(start), End: posOf(end)},
-					NewText: newName,
-				})
-			}
-
-			prev2 = prev1
-			prev1 = cur
-		}
+	for _, o := range s.propertyOccurrences(docURI, t.content, t.name) {
+		edits = append(edits, protocol.TextEdit{
+			Range:   protocol.Range{Start: posOf(o.Start), End: posOf(o.End)},
+			NewText: newName,
+		})
 	}
 
 	return s.multiDocumentEdit(map[uri.URI][]protocol.TextEdit{docURI: edits}), nil
-}
-
-// callNameRangesOnLine finds every call identifier matching targetName followed
-// by '(' on the 0-based line in content. When receiver is non-empty, only calls
-// qualified by `<receiver>.<targetName>(` are matched; when receiver is empty,
-// only bare (non-member) calls are matched.
-func callNameRangesOnLine(lines []string, targetLine uint32, targetName, receiver string) []protocol.Range {
-	if int(targetLine) >= len(lines) {
-		return nil
-	}
-
-	return callNameRangesInLine(lines[targetLine], targetLine, targetName, receiver)
-}
-
-func callNameRangesInLine(lineText string, targetLine uint32, targetName, receiver string) []protocol.Range {
-	sc := parser.NewSourceScanner(lineText)
-
-	var (
-		prev2, prev1 parser.Token
-		out          []protocol.Range
-		prevByte     int
-		prevCol      uint32
-	)
-
-	cur := sc.NextSkipComments()
-	for cur.Kind != parser.TokEOF {
-		next := sc.NextSkipComments()
-
-		if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, targetName) && next.Kind == parser.TokLParen {
-			isDecl := prev1.Kind == parser.TokIdent && strings.EqualFold(prev1.Value, "function")
-			match := false
-
-			if !isDecl {
-				if receiver != "" {
-					match = prev1.Kind == parser.TokDot && prev2.Kind == parser.TokIdent && strings.EqualFold(prev2.Value, receiver)
-				} else {
-					match = true
-				}
-			}
-
-			if match {
-				// Columns run on from the match before, not from the line's
-				// start: a line of many calls was measured once per call.
-				sCol := prevCol + conv.Uint32(lex.UTF16Len(lineText[prevByte:cur.Offset]))
-				eCol := sCol + conv.Uint32(lex.UTF16Len(lineText[cur.Offset:cur.Offset+len(cur.Value)]))
-				out = append(out, protocol.Range{
-					Start: protocol.Position{Line: targetLine, Character: sCol},
-					End:   protocol.Position{Line: targetLine, Character: eCol},
-				})
-
-				prevByte, prevCol = cur.Offset+len(cur.Value), eCol
-			}
-		}
-
-		prev2 = prev1
-		prev1 = cur
-		cur = next
-	}
-
-	return out
 }
 
 func (s *Server) multiDocumentEdit(editsByURI map[uri.URI][]protocol.TextEdit) *protocol.WorkspaceEdit {
