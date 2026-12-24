@@ -81,6 +81,8 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	editsByURI := make(map[uri.URI][]protocol.TextEdit)
 	visited := make(map[string]bool)
 
+	renames := newComponentRenames(plans, roots)
+
 	processFile := func(filePath, content string) {
 		filePath = filepath.Clean(filePath)
 		if visited[filePath] {
@@ -92,7 +94,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		fileURI := cfpath.ToURI(filePath)
 
 		root := renameRoot(filePath, roots)
-		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, root, roots, plans)
+		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, renames)
 		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, root, moves)...)
 	}
 
@@ -215,7 +217,7 @@ func renamePackage(file string, roots []string) string {
 
 	rel, _ := cfpath.Under(file, root)
 
-	return strings.ReplaceAll(strings.TrimSuffix(rel, filepath.Ext(rel)), "/", ".")
+	return dotted(rel)
 }
 
 func renameRoot(file string, roots []string) string {
@@ -303,12 +305,16 @@ func movedInclude(raw, file, root string, moves map[string]string) string {
 	return prefix + filepath.ToSlash(rel)
 }
 
-func findComponentPathEdits(content, oldPath, newPath string) []protocol.TextEdit {
+// findComponentPathEdits rewrites every component name content refers to that
+// rename answers a new one for ("" leaves it).
+func findComponentPathEdits(content string, rename func(name string) string) []protocol.TextEdit {
 	var edits []protocol.TextEdit
 
 	lines := parser.NewLineTable(content)
-	add := func(start, end int) {
-		edits = append(edits, protocol.TextEdit{Range: offsetRange(content, lines, start, end), NewText: newPath})
+	add := func(name string, start int) {
+		if updated := rename(name); updated != "" {
+			edits = append(edits, protocol.TextEdit{Range: offsetRange(content, lines, start, start+len(name)), NewText: updated})
+		}
 	}
 
 	header, open, ok := parser.ComponentDeclarationSpan(content)
@@ -319,7 +325,7 @@ func findComponentPathEdits(content, oldPath, newPath string) []protocol.TextEdi
 	for _, reg := range parser.ClassifyRegions(content) {
 		switch reg.Kind {
 		case parser.RegionScript:
-			componentTokens(reg.Text, reg.Offset, header, open, oldPath, add)
+			componentTokens(reg.Text, reg.Offset, header, open, add)
 		case parser.RegionTag:
 			for _, tag := range parser.CFTags(reg.Text, "cfcomponent", "cfinterface", "cfinvoke", "cfobject", "cfset", "cfreturn", "cfif", "cfelseif") {
 				if tag.Close {
@@ -334,7 +340,7 @@ func findComponentPathEdits(content, oldPath, newPath string) []protocol.TextEdi
 					end = reg.Offset + tag.End
 				}
 
-				componentTokens(tag.Text(), start, start, end, oldPath, add)
+				componentTokens(tag.Text(), start, start, end, add)
 			}
 		case parser.RegionSkip:
 		}
@@ -343,11 +349,12 @@ func findComponentPathEdits(content, oldPath, newPath string) []protocol.TextEdi
 	return edits
 }
 
-type componentEdit func(int, int)
+// componentEdit is given each component name referred to, and its offset.
+type componentEdit func(name string, start int)
 
 // Only tokens in a reference context qualify. String tokens remain opaque
 // except when they are the actual argument or attribute being renamed.
-func componentTokens(src string, base, header, open int, old string, add componentEdit) {
+func componentTokens(src string, base, header, open int, add componentEdit) {
 	tokens := scanAllTokens(src)
 	for i := range tokens {
 		t := &tokens[i]
@@ -360,11 +367,11 @@ func componentTokens(src string, base, header, open int, old string, add compone
 		switch strings.ToLower(t.Value) {
 		case "import", "new":
 			if len(rest) > 0 {
-				componentOperand(src, rest, base, old, strings.EqualFold(t.Value, "new"), add)
+				componentOperand(src, rest, base, strings.EqualFold(t.Value, "new"), add)
 			}
 		case "createobject":
 			if isComponentCreation(rest) {
-				componentLiteral(&rest[3], base, old, false, add)
+				componentLiteral(&rest[3], base, false, add)
 			}
 		case "component", "extends", "implements":
 			if base+t.Offset < header || base+t.Offset >= open || len(rest) < 2 || rest[0].Kind != parser.TokEquals || rest[1].Kind != parser.TokString {
@@ -375,7 +382,7 @@ func componentTokens(src string, base, header, open int, old string, add compone
 				continue
 			}
 
-			componentLiteral(&rest[1], base, old, strings.EqualFold(t.Value, "implements"), add)
+			componentLiteral(&rest[1], base, strings.EqualFold(t.Value, "implements"), add)
 		}
 	}
 }
@@ -384,10 +391,10 @@ func isComponentCreation(rest []parser.Token) bool {
 	return len(rest) >= 5 && rest[0].Kind == parser.TokLParen && rest[1].Kind == parser.TokString && strings.EqualFold(strings.Trim(rest[1].Value, "\"'"), "component") && rest[2].Kind == parser.TokComma && rest[3].Kind == parser.TokString && (rest[4].Kind == parser.TokRParen || rest[4].Kind == parser.TokComma)
 }
 
-func componentOperand(src string, tokens []parser.Token, base int, old string, constructor bool, add componentEdit) {
+func componentOperand(src string, tokens []parser.Token, base int, constructor bool, add componentEdit) {
 	if tokens[0].Kind == parser.TokString {
 		if !constructor || (len(tokens) > 1 && tokens[1].Kind == parser.TokLParen) {
-			componentLiteral(&tokens[0], base, old, false, add)
+			componentLiteral(&tokens[0], base, false, add)
 		}
 
 		return
@@ -407,12 +414,10 @@ func componentOperand(src string, tokens []parser.Token, base int, old string, c
 	}
 
 	start, end := tokens[0].Offset, tokens[n-1].Offset+len(tokens[n-1].Value)
-	if strings.EqualFold(src[start:end], old) {
-		add(base+start, base+end)
-	}
+	add(src[start:end], base+start)
 }
 
-func componentLiteral(t *parser.Token, base int, old string, list bool, add componentEdit) {
+func componentLiteral(t *parser.Token, base int, list bool, add componentEdit) {
 	if len(t.Value) < 2 || t.Value[0] != t.Value[len(t.Value)-1] || (!list && strings.Contains(t.Value, ",")) {
 		return
 	}
@@ -420,33 +425,170 @@ func componentLiteral(t *parser.Token, base int, old string, list bool, add comp
 	start := base + t.Offset + 1
 	for part := range strings.SplitSeq(t.Value[1:len(t.Value)-1], ",") {
 		value := strings.TrimSpace(part)
-		if strings.EqualFold(value, old) {
-			pos := start + strings.Index(part, value)
-			add(pos, pos+len(value))
+		if value != "" {
+			add(value, start+strings.Index(part, value))
 		}
 
 		start += len(part) + 1
 	}
 }
 
-func (s *Server) componentRenameEdits(filePath, content, root string, roots []string, plans []fileRenamePlan) []protocol.TextEdit {
-	var edits []protocol.TextEdit
+// componentRenames is a set of component moves, as the references to them are
+// looked up: by the file, and by the last segment of a name that could mean it.
+type componentRenames struct {
+	roots    []string
+	byFile   map[string]*fileRenamePlan // by lowercased old path; every plan, not only components
+	byName   map[string]bool            // the old base names, lowercased
+	packages map[string]string          // lowercased old package to the old path
+}
 
-	for _, plan := range plans {
-		if !plan.isCFC || plan.oldDotPath == "" || plan.newDotPath == "" || strings.EqualFold(plan.oldDotPath, plan.newDotPath) || parser.IndexFold(content, plan.oldDotPath) < 0 {
-			continue
+func newComponentRenames(plans []fileRenamePlan, roots []string) *componentRenames {
+	r := &componentRenames{roots: roots, byFile: map[string]*fileRenamePlan{}, byName: map[string]bool{}, packages: map[string]string{}}
+
+	for i := range plans {
+		plan := &plans[i]
+		r.byFile[strings.ToLower(plan.oldPath)] = plan
+
+		if plan.isCFC {
+			r.byName[strings.ToLower(componentBase(plan.oldPath))] = true
+
+			if plan.oldDotPath != "" {
+				r.packages[strings.ToLower(plan.oldDotPath)] = plan.oldPath
+			}
 		}
-
-		if root == "" || root != renameRoot(plan.oldPath, roots) || root != renameRoot(plan.newPath, roots) {
-			continue
-		}
-
-		if resolved := s.getResolver().ComponentPath(plan.oldDotPath, filepath.Dir(filePath)); resolved != "" && !cfpath.SamePath(resolved, plan.oldPath) {
-			continue
-		}
-
-		edits = append(edits, findComponentPathEdits(content, plan.oldDotPath, plan.newDotPath)...)
 	}
 
-	return edits
+	return r
+}
+
+func componentBase(file string) string {
+	return strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+}
+
+// componentRenameEdits rewrites the component names in a file that a move
+// changes: those of a component that moved, however they are written (from the
+// workspace root, beside the caller, or through a mapping), and in a file that
+// moved, those that were found from the folder it was in.
+func (s *Server) componentRenameEdits(filePath, content string, r *componentRenames) []protocol.TextEdit {
+	dir := filepath.Dir(filePath)
+	newDir := dir
+
+	if plan := r.byFile[strings.ToLower(filePath)]; plan != nil {
+		newDir = filepath.Dir(plan.newPath)
+	}
+
+	stays := cfpath.SamePath(dir, newDir)
+	if stays && !r.mayName(content) {
+		return nil
+	}
+
+	res := s.getResolver()
+	answers := make(map[string]string)
+
+	return findComponentPathEdits(content, func(name string) string {
+		if stays && !r.byName[strings.ToLower(name[strings.LastIndexByte(name, '.')+1:])] {
+			return ""
+		}
+
+		updated, ok := answers[name]
+		if !ok {
+			updated = r.rename(name, dir, newDir, res.ComponentPath)
+			if strings.EqualFold(updated, name) {
+				updated = ""
+			}
+
+			answers[name] = updated
+		}
+
+		return updated
+	})
+}
+
+// mayName reports whether content holds the base name of any component moved.
+func (r *componentRenames) mayName(content string) bool {
+	for name := range r.byName {
+		if parser.IndexFold(content, name) >= 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// rename is what name, written in a file in dir that ends up in newDir, is to
+// be written as after the move, or "" to leave it. resolve finds a component as
+// the tree stands before the move.
+func (r *componentRenames) rename(name, dir, newDir string, resolve func(name, dir string) string) string {
+	target := resolve(name, dir)
+	if target == "" {
+		target = r.packages[strings.ToLower(name)]
+	}
+
+	if target == "" {
+		return ""
+	}
+
+	target = filepath.Clean(target)
+	dest := target
+
+	if plan := r.byFile[strings.ToLower(target)]; plan != nil {
+		if !plan.isCFC {
+			return ""
+		}
+
+		dest = plan.newPath
+	}
+
+	relative := cfpath.SamePath(filepath.Join(dir, strings.ReplaceAll(name, ".", string(filepath.Separator)))+".cfc", target)
+
+	if dest == target {
+		// Only the caller moved: a name found from anywhere is still found.
+		if !relative || cfpath.SamePath(resolve(name, newDir), target) {
+			return ""
+		}
+	}
+
+	if relative {
+		if rel, ok := cfpath.Under(dest, newDir); ok {
+			return dotted(rel)
+		}
+	} else if updated := renameUnderPrefix(name, target, dest); updated != "" {
+		return updated
+	}
+
+	// Named from the workspace root, which finds it only for a caller in the
+	// same one, and would drop an expression the name holds.
+	root := renameRoot(dest, r.roots)
+	if root == "" || root != renameRoot(filepath.Join(newDir, "x"), r.roots) || strings.Contains(name, "#") {
+		return ""
+	}
+
+	return renamePackage(dest, r.roots)
+}
+
+// renameUnderPrefix rewrites as little of the end of name as says where target
+// went: `acme.models.User`, with acme a mapping, keeps the acme that names a
+// folder still above it. It is "" when no part of name can stay.
+func renameUnderPrefix(name, target, dest string) string {
+	segs := strings.Split(name, ".")
+	above := strings.TrimSuffix(target, filepath.Ext(target))
+
+	for k := len(segs) - 1; k > 0; k-- {
+		if !strings.EqualFold(filepath.Base(above), segs[k]) {
+			return ""
+		}
+
+		above = filepath.Dir(above)
+
+		if rel, ok := cfpath.Under(dest, above); ok {
+			return strings.Join(segs[:k], ".") + "." + dotted(rel)
+		}
+	}
+
+	return ""
+}
+
+// dotted is a component file's slash-separated path as a component name.
+func dotted(rel string) string {
+	return strings.ReplaceAll(strings.TrimSuffix(rel, filepath.Ext(rel)), "/", ".")
 }

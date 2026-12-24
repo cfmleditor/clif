@@ -351,20 +351,24 @@ func formatTagMethodStub(fn *parser.FunctionDef) string {
 // defaultToTagAttribute is a default written as a CFML expression, as the text
 // of a <cfargument>'s default="..." attribute: a string literal is its
 // contents, a number or true or false is itself, and any other expression is
-// evaluated, in hashes. Double quotes inside are doubled.
+// evaluated, in hashes. Quotes inside hashes are the expression's own and stay
+// as they are written; only those of the text around them are doubled.
 func defaultToTagAttribute(expr string) string {
-	text := expr
-
 	switch {
 	case len(expr) >= 2 && (expr[0] == '"' || expr[0] == '\'') && expr[len(expr)-1] == expr[0] && isOneQuotedString(expr):
-		quote := expr[:1]
-		text = strings.ReplaceAll(expr[1:len(expr)-1], quote+quote, quote)
+		text := expr[1 : len(expr)-1]
+		if expr[0] == '"' {
+			return text
+		}
+
+		if !strings.Contains(text, "#") {
+			return strings.ReplaceAll(strings.ReplaceAll(text, "''", "'"), `"`, `""`)
+		}
 	case isPlainLiteral(expr):
-	default:
-		text = "#" + expr + "#"
+		return expr
 	}
 
-	return strings.ReplaceAll(text, `"`, `""`)
+	return "#" + expr + "#"
 }
 
 // isOneQuotedString reports whether expr, which starts and ends with the same
