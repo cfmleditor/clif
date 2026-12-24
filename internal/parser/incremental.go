@@ -78,6 +78,7 @@ func (pr *ParseResult) applyEdit(startLine, startChar, endLine int, newText stri
 	if funcIdx >= 0 {
 		// Edit is inside a function body — just shift and invalidate
 		removed := len(old) - len(pr.Content) + len(newText)
+		pr.noteOutlineEdit(funcIdx, startLine, old, startOff, removed, newText)
 		pr.editLineStarts(old, startOff, removed, newText)
 		pr.shiftSplit(old, startOff, removed, newText)
 		pr.shiftAfter(startLine, delta)
@@ -225,6 +226,7 @@ func (pr *ParseResult) reparseShallow() {
 	pr.Regions, pr.contentLineIdx = pr.classifyRegions()
 	pr.regionsOf = pr.Content
 	pr.outputScanned = false
+	pr.outlineDue = false
 	pr.Accessors = false
 	pr.Persistent = false
 	pr.Funcs = pr.Funcs[:0]

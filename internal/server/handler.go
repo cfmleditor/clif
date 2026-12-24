@@ -767,6 +767,10 @@ func (s *Server) afterEdit(docURI uri.URI, pr *parser.ParseResult, content strin
 		}
 
 		s.debounceCacheRebuild(docURI, content, editLine)
+
+		if pr.OutlineDue() {
+			s.scheduleOutlineReparse(docURI)
+		}
 	}
 }
 

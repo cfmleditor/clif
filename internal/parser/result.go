@@ -64,6 +64,7 @@ type ParseResult struct {
 	fileRefsOnly             bool        // ParseOptions.FileRefsOnly
 	foundVars                [][]VarDef  // with keepVars, each region's declarations, on file lines
 	outputScanned            bool        // importPrefixes is computed
+	outlineDue               bool        // noteOutlineEdit saw an edit the outline is behind
 	output                   outputState // where the tag walk stands in the output contexts
 	importPrefixes           []string    // <cfimport prefix="..."> values, lowercased
 

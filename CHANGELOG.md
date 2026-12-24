@@ -27,6 +27,9 @@
   - Renaming a component's file no longer edits one character too far along on the first line of a file that wasn't open.
   - A `.clif.json` with one is read. It was silently ignored.
   - Lint findings on the first line give the right column.
+- **Formatting a selection no longer deletes or repeats code.** Where lines repeat, blank ones included, it could match one with another and apply only half of a change: about 7% of random selections in the test projects lost or doubled lines.
+- **Renaming a variable reaches it in `"#list.toList( ", " )#"`.** Uses inside a `#...#` that has quotes of its own kept the old name, with no warning.
+- **Signature help, the outline and completion follow edits as you type.** Changing arguments written on lines of their own, splitting a function in two, or adding a function or a `variables.` name wasn't noticed until the file was saved.
 
 ## [0.9.10]
 

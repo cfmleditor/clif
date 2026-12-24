@@ -347,13 +347,22 @@ func (w *renameWalk) params(text string, base int) {
 // stringContent is the text of a string token without its quotes. The string
 // ends at the first quote that is not doubled, which is an escaped one; a string
 // cut off by the end of the text, as one is while it is being typed, has no
-// closing quote, and keeps its last character.
+// closing quote, and keeps its last character. A quote inside a `#...#`, as in
+// `"#names.toList( ", " )#"`, is the expression's own and ends nothing: taken
+// for the end, it hid the rest of the string from a rename, which left the
+// names there as they were.
 func stringContent(tok string) string {
 	if tok == "" {
 		return ""
 	}
 
 	q := tok[0]
+
+	if strings.IndexByte(tok, '#') >= 0 && (q == '"' || q == '\'') {
+		if sc := NewScriptScanner(tok); sc.scanQuoted(0) {
+			return tok[1 : sc.pos-1]
+		}
+	}
 
 	for i := 1; i < len(tok); i++ {
 		if tok[i] != q {
