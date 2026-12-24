@@ -12,6 +12,7 @@ type SignatureCall struct {
 	Name, Qualifier string
 	ArgumentName    string
 	ArgumentIndex   int
+	NameStart       int // where Name starts, a byte offset in the text
 }
 
 // SignatureCallAt scans through the cursor so strings, comments and nested
@@ -48,18 +49,26 @@ func (pr *ParseResult) SignatureCallAt(content string, line int, char uint32) Si
 
 			switch region.Kind {
 			case RegionScript:
-				return scanSignatureCall(text, cursor-lo, NewScriptScanner(text))
+				return scanSignatureCall(text, cursor-lo, NewScriptScanner(text)).from(lo)
 			case RegionTag:
-				return scanTagSignatureCall(text, cursor-lo)
+				return scanTagSignatureCall(text, cursor-lo).from(lo)
 			case RegionSkip:
-				return SignatureCall{}
+				// A <script> or <style> block still has its `#...#` evaluated.
+				return hashSignatureCall(text, cursor-lo).from(lo)
 			}
 		}
 	}
 
 	text := content[start:max(cursor, limit)]
 
-	return scanSignatureCall(text, cursor-start, NewSourceScanner(text))
+	return scanSignatureCall(text, cursor-start, NewSourceScanner(text)).from(start)
+}
+
+// from is c read from text that starts at offset in the one it is answered for.
+func (c SignatureCall) from(offset int) SignatureCall {
+	c.NameStart += offset
+
+	return c
 }
 
 // Prefer the enclosing CF tag to the surrounding markup. Quotes in HTML
@@ -73,11 +82,41 @@ func scanTagSignatureCall(text string, cursor int) SignatureCall {
 				tag = tag[:end]
 			}
 
-			return scanSignatureCall(tag, cursor-at, NewScriptScanner(tag))
+			return scanSignatureCall(tag, cursor-at, NewScriptScanner(tag)).from(at)
 		}
 	}
 
+	if c := hashSignatureCall(text, cursor); c.Name != "" {
+		return c
+	}
+
 	return scanSignatureCall(text, cursor, NewScanner(text))
+}
+
+// hashSignatureCall is the call around cursor in a `#...#` of markup, read from
+// the nearest `#` that holds one. Read from the start of the markup, an
+// apostrophe in the prose before it would open a string.
+func hashSignatureCall(text string, cursor int) SignatureCall {
+	const maxHashes = 8 // `#f( "#a#", "#b#", |`
+
+	for hash, n := cursor, 0; n < maxHashes; n++ {
+		if hash = strings.LastIndexByte(text[:hash], '#'); hash < 0 {
+			break
+		}
+
+		expr := text[hash+1:]
+		if hash+1 >= cursor || !lex.IsWordStart(expr[0]) {
+			continue
+		}
+
+		// An odd number of `#` before the name closed this one: `#a#"; f( |`.
+		c := scanSignatureCall(expr, cursor-hash-1, NewScriptScanner(expr))
+		if c.Name != "" && strings.Count(expr[:c.NameStart], "#")%2 == 0 {
+			return c.from(hash + 1)
+		}
+	}
+
+	return SignatureCall{}
 }
 
 type argumentFrame struct {
@@ -111,7 +150,7 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 					if from <= cursor && cursor <= to {
 						expr := text[from:to]
 
-						return scanSignatureCall(expr, cursor-from, NewScriptScanner(expr))
+						return scanSignatureCall(expr, cursor-from, NewScriptScanner(expr)).from(from)
 					}
 				}
 			}
@@ -137,6 +176,7 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 				Name: name, Qualifier: qualifier,
 				ArgumentName:  signatureArgumentName(text[frame.argStart:cursor]),
 				ArgumentIndex: frame.argIndex,
+				NameStart:     len(before) - len(name),
 			}
 		}
 	}

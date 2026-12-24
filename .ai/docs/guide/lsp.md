@@ -399,6 +399,15 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   its CFML files (on disk when created, from the index when deleted). Advertised only when the
   client did not accept dynamic file watching, which reports the same changes.
   `TestFileOperationsKeepTheIndexInStep`.
+- **What a call at the cursor reaches** (`called_func.go`): definition, hover, signature help,
+  references and both directions of call hierarchy ask `calledFunc` first, which finds the call
+  site by its byte offset and follows it with `ResolveCallTarget`, the unresolved report's answer.
+  `resolveUserFunc`, which goes by the text before the name and cannot follow a chain, is the
+  fallback. Inside a function the calls come from the document's own parse; outside one from a
+  parse of its own (`lastCalled`), kept until the text or the index changes. A write the server
+  makes about the same document (`ensureFuncRefsIndexed`) must not discard it: each hover then
+  parsed the whole file. `TestACallIsFollowedAlikeByEveryFeature`,
+  `TestCallsOutsideFunctionsKeepTheirParse`.
 - **Inline completion** (`inline_completion.go`, LSP 3.18): ghost text only where the index
   settles it — a call's required arguments after its `(` (the builtin only for an unqualified
   name, a user function unqualified only from this file or its extends chain, qualified through

@@ -39,7 +39,18 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		return nil, nil
 	}
 
-	// Try builtin functions first.
+	if def := s.calledFunc(docURI, content, call.NameStart); def != nil {
+		return userSignatureHelp(def, &call), nil
+	}
+
+	// Try resolving via qualifier (e.g. service.method or getService("x").method):
+	// a method may have a built-in function's name.
+	if call.Qualifier != "" {
+		if def := s.resolveUserFunc(call.Qualifier, call.Name, docURI, params.Position.Line); def != nil {
+			return userSignatureHelp(def, &call), nil
+		}
+	}
+
 	if e, ok := docs.LookupFunction(call.Name); ok {
 		idx := call.ArgumentIndex
 
@@ -52,13 +63,6 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		}
 
 		return signatureHelp(buildBuiltinSignature(e), idx), nil
-	}
-
-	// Try resolving via qualifier (e.g. service.method or getService("x").method).
-	if call.Qualifier != "" {
-		if def := s.resolveUserFunc(call.Qualifier, call.Name, docURI, params.Position.Line); def != nil {
-			return userSignatureHelp(def, &call), nil
-		}
 	}
 
 	// Prefer the current file, then the first match, without copying the

@@ -224,6 +224,7 @@ type Server struct {
 	reparsePending   map[uri.URI]bool                // documents whose ParseResult lags their text; see flushReparse
 	docLocks         map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
 	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
+	lastCalled       calledParse                     // the last parse for a call's target (calledFunc)
 	lastResolveKey   string                          // dedup key for hover/definition (uri:line:char)
 	lastResolveDef   *parser.FunctionDef             // cached result
 }
@@ -285,6 +286,7 @@ func (s *Server) Close() {
 	s.routeScanRefs = nil
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
+	s.lastCalled = calledParse{}
 	s.mu.Unlock()
 
 	// The index outlives this session when others share it, and the edits this
@@ -549,7 +551,16 @@ func (s *Server) ensureFuncRefsIndexed(docURI uri.URI, line int) {
 	for _, sc := range pr.Scopes {
 		if line > sc.Start && line < sc.End {
 			refs, _ := pr.FuncRefs(sc.Start, sc.End)
+			before := s.index.Generation()
 			s.index.SetFuncRefs(docURI, funcScopeKey(sc), refs)
+
+			// These are read off the document itself, so the parse kept for its
+			// calls stands, unless something else was written meanwhile.
+			s.mu.Lock()
+			if s.lastCalled.generation == before && s.index.Generation() == before+1 {
+				s.lastCalled.generation++
+			}
+			s.mu.Unlock()
 
 			return
 		}
@@ -999,6 +1010,11 @@ func (s *Server) setDocument(docURI uri.URI, content string) {
 	s.documents[docURI] = content
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
+
+	if s.lastCalled.docURI == docURI {
+		s.lastCalled = calledParse{}
+	}
+
 	s.mu.Unlock()
 
 	if replaced != content {

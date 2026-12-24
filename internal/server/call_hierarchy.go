@@ -12,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -61,6 +62,10 @@ func (s *Server) handlePrepareCallHierarchy(_ context.Context, rawParams []byte)
 	off := positionToByteOffset(content, lines, params.Position)
 
 	if wStart, wEnd, ok := wordSpanAt(content, off); ok {
+		if def := s.calledFunc(docURI, content, wStart); def != nil {
+			return []protocol.CallHierarchyItem{s.callHierarchyItemForFunc(def, nil)}, nil
+		}
+
 		word := content[wStart:wEnd]
 		if qual := qualifierBeforeOffset(content, wStart); qual != "" {
 			if def := s.resolveUserFunc(qual, word, docURI, params.Position.Line); def != nil {
@@ -214,7 +219,7 @@ func (s *Server) handleCallHierarchyOutgoingCalls(_ context.Context, rawParams [
 		return []protocol.CallHierarchyOutgoingCall{}, nil
 	}
 
-	pr := parser.ParseWithOptions(docURI, content, &parser.ParseOptions{ExtractCalls: true})
+	pr := s.getResolver().ParseFile(file, content, resolve.BatchSpec())
 	scope := findMatchingScope(pr, params.Item.Name, int(params.Item.SelectionRange.Start.Line))
 
 	if scope.Start < 0 {
@@ -245,7 +250,7 @@ func (s *Server) handleCallHierarchyOutgoingCalls(_ context.Context, rawParams [
 
 	for i := range calls {
 		c := &calls[i]
-		def := s.resolveOutgoingCallee(c, docURI, file, baseDir)
+		def := s.resolveOutgoingCallee(c, pr, docURI, file, baseDir)
 
 		if def == nil {
 			continue
@@ -300,7 +305,16 @@ func (s *Server) handleCallHierarchyOutgoingCalls(_ context.Context, rawParams [
 	return out, nil
 }
 
-func (s *Server) resolveOutgoingCallee(c *parser.CallSite, docURI uri.URI, file, baseDir string) *parser.FunctionDef {
+func (s *Server) resolveOutgoingCallee(c *parser.CallSite, pr *parser.ParseResult, docURI uri.URI, file, baseDir string) *parser.FunctionDef {
+	if def := s.targetFunc(c, pr, baseDir); def != nil {
+		return def
+	}
+
+	// What a chained call is made on is not its variable.
+	if len(c.Chain) > 0 {
+		return nil
+	}
+
 	if c.Component != "" && !strings.HasPrefix(c.Component, "$") {
 		if def := s.getResolver().ResolveFunc(c.Component, c.FuncName, baseDir); def != nil {
 			return def

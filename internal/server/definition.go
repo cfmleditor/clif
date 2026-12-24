@@ -116,6 +116,16 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 		return locs[0], nil
 	}
 
+	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
+		outcome = "call"
+
+		dt.mark("call")
+
+		return funcDefLocation(def), nil
+	}
+
+	dt.mark("call")
+
 	// Check if there's a dot qualifier (e.g. persist.templateFunction)
 	if qualifier := parser.QualifierBeforeWord(content, line, char); qualifier != "" {
 		defer dt.mark("qualified")
@@ -204,6 +214,12 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 
 			return *loc, "filePath", true
 		}
+
+		// `src="#site.getAssetPath()#/x.js"`: a call written in the path.
+		if def := s.calledFuncAt(docURI, content, line, char); def != nil {
+			return funcDefLocation(def), "call", true
+		}
+
 		// Cursor is inside a file path — don't fall through to word-based lookup
 		return nil, "none", true
 	}

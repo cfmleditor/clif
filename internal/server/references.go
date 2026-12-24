@@ -397,6 +397,10 @@ func (s *Server) componentReferences(ctx context.Context, component string) []pr
 // preference go-to-definition uses, so the two agree about which of several
 // same-named functions is meant.
 func (s *Server) declarationOf(word, content string, docURI uri.URI, line, char int) *protocol.Location {
+	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
+		return defLocation(def)
+	}
+
 	defs := s.index.Lookup(word)
 
 	if qualifier := parser.QualifierBeforeWord(content, line, char); qualifier != "" {

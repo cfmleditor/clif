@@ -42,22 +42,16 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		return nil, nil
 	}
 
-	// Builtin function
-	// User-defined function via qualifier (e.g. service.getMethod) — check first
+	// A call that is followed to its declaration, before a built-in of its name.
 	docURI := params.TextDocument.URI
+	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
+		return userFuncHover(def), nil
+	}
+
+	// User-defined function via qualifier (e.g. service.getMethod)
 	if qualifier := parser.QualifierBeforeWord(content, line, char); qualifier != "" {
 		if def := s.resolveUserFunc(qualifier, word, docURI, conv.Uint32(line)); def != nil {
-			value := def.FormatHover()
-			if d := stubDoc(def); d != nil {
-				value += "\n\n" + d.Markdown()
-			}
-
-			return &protocol.Hover{
-				Contents: &protocol.MarkupContent{
-					Kind:  protocol.MarkupKindMarkdown,
-					Value: value,
-				},
-			}, nil
+			return userFuncHover(def), nil
 		}
 
 		if !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
@@ -99,20 +93,26 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		}
 
 		if def != nil {
-			return &protocol.Hover{
-				Contents: &protocol.MarkupContent{
-					Kind:  protocol.MarkupKindMarkdown,
-					Value: def.FormatHover(),
-				},
-			}, nil
+			return userFuncHover(def), nil
 		}
 	}
 
 	return nil, nil
 }
 
+func userFuncHover(def *parser.FunctionDef) *protocol.Hover {
+	value := def.FormatHover()
+	if d := stubDoc(def); d != nil {
+		value += "\n\n" + d.Markdown()
+	}
+
+	return &protocol.Hover{
+		Contents: &protocol.MarkupContent{Kind: protocol.MarkupKindMarkdown, Value: value},
+	}
+}
+
 func (s *Server) resolveUserFunc(qualifier, funcName string, docURI uri.URI, line uint32) *parser.FunctionDef {
-	key := fmt.Sprintf("%s:%d:%s.%s", docURI, line, qualifier, funcName)
+	key := fmt.Sprintf("%s:%d:%s.%s:%d", docURI, line, qualifier, funcName, s.index.Generation())
 
 	s.mu.RLock()
 
