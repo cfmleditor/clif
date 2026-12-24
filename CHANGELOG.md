@@ -47,6 +47,13 @@
 - **Find references to a component finds all of them.** Only variables assigned a name spelled exactly as searched for were found, and none in functions. `extends`, `new`, types, and names written from the same folder or through a mapping now count: `testbox.system.BaseSpec` goes from 0 references to 43 in TestBox.
 - **Moving or renaming a component file updates types too**: arguments, return types, properties and `isInstanceOf`.
 - **MCP tools use the settings of the project they are asked about.** With several projects under one root, `lint` kept the first one's settings, and `find_refs` its mappings. Changed settings are picked up without a restart.
+- **Inherited functions offered by completion are always current.** A name typed on its own kept offering the parent component's functions as they were when the file was opened or saved, even after the parent changed or was deleted, and none of a parent created later.
+- **A folder with no CFML in it no longer reports the whole project.** With `workspacePaths` set, `clif unresolved` and `clif check` took one to mean everything, so a check on it could fail for code elsewhere.
+- **MCP `find_unresolved_calls` keeps to the folder it is given.** Without `workspacePaths` it reported the whole project.
+- **MCP `explore` finds a component by its name**, with its outline and what uses it. It only knew function names and file paths.
+- **MCP `check_format` shows what really changes.** One line added or joined made every line after it look changed.
+- **The commit log leaves a blocked attempt as it was.** A later commit made with `--no-verify` was written into it.
+- **A doc block keeps a `$` in an argument's name.**
 
 ## [0.9.10]
 

@@ -147,7 +147,8 @@ type Report struct {
 }
 
 // Scan indexes files, then reports the unresolved calls in targets, or in
-// every one of files when targets is empty.
+// every one of files when targets is nil. An empty, non-nil targets is a
+// report asked for over paths that hold no CFML, and checks nothing.
 func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 	defer resolve.BatchTextCaches()()
 
@@ -216,7 +217,7 @@ func ScanWithResolver(fsys vfs.FS, resolver *resolve.Resolver, files, targets []
 
 	rep := Report{Indexed: len(files)}
 
-	if len(targets) == 0 {
+	if targets == nil {
 		targets = files
 	}
 

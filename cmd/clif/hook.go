@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -502,10 +501,9 @@ func hookPreCommit(args []string) int {
 
 	// The report's header is for a file; at a commit, the findings are what
 	// to read.
-	sc := bufio.NewScanner(&stdout)
-	for sc.Scan() {
-		if line := sc.Text(); !strings.HasPrefix(line, "#") {
-			fmt.Println(line)
+	for line := range strings.Lines(stdout.String()) {
+		if !strings.HasPrefix(line, "#") {
+			fmt.Print(line)
 		}
 	}
 
@@ -620,7 +618,8 @@ func hookPostCommit(args []string) {
 }
 
 // fillCommitLog rewrites the last line for repo still holding the hash
-// placeholder, replacing the file whole so a reader never sees half of it.
+// placeholder, but not one of an attempt the hook stopped: a commit made past
+// the hook (--no-verify) is not that attempt. It replaces the file whole so a reader never sees half of it.
 func fillCommitLog(path, repoName, hash, subject string) error {
 	data, err := vfs.ReadRegular(path)
 	if err != nil {
@@ -631,7 +630,7 @@ func fillCommitLog(path, repoName, hash, subject string) error {
 
 	for i := len(lines) - 1; i >= 0; i-- {
 		f := strings.Split(lines[i], " | ")
-		if len(f) != 6 || f[2] != placeholder || f[4] != logField(repoName) {
+		if len(f) != 6 || f[2] != placeholder || f[3] == "FAIL" || f[3] == "ERROR" || f[4] != logField(repoName) {
 			continue
 		}
 

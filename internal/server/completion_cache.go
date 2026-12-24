@@ -15,8 +15,6 @@ import (
 	"go.lsp.dev/uri"
 )
 
-// completionFromCache returns cached items for the cursor's scope.
-// File cache already contains builtins + globals. Function cache has local vars only.
 // applySnippetPolicy blanks the snippet insert text of the item kinds the
 // config turned off, copying only if it has something to change.
 //
@@ -63,6 +61,12 @@ func (s *Server) applySnippetPolicy(items []protocol.CompletionItem) []protocol.
 	return out
 }
 
+// completionFromCache returns the items for the cursor's scope: the file's
+// cached ones (builtins, globals and its own functions), the inherited
+// functions, and the enclosing function's variables, cached by function.
+//
+// The inherited ones are read now, not cached: they change when another file
+// does, is created or is deleted, and when a file opened at startup is indexed.
 func (s *Server) completionFromCache(docURI uri.URI, line int) []protocol.CompletionItem {
 	s.mu.RLock()
 	funcs := s.funcRanges[docURI]
@@ -73,23 +77,42 @@ func (s *Server) completionFromCache(docURI uri.URI, line int) []protocol.Comple
 		fileItems = s.builtinFuncItems()
 	}
 
+	var funcItems []protocol.CompletionItem
+
 	idx := sort.Search(len(funcs), func(i int) bool {
 		return funcs[i].End >= line
 	})
 	if idx < len(funcs) && line >= funcs[idx].Start {
-		funcItems := s.compCache.GetFuncStale(docURI, funcs[idx].Name)
-		if len(funcItems) == 0 {
-			return fileItems
-		}
-
-		items := make([]protocol.CompletionItem, 0, len(fileItems)+len(funcItems))
-		items = append(items, fileItems...)
-		items = append(items, funcItems...)
-
-		return items
+		funcItems = s.compCache.GetFuncStale(docURI, funcs[idx].Name)
 	}
 
-	return fileItems
+	inherited := s.inheritedFuncItems(docURI)
+	if len(funcItems) == 0 && len(inherited) == 0 {
+		return fileItems
+	}
+
+	items := make([]protocol.CompletionItem, 0, len(fileItems)+len(inherited)+len(funcItems))
+	items = append(items, fileItems...)
+
+	if len(inherited) > 0 {
+		items = appendNewItems(items, inherited)
+	}
+
+	return append(items, funcItems...)
+}
+
+// inheritedFuncItems is the functions of the components docURI extends, which
+// it calls by their bare names.
+func (s *Server) inheritedFuncItems(docURI uri.URI) []protocol.CompletionItem {
+	items := slices.DeleteFunc(s.memberItemsOf(s.basesOf(docURI), memberItems{snippets: true, private: true}), func(it protocol.CompletionItem) bool {
+		return it.Kind != protocol.CompletionItemKindMethod
+	})
+
+	for i := range items {
+		items[i].Kind = protocol.CompletionItemKindFunction
+	}
+
+	return items
 }
 
 // rebuildCompletionCache pre-computes completion items for scopes in a file.
@@ -208,18 +231,6 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 			SortText:         optStr(SortUserFunctions + f.Name),
 		})
 	}
-
-	// An inherited function is called by its bare name too.
-	inherited := s.memberItemsOf(s.basesOf(docURI), memberItems{snippets: true, private: true})
-	inherited = slices.DeleteFunc(inherited, func(it protocol.CompletionItem) bool {
-		return it.Kind != protocol.CompletionItemKindMethod
-	})
-
-	for i := range inherited {
-		inherited[i].Kind = protocol.CompletionItemKindFunction
-	}
-
-	items = appendNewItems(items, inherited)
 
 	s.compCache.PutFile(docURI, items)
 

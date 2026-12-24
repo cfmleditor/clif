@@ -14,6 +14,9 @@ import (
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/refs"
+	"github.com/cfmleditor/clif/internal/resolve"
+	"github.com/cfmleditor/clif/internal/textdiff"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/uri"
 )
@@ -227,6 +230,10 @@ func mcpLookupDocs(name, query, kind string, limit int) (any, error) {
 		}
 
 		return map[string]any{"found": false, "name": name}, nil
+	}
+
+	if kind != "" && kind != "function" && kind != "tag" && kind != "member" {
+		return nil, fmt.Errorf("unknown kind %q: use function, tag or member", kind)
 	}
 
 	q := strings.ToLower(query)
@@ -488,7 +495,7 @@ func mcpCheckFormat(root string, paths []string, includeDiff bool, limit int) (a
 		}
 
 		if includeDiff {
-			entry.Diff = simpleLineDiff(string(orig), string(formatted), 60)
+			entry.Diff = lineDiff(string(orig), string(formatted), 60)
 		}
 
 		changed = append(changed, entry)
@@ -502,46 +509,70 @@ func mcpCheckFormat(root string, paths []string, includeDiff bool, limit int) (a
 	return out, nil
 }
 
-// nextDiffLine returns the next LF-delimited line from s and the remaining tail.
-// Unlike strings.Split, it allocates no slice and matches Split's line count
-// (including a trailing empty line when s ends with '\n').
-func nextDiffLine(s string, hasMore bool) (line, rest string, more bool) {
-	if !hasMore {
-		return "", "", false
+// diffWindow is how many lines from the first difference on lineDiff compares.
+// Only the first few differences are shown, and the comparison's cost grows
+// with the square of what differs.
+const diffWindow = 400
+
+// lineDiff is the first maxLines lines that differ between before and after, a
+// removed line as "L<its line before> - text", an added one as "L<its line
+// after> + text".
+func lineDiff(before, after string, maxLines int) string {
+	a, b := strings.Split(before, "\n"), strings.Split(after, "\n")
+
+	same := 0
+	for same < len(a) && same < len(b) && a[same] == b[same] {
+		same++
 	}
 
-	return strings.Cut(s, "\n")
-}
+	a, b = a[same:], b[same:]
+	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+	}
 
-// simpleLineDiff produces a compact line-by-line preview of the first maxLines
-// differing lines between before and after without allocating a full Myers
-// matrix or splitting either document into a line slice.
-func simpleLineDiff(before, after string, maxLines int) string {
+	cut := len(a) > diffWindow || len(b) > diffWindow
+	a, b = a[:min(len(a), diffWindow)], b[:min(len(b), diffWindow)]
+
 	var sb strings.Builder
 
-	remA, hasA := before, true
-	remB, hasB := after, true
 	emitted := 0
+	emit := func(line int, sign, text string) bool {
+		if emitted == maxLines {
+			cut = true
 
-	for lineNum := 1; hasA || hasB; lineNum++ {
-		var la, lb string
-
-		la, remA, hasA = nextDiffLine(remA, hasA)
-		lb, remB, hasB = nextDiffLine(remB, hasB)
-
-		if la == lb {
-			continue
+			return false
 		}
 
-		if emitted >= maxLines {
-			sb.WriteString("... (diff truncated)\n")
+		emitted++
 
+		fmt.Fprintf(&sb, "L%d %s %s\n", same+line+1, sign, text)
+
+		return true
+	}
+
+show:
+	for i, h := range textdiff.Hunks(a, b) {
+		// Where the window cuts the two at different places, their ends differ
+		// for that alone.
+		if cut && i > 0 && (h.AEnd == len(a) || h.BEnd == len(b)) {
 			break
 		}
 
-		fmt.Fprintf(&sb, "L%d - %s\nL%d + %s\n", lineNum, la, lineNum, lb)
+		for n := h.AStart; n < h.AEnd; n++ {
+			if !emit(n, "-", a[n]) {
+				break show
+			}
+		}
 
-		emitted++
+		for n := h.BStart; n < h.BEnd; n++ {
+			if !emit(n, "+", b[n]) {
+				break show
+			}
+		}
+	}
+
+	if cut {
+		sb.WriteString("... (diff truncated)\n")
 	}
 
 	return sb.String()
@@ -631,30 +662,7 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 	}
 
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		outline, oerr := mcpOutline(root, candidate)
-		if oerr != nil {
-			return nil, oerr
-		}
-
-		out := map[string]any{
-			"query":   query,
-			"mode":    "live-file",
-			"outline": outline,
-		}
-
-		if strings.EqualFold(filepath.Ext(candidate), ".cfc") {
-			if hier, herr := mcpTypeHierarchy(ws, root, candidate); herr == nil {
-				out["hierarchy"] = hier
-			}
-		}
-
-		if includeSource {
-			if src, serr := mcpReadSnippet(root, candidate, 0, 100); serr == nil {
-				out["source"] = src
-			}
-		}
-
-		return out, nil
+		return mcpExploreFile(ws, root, query, candidate, includeSource)
 	}
 
 	env, _, err := ws.get()
@@ -663,6 +671,21 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 	}
 
 	defs := env.resolver.Index.Lookup(query)
+	components := componentsNamed(env.resolver, root, query)
+
+	// A component's name, and no function's: its file is the answer.
+	if len(defs) == 0 && len(components) == 1 && withinRoot(query, components[0], confine.Roots(root)) == nil {
+		out, err := mcpExploreFile(ws, root, query, components[0], includeSource)
+		if err != nil {
+			return nil, err
+		}
+
+		entries, scanned := refs.FindCounted(vfs.OS{}, []string{root}, &refs.Options{Component: query, ComponentFile: components[0], Resolver: env.resolver})
+		out["references"] = referencesResult(entries, scanned, query, 30)
+
+		return out, nil
+	}
+
 	defResults := make([]map[string]any, 0, min(len(defs), 5))
 
 	for i, d := range defs {
@@ -689,10 +712,72 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 
 	refsRes, _ := mcpFindRefsWithResolver(env.resolver, root, query, []string{root}, 30)
 
-	return map[string]any{
+	out := map[string]any{
 		"query":       query,
 		"mode":        "live-symbol",
 		"definitions": defResults,
 		"references":  refsRes,
-	}, nil
+	}
+
+	if len(components) > 0 {
+		out["components"] = components[:min(len(components), 10)]
+	}
+
+	return out, nil
+}
+
+// componentsNamed is the workspace's components a query names: the one a
+// dotted path resolves to from root, else every one with that file name, in
+// path order.
+func componentsNamed(r *resolve.Resolver, root, query string) []string {
+	query = strings.TrimSpace(query)
+
+	if strings.Contains(query, ".") {
+		if file := r.ComponentPath(query, root); file != "" {
+			return []string{file}
+		}
+
+		return nil
+	}
+
+	var files []string
+
+	for _, u := range r.Index.ComponentFiles() {
+		file := cfpath.FromURI(string(u))
+		if strings.EqualFold(strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)), query) {
+			files = append(files, file)
+		}
+	}
+
+	slices.Sort(files)
+
+	return files
+}
+
+// mcpExploreFile is mcpLiveExplore's answer for one file.
+func mcpExploreFile(ws *mcpWorkspace, root, query, file string, includeSource bool) (map[string]any, error) {
+	outline, err := mcpOutline(root, file)
+	if err != nil {
+		return nil, err
+	}
+
+	out := map[string]any{
+		"query":   query,
+		"mode":    "live-file",
+		"outline": outline,
+	}
+
+	if strings.EqualFold(filepath.Ext(file), ".cfc") {
+		if hier, herr := mcpTypeHierarchy(ws, root, file); herr == nil {
+			out["hierarchy"] = hier
+		}
+	}
+
+	if includeSource {
+		if src, serr := mcpReadSnippet(root, file, 0, 100); serr == nil {
+			out["source"] = src
+		}
+	}
+
+	return out, nil
 }

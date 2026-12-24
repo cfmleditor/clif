@@ -28,6 +28,11 @@ func TestScanTargetsNarrowsToADirectoryUnderAWiderIndex(t *testing.T) {
 		t.Errorf("directory under a wider index: got %v, want only %s", got, inside)
 	}
 
+	// Nil would report the whole index.
+	if got, err := scanTargets(vfs.OS{}, []string{t.TempDir()}, true); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("a directory with no CFML: got %#v, want an empty list that is not nil", got)
+	}
+
 	if got, err := scanTargets(vfs.OS{}, []string{filepath.Join(root, "a")}, false); err != nil || len(got) != 0 {
 		t.Errorf("no wider index: a directory must not narrow, got %v", got)
 	}

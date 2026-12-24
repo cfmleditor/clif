@@ -145,8 +145,9 @@ func mcpUnresolvedWithWorkspace(ws *mcpWorkspace, root string, paths []string, g
 
 		if env, wsCfg, wsErr := ws.get(); wsErr == nil && env != nil && sameConfigPath(wsCfg, subCfg) {
 			fsys := env.resolver.FS
-			configuredRoots := wsCfg != nil && len(wsCfg.WorkspaceFolders()) > 0
-			scanFiles, targetErr := scanTargets(fsys, abs, configuredRoots)
+			// The session's index is the whole root, whatever paths were asked
+			// for, so they always narrow the report.
+			scanFiles, targetErr := scanTargets(fsys, abs, true)
 			opt := *env.opt
 			opt.GlobalDefs = globalDefs
 			rep = unresolved.ScanWithResolver(fsys, env.resolver, ws.files(), scanFiles, &opt)
@@ -256,6 +257,11 @@ func mcpFindRefsWithResolver(resolver *resolve.Resolver, root, target string, pa
 		entries, scanned = refs.FindCalls(fsys, abs, target, resolver)
 	}
 
+	return referencesResult(entries, scanned, target, limit), nil
+}
+
+// referencesResult is what a tool answers with for the references found.
+func referencesResult(entries []refs.Entry, scanned int, target string, limit int) map[string]any {
 	list := make([]reference, 0, len(entries))
 
 	for i := range entries {
@@ -271,7 +277,7 @@ func mcpFindRefsWithResolver(resolver *resolve.Resolver, root, target string, pa
 	out["target"] = target
 	out["filesScanned"] = scanned
 
-	return out, nil
+	return out
 }
 
 // initMCPLintEngine builds the lint engine for the MCP lint tool, sharing the

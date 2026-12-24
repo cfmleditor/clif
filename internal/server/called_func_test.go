@@ -372,3 +372,56 @@ func TestTypeDefinitionFollowsAChain(t *testing.T) {
 		t.Errorf("the second call: got %v, %v", second, err)
 	}
 }
+
+// The bare names a component inherits are its parent's as they are now: they
+// were cached with the component's own at its last open or save.
+func TestInheritedBareNamesFollowTheParent(t *testing.T) {
+	dir := t.TempDir()
+	parent, child := filepath.Join(dir, "Base.cfc"), filepath.Join(dir, "Child.cfc")
+	text := "component extends=\"Base\" {\n\tfunction run() {\n\t\t\n\t}\n}\n"
+
+	writeCFC(t, parent, "component {\n\tfunction alpha() {}\n}\n")
+	writeCFC(t, child, text)
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+	s.Features.WatchedFiles = true
+
+	childURI := uri.File(child)
+	openDoc(t, s, childURI, text)
+
+	names := func() string {
+		var got []string
+
+		for _, it := range s.completionFromCache(childURI, 2) {
+			if it.Label == "alpha" || it.Label == "gamma" {
+				got = append(got, it.Label)
+			}
+		}
+
+		slices.Sort(got)
+
+		return strings.Join(got, " ")
+	}
+
+	if got := names(); got != "alpha" {
+		t.Fatalf("opened: %q, want alpha", got)
+	}
+
+	writeCFC(t, parent, "component {\n\tfunction alpha() {}\n\tfunction gamma() {}\n}\n")
+	s.applyWatchedFileChanges([]protocol.FileEvent{{URI: uri.File(parent), Type: protocol.FileChangeTypeChanged}})
+
+	if got := names(); got != "alpha gamma" {
+		t.Errorf("parent changed: %q, want alpha gamma", got)
+	}
+
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+
+	s.applyWatchedFileChanges([]protocol.FileEvent{{URI: uri.File(parent), Type: protocol.FileChangeTypeDeleted}})
+
+	if got := names(); got != "" {
+		t.Errorf("parent deleted: %q, want none", got)
+	}
+}

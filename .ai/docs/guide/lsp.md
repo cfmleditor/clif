@@ -416,8 +416,9 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   `f( x ).` the component is what the call returns (`docCalls.receiverBefore`).
   What the receiver holds is `Resolver.ReceiverOf`'s answer, the one the call about to be written
   will be resolved on, so completion and the unresolved report cannot disagree. Private methods are
-  listed only for `this.` and `super.`. The bare names in a
-  file's cached items include inherited functions as of its last rebuild.
+  listed only for `this.` and `super.`. Inherited functions
+  offered by their bare names are read at each request (`inheritedFuncItems`), never cached with the
+  file's own: another file's change is what makes them stale.
   `TestCompletionOffersWhatACallCanReach`.
 - **Inline completion** (`inline_completion.go`, LSP 3.18): ghost text only where the index
   settles it — a call's required arguments after its `(` (the builtin only for an unqualified

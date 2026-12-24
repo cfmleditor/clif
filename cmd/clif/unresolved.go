@@ -592,7 +592,14 @@ func scanTargets(fsys vfs.FS, args []string, indexWiderThanArgs bool) ([]string,
 	}
 
 	if indexWiderThanArgs {
-		return cfpath.CollectWithErrors(fsys, abs, cfpath.IsCFMLFile)
+		files, err := cfpath.CollectWithErrors(fsys, abs, cfpath.IsCFMLFile)
+		if files == nil {
+			// Nil asks for the whole index: a directory with no CFML in it
+			// would report the whole project.
+			files = []string{}
+		}
+
+		return files, err
 	}
 
 	var (

@@ -202,3 +202,10 @@ func TestAnAutoClosedCommentIsReplacedWhole(t *testing.T) {
 		t.Errorf("bodiless declarations: %v", got)
 	}
 }
+
+func TestDocBlockEscapesADollarInAnArgumentName(t *testing.T) {
+	got := buildDocBlock(docFunction, []string{"$event"}, config.ResolvedDocBlock{})
+	if !strings.Contains(got, `* @\$event `) {
+		t.Errorf("got %q, want the name's $ escaped", got)
+	}
+}

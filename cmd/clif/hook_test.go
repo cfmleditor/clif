@@ -294,6 +294,23 @@ func TestCommitLogIsFilledAfterTheCommit(t *testing.T) {
 	}
 }
 
+// A commit made with --no-verify runs the post-commit hook alone, which wrote
+// that commit's hash into the last attempt the pre-commit hook had stopped.
+func TestABypassedCommitIsNotTheBlockedAttempt(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "commits.log")
+	blocked := "2026-01-01 10:00:00 | - | -------- | FAIL | app | --------\n" +
+		"2026-01-01 10:01:00 | - | -------- | ERROR | app | --------\n"
+	writeTestFile(t, log, blocked)
+
+	if err := fillCommitLog(log, "app", "abc1234", "bypassed"); err != nil {
+		t.Fatal(err)
+	}
+
+	if data, err := os.ReadFile(log); err != nil || string(data) != blocked {
+		t.Errorf("log = %q (%v), want it unchanged", data, err)
+	}
+}
+
 // TestShellQuoteSurvivesTheShell: the hook passes paths to clif through sh,
 // so a quote or space in one must arrive intact.
 func TestShellQuoteSurvivesTheShell(t *testing.T) {
