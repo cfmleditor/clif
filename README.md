@@ -1377,7 +1377,7 @@ The `formatting` object controls the built-in formatter invoked via `textDocumen
 | Field | Default | Description |
 |---|---|---|
 | `enabled` | `false` | Enable the formatter. When false, formatting requests are ignored. Omitting it leaves whatever the editor's settings said, rather than switching the formatter off. |
-| `selfCloseTags` | `true` | Convert void/implicit-end HTML tags to self-closing form (e.g. `<br>` → `<br />`). |
+| `selfCloseTags` | `true` | Write HTML tags that never have content, and CF tags without a body, in self-closing form (e.g. `<br>` → `<br />`). |
 | `whitespaceOnly` | `true` | Reject formatting results that change non-whitespace content (safety guard). |
 | `queryFormat` | `false` | Format `<cfquery>` content (SQL re-indentation, keyword casing). When false, query content is emitted verbatim. |
 | `lowercaseTags` | `true` | Lowercase CF tag names (e.g. `<CFOUTPUT>` → `<cfoutput>`). When false, each tag keeps the casing it was written with, opening and closing halves independently. |

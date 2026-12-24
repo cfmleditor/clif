@@ -151,10 +151,12 @@ func (r *Resolver) callbackReturns(callback []parser.Token, header int, caller s
 // neither can a variable its body gives a value typed calls unknown: the
 // enclosing function may have another variable of the same name.
 func closureReadsKnown(params []string, body, expr []parser.Token, typed func(value []parser.Token, line int) string) bool {
-	return closureValueKnown(params, body, expr, typed, nil)
+	return closureValueKnown(params, body, expr, typed, map[string]bool{})
 }
 
-func closureValueKnown(params []string, body, expr []parser.Token, typed func(value []parser.Token, line int) string, seen []string) bool {
+// closureValueKnown reads each variable once: seen holds those read or being
+// read, and one that is not known ends the search.
+func closureValueKnown(params []string, body, expr []parser.Token, typed func(value []parser.Token, line int) string, seen map[string]bool) bool {
 	expr = producerUnwrap(expr)
 	if len(expr) == 0 {
 		return false
@@ -188,11 +190,13 @@ func closureValueKnown(params []string, body, expr []parser.Token, typed func(va
 		}
 
 		// `held[ 1 ]` is an element of what the body gave held.
-		if at+1 < len(expr) && expr[at+1].Kind == parser.TokLBracket || slices.Contains(seen, name) {
+		if at+1 < len(expr) && expr[at+1].Kind == parser.TokLBracket || seen[name] {
 			continue
 		}
 
-		if !closureWritesKnown(params, body, name, typed, append(seen, name)) {
+		seen[name] = true
+
+		if !closureWritesKnown(params, body, name, typed, seen) {
 			return false
 		}
 	}
@@ -205,7 +209,7 @@ func tokensDot(tokens []parser.Token, i int) bool {
 }
 
 // closureWritesKnown reports whether every value body gives name is known.
-func closureWritesKnown(params []string, body []parser.Token, name string, typed func(value []parser.Token, line int) string, seen []string) bool {
+func closureWritesKnown(params []string, body []parser.Token, name string, typed func(value []parser.Token, line int) string, seen map[string]bool) bool {
 	for i, t := range body {
 		if t.Kind != parser.TokIdent || !strings.EqualFold(t.Value, name) || i > 0 && tokensDot(body, i-1) && (i < 2 || !strings.EqualFold(body[i-2].Value, "local")) {
 			continue

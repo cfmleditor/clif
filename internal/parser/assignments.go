@@ -139,8 +139,13 @@ func (a *Assignment) ValueLine(content string, limit int) string {
 			}
 		}
 
-		b.WriteString(t.Value)
+		// `?.` is read as a dot one byte long, and is two.
 		prev = t.Offset + len(t.Value)
+		if t.Kind == TokDot && src[t.Offset] == '?' {
+			prev++
+		}
+
+		b.WriteString(src[t.Offset:prev])
 	}
 
 	return b.String()

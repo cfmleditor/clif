@@ -93,9 +93,9 @@ type Options struct {
 	// emitted verbatim.
 	ParseQuery ParseFunc
 	// ParseCFML re-parses CFML source after pre-formatting. If nil,
-	// pre-formatting (e.g. converting implicit end tags to self-closing) is skipped.
+	// pre-formatting (e.g. converting void tags to self-closing) is skipped.
 	ParseCFML ParseFunc
-	// SelfCloseTags controls whether void/implicit-end HTML tags are
+	// SelfCloseTags controls whether void HTML tags (and CF tags) are
 	// converted to self-closing form (e.g. <br> → <br />). Default true.
 	SelfCloseTags bool
 	// WhitespaceOnly when true causes Format to return an error if the

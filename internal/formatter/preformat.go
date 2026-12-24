@@ -11,8 +11,8 @@ type preformatEdit struct {
 	replacement string
 }
 
-// preformat rewrites the source to convert elements with implicit_end_tag
-// into self-closing tags (e.g. <br> → <br />), then re-parses.
+// preformat rewrites the source to convert void elements into self-closing
+// tags (e.g. <br> → <br />), then re-parses.
 // Body content after the start_tag is moved outside the self-closing tag.
 // The returned owned tree, when non-nil, is the caller's to Close; the tree
 // passed in stays the caller's own either way.
@@ -131,6 +131,13 @@ func tryConvertToSelfClosing(n *sitter.Node, src []byte, edits *[]preformatEdit)
 
 	// Build the self-closing tag: replace ">" with " />"
 	startText := string(src[startTag.StartByte():startTag.EndByte()])
+
+	// Only an element that never has content. A <div> with no end tag here may
+	// have it in another branch or another template.
+	if !htmlVoidElements[strings.ToLower(startTagName(startText))] {
+		return false
+	}
+
 	if !strings.HasSuffix(startText, ">") {
 		return false
 	}
@@ -149,4 +156,14 @@ func tryConvertToSelfClosing(n *sitter.Node, src []byte, edits *[]preformatEdit)
 	})
 
 	return true
+}
+
+// startTagName is the element name in a start tag's text.
+func startTagName(tag string) string {
+	name := strings.TrimPrefix(tag, "<")
+	if end := strings.IndexAny(name, " \t\r\n/>"); end >= 0 {
+		name = name[:end]
+	}
+
+	return name
 }
