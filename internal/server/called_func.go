@@ -2,8 +2,10 @@ package server
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -52,6 +54,18 @@ type scopeCalls struct {
 	calls map[int]*parser.CallSite
 }
 
+func newScopeCalls(pr *parser.ParseResult, calls []parser.CallSite) *scopeCalls {
+	found := &scopeCalls{pr: pr, calls: make(map[int]*parser.CallSite, len(calls))}
+
+	for i := range calls {
+		if calls[i].HasSpan {
+			found.calls[int(calls[i].StartByte)] = &calls[i]
+		}
+	}
+
+	return found
+}
+
 func (s *Server) callsOf(docURI uri.URI, content string) *docCalls {
 	return &docCalls{
 		s: s, docURI: docURI, file: cfpath.FromURI(string(docURI)), content: content,
@@ -74,13 +88,7 @@ func (d *docCalls) around(at int) *scopeCalls {
 	}
 
 	pr, calls := d.s.callsAround(d.docURI, d.file, d.content, line)
-	found := &scopeCalls{pr: pr, calls: make(map[int]*parser.CallSite, len(calls))}
-
-	for i := range calls {
-		if calls[i].HasSpan {
-			found.calls[int(calls[i].StartByte)] = &calls[i]
-		}
-	}
+	found := newScopeCalls(pr, calls)
 
 	// Without the live parse there is no telling which function was meant by
 	// the next question.
@@ -89,6 +97,21 @@ func (d *docCalls) around(at int) *scopeCalls {
 	}
 
 	return found
+}
+
+// outside is the calls outside any function when byte at is in a function's
+// parameters: a default's calls are not the function's own. None otherwise.
+func (d *docCalls) outside(at int) *scopeCalls {
+	spans := d.s.functionSpansOfDoc(d.docURI, d.content)
+	for i := range spans {
+		if spans[i].Params <= at && at < spans[i].ParamsEnd {
+			pr := d.s.callsParse(d.docURI, d.file, d.content)
+
+			return newScopeCalls(pr, pr.Calls)
+		}
+	}
+
+	return &scopeCalls{}
 }
 
 // funcAt is calledFunc for this document.
@@ -108,6 +131,11 @@ func (d *docCalls) funcAt(at int) *parser.FunctionDef {
 
 	call := found.calls[at]
 	if call == nil {
+		found = d.outside(at)
+		call = found.calls[at]
+	}
+
+	if call == nil {
 		return nil
 	}
 
@@ -122,37 +150,87 @@ func (d *docCalls) funcAt(at int) *parser.FunctionDef {
 	return d.s.targetFunc(call, found.pr, filepath.Dir(d.file))
 }
 
-// resultBefore is the file of the component that the call ending just before
-// byte dot returns, for `a.getRole( x ).` with the cursor after the dot, or "".
-func (d *docCalls) resultBefore(dot int) string {
+// receiverBefore is the files of the components the expression before the dot
+// at byte dot holds: a variable (`variables.svc.`), or what a call returns
+// (`a.getRole( x ).`). It asks about a call to a method no component has, so
+// the answer is the one the call about to be written will get.
+func (d *docCalls) receiverBefore(dot int) []string {
 	end := len(strings.TrimRight(d.content[:dot], " \t\r\n"))
-	if d.file == "" || end == 0 || d.content[end-1] != ')' {
-		return ""
+	if d.file == "" || end == 0 {
+		return nil
 	}
 
-	found := d.around(end - 1)
-	dir := filepath.Dir(d.file)
+	const probe = "clifCompletionProbe"
 
+	found := d.around(end - 1)
+	line := d.lines.LineOf(dot)
+
+	call := parser.CallSite{
+		FuncName: probe, Resolved: true, HasSpan: true,
+		Line: conv.Uint32(line), Caller: found.pr.FuncScopeAt(line).Name,
+	}
+
+	if d.content[end-1] == ')' {
+		last := found.endingAt(end)
+		if last == nil {
+			found = d.outside(end - 1)
+			last = found.endingAt(end)
+		}
+
+		if last == nil {
+			return d.constructedBefore(line, dot)
+		}
+
+		call.Variable, call.Component, call.This = last.Variable, last.Component, last.This
+		call.Line, call.Caller, call.Text = last.Line, last.Caller, last.Text
+		call.Chain = append(slices.Clone(last.Chain), parser.CallHop(d.content[last.StartByte:last.EndByte]))
+	} else {
+		start := end
+		for start > 0 && (lex.IsIdent(d.content[start-1]) || d.content[start-1] == '.') {
+			start--
+		}
+
+		call.Variable = d.content[start:end]
+		if call.Variable == "" || call.Variable[0] == '.' {
+			return nil
+		}
+	}
+
+	call.StartByte, call.EndByte = conv.Uint32(dot+1), conv.Uint32(dot+1)
+
+	return d.s.getResolver().ReceiverOf(&call, found.pr, filepath.Dir(d.file))
+}
+
+// constructedBefore is the file of the component made by the `new X()` or
+// createObject( "component", "X" ) that ends before byte dot.
+func (d *docCalls) constructedBefore(line, dot int) []string {
+	start, _ := d.lines.Start(line)
+
+	comp, ok := strings.CutPrefix(parser.QualifierBeforeWord(d.content, line, dot+1-start), "~")
+	if !ok || comp == "" || comp[0] == '?' {
+		return nil
+	}
+
+	file := d.s.getResolver().ComponentPath(comp, filepath.Dir(d.file))
+	if file == "" {
+		return nil
+	}
+
+	return []string{file}
+}
+
+// endingAt is the call that ends at byte end; of two, the later is the last of
+// a chain.
+func (c *scopeCalls) endingAt(end int) *parser.CallSite {
 	var last *parser.CallSite
 
-	// `f( g() )` ends one byte after `g()` does: the call is the one that ends
-	// here, and of two, the later is the last of a chain.
-	for _, call := range found.calls {
+	for _, call := range c.calls {
 		if int(call.EndByte) == end && (last == nil || call.StartByte > last.StartByte) {
 			last = call
 		}
 	}
 
-	if last == nil {
-		return ""
-	}
-
-	def := d.s.targetFunc(last, found.pr, dir)
-	if def == nil {
-		return ""
-	}
-
-	return d.s.returnedFile(def)
+	return last
 }
 
 // returnedFile is the file of the component def returns, or "" when that is

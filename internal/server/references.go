@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -61,7 +62,7 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 	)
 
 	if comp := parser.ComponentPathAtCursor(content, line, char); comp != "" {
-		locs := s.componentReferences(ctx, comp)
+		locs := s.componentReferences(ctx, comp, filepath.Dir(cfpath.FromURI(string(params.TextDocument.URI))))
 		s.log.Debug("references: component", cflog.String("component", comp), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 		return locs, nil
@@ -364,14 +365,16 @@ func (s *Server) functionReferences(ctx context.Context, word, content string, d
 	return locs
 }
 
-// componentReferences finds the places a component dot-path is referred to.
-func (s *Server) componentReferences(ctx context.Context, component string) []protocol.Location {
+// componentReferences finds the places the component that component names in a
+// file in dir is referred to.
+func (s *Server) componentReferences(ctx context.Context, component, dir string) []protocol.Location {
 	releaseReadLoop(ctx)
 
 	entries := refs.Find(s.refsFS(), s.searchRoots(), &refs.Options{
-		Component: component,
-		Resolver:  s.getResolver(),
-		Done:      ctx.Done(),
+		Component:     component,
+		ComponentFile: s.getResolver().ComponentPath(component, dir),
+		Resolver:      s.getResolver(),
+		Done:          ctx.Done(),
 	})
 
 	// The line holds the whole dot-path; its last segment is the part worth

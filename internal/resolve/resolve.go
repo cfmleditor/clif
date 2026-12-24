@@ -438,8 +438,9 @@ func (r *Resolver) ExplainCall(call *parser.CallSite, pr *parser.ParseResult, ba
 // TargetNone — an edge the call graph reports as unresolved — rather than to a wrong
 // edge. TestEveryAcceptPathRecordsATarget pins the set that must not forget.
 type callTrace struct {
-	steps  []string
-	target CallTarget
+	steps    []string
+	target   CallTarget
+	receiver string // the component the method was looked for on; see ReceiverOf
 }
 
 func (t *callTrace) addf(format string, args ...any) {
@@ -488,6 +489,10 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 
 	// super. qualifier
 	if strings.EqualFold(variable, "super") {
+		if len(call.Chain) > 0 {
+			return r.resolveSuperChain(call, pr, baseDir, tr)
+		}
+
 		return r.resolveSuperCall(funcName, pr, baseDir, tr)
 	}
 

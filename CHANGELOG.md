@@ -41,6 +41,12 @@
 - **Completion offers inherited methods.** After `user.`, `this.` or `super.`, only the nearest component's own methods were listed. The whole `extends` chain is now, and inherited functions are offered by their bare name too.
 - **Completion works after a chained call and inside `#...#`.** `service.getUser().` listed every built-in function unless a resolver rule matched it, and `#user.` offered no methods.
 - **Parameter hints, argument names and go to type definition follow a chained call.** `a.getUser().len( x )` was labelled with the built-in `len`'s arguments, and `a.getRole().getRole()` could be answered for the first call.
+- **Completion after a dot knows what the unresolved report knows.** It only read a variable's own type, so `new User().`, `createObject( … ).`, `application.svc.`, loop variables, `<cfreturn user.` and calls in an argument's default listed every built-in function, or nothing. Private methods are no longer offered from outside the component.
+- **A chain that starts at `super` is followed.** `super.getUser().save()` looked for `save` in the parent component and was reported as unresolved; `var user = super.getUser()` had no type.
+- **`linting.minSeverity: "FATAL"` works.** It turned the limit off and reported everything.
+- **Find references to a component finds all of them.** Only variables assigned a name spelled exactly as searched for were found, and none in functions. `extends`, `new`, types, and names written from the same folder or through a mapping now count: `testbox.system.BaseSpec` goes from 0 references to 43 in TestBox.
+- **Moving or renaming a component file updates types too**: arguments, return types, properties and `isInstanceOf`.
+- **MCP tools use the settings of the project they are asked about.** With several projects under one root, `lint` kept the first one's settings, and `find_refs` its mappings. Changed settings are picked up without a restart.
 
 ## [0.9.10]
 

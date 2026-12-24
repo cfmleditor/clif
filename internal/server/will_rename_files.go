@@ -30,8 +30,7 @@ type fileRenamePlan struct {
 //
 // Before the client renames or moves one or more .cfc/.cfm/.cfml files, we scan
 // workspace CFML files and return a WorkspaceEdit updating:
-//   - Component dot-path references: import, extends, implements, new,
-//     createObject("component", ...), and component="..." attributes
+//   - Component names, as parser.ComponentNames finds them
 //   - Template include paths: <cfinclude template="..."> and script include "..."
 func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.RenameFilesParams
@@ -311,126 +310,14 @@ func findComponentPathEdits(content string, rename func(name string) string) []p
 	var edits []protocol.TextEdit
 
 	lines := parser.NewLineTable(content)
-	add := func(name string, start int) {
-		if updated := rename(name); updated != "" {
-			edits = append(edits, protocol.TextEdit{Range: offsetRange(content, lines, start, start+len(name)), NewText: updated})
-		}
-	}
 
-	header, open, ok := parser.ComponentDeclarationSpan(content)
-	if !ok {
-		header, open = -1, -1
-	}
-
-	for _, reg := range parser.ClassifyRegions(content) {
-		switch reg.Kind {
-		case parser.RegionScript:
-			componentTokens(reg.Text, reg.Offset, header, open, add)
-		case parser.RegionTag:
-			for _, tag := range parser.CFTags(reg.Text, "cfcomponent", "cfinterface", "cfinvoke", "cfobject", "cfset", "cfreturn", "cfif", "cfelseif") {
-				if tag.Close {
-					continue
-				}
-
-				start := reg.Offset + tag.Start
-				end := start
-
-				switch tag.Name {
-				case "cfcomponent", "cfinterface", "cfinvoke", "cfobject":
-					end = reg.Offset + tag.End
-				}
-
-				componentTokens(tag.Text(), start, start, end, add)
-			}
-		case parser.RegionSkip:
+	for _, n := range parser.ComponentNames(content) {
+		if updated := rename(n.Name); updated != "" {
+			edits = append(edits, protocol.TextEdit{Range: offsetRange(content, lines, n.Start, n.Start+len(n.Name)), NewText: updated})
 		}
 	}
 
 	return edits
-}
-
-// componentEdit is given each component name referred to, and its offset.
-type componentEdit func(name string, start int)
-
-// Only tokens in a reference context qualify. String tokens remain opaque
-// except when they are the actual argument or attribute being renamed.
-func componentTokens(src string, base, header, open int, add componentEdit) {
-	tokens := scanAllTokens(src)
-	for i := range tokens {
-		t := &tokens[i]
-		if t.Kind != parser.TokIdent || (i > 0 && tokens[i-1].Kind == parser.TokDot) {
-			continue
-		}
-
-		rest := tokens[i+1:]
-
-		switch strings.ToLower(t.Value) {
-		case "import", "new":
-			if len(rest) > 0 {
-				componentOperand(src, rest, base, strings.EqualFold(t.Value, "new"), add)
-			}
-		case "createobject":
-			if isComponentCreation(rest) {
-				componentLiteral(&rest[3], base, false, add)
-			}
-		case "component", "extends", "implements":
-			if base+t.Offset < header || base+t.Offset >= open || len(rest) < 2 || rest[0].Kind != parser.TokEquals || rest[1].Kind != parser.TokString {
-				continue
-			}
-
-			if strings.EqualFold(t.Value, "component") && !lex.HasPrefixFold(src, "<cfinvoke") && !lex.HasPrefixFold(src, "<cfobject") {
-				continue
-			}
-
-			componentLiteral(&rest[1], base, strings.EqualFold(t.Value, "implements"), add)
-		}
-	}
-}
-
-func isComponentCreation(rest []parser.Token) bool {
-	return len(rest) >= 5 && rest[0].Kind == parser.TokLParen && rest[1].Kind == parser.TokString && strings.EqualFold(strings.Trim(rest[1].Value, "\"'"), "component") && rest[2].Kind == parser.TokComma && rest[3].Kind == parser.TokString && (rest[4].Kind == parser.TokRParen || rest[4].Kind == parser.TokComma)
-}
-
-func componentOperand(src string, tokens []parser.Token, base int, constructor bool, add componentEdit) {
-	if tokens[0].Kind == parser.TokString {
-		if !constructor || (len(tokens) > 1 && tokens[1].Kind == parser.TokLParen) {
-			componentLiteral(&tokens[0], base, false, add)
-		}
-
-		return
-	}
-
-	if tokens[0].Kind != parser.TokIdent {
-		return
-	}
-
-	n := 1
-	for n+1 < len(tokens) && tokens[n].Kind == parser.TokDot && tokens[n+1].Kind == parser.TokIdent {
-		n += 2
-	}
-
-	if constructor && (n == len(tokens) || tokens[n].Kind != parser.TokLParen) {
-		return
-	}
-
-	start, end := tokens[0].Offset, tokens[n-1].Offset+len(tokens[n-1].Value)
-	add(src[start:end], base+start)
-}
-
-func componentLiteral(t *parser.Token, base int, list bool, add componentEdit) {
-	if len(t.Value) < 2 || t.Value[0] != t.Value[len(t.Value)-1] || (!list && strings.Contains(t.Value, ",")) {
-		return
-	}
-
-	start := base + t.Offset + 1
-	for part := range strings.SplitSeq(t.Value[1:len(t.Value)-1], ",") {
-		value := strings.TrimSpace(part)
-		if value != "" {
-			add(value, start+strings.Index(part, value))
-		}
-
-		start += len(part) + 1
-	}
 }
 
 // componentRenames is a set of component moves, as the references to them are

@@ -301,7 +301,42 @@ func (r *Resolver) resolveBareChain(call *parser.CallSite, pr *parser.ParseResul
 
 	tr.addf("chained on a call to %q — looking it up as an unqualified call", first)
 
-	def := r.bareFunc(first, pr, baseDir, call.Caller)
+	return r.resolveChainFrom(r.bareFunc(first, pr, baseDir, call.Caller), first, expression, call, pr, baseDir, tr)
+}
+
+// resolveSuperChain is resolveBareChain for a chain that starts at a method of
+// the parent: `super.init( x ).load()`. The method is the parent's, and one
+// that returns this returns the component written here.
+func (r *Resolver) resolveSuperChain(call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) string {
+	first := parser.CallHopName(call.Chain[0])
+
+	tr.addf("chained on a call to super.%s", first)
+
+	base := r.fileExtends(pr)
+	if base == "" {
+		return r.resolveSuperCall(first, pr, baseDir, tr)
+	}
+
+	def := r.ResolveFunc(base, first, baseDir)
+	if def == nil {
+		if missing, _ := r.fileMissingBase(pr, baseDir); missing != "" {
+			return r.resolveSuperCall(first, pr, baseDir, tr)
+		}
+
+		return "chained on '" + first + "', which is not found (calling '" + call.FuncName + "')"
+	}
+
+	expression, _ := parser.CallExpression(call.Chain[0])
+
+	rest := *call
+	rest.Variable = ""
+
+	return r.resolveChainFrom(def, first, expression, &rest, pr, baseDir, tr)
+}
+
+// resolveChainFrom follows call from its chain's first hop, first, which calls
+// def on this component; nil when nothing declares it.
+func (r *Resolver) resolveChainFrom(def *parser.FunctionDef, first, expression string, call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) string {
 	if def == nil && call.This && pr.URI.IsFile() {
 		if e := r.slatwallGatewayReturn(fileuri.Path(pr.URI), call.Chain[0], baseDir); e != "" {
 			tr.addf("this.%s() is answered by Slatwall's BaseService onMissingMethod, which returns %q", first, e)

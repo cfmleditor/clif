@@ -1,6 +1,9 @@
 package resolve
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/uri"
 )
@@ -68,6 +71,39 @@ type CallTarget struct {
 	URI       uri.URI
 	FuncName  string
 	Line      uint32
+}
+
+// ReceiverOf is the files of the components a call's method is looked for on,
+// whatever the method: what the receiver of a call still being written holds,
+// by the resolution the call will get. More than one when it holds either of
+// several, none when that is not known or is no component.
+func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, baseDir string) []string {
+	tr := &callTrace{}
+	r = r.forCaller(baseDir)
+	r.canResolveCall(call, pr, baseDir, tr)
+
+	comps := tr.receiver
+	if comps == "" {
+		comps = tr.target.Component
+	}
+
+	if strings.HasPrefix(comps, "$") {
+		return nil
+	}
+
+	var files []string
+
+	for comp := range strings.SplitSeq(comps, "|") {
+		if comp == "" {
+			continue
+		}
+
+		if file := r.ComponentPath(comp, baseDir); file != "" && !slices.Contains(files, file) {
+			files = append(files, file)
+		}
+	}
+
+	return files
 }
 
 // ResolveCallTarget runs exactly the resolution CanResolveCall runs and also

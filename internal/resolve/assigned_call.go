@@ -370,10 +370,14 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 
 	var comp string
 
-	if receiver == "" {
+	switch {
+	case receiver == "":
 		comp = r.typeBareCallExpr(calls[0].name, calls[0].args, line, beforeByte, caller, pr, baseDir)
 		calls = calls[1:]
-	} else if !strings.HasPrefix(receiver, "[") {
+	case strings.EqualFold(receiver, "super"):
+		comp = r.typeSuperCallExpr(calls[0], pr, baseDir, dynamic)
+		calls = calls[1:]
+	case !strings.HasPrefix(receiver, "["):
 		var member bool
 
 		comp, member = r.receiverComponentD(receiver, line, caller, calls[0].name, pr, baseDir, nil, lookupCtx{depth: ctx.depth + 1, leaf: ctx.leaf, callers: ctx.callers})
@@ -431,6 +435,23 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 	}
 
 	return comp
+}
+
+// typeSuperCallExpr is what `super.f()` returns: what the parent's f does, or
+// this component when that returns itself.
+func (r *Resolver) typeSuperCallExpr(c chainCall, pr *parser.ParseResult, baseDir string, dynamic bool) string {
+	base := r.fileExtends(pr)
+	if base == "" {
+		return ""
+	}
+
+	ret := hopReturns(r.FuncLookup(baseDir), base, c, dynamic)
+
+	if own := r.selfTyped(fileuri.Path(pr.URI), baseDir, r.ResolveFunc(base, c.name, baseDir), ret); own != "" {
+		return own
+	}
+
+	return ret
 }
 
 // untypedOnEvery reports whether every alternative of comp declares method

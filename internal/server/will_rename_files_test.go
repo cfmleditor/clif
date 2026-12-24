@@ -358,6 +358,7 @@ func TestWillRenameFilesUpdatesEveryWayToNameAComponent(t *testing.T) {
 		"models/Address.cfc":  `component extends="models.Base" {}`,
 		"models/sub/Deep.cfc": `component extends="models.User" {}`,
 		"index.cfm":           `<cfset u = new models.User()><cfset a = new acme.Address()>`,
+		"typed.cfc":           `component { property acme.Address a; Any function f( required acme.Address a ) {} }`,
 	}
 
 	for _, c := range []struct {
@@ -368,10 +369,12 @@ func TestWillRenameFilesUpdatesEveryWayToNameAComponent(t *testing.T) {
 		{"renamed where it is", map[string]string{"models/Address.cfc": "models/Place.cfc"}, map[string]string{
 			"models/User.cfc": `component extends="Base" { function f(){ return new Place(); } }`,
 			"index.cfm":       `<cfset u = new models.User()><cfset a = new acme.Place()>`,
+			"typed.cfc":       `component { property acme.Place a; Any function f( required acme.Place a ) {} }`,
 		}},
 		{"moved below", map[string]string{"models/Address.cfc": "models/sub/Place.cfc"}, map[string]string{
 			"models/User.cfc": `component extends="Base" { function f(){ return new sub.Place(); } }`,
 			"index.cfm":       `<cfset u = new models.User()><cfset a = new acme.sub.Place()>`,
+			"typed.cfc":       `component { property acme.sub.Place a; Any function f( required acme.sub.Place a ) {} }`,
 		}},
 		{"moved elsewhere", map[string]string{"models/User.cfc": "people/User.cfc"}, map[string]string{
 			"models/User.cfc":     `component extends="models.Base" { function f(){ return new models.Address(); } }`,
@@ -382,6 +385,7 @@ func TestWillRenameFilesUpdatesEveryWayToNameAComponent(t *testing.T) {
 			"models/Address.cfc":  `component extends="people.Base" {}`,
 			"models/sub/Deep.cfc": `component extends="people.User" {}`,
 			"index.cfm":           `<cfset u = new people.User()><cfset a = new people.Address()>`,
+			"typed.cfc":           `component { property people.Address a; Any function f( required people.Address a ) {} }`,
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

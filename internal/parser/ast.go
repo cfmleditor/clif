@@ -95,6 +95,7 @@ type FunctionDef struct {
 	// gave it, not its first.
 	returnLine uint32
 	Generated  bool // synthetic property/relationship accessor, not a source function
+	Private    bool // declared private: only its own component, and those extending it, may call it
 	// ReturnsUntyped is set when a branch reaching a return assigned the
 	// returned variable a value no component can be (a string, a number, an
 	// argument passed through), which is why ReturnComponent is "$any". The

@@ -197,11 +197,41 @@ func TestCallsOutsideFunctionsKeepTheirParse(t *testing.T) {
 func memberFiles(page string) [][2]string {
 	return [][2]string{
 		{"Page.cfc", "component extends=\"PageBase\" {\n\tfunction run() {\n\t\tvar a = new Author();\n" + page + "\n\t}\n}"},
-		{"PageBase.cfc", `component extends="PageRoot" { function baseFn( baseArg ) {} }`},
+		{"PageBase.cfc", `component extends="PageRoot" { function init() { variables.stored = new Role(); } Role function made() {} function baseFn( baseArg ) {} private function basePrivate() {} }`},
 		{"PageRoot.cfc", `component { function rootFn( rootArg ) {} }`},
-		{"Author.cfc", `component extends="Being" { Role function getRole( authorArg ) { return new Role(); } function len( authorLen ) {} }`},
+		{"Author.cfc", `component extends="Being" { Role function getRole( authorArg ) { return new Role(); } function len( authorLen ) {} private function secret() {} function tagged() access="private" {} }`},
 		{"Being.cfc", `component { function breathe( beingArg ) {} function len( beingLen ) {} }`},
-		{"Role.cfc", `component { function getRole( roleArg ) {} function allows( what ) {} }`},
+		{"Role.cfc", `<cfcomponent><cffunction name="getRole"><cfargument name="roleArg"></cffunction><cffunction name="allows"></cffunction><cffunction name="hidden" access="private"></cffunction></cfcomponent>`},
+	}
+}
+
+// The rest of a tag's source is not its attributes, and a default's calls are
+// not in the function's body.
+func TestCompletionInTagsAndDefaults(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`<cfcomponent><cffunction name="f"><cfset var r = new Role()><cfreturn r.|x()></cffunction></cfcomponent>`, "getRole allows"},
+		{`<cfcomponent><cffunction name="f"><cfset var r = new Role()><cfif r.|x()></cfif></cffunction></cfcomponent>`, "getRole allows"},
+		{`component { Role function make() {} function f( y = make().|x() ) {} }`, "getRole allows"},
+	} {
+		t.Run(c.src, func(t *testing.T) {
+			before, after, _ := strings.Cut(c.src, "|")
+			files := append(memberFiles(""), [2]string{"Tagged.cfc", before + after})
+			files[0], files[len(files)-1] = files[len(files)-1], files[0]
+			s, _, at := calledWorkspace(t, files)
+
+			if got := strings.Join(completedLabels(t, s, at(before[len(before)-4:]+"|"+after[:2])), " "); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A name inside a value nothing types is not the variable of that name.
+func TestCompletionDoesNotTakeAMemberForAVariable(t *testing.T) {
+	s, _, at := calledWorkspace(t, memberFiles("other.a.x();"))
+
+	if got := completedLabels(t, s, at("other.a.|x")); slices.Contains(got, "breathe") {
+		t.Errorf("other.a offered the methods of the variable a: %v", got)
 	}
 }
 
@@ -214,8 +244,19 @@ func TestCompletionOffersWhatACallCanReach(t *testing.T) {
 		{"a.getRole( \")\" ).x();", ").|x", role},
 		{"a.getRole()\n\t.x();", "\t.|x", role},
 		{`y = "#a.x()#";`, "a.|x", author},
-		{"this.x();", "this.|x", "run baseFn rootFn"},
-		{"super.x();", "super.|x", "baseFn rootFn"},
+		{"this.x();", "this.|x", "run init made baseFn basePrivate rootFn"},
+		{"super.x();", "super.|x", "init made baseFn basePrivate rootFn"},
+		// Still being written, with code after it.
+		{"a.\n\t\tvar b = 2;", "a.|\n", author},
+		{"a.getRole().\n\t\tvar b = 2;", "getRole().|\n", role},
+		// What the report follows and a variable's own type does not say.
+		{"variables.stored.x();", "stored.|x", role},
+		{"var c = a.getRole(); c.x();", "c.|x", role},
+		{"new Role().x();", "Role().|x", role},
+		{"createObject( \"component\", \"Role\" ).x();", ").|x", role},
+		{"super.made().x();", "made().|x", role},
+		// A comparison before it is not a tag, nor a dot after it an attribute.
+		{"if ( 1 <b && c == \"\" ) { a.x(); }", "a.|x", author},
 	} {
 		t.Run(c.page, func(t *testing.T) {
 			s, _, at := calledWorkspace(t, memberFiles(c.page))

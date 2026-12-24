@@ -113,7 +113,8 @@ func NewNativeRunner(reg *Registry, minSeverity, version string) *NativeRunner {
 		reg = DefaultRegistry
 	}
 
-	minRank := 0
+	// Rank 0 is FATAL, not "no floor".
+	minRank := report.NoSeverityFloor
 
 	if minSeverity != "" {
 		if r, ok := report.MinSeverityRank(minSeverity); ok {
@@ -562,10 +563,8 @@ func (n *NativeRunner) ruleSeverityIfEnabled(rule Rule, rc *RCConfig) (string, b
 	}
 
 	sev := rc.RuleSeverity(rule.Code, rule.DefaultSeverity)
-	if n.minRank > 0 {
-		if rank, ok := report.MinSeverityRank(sev); ok && rank > n.minRank {
-			return "", false
-		}
+	if !report.MeetsFloor(sev, n.minRank) {
+		return "", false
 	}
 
 	return sev, true

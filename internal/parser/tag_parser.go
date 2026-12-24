@@ -824,6 +824,7 @@ func (p *tagParser) parseCFFunction(tag string, idx, tagEnd, line int) {
 		NameEndCol: nEndCol,
 		Arguments:  args,
 		ReturnType: returnType,
+		Private:    strings.EqualFold(getAttr(tag, "access"), "private"),
 	})
 }
 

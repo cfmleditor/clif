@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"strings"
+
 	"github.com/cfmleditor/clif/internal/conv"
 )
 
@@ -228,6 +230,8 @@ func (p *scriptParser) parseFunction(startTok Token, access string, returnType s
 	if attr := p.skipFunctionAttrs(); attr != "" {
 		stated = attr
 	}
+
+	p.funcs[len(p.funcs)-1].Private = strings.EqualFold(stated, "private")
 
 	endLine, braces := p.parseBody(funcLine, args)
 	p.scopes = append(p.scopes, FuncScope{

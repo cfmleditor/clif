@@ -210,7 +210,7 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 	}
 
 	// An inherited function is called by its bare name too.
-	inherited := s.memberItemsOf(s.basesOf(docURI), true)
+	inherited := s.memberItemsOf(s.basesOf(docURI), memberItems{snippets: true, private: true})
 	inherited = slices.DeleteFunc(inherited, func(it protocol.CompletionItem) bool {
 		return it.Kind != protocol.CompletionItemKindMethod
 	})
