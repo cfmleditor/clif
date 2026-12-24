@@ -165,7 +165,7 @@ func buildDocBlock(kind docKind, args []string, cfg config.ResolvedDocBlock) str
 		gap = true
 
 		for _, a := range args {
-			b.WriteString("\n * @" + a + " ")
+			b.WriteString("\n * @" + escapeSnippet(a) + " ")
 			placeholder("")
 		}
 	}
@@ -184,7 +184,7 @@ func buildDocBlock(kind docKind, args []string, cfg config.ResolvedDocBlock) str
 		}
 
 		for _, e := range extra {
-			b.WriteString("\n * @" + e.Name + " ")
+			b.WriteString("\n * @" + escapeSnippet(e.Name) + " ")
 			placeholder(e.Default)
 		}
 	}

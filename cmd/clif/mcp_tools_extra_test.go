@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -313,5 +314,91 @@ func TestMCPAllowedToolsFlagAndEnv(t *testing.T) {
 	gotSlim := mcpAllowedTools("slim")
 	if len(gotSlim) != 3 || gotSlim[0] != "explore" {
 		t.Fatalf("mcpAllowedTools(slim) = %v", gotSlim)
+	}
+}
+
+// A component's name is not a function's: explore answered it with nothing.
+func TestMCPExploreFindsAComponentByName(t *testing.T) {
+	root := t.TempDir()
+
+	for name, text := range map[string]string{
+		"models/Svc.cfc": "component {\n\tfunction greet() {}\n}\n",
+		"Page.cfc":       "component extends=\"models.Svc\" {}\n",
+		"a/Twin.cfc":     "component {}\n",
+		"b/Twin.cfc":     "component {}\n",
+	} {
+		writeTestFile(t, filepath.Join(root, name), text)
+	}
+
+	ws := newMCPWorkspace(root)
+
+	for _, query := range []string{"svc", "models.Svc"} {
+		res, err := mcpLiveExplore(ws, root, query, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		m := mustMap(t, res)
+		if m["mode"] != "live-file" || !strings.HasSuffix(fmt.Sprint(mustMap(t, m["outline"])["file"]), "Svc.cfc") {
+			t.Errorf("%s: got %v, want Svc.cfc's outline", query, m)
+		}
+
+		if got := mustMap(t, m["references"])["total"]; got != 1 {
+			t.Errorf("%s: %v references, want the one component extending it", query, got)
+		}
+	}
+
+	res, err := mcpLiveExplore(ws, root, "Twin", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, _ := mustMap(t, res)["components"].([]string); len(got) != 2 {
+		t.Errorf("Twin: components = %v, want both", got)
+	}
+}
+
+// Without workspacePaths the session's index is the root, and a directory
+// asked for was ignored: every call in the root was reported.
+func TestMCPUnresolvedKeepsToTheDirectoryAskedFor(t *testing.T) {
+	root := t.TempDir()
+	call := "component {\n\tfunction run() { return missingObj.doThing(); }\n}\n"
+	writeTestFile(t, filepath.Join(root, "a", "A.cfc"), call)
+	writeTestFile(t, filepath.Join(root, "b", "B.cfc"), call)
+	writeTestFile(t, filepath.Join(root, "none", "readme.txt"), "x")
+
+	ws := newMCPWorkspace(root)
+
+	for dir, want := range map[string]int{"a": 1, ".": 2, "none": 0} {
+		res, err := mcpUnresolvedWithWorkspace(ws, root, []string{filepath.Join(root, dir)}, false, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := mustMap(t, res)["total"]; got != want {
+			t.Errorf("%s: %v calls, want %d", dir, got, want)
+		}
+	}
+}
+
+func TestLineDiffFollowsJoinedLines(t *testing.T) {
+	got := lineDiff("a\nb\nc\nd\ne", "a\nb c\nd\ne", 10)
+	if want := "L2 - b\nL3 - c\nL2 + b c\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	if got := lineDiff("a\nb", "x\ny", 3); got != "L1 - a\nL2 - b\nL1 + x\n... (diff truncated)\n" {
+		t.Errorf("capped: got %q", got)
+	}
+
+	long := strings.Repeat("same\n", 10*diffWindow)
+	if got := lineDiff("old\n"+long, "new\nadded\n"+long, 10); got != "L1 - old\nL1 + new\nL2 + added\n" {
+		t.Errorf("past the window: got %q", got)
+	}
+}
+
+func TestMCPLookupDocsRefusesAnUnknownKind(t *testing.T) {
+	if _, err := mcpLookupDocs("", "hash", "bogus", 5); err == nil {
+		t.Error("an unknown kind answered as though nothing matched")
 	}
 }
