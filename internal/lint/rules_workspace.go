@@ -386,7 +386,14 @@ func checkInvalidImplementsTarget(fc *FileContext) []report.Issue {
 	}
 
 	baseDir := filepath.Dir(fc.Path)
-	off := componentHeaderAttrOffset(fc.Text(), "implements")
+
+	// An interface's parents after its first are listed with these.
+	attr, message := "implements", "Implemented interface %q could not be resolved."
+	if isInterfaceFile(fc.Text()) {
+		attr, message = "extends", "Extended component %q could not be resolved."
+	}
+
+	off := componentHeaderAttrOffset(fc.Text(), attr)
 
 	var out []report.Issue
 
@@ -397,7 +404,7 @@ func checkInvalidImplementsTarget(fc *FileContext) []report.Issue {
 		}
 
 		if fc.Resolver.ComponentPath(iface, baseDir) == "" {
-			out = append(out, fc.IssueAt(off, fmt.Sprintf("Implemented interface %q could not be resolved.", iface), iface))
+			out = append(out, fc.IssueAt(off, fmt.Sprintf(message, iface), iface))
 		}
 	}
 
@@ -505,8 +512,13 @@ func collectInterfaceMethods(fc *FileContext, ifacePath string) []string {
 			}
 		}
 
-		if ext, ok := fc.Resolver.Index.ExtendsForFile(cfpath.ToURI(clean)); ok && ext != "" {
-			if parent := fc.Resolver.ComponentPath(ext, filepath.Dir(clean)); parent != "" {
+		parents := fc.Resolver.Index.ImplementsForFile(cfpath.ToURI(clean))
+		if ext, _ := fc.Resolver.Index.ExtendsForFile(cfpath.ToURI(clean)); ext != "" {
+			parents = append(parents, ext)
+		}
+
+		for _, name := range parents {
+			if parent := fc.Resolver.ComponentPath(name, filepath.Dir(clean)); parent != "" {
 				walk(parent)
 			}
 		}

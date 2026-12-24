@@ -164,13 +164,11 @@ func (pr *ParseResult) mergeScriptRegion(r *Region, tagScopes []FuncScope, open 
 
 	pr.dropCallsIndex()
 
-	if sp.extends != "" {
-		pr.Extends = sp.extends
-	}
-
 	if sp.extras != nil && sp.extras.implements != "" {
 		pr.Implements = SplitList(sp.extras.implements)
 	}
+
+	pr.setExtends(sp.extends)
 
 	pr.Accessors = pr.Accessors || sp.accessors
 
@@ -392,13 +390,11 @@ func (pr *ParseResult) mergeTagRegion(r *Region, tagScopes []FuncScope, open *op
 
 	// Tag scopes are computed from full content after region processing
 	// to handle functions spanning region boundaries.
-	if tp.extends != "" {
-		pr.Extends = tp.extends
-	}
-
 	if tp.implements != "" {
 		pr.Implements = SplitList(tp.implements)
 	}
+
+	pr.setExtends(tp.extends)
 
 	pr.Accessors = pr.Accessors || tp.accessors
 

@@ -25,7 +25,7 @@ type ParseResult struct {
 	ComponentRefs       []ComponentRef
 	Scopes              []FuncScope
 	Extends             string                                  // dot-path of parent component (from extends attribute)
-	Implements          []string                                // interfaces named in the implements attribute
+	Implements          []string                                // interfaces named in the implements attribute, and an interface's parents after its first
 	Accessors           bool                                    // component has accessors=true
 	Persistent          bool                                    // true if component has persistent="true" (ORM entity)
 	Properties          []propertyDef                           // parsed property declarations

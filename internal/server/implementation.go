@@ -21,7 +21,9 @@ import (
 //   - On a CFC/interface method declaration: jumps to every subtype method that
 //     overrides/implements it.
 //   - On a CFC/interface declaration header: jumps to every subtype CFC.
-func (s *Server) handleImplementation(_ context.Context, rawParams []byte) (any, error) {
+//   - On a call: jumps to the method go-to-definition finds, unless that is an
+//     interface's, and to every subtype method that overrides or implements it.
+func (s *Server) handleImplementation(ctx context.Context, rawParams []byte) (any, error) {
 	var params protocol.ImplementationParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil, err
@@ -31,7 +33,7 @@ func (s *Server) handleImplementation(_ context.Context, rawParams []byte) (any,
 	file := cfpath.FromURI(string(docURI))
 
 	if !strings.EqualFold(filepath.Ext(file), ".cfc") {
-		return []protocol.Location{}, nil
+		return s.implementationsOfCall(ctx, rawParams)
 	}
 
 	content, ok := s.getDocument(docURI)
@@ -81,14 +83,75 @@ func (s *Server) handleImplementation(_ context.Context, rawParams []byte) (any,
 	unlock()
 
 	if methodName == "" && !onComponentHeader {
-		return []protocol.Location{}, nil
+		return s.implementationsOfCall(ctx, rawParams)
 	}
 
-	subtypes := s.collectTransitiveSubtypes(file, isInterface)
-	if len(subtypes) == 0 {
-		return []protocol.Location{}, nil
+	locs := s.subtypeLocations(s.collectTransitiveSubtypes(file, isInterface), methodName)
+	sortLocations(locs)
+
+	return locs, nil
+}
+
+// implementationsOfCall answers from the methods go-to-definition finds for the
+// call under the cursor.
+func (s *Server) implementationsOfCall(ctx context.Context, rawParams []byte) (any, error) {
+	def, err := s.definitionAnswer(ctx, rawParams)
+	if err != nil {
+		return nil, err
 	}
 
+	locs := []protocol.Location{}
+
+	for _, l := range locationsOf(def) {
+		file := cfpath.FromURI(string(l.URI))
+		if file == "" || !strings.EqualFold(filepath.Ext(file), ".cfc") {
+			continue
+		}
+
+		for _, fn := range s.getResolver().EnsureIndexed(file) {
+			if fn.Generated || !fn.HasNameRange() || fn.NameLine != l.Range.Start.Line || fn.NameCol != l.Range.Start.Character {
+				continue
+			}
+
+			isInterface := s.isInterfaceFile(file)
+			if !isInterface {
+				locs = append(locs, l)
+			}
+
+			locs = append(locs, s.subtypeLocations(s.collectTransitiveSubtypes(file, isInterface), fn.Name)...)
+
+			break
+		}
+	}
+
+	sortLocations(locs)
+
+	// A list always, as the answers on a declaration are.
+	switch v := s.stubLocations(slices.Compact(locs)).(type) {
+	case nil:
+		return []protocol.Location{}, nil
+	case protocol.Location:
+		return []protocol.Location{v}, nil
+	default:
+		return v, nil
+	}
+}
+
+// isInterfaceFile reports whether file declares an interface.
+func (s *Server) isInterfaceFile(file string) bool {
+	content, ok := s.getDocument(cfpath.ToURI(file))
+	if !ok {
+		content, _ = vfs.ReadString(s.FS, file)
+	}
+
+	header, ok := parser.ComponentOutline(content)
+
+	return ok && header.IsInterface
+}
+
+// subtypeLocations is where each of subtypes declares methodName, or with none
+// each one's own declaration.
+func (s *Server) subtypeLocations(subtypes []string, methodName string) []protocol.Location {
 	res := s.getResolver()
 	locs := make([]protocol.Location, 0, len(subtypes))
 
@@ -126,6 +189,10 @@ func (s *Server) handleImplementation(_ context.Context, rawParams []byte) (any,
 		}
 	}
 
+	return locs
+}
+
+func sortLocations(locs []protocol.Location) {
 	slices.SortFunc(locs, func(a, b protocol.Location) int {
 		if c := strings.Compare(string(a.URI), string(b.URI)); c != 0 {
 			return c
@@ -137,8 +204,6 @@ func (s *Server) handleImplementation(_ context.Context, rawParams []byte) (any,
 
 		return int(a.Range.Start.Character) - int(b.Range.Start.Character)
 	})
-
-	return locs, nil
 }
 
 // cursorInDeclaration reports whether line falls within the component or

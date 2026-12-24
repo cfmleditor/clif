@@ -51,3 +51,30 @@ func TestFindComponentRefsFindsEveryNameOfIt(t *testing.T) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
+
+// A component at the root has no dot in its name, and was searched for as a
+// function.
+func TestFindTargetFindsAComponentWithNoDot(t *testing.T) {
+	dir := t.TempDir()
+
+	for name, src := range map[string]string{
+		"IBase.cfc":  `interface {}`,
+		"Two.cfc":    `interface extends="IOther, IBase" {}`,
+		"Bare.cfc":   `component implements=IBase {}`,
+		"IOther.cfc": `interface {}`,
+		"save.cfc":   `component {}`,
+		"Page.cfc":   `component { function save() {} function f() { save(); x = new save(); } }`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := testResolver(dir)
+
+	for target, want := range map[string]int{"ibase": 2, "save": 1, "nosuch": 0} {
+		if entries, _ := FindTarget(vfs.OS{}, []string{dir}, target, r); len(entries) != want {
+			t.Errorf("%s: %+v, want %d", target, entries, want)
+		}
+	}
+}

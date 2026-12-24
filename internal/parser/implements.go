@@ -15,3 +15,23 @@ func SplitList(value string) []string {
 
 	return out
 }
+
+// setExtends records what an extends attribute names. An interface may extend
+// several, comma-separated: the first is Extends and the rest join Implements,
+// which every walk of the supertypes follows beside it.
+func (pr *ParseResult) setExtends(value string) {
+	if value == "" {
+		return
+	}
+
+	if strings.IndexByte(value, ',') < 0 {
+		pr.Extends = value
+
+		return
+	}
+
+	if names := SplitList(value); len(names) > 0 {
+		pr.Extends = names[0]
+		pr.Implements = append(names[1:len(names):len(names)], pr.Implements...)
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -215,5 +217,87 @@ func TestImplementationSubInterfaceFindsImplementers(t *testing.T) {
 	headerLocs := implementationsAt(t, s, u["IBase.cfc"], 0, 2)
 	if len(headerLocs) != 3 {
 		t.Fatalf("IBase header implementations = %+v, want 3 (Cube, ISub, Square)", headerLocs)
+	}
+}
+
+// An interface may extend several, and the list was taken for one name.
+func TestAnInterfaceExtendingSeveral(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+
+	u := writeCFCs(t, s, dir, map[string]string{
+		"IA.cfc":   "interface {\n\tfunction a();\n}\n",
+		"IB.cfc":   "interface {\n\tfunction b();\n}\n",
+		"IC.cfc":   "interface extends=\"IA, IB\" {\n\tfunction c();\n}\n",
+		"Impl.cfc": "component implements=\"IC\" {\n\tfunction b() {}\n}\n",
+	})
+
+	if locs := implementationsAt(t, s, u["IB.cfc"], 1, 10); len(locs) != 1 || locs[0].URI != u["Impl.cfc"] {
+		t.Errorf("implementations of IB.b = %+v, want Impl's", locs)
+	}
+
+	if locs := declarationsAt(t, s, u["Impl.cfc"], 1, 10); len(locs) != 1 || locs[0].URI != u["IB.cfc"] {
+		t.Errorf("declaration of Impl.b = %+v, want IB's", locs)
+	}
+
+	names := func(items []protocol.TypeHierarchyItem) string {
+		var out []string
+		for i := range items {
+			out = append(out, items[i].Name)
+		}
+
+		return strings.Join(out, " ")
+	}
+
+	if got := names(typeSupertypes(t, s, &protocol.TypeHierarchyItem{URI: u["IC.cfc"]})); got != "IA IB" {
+		t.Errorf("supertypes of IC = %q, want IA IB", got)
+	}
+
+	for of, want := range map[string]string{"IB.cfc": "IC", "IC.cfc": "Impl"} {
+		if got := names(typeSubtypes(t, s, &protocol.TypeHierarchyItem{URI: u[of]})); got != want {
+			t.Errorf("subtypes of %s = %q, want %s", of, got, want)
+		}
+	}
+
+	impl := cfpath.FromURI(string(u["Impl.cfc"]))
+	content, _ := s.getDocument(u["Impl.cfc"])
+
+	var missing []string
+	for _, m := range s.missingInterfaceMethods(u["Impl.cfc"], impl, content, []string{"IC"}) {
+		missing = append(missing, m.fn.Name)
+	}
+
+	slices.Sort(missing)
+
+	if !slices.Equal(missing, []string{"a", "c"}) {
+		t.Errorf("methods to implement = %q, want a and c", missing)
+	}
+}
+
+func TestImplementationOfACall(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+
+	u := writeCFCs(t, s, dir, map[string]string{
+		"ISvc.cfc": "interface {\n\tfunction save();\n}\n",
+		"Svc.cfc":  "component implements=\"ISvc\" {\n\tfunction save() {}\n}\n",
+		"Kid.cfc":  "component extends=\"Svc\" {\n\tfunction save() {}\n}\n",
+		"Use.cfc":  "component {\n\tfunction f( ISvc one, Kid two, Svc three ) {\n\t\tone.save();\n\t\ttwo.save();\n\t\tthree.save();\n\t}\n}\n",
+	})
+
+	for _, tt := range []struct {
+		line, char uint32
+		want       []string
+	}{{2, 7, []string{"Kid.cfc", "Svc.cfc"}}, {3, 7, []string{"Kid.cfc"}}, {4, 9, []string{"Kid.cfc", "Svc.cfc"}}} {
+		var got []string
+		for _, l := range implementationsAt(t, s, u["Use.cfc"], tt.line, tt.char) {
+			got = append(got, filepath.Base(cfpath.FromURI(string(l.URI))))
+		}
+
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("line %d: %q, want %q", tt.line+1, got, tt.want)
+		}
 	}
 }

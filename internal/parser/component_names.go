@@ -110,15 +110,24 @@ func componentTokens(src string, base, header, open int, add func(name string, s
 				propertyType(src, rest, base, add)
 			}
 		case "component", "extends", "implements":
-			if base+t.Offset < header || base+t.Offset >= open || len(rest) < 2 || rest[0].Kind != TokEquals || rest[1].Kind != TokString {
+			if base+t.Offset < header || base+t.Offset >= open || len(rest) < 2 || rest[0].Kind != TokEquals {
 				continue
 			}
 
-			if strings.EqualFold(t.Value, "component") && !lex.HasPrefixFold(src, "<cfinvoke") && !lex.HasPrefixFold(src, "<cfobject") {
+			component := strings.EqualFold(t.Value, "component")
+			if rest[1].Kind != TokString {
+				if !component { // extends=models.Base
+					componentOperand(src, rest[1:], base, false, add)
+				}
+
 				continue
 			}
 
-			componentLiteral(&rest[1], base, strings.EqualFold(t.Value, "implements"), add)
+			if component && !lex.HasPrefixFold(src, "<cfinvoke") && !lex.HasPrefixFold(src, "<cfobject") {
+				continue
+			}
+
+			componentLiteral(&rest[1], base, !component, add)
 		}
 	}
 }

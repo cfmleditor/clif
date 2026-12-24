@@ -88,16 +88,8 @@ func (s *Server) methodNameAt(docURI uri.URI, pos protocol.Position) (*parser.Fu
 // component method's name with the supertype methods that declare it, when
 // any do.
 func (s *Server) liftToDeclarations(def any) any {
-	var locs []protocol.Location
-
-	switch v := def.(type) {
-	case protocol.Location:
-		locs = []protocol.Location{v}
-	case *protocol.Location:
-		locs = []protocol.Location{*v}
-	case []protocol.Location:
-		locs = v
-	default:
+	locs := locationsOf(def)
+	if locs == nil {
 		return def
 	}
 
@@ -209,10 +201,8 @@ func (s *Server) supertypesOf(file string) (extends string, implements []string)
 	docURI := cfpath.ToURI(file)
 
 	if content, ok := s.getDocument(docURI); ok {
-		if pr := s.parseResultOf(docURI); pr != nil && pr.Content == content {
-			return pr.Extends, pr.Implements
-		}
-
+		// Not the document's ParseResult: the callers do not hold its lock, and
+		// an edit writes to it.
 		pr := parser.ParseWithOptions(docURI, content, &parser.ParseOptions{Shallow: true})
 
 		return pr.Extends, pr.Implements
@@ -245,6 +235,20 @@ func functionNameRange(fn *parser.FunctionDef) protocol.Range {
 	return protocol.Range{
 		Start: protocol.Position{Line: fn.NameLine, Character: fn.NameCol},
 		End:   protocol.Position{Line: fn.NameLine, Character: fn.NameEndCol},
+	}
+}
+
+// locationsOf is the locations in a definition answer, nil when it holds none.
+func locationsOf(def any) []protocol.Location {
+	switch v := def.(type) {
+	case protocol.Location:
+		return []protocol.Location{v}
+	case *protocol.Location:
+		return []protocol.Location{*v}
+	case []protocol.Location:
+		return v
+	default:
+		return nil
 	}
 }
 

@@ -61,7 +61,7 @@ func (s *Server) handlePrepareTypeHierarchy(_ context.Context, rawParams []byte)
 }
 
 // handleTypeHierarchySupertypes answers typeHierarchy/supertypes by resolving
-// the component's `extends` parent via the index and resolver.
+// the component's `extends` parent and the interfaces it implements.
 func (s *Server) handleTypeHierarchySupertypes(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.TypeHierarchySupertypesParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
@@ -73,27 +73,31 @@ func (s *Server) handleTypeHierarchySupertypes(_ context.Context, rawParams []by
 		return []protocol.TypeHierarchyItem{}, nil
 	}
 
-	extends := s.extendsForFile(params.Item.URI, file)
-	if extends == "" {
-		return []protocol.TypeHierarchyItem{}, nil
+	extends, implements := s.supertypesOf(file)
+	out := []protocol.TypeHierarchyItem{}
+
+	for _, name := range append([]string{extends}, implements...) {
+		if name == "" {
+			continue
+		}
+
+		parent := s.getResolver().ComponentPath(name, filepath.Dir(file))
+		if parent == "" || cfpath.SamePath(parent, file) {
+			continue
+		}
+
+		if item, ok := s.typeHierarchyItemForFile(parent); ok {
+			out = append(out, item)
+		}
 	}
 
-	parent := s.getResolver().ComponentPath(extends, filepath.Dir(file))
-	if parent == "" || cfpath.SamePath(parent, file) {
-		return []protocol.TypeHierarchyItem{}, nil
-	}
-
-	item, ok := s.typeHierarchyItemForFile(parent)
-	if !ok {
-		return []protocol.TypeHierarchyItem{}, nil
-	}
-
-	return []protocol.TypeHierarchyItem{item}, nil
+	return out, nil
 }
 
 // handleTypeHierarchySubtypes answers typeHierarchy/subtypes in O(candidates)
-// using the index's ShapeGeneration-cached ExtendersByName map and verifying
-// each candidate's resolved extends target against the requested component.
+// using the index's ShapeGeneration-cached ExtendersByName and
+// ImplementersByName maps, verifying that what each candidate names resolves to
+// the requested component.
 func (s *Server) handleTypeHierarchySubtypes(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.TypeHierarchySubtypesParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
@@ -111,10 +115,6 @@ func (s *Server) handleTypeHierarchySubtypes(_ context.Context, rawParams []byte
 	}
 
 	candidates := s.index.ExtendersByName()[base]
-	if len(candidates) == 0 {
-		return []protocol.TypeHierarchyItem{}, nil
-	}
-
 	r := s.getResolver()
 	out := make([]protocol.TypeHierarchyItem, 0, len(candidates))
 
@@ -130,6 +130,12 @@ func (s *Server) handleTypeHierarchySubtypes(_ context.Context, rawParams []byte
 		}
 
 		if item, ok := s.typeHierarchyItemForFile(candFile); ok {
+			out = append(out, item)
+		}
+	}
+
+	for _, impl := range collectImplementersFrom(file, s.index.ImplementersByName(), r) {
+		if item, ok := s.typeHierarchyItemForFile(impl); ok {
 			out = append(out, item)
 		}
 	}
@@ -197,28 +203,6 @@ func dottedIdentAt(content string, off int) string {
 	}
 
 	return s
-}
-
-func (s *Server) extendsForFile(docURI uri.URI, file string) string {
-	if ext, ok := s.index.ExtendsForFile(docURI); ok {
-		return ext
-	}
-
-	if content, ok := s.getDocument(docURI); ok {
-		pr := parser.ParseWithOptions(docURI, content, &parser.ParseOptions{Shallow: true})
-
-		return pr.Extends
-	}
-
-	raw, err := s.readDiskFile(file)
-	if err != nil {
-		return ""
-	}
-
-	pr := parser.ParseWithOptions(docURI, lex.NormalizeLineBreaks(raw), &parser.ParseOptions{Shallow: true})
-	s.index.SetExtends(docURI, pr.Extends)
-
-	return pr.Extends
 }
 
 func (s *Server) typeHierarchyItemForFile(file string) (protocol.TypeHierarchyItem, bool) {
