@@ -466,6 +466,10 @@ release-dry <version>` first. Pushing a `v*` tag triggers `.github/workflows/rel
 builds linux (amd64, arm64) and windows/amd64 on Ubuntu with the distribution's gcc
 cross-compilers (`gcc-aarch64-linux-gnu`, `gcc-mingw-w64-x86-64`), and darwin (arm64, amd64) on
 a macOS runner with clang, since CGO there needs the real Apple SDK; nothing uses zig any more.
+The darwin job runs `go test -short ./...` before it builds, and nothing is published when it fails:
+pull requests do not test on macOS, only `.github/workflows/macos.yml` does, nightly or by hand. The
+tag is already pushed by then, so run that workflow on `main` before `make release` to find a macOS
+failure while it costs nothing.
 It embeds the tag as `main.version`, and the built-in docs from the committed
 `internal/docs/generated_docs.go` rather than a fresh `make docs`, so a tag always builds the
 docs that were reviewed (a release fails if that file lacks the Lucee-only entries). The publish

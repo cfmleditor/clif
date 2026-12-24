@@ -203,10 +203,15 @@ jobs:
   # Both arm64 (native) and amd64 (universal SDK with -arch x86_64) are built
   # on one macOS runner rather than two matrix jobs, halving exposure to
   # GitHub's hosted macOS runner queue capacity constraints.
+  #
+  # The test suite runs here first, for the same reason: pull requests do not
+  # test on macOS (macos.yml runs nightly), so this is what stops a release that
+  # is broken there. publish needs this job, so a failure publishes nothing.
   build-darwin:
     needs: docs
-    name: Build darwin (arm64 + amd64)
+    name: Test and build darwin (arm64 + amd64)
     runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -215,6 +220,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+
+      - name: Test
+        env:
+          CGO_ENABLED: "1"
+        run: go test -short ./...
 
       - name: Build, verify, and package darwin/arm64 and darwin/amd64
         env:
