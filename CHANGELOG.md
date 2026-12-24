@@ -54,6 +54,12 @@
 - **MCP `check_format` shows what really changes.** One line added or joined made every line after it look changed.
 - **The commit log leaves a blocked attempt as it was.** A later commit made with `--no-verify` was written into it.
 - **A doc block keeps a `$` in an argument's name.**
+- **An interface can extend several others.** `extends="IA, IB"` was taken for one name, so go to declaration and implementation, the type hierarchy, "Implement interface methods" and the missing-method lint rule stopped there, and lint reported that it couldn't be found.
+- **Go to implementation works on a call.** It only answered on a method's own declaration. On `svc.save()` it now goes to the methods that implement or override the one called.
+- **The type hierarchy includes interfaces**: what a component implements, and what implements an interface.
+- **Find references finds a component with no dot in its name.** `clif refs Base` and MCP looked only for a function called that.
+- **Renaming a component updates `extends=Base` and `implements=IBase`**, written without quotes, and find references sees them.
+- **`clif graph --level` refuses a level it doesn't know.** It drew the default one.
 
 ## [0.9.10]
 

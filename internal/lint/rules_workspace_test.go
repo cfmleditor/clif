@@ -51,9 +51,13 @@ func TestPhase5WorkspaceExtendsAndImplementsRules(t *testing.T) {
 	write("BaseService.cfc", `component {
 	public void function inheritedMethod() {}
 }`)
-	write("IService.cfc", `interface {
-	public void function requiredMethod();
+	write("IInherited.cfc", `interface {
 	public void function inheritedMethod();
+}`)
+	write("IRequired.cfc", `interface {
+	public void function requiredMethod();
+}`)
+	servicePath := write("IService.cfc", `interface extends="IInherited, IRequired" {
 }`)
 	goodPath := write("GoodService.cfc", `component extends="BaseService" implements="IService" {
 	public void function requiredMethod() {}
@@ -82,7 +86,7 @@ func TestPhase5WorkspaceExtendsAndImplementsRules(t *testing.T) {
 	runner.SetResolver(r)
 
 	// 1. Valid extends + implements (with inheritedMethod satisfied by BaseService) -> 0 findings.
-	run, err := runner.Lint(context.Background(), []string{goodPath})
+	run, err := runner.Lint(context.Background(), []string{goodPath, servicePath})
 	if err != nil {
 		t.Fatalf("Lint(good): %v", err)
 	}

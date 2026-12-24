@@ -138,6 +138,46 @@ func FindComponentRefs(fsys vfs.FS, roots []string, component string, r *resolve
 	return FindCounted(fsys, roots, opts)
 }
 
+// FindTarget finds the references to what target names: a component's dot-path, or a
+// function. A name with no dot that is no function's in the workspace, and is
+// one component's, is that component.
+func FindTarget(fsys vfs.FS, roots []string, target string, r *resolve.Resolver) ([]Entry, int) {
+	if strings.Contains(target, ".") {
+		return FindComponentRefs(fsys, roots, target, r)
+	}
+
+	if len(r.Index.Lookup(target)) == 0 {
+		for _, root := range roots {
+			if r.ComponentPath(target, root) != "" {
+				return FindComponentRefs(fsys, roots, target, r)
+			}
+		}
+
+		if files := ComponentsNamed(r, target); len(files) == 1 {
+			return FindCounted(fsys, roots, &Options{Component: target, ComponentFile: files[0], Resolver: r})
+		}
+	}
+
+	return FindCalls(fsys, roots, target, r)
+}
+
+// ComponentsNamed is the indexed components whose file is called name, in path
+// order.
+func ComponentsNamed(r *resolve.Resolver, name string) []string {
+	var files []string
+
+	for _, u := range r.Index.ComponentFiles() {
+		file := cfpath.FromURI(string(u))
+		if strings.EqualFold(strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)), name) {
+			files = append(files, file)
+		}
+	}
+
+	slices.Sort(files)
+
+	return files
+}
+
 // FindCallsMany scans all CFML files under roots once and returns matched call
 // entries grouped by lowercased function name for every function in funcNames
 // declared in sourceFile. When sourceFile is non-empty and not yet on disk

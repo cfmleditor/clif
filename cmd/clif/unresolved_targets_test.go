@@ -37,3 +37,13 @@ func TestScanTargetsNarrowsToADirectoryUnderAWiderIndex(t *testing.T) {
 		t.Errorf("no wider index: a directory must not narrow, got %v", got)
 	}
 }
+
+func TestGraphRefusesAnUnknownLevel(t *testing.T) {
+	if _, err := parseGraphFlags([]string{"--level", "bogus", "."}); err == nil {
+		t.Error("an unknown level was mapped as the default one")
+	}
+
+	if f, err := parseGraphFlags([]string{"--level", "file", "."}); err != nil || f.level != "file" {
+		t.Errorf("level file: %q, %v", f.level, err)
+	}
+}

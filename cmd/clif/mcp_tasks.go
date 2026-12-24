@@ -246,16 +246,7 @@ func mcpFindRefsWithResolver(resolver *resolve.Resolver, root, target string, pa
 		resolver = workspaceResolver(abs, cfpath.CollectCFML(fsys, abs))
 	}
 
-	var (
-		entries []refs.Entry
-		scanned int
-	)
-
-	if strings.Contains(target, ".") {
-		entries, scanned = refs.FindComponentRefs(fsys, abs, target, resolver)
-	} else {
-		entries, scanned = refs.FindCalls(fsys, abs, target, resolver)
-	}
+	entries, scanned := refs.FindTarget(fsys, abs, target, resolver)
 
 	return referencesResult(entries, scanned, target, limit), nil
 }

@@ -145,6 +145,9 @@ func parseGraphFlags(args []string) (graphFlags, error) {
 			f.format, err = next(a)
 		case "--level":
 			f.level, err = next(a)
+			if err == nil && !slices.Contains([]string{"function", "call", "file", "package"}, f.level) {
+				err = fmt.Errorf("unknown level %q (want function, call, file or package)", f.level)
+			}
 		case "--out":
 			f.out, err = next(a)
 		case "--under":

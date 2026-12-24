@@ -218,6 +218,10 @@ func (s *Server) missingInterfaceMethods(docURI uri.URI, file, content string, i
 		if parentExt, _ := s.index.ExtendsForFile(cfpath.ToURI(ifacePath)); parentExt != "" {
 			enqueueIface(parentExt, filepath.Dir(ifacePath))
 		}
+
+		for _, parent := range s.index.ImplementsForFile(cfpath.ToURI(ifacePath)) {
+			enqueueIface(parent, filepath.Dir(ifacePath))
+		}
 	}
 
 	return missing

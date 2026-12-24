@@ -114,6 +114,9 @@ type hierarchyNode struct {
 	Name    string `json:"name"`
 	File    string `json:"file,omitempty"`
 	Extends string `json:"extends,omitempty"`
+	// Implements is the interfaces it names, and an interface's parents after
+	// its first.
+	Implements []string `json:"implements,omitempty"`
 }
 
 func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
@@ -199,17 +202,39 @@ func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
 		})
 	}
 
+	for _, c := range env.resolver.Index.ImplementersByName()[strings.ToLower(compName)] {
+		childPath := cfpath.FromURI(c.URI)
+
+		if slices.ContainsFunc(c.Interfaces, func(iface string) bool {
+			parent := env.resolver.ComponentPath(iface, filepath.Dir(childPath))
+
+			return parent != "" && cfpath.SamePath(parent, abs)
+		}) {
+			subtypes = append(subtypes, hierarchyNode{
+				Name:       strings.TrimSuffix(filepath.Base(childPath), filepath.Ext(childPath)),
+				File:       childPath,
+				Implements: c.Interfaces,
+			})
+		}
+	}
+
 	slices.SortFunc(subtypes, func(a, b hierarchyNode) int {
 		return strings.Compare(a.File, b.File)
 	})
 
-	return map[string]any{
+	out := map[string]any{
 		"file":       abs,
 		"name":       compName,
 		"extends":    pr.Extends,
 		"supertypes": supertypes,
 		"subtypes":   subtypes,
-	}, nil
+	}
+
+	if len(pr.Implements) > 0 {
+		out["implements"] = pr.Implements
+	}
+
+	return out, nil
 }
 
 type docSearchHit struct {
@@ -740,18 +765,7 @@ func componentsNamed(r *resolve.Resolver, root, query string) []string {
 		return nil
 	}
 
-	var files []string
-
-	for _, u := range r.Index.ComponentFiles() {
-		file := cfpath.FromURI(string(u))
-		if strings.EqualFold(strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)), query) {
-			files = append(files, file)
-		}
-	}
-
-	slices.Sort(files)
-
-	return files
+	return refs.ComponentsNamed(r, query)
 }
 
 // mcpExploreFile is mcpLiveExplore's answer for one file.

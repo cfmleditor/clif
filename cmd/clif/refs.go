@@ -66,18 +66,7 @@ func cmdRefs(args []string) {
 
 	resolver := workspaceResolver(dirs, files)
 
-	isComponentTarget := strings.Contains(target, ".")
-
-	var (
-		entries []refs.Entry
-		scanned int
-	)
-
-	if isComponentTarget {
-		entries, scanned = refs.FindComponentRefs(fsys, dirs, target, resolver)
-	} else {
-		entries, scanned = refs.FindCalls(fsys, dirs, target, resolver)
-	}
+	entries, scanned := refs.FindTarget(fsys, dirs, target, resolver)
 
 	result := RefResult{
 		Target: target,

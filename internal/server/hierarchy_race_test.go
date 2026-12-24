@@ -93,7 +93,7 @@ func TestCallHierarchyAndTypeHierarchyRaceWithConcurrentEdits(t *testing.T) {
 		defer wg.Done()
 
 		for range 25 {
-			_ = s.extendsForFile(childURI, childPath)
+			_, _ = s.supertypesOf(childPath)
 		}
 	}()
 
