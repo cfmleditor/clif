@@ -551,6 +551,13 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 
 	defer s.lockDoc(docURI)()
 
+	// A file created since the workspace was read, opened before the watcher
+	// says so: an open component may have looked for it and remembered that it
+	// is not there.
+	if s.peekResolver() != nil && !s.index.HasFile(docURI) {
+		s.invalidateSourceFile(fileuri.Path(docURI))
+	}
+
 	// Lines end at a bare \r too, as the editor counts them; a document that
 	// ends its lines that way alone gets them back in formatting edits.
 	text := lex.NormalizeLineBreaks(params.TextDocument.Text)

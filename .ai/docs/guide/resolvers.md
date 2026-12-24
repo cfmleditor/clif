@@ -121,7 +121,8 @@ project could have written by hand. Three rules hold them together, each with a 
   implied base may be a list of alternatives (a Wheels view is its controller and every
   mixin); `MissingBase` answers nothing for a list, so `chainBreak` checks each alternative
   of an implied one. The bare-chain walk carries a `dynamicIfMissing` return type's flag
-  too (`resolveBareChain`), which it used to drop.
+  too (`resolveBareChain`), which it used to drop. One that starts at `super` starts at the parent's method
+  (`resolveSuperChain`), and a method there that returns `this` returns the subclass.
 - **Variables match whole names**, anchored and escaped (`variableResolver`): unanchored,
   prefix `event` finds itself inside `oEvent`. Return types are unanchored on purpose
   (`returnResolver`), so `x = variables.controller.getRequestContext()` types `x`; the match

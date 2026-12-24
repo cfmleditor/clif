@@ -234,7 +234,9 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   when the flag is on, so a client that has not opted in never offers the command. It is gated
   because one request walks and parses every CFML file under `searchRoots()` — the same scan
   `clif.findRefs` and the `refs` CLI do — with no incremental call-site index to answer
-  from. A dot-path under the cursor searches `refs.Options.Component`; anything else is a
+  from. A dot-path under the cursor searches `refs.Options.Component`, by
+  the file it names (`ComponentFile`) in every place `parser.ComponentNames` finds, the scanner
+  `willRenameFiles` edits by; anything else is a
   function name and searches `refs.Options.FuncName`. The search is scoped by the file that
   *declares* the function (`declarationOf`, which follows go-to-definition's order of
   preference), not by the requesting document, so it works from a call site. `refs.Entry` has a
@@ -411,7 +413,10 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   `TestCallsOutsideFunctionsKeepTheirParse`.
 - **Members after a dot** (`dotCompletionMethods`): every list goes through `memberItemsOf` over
   `Resolver.ExtendsChain`, so inherited methods are in it, the nearest of two with one name. After
-  `f( x ).` the component is what the call returns (`docCalls.resultBefore`). The bare names in a
+  `f( x ).` the component is what the call returns (`docCalls.receiverBefore`).
+  What the receiver holds is `Resolver.ReceiverOf`'s answer, the one the call about to be written
+  will be resolved on, so completion and the unresolved report cannot disagree. Private methods are
+  listed only for `this.` and `super.`. The bare names in a
   file's cached items include inherited functions as of its last rebuild.
   `TestCompletionOffersWhatACallCanReach`.
 - **Inline completion** (`inline_completion.go`, LSP 3.18): ghost text only where the index

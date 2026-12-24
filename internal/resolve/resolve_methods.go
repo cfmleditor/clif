@@ -19,6 +19,10 @@ import (
 func (r *Resolver) checkMethodOn(comp, softComp string, call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) string {
 	funcName, variable := call.FuncName, call.Variable
 
+	if tr != nil && tr.receiver == "" {
+		tr.receiver = comp
+	}
+
 	if comp == "" && strings.Contains(variable, ".") {
 		if def := r.aopBinding(pr, call, tr); def != nil {
 			tr.hit(TargetSameFile, "", def)

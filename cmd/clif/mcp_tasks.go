@@ -112,6 +112,19 @@ func sameConfigPath(a, b *daemon.Config) bool {
 	return pa == pb
 }
 
+// governingConfig is the directory the first of paths is in, and the config
+// that governs it. A repository can hold several projects under one root.
+func governingConfig(paths []string) (string, *daemon.Config) {
+	dir := paths[0]
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+
+	cfg, _ := daemon.FindConfig(dir)
+
+	return dir, cfg
+}
+
 func mcpUnresolvedWithWorkspace(ws *mcpWorkspace, root string, paths []string, globalDefs bool, limit int) (any, error) {
 	abs, err := absPaths(root, paths)
 	if err != nil {
@@ -126,12 +139,9 @@ func mcpUnresolvedWithWorkspace(ws *mcpWorkspace, root string, paths []string, g
 	)
 
 	if ws != nil {
-		searchDir = abs[0]
-		if info, statErr := os.Stat(searchDir); statErr == nil && !info.IsDir() {
-			searchDir = filepath.Dir(searchDir)
-		}
+		var subCfg *daemon.Config
 
-		subCfg, _ := daemon.FindConfig(searchDir)
+		searchDir, subCfg = governingConfig(abs)
 
 		if env, wsCfg, wsErr := ws.get(); wsErr == nil && env != nil && sameConfigPath(wsCfg, subCfg) {
 			fsys := env.resolver.FS
@@ -210,8 +220,11 @@ type reference struct {
 func mcpFindRefsWithWorkspace(ws *mcpWorkspace, root, target string, paths []string, limit int) (any, error) {
 	var resolver *resolve.Resolver
 
-	if ws != nil {
-		if env, _, wsErr := ws.get(); wsErr == nil && env != nil {
+	// A path under another project's config is read by that config's mappings.
+	if abs, err := absPaths(root, paths); ws != nil && err == nil && len(abs) > 0 {
+		_, cfg := governingConfig(abs)
+
+		if env, wsCfg, wsErr := ws.get(); wsErr == nil && env != nil && sameConfigPath(wsCfg, cfg) {
 			resolver = env.resolver
 		}
 	}
@@ -275,12 +288,7 @@ func initMCPLintEngine(ws *mcpWorkspace, root string, abs []string) (lint.Engine
 
 	wsRoots := []string{root}
 
-	dir := abs[0]
-	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
-		dir = filepath.Dir(dir)
-	}
-
-	if cfg, _ = daemon.FindConfig(dir); cfg != nil {
+	if _, cfg = governingConfig(abs); cfg != nil {
 		minSeverity = cfg.LintMinSeverity()
 		engineName = cfg.LintEngine()
 		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
@@ -331,6 +339,21 @@ func attachMCPLintWorkspace(r lint.Engine, env *explainEnv) {
 	}))
 }
 
+// configVersion names the config that governs paths, as it is on disk now.
+func configVersion(paths []string) string {
+	_, cfg := governingConfig(paths)
+	if cfg == nil {
+		return ""
+	}
+
+	info, err := os.Stat(cfg.Path)
+	if err != nil {
+		return cfg.Path
+	}
+
+	return fmt.Sprintf("%s %d %d", cfg.Path, info.ModTime().UnixNano(), info.Size())
+}
+
 // newMCPLinterWithWorkspace builds the lint tool. The runner is made on the
 // first call, since making it downloads CFLint when it is not cached, and a
 // server most sessions never ask to lint should not pay that at startup.
@@ -339,6 +362,7 @@ func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
 		mu       sync.Mutex
 		runner   lint.Engine
 		sharedWS bool
+		madeFor  string
 	)
 
 	return func(paths []string, limit int) (any, error) {
@@ -350,14 +374,16 @@ func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
 		mu.Lock()
 		defer mu.Unlock()
 
-		if runner == nil {
+		// Another project's settings, settings since edited, and files read
+		// outside the live workspace all need a new runner.
+		if made := configVersion(abs); runner == nil || !sharedWS || made != madeFor {
 			r, shared, initErr := initMCPLintEngine(ws, root, abs)
 			if initErr != nil {
 				return nil, initErr
 			}
 
-			runner, sharedWS = r, shared
-		} else if sharedWS && ws != nil {
+			runner, sharedWS, madeFor = r, shared, made
+		} else {
 			// Refresh the shared live workspace before linting so edited files
 			// on disk are reflected without rebuilding a separate index.
 			if env, _, wsErr := ws.get(); wsErr == nil && env != nil {

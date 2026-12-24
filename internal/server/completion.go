@@ -278,6 +278,13 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 			items = s.componentPathItems(params.Position, content, strCtx.comp)
 		}
 	case cc.inAttrValue:
+		// A `<` in script can read as a tag that the rest is an attribute of.
+		if cc.triggeredByDot && hasDoc && CompletionDotMethods {
+			if items = s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), char); len(items) > 0 {
+				break
+			}
+		}
+
 		if CompletionAttributes {
 			items = attrValueItems(content, int(params.Position.Line), char, tagName)
 		}
@@ -294,6 +301,23 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 
 			if item, ok := closeTagCompletion(content, int(params.Position.Line), char); ok {
 				items = append(items, item)
+			}
+		}
+	// Before the tag cases: `<cfreturn svc.` is after a dot, not at an attribute.
+	case cc.triggeredByDot && hasDoc:
+		if modItems := s.moduleSettingDotCompletion(content, int(params.Position.Line), char); len(modItems) > 0 {
+			items = modItems
+		} else if CompletionDotMethods {
+			t1 := time.Now()
+
+			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), char); len(methods) > 0 {
+				items = append(items, methods...)
+
+				s.log.Debug("completion: dotMethods", cflog.Duration("dur", time.Since(t1)))
+			} else if CompletionMemberFunctions {
+				items = append(items, s.memberFuncItems()...)
+
+				s.log.Debug("completion: memberFunctions", cflog.Duration("dur", time.Since(t1)))
 			}
 		}
 	case cc.closing:
@@ -322,22 +346,6 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	case cc.typingTag:
 		if CompletionTags {
 			items = tagNameItems()
-		}
-	case cc.triggeredByDot && hasDoc:
-		if modItems := s.moduleSettingDotCompletion(content, int(params.Position.Line), char); len(modItems) > 0 {
-			items = modItems
-		} else if CompletionDotMethods {
-			t1 := time.Now()
-
-			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), char); len(methods) > 0 {
-				items = append(items, methods...)
-
-				s.log.Debug("completion: dotMethods", cflog.Duration("dur", time.Since(t1)))
-			} else if CompletionMemberFunctions {
-				items = append(items, s.memberFuncItems()...)
-
-				s.log.Debug("completion: memberFunctions", cflog.Duration("dur", time.Since(t1)))
-			}
 		}
 	default:
 		// Check if inside a function call — offer named argument completions first
@@ -429,7 +437,7 @@ func (s *Server) scopeArgumentsCompletion(docURI uri.URI, line int) []protocol.C
 
 // superCompletion returns the functions of the components the file extends.
 func (s *Server) superCompletion(docURI uri.URI) []protocol.CompletionItem {
-	return s.memberItemsOf(s.basesOf(docURI), false)
+	return s.memberItemsOf(s.basesOf(docURI), memberItems{private: true})
 }
 
 // basesOf is the files of the components docURI extends, nearest first.
@@ -463,9 +471,8 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	// If no simple word, check for call expression before dot: e.g. getService("tours").
 	if varName == "" {
 		if afterCallDot(content, line, char) {
-			dot := parser.PositionToOffset(content, line, 0) + char - 1
-			if file := s.callsOf(docURI, content).resultBefore(dot); file != "" {
-				return s.memberItemsOf(s.getResolver().ExtendsChain(file), true)
+			if items := s.receiverItems(content, docURI, line, char, memberItems{snippets: true}); len(items) > 0 {
+				return items
 			}
 		}
 
@@ -484,7 +491,7 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 			return nil
 		}
 
-		return s.memberItemsOf(s.getResolver().ExtendsChain(cfcPath), true)
+		return s.memberItemsOf(s.getResolver().ExtendsChain(cfcPath), memberItems{snippets: true})
 	}
 
 	// Scope dot completion: VARIABLES., ARGUMENTS., THIS., SUPER.
@@ -494,7 +501,7 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	case "THIS":
 		own := s.compCache.GetFuncStale(docURI, "__this__")
 
-		return appendNewItems(slices.Clone(own), s.memberItemsOf(s.basesOf(docURI), false))
+		return appendNewItems(slices.Clone(own), s.memberItemsOf(s.basesOf(docURI), memberItems{private: true}))
 	case "ARGUMENTS":
 		return s.scopeArgumentsCompletion(docURI, line)
 	case "SUPER":
@@ -505,6 +512,15 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	// query is given a native type, which is a ref too.)
 	if items := s.queryColumnItems(docURI, content, varName, line, char); len(items) > 0 {
 		return items
+	}
+
+	if items := s.receiverItems(content, docURI, line, char, memberItems{}); len(items) > 0 {
+		return items
+	}
+
+	// `application.svc.`, which nothing types, is not a variable svc.
+	if !receiverIsVariable(content, line, char, varName) {
+		return nil
 	}
 
 	// Look up component ref for this variable in the current file.
@@ -527,6 +543,38 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	}
 
 	return s.componentMemberItems(component, docURI)
+}
+
+// receiverItems lists the members of what the expression before the dot at the
+// cursor holds.
+func (s *Server) receiverItems(content string, docURI uri.URI, line, char int, want memberItems) []protocol.CompletionItem {
+	dot := parser.PositionToOffset(content, line, 0) + char - 1
+
+	var items []protocol.CompletionItem
+	for _, file := range s.callsOf(docURI, content).receiverBefore(dot) {
+		items = appendNewItems(items, s.memberItemsOf(s.getResolver().ExtendsChain(file), want))
+	}
+
+	return items
+}
+
+// receiverIsVariable reports whether the name before the dot at the cursor is a
+// variable, bare or in a scope of the component's own, and not another value's
+// member.
+func receiverIsVariable(content string, line, char int, name string) bool {
+	text := parser.LineTextAt(content, line)
+
+	at := char - 1 - len(name)
+	if at < 1 || at > len(text) || text[at-1] != '.' {
+		return true
+	}
+
+	switch strings.ToLower(parser.WordBeforeDot(content, line, at)) {
+	case "variables", "local", "arguments", "this":
+		return true
+	default:
+		return false
+	}
 }
 
 // callExprBeforeDot returns the call expression that ends just before the dot
@@ -586,14 +634,19 @@ func (s *Server) componentMemberItems(component string, docURI uri.URI) []protoc
 		return nil
 	}
 
-	return s.memberItemsOf(s.getResolver().ExtendsChain(cfcPath), false)
+	return s.memberItemsOf(s.getResolver().ExtendsChain(cfcPath), memberItems{})
+}
+
+// memberItems says which members memberItemsOf lists, and how.
+type memberItems struct {
+	snippets bool // a method is inserted as a call with its required arguments
+	private  bool // with private methods: for a component's own and its bases'
 }
 
 // memberItemsOf lists the this-scope properties and the methods of the
 // components in files, a component and those it extends: of two of one name,
-// the first, which is the one a call reaches. With snippets, a method is
-// inserted as a call with its required arguments.
-func (s *Server) memberItemsOf(files []string, snippets bool) []protocol.CompletionItem {
+// the first, which is the one a call reaches.
+func (s *Server) memberItemsOf(files []string, want memberItems) []protocol.CompletionItem {
 	var items []protocol.CompletionItem
 
 	for _, file := range files {
@@ -611,6 +664,10 @@ func (s *Server) memberItemsOf(files []string, snippets bool) []protocol.Complet
 		}
 
 		for _, d := range defs {
+			if d.Private && !want.private {
+				continue
+			}
+
 			item := protocol.CompletionItem{
 				Label:  d.Name,
 				Kind:   protocol.CompletionItemKindMethod,
@@ -618,7 +675,7 @@ func (s *Server) memberItemsOf(files []string, snippets bool) []protocol.Complet
 
 				SortText: optStr(SortUserFunctions + d.Name),
 			}
-			if snippets {
+			if want.snippets {
 				item.InsertText = optStr(callSnippet(d.Name, requiredArgs(d.Arguments)))
 				item.InsertTextFormat = protocol.InsertTextFormatSnippet
 			}

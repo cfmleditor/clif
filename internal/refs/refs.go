@@ -2,12 +2,14 @@
 package refs
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -53,8 +55,13 @@ type Entry struct {
 
 // Options configures what to search for.
 type Options struct {
-	FuncName   string // function name to find calls to (empty = skip)
-	Component  string // component dot-path to find refs to (empty = skip)
+	FuncName  string // function name to find calls to (empty = skip)
+	Component string // component dot-path to find refs to (empty = skip)
+	// ComponentFile is the file Component names, so that it is found however a
+	// file names it: from the root, beside itself or through a mapping. Without
+	// it only the name as given is.
+	ComponentFile string
+
 	SourceFile string // absolute path of the source file (same-file calls always match)
 
 	// AlsoSources are further files whose calls are references to the same
@@ -120,7 +127,15 @@ func FindCalls(fsys vfs.FS, roots []string, funcName string, r *resolve.Resolver
 // It returns the entries and the number of files searched, as [FindCounted]
 // defines it.
 func FindComponentRefs(fsys vfs.FS, roots []string, component string, r *resolve.Resolver) ([]Entry, int) {
-	return FindCounted(fsys, roots, &Options{Component: component, Resolver: r})
+	opts := &Options{Component: component, Resolver: r}
+
+	for _, root := range roots {
+		if opts.ComponentFile = r.ComponentPath(component, root); opts.ComponentFile != "" {
+			break
+		}
+	}
+
+	return FindCounted(fsys, roots, opts)
 }
 
 // FindCallsMany scans all CFML files under roots once and returns matched call
@@ -315,7 +330,6 @@ func findInFileRecovered(fsys vfs.FS, f string, opts *Options) (entries []Entry)
 // findInFile is findInFiles for one file.
 func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 	funcTarget := strings.ToLower(opts.FuncName)
-	compTarget := strings.ToLower(opts.Component)
 
 	content, err := vfs.ReadString(fsys, f)
 	if err != nil {
@@ -337,18 +351,8 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 	// declares it returns.
 	var entries []Entry
 
-	if compTarget != "" {
-		pr := opts.Resolver.ParseFile(f, content, resolve.ParseSpec{AllScopes: true, ByResolversOnly: true})
-
-		for i := range pr.ComponentRefs {
-			ref := &pr.ComponentRefs[i]
-
-			if strings.EqualFold(ref.Component, compTarget) {
-				entries = append(entries, Entry{
-					File: f, Variable: ref.Variable, Line: ref.Line, Resolved: true,
-				})
-			}
-		}
+	if opts.Component != "" {
+		entries = componentEntries(f, content, opts)
 	}
 
 	if funcTarget == "" {
@@ -367,6 +371,77 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 			entries = append(entries, e)
 		}
 	}
+
+	return entries
+}
+
+// componentEntries is findInFile for a component: each place the text names
+// it, and each variable a configured resolver gives it on a line that does not.
+func componentEntries(f, content string, opts *Options) []Entry {
+	dir := filepath.Dir(f)
+	is := make(map[string]bool)
+
+	names := func(component string) bool {
+		found, ok := is[component]
+		if !ok {
+			found = strings.EqualFold(component, opts.Component)
+			if !found && opts.ComponentFile != "" {
+				file := opts.Resolver.ComponentPath(component, dir)
+				found = file != "" && cfpath.SamePath(file, opts.ComponentFile)
+			}
+
+			is[component] = found
+		}
+
+		return found
+	}
+
+	pr := opts.Resolver.ParseFile(f, content, resolve.ParseSpec{AllScopes: true, ByResolversOnly: true})
+	variables := make(map[uint32]string)
+
+	add := func(refs []parser.ComponentRef) {
+		for i := range refs {
+			if names(refs[i].Component) {
+				variables[refs[i].Line] = refs[i].Variable
+			}
+		}
+	}
+
+	add(pr.ComponentRefs)
+
+	for i := range pr.Scopes {
+		local, _ := pr.FuncRefs(pr.Scopes[i].Start, pr.Scopes[i].End)
+		add(local)
+	}
+
+	var entries []Entry
+
+	lines := parser.NewLineTable(content)
+	named := make(map[uint32]bool)
+
+	for _, n := range parser.ComponentNames(content) {
+		if !names(n.Name) {
+			continue
+		}
+
+		line := conv.Uint32(lines.LineOf(n.Start))
+		named[line] = true
+
+		entries = append(entries, Entry{
+			File: f, Function: pr.FuncScopeAt(int(line)).Name, Variable: variables[line], Component: n.Name, Line: line, Resolved: true,
+			Start: n.Start + strings.LastIndexByte(n.Name, '.') + 1, HasStart: true,
+		})
+	}
+
+	for line, variable := range variables {
+		if !named[line] {
+			entries = append(entries, Entry{
+				File: f, Function: pr.FuncScopeAt(int(line)).Name, Variable: variable, Line: line, Resolved: true,
+			})
+		}
+	}
+
+	slices.SortStableFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Line, b.Line) })
 
 	return entries
 }
