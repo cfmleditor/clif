@@ -19,6 +19,7 @@ import (
 	"github.com/cfmleditor/clif/internal/formatter"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/language"
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -574,6 +575,10 @@ func formatOneFile(path string, opts *formatter.Options, write bool, links symli
 // formatFile reads path and formats it, returning what was read and what the
 // formatter made of it. clif format writes or prints the result; clif check
 // compares the two.
+//
+// The formatter ends the lines it lays out with "\n" and copies a comment or a
+// query as it stands, so a "\r\n" file came out with both. It is given "\n"
+// alone, and what it makes gets the file's own line breaks back.
 func formatFile(path string, opts *formatter.Options) (content, out []byte, err error) {
 	content, err = vfs.ReadRegularRaw(path)
 	if err != nil {
@@ -584,23 +589,47 @@ func formatFile(path string, opts *formatter.Options) (content, out []byte, err 
 		return nil, nil, err
 	}
 
-	tree := language.Parse(language.CFML, content, nil)
+	lineBreak := lineBreakOf(content)
+	src := lex.NormalizeLineBreaksBytes(bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n")))
+
+	tree := language.Parse(language.CFML, src, nil)
 	defer tree.Close()
 
 	// Refuse a file the grammar could not parse, exactly as the LSP handler
 	// does. Formatting an incomplete CST is how a grammar gap turns into
 	// deleted source, and the whitespaceOnly guard does not catch every shape
 	// of that (see .ai/docs/FORMATTER-ISSUES.md).
-	if err := formatter.ParseError(tree, content); err != nil {
+	if err := formatter.ParseError(tree, src); err != nil {
 		return nil, nil, err
 	}
 
-	out, err = formatter.Format(content, tree, opts)
+	out, err = formatter.Format(src, tree, opts)
 	if err != nil {
 		return nil, nil, err
 	}
 
+	if lineBreak != "\n" {
+		out = bytes.ReplaceAll(out, []byte("\n"), []byte(lineBreak))
+	}
+
 	return content, out, nil
+}
+
+// lineBreakOf is how most of content's lines end: "\r\n", "\n" or, in a file
+// from an old Mac, "\r". "\n" wins a tie, and a file of one line has it.
+func lineBreakOf(content []byte) string {
+	crlf := bytes.Count(content, []byte("\r\n"))
+	lf := bytes.Count(content, []byte("\n")) - crlf
+	cr := bytes.Count(content, []byte("\r")) - crlf
+
+	switch {
+	case lf >= crlf && lf >= cr:
+		return "\n"
+	case crlf >= cr:
+		return "\r\n"
+	default:
+		return "\r"
+	}
 }
 
 // writeFileInPlace replaces path's contents with out, preserving the file's

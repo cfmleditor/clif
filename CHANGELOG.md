@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **`clif format` keeps a file's line endings.** A file with Windows line endings was written back with LF on most lines and CRLF left inside comments and queries, and `clif check` with the `format` check reported every such file, formatted or not. A file with old Mac endings (CR alone) came out mixed too, or was refused.
 - **The unresolved report is the same every run.** A bare call to a function that an included template declares was reported or not depending on which file the scan happened to read first, when the component including the template is outside the indexed files. In Wheels one such call appeared in about one run of four, enough to fail `clif check` against a baseline now and then.
 - **References are listed in the same order every run**, by file and then line, in `clif refs`, the editor and the MCP server. The order used to depend on which file was read first, and a trace that reached its limit of 500 functions could follow different ones each time.
 - **A scope in upper case reads as it does in lower case everywhere.** `var config = VARIABLES.cache[ ARGUMENTS.name ]` left calls on `config` unresolved where `variables.cache[ ... ]` did not; loops over a scoped collection and fields of a local struct had the same gap.

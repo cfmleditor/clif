@@ -15,6 +15,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/knownissues"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -401,8 +402,10 @@ func (env *checkEnv) runFormat(res *checkResult) error {
 	return errors.Join(walkErr, errors.Join(readErrors...))
 }
 
-// firstDifferentLine is the 1-based line where a and b first differ.
+// firstDifferentLine is the 1-based line where a and b first differ, a bare
+// carriage return ending a line as an editor counts it.
 func firstDifferentLine(a, b []byte) int {
+	a, b = lex.NormalizeLineBreaksBytes(a), lex.NormalizeLineBreaksBytes(b)
 	n := min(len(a), len(b))
 	line := 1
 
