@@ -9,6 +9,10 @@
 
 ### Fixed
 
+- **The unresolved report is the same every run.** A bare call to a function that an included template declares was reported or not depending on which file the scan happened to read first, when the component including the template is outside the indexed files. In Wheels one such call appeared in about one run of four, enough to fail `clif check` against a baseline now and then.
+- **References are listed in the same order every run**, by file and then line, in `clif refs`, the editor and the MCP server. The order used to depend on which file was read first, and a trace that reached its limit of 500 functions could follow different ones each time.
+- **A scope in upper case reads as it does in lower case everywhere.** `var config = VARIABLES.cache[ ARGUMENTS.name ]` left calls on `config` unresolved where `variables.cache[ ... ]` did not; loops over a scoped collection and fields of a local struct had the same gap.
+- **More ways of writing a mapping in `Application.cfc` are read.** A value in a string, `this.mappings[ "/lib" ] = "#expandPath( "./lib" )#"` or `"#this.root#lib"`, and a value with a comment inside it, were not read, so components under the mapping were reported as missing. Custom tag paths are read the same way.
 - **Closing the first editor on a project no longer cuts off the others.** Editors open on one project share the first one's server. Since 0.9.10 that server was killed five seconds after its own editor closed, and the others lost their session and had to start again.
 - **An editor joining a project already open elsewhere sees files as they are now.** Since 0.9.10 it took the shared index as it stood, so files changed while nothing was watching them, after a branch switch say, kept their old functions. It now reads the files that changed, and forgets the ones deleted.
 - **Closing a file without saving forgets the edits.** Completion, workspace symbols and go-to-definition kept answering from the discarded text until the file was next written.

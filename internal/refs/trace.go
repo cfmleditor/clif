@@ -3,9 +3,9 @@ package refs
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
@@ -139,42 +139,9 @@ func findTraceHopInFiles(fsys vfs.FS, files []string, targets []traceFuncRef, ba
 		return nil
 	}
 
-	var (
-		mu      sync.Mutex
-		wg      sync.WaitGroup
-		results []Entry
-		sem     = make(chan struct{}, 8)
-	)
-
-	for _, f := range files {
-		if stopped(baseOpts.Done) {
-			break
-		}
-
-		wg.Add(1)
-
-		sem <- struct{}{}
-
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			found := findTraceHopInFileRecovered(fsys, f, uniqueNames, byName, baseOpts)
-			if len(found) == 0 {
-				return
-			}
-
-			mu.Lock()
-
-			results = append(results, found...)
-
-			mu.Unlock()
-		}()
-	}
-
-	wg.Wait()
-
-	return results
+	return slices.Concat(eachFile(baseOpts.Done, files, func(f string) []Entry {
+		return findTraceHopInFileRecovered(fsys, f, uniqueNames, byName, baseOpts)
+	})...)
 }
 
 func findTraceHopInFileRecovered(fsys vfs.FS, f string, uniqueNames []string, byName map[string][]traceFuncRef, baseOpts *Options) (entries []Entry) {

@@ -8,8 +8,8 @@ import (
 )
 
 // Pending is a classification left open because the rules that decide it
-// compare how many components declare a name with a threshold, and the index
-// is still growing (ClassifyOptions.DeferCounts). It holds what the open rules
+// compare how many components declare a name with a threshold, or ask which
+// templates are included, and the index is still growing (ClassifyOptions.DeferCounts). It holds what the open rules
 // read of the call and the chain of rules in order, so settling it after the
 // run asks the same questions of the finished index that an immediate
 // classification would have asked of whatever the index held at the time.
@@ -27,9 +27,16 @@ type pendingSlot struct {
 	known bool
 }
 
-// deferrable reports whether reason is one the count rules decide: a receiver
-// the source never typed. Any other reason keeps its immediate verdict.
+// deferrable reports whether reason is one the open rules decide: a receiver
+// the source never typed, or a bare call nothing answers. Any other reason
+// keeps its immediate verdict.
 func deferrable(reason string) bool {
+	if isBareReason(reason) {
+		_, missingBase := MissingBaseOf(reason)
+
+		return !missingBase
+	}
+
 	if !strings.HasPrefix(reason, "variable '") || !strings.HasSuffix(reason, "' has no component ref") {
 		return false
 	}

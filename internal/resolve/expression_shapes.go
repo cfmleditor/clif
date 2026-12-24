@@ -142,7 +142,7 @@ func isNotQuote(b byte) bool { return !lex.IsQuote(b) }
 // their expressions tried them.
 var scopeWords = [...]string{"local", "variables", "this", "arguments"}
 
-// structField is ^(?:local\.)?(\w+)\.(\w+)$: a field of a local's struct.
+// structField is ^(?:(?i:local)\.)?(\w+)\.(\w+)$: a field of a local's struct.
 func structField(s string) []string {
 	read := func(from int) []string {
 		c := exprCursor{s: s, i: from}
@@ -159,7 +159,7 @@ func structField(s string) []string {
 		return nil
 	}
 
-	if strings.HasPrefix(s, "local.") {
+	if lex.HasPrefixFold(s, "local.") {
 		if m := read(len("local.")); m != nil {
 			return m
 		}
@@ -676,11 +676,15 @@ func positionalFirst(args string) bool {
 	return c.end() || c.byte(',')
 }
 
-// loopPath is ^(?:(local|variables|this|arguments)\.)?(\w+)$: a plain or
-// scoped name.
+// loopPath is ^(?:((?i:local|variables|this|arguments))\.)?(\w+)$: a plain or
+// scoped name, the scope in lower case however it was written.
 func loopPath(s string) []string {
 	for _, scope := range scopeWords {
-		if name, ok := strings.CutPrefix(s, scope+"."); ok && isWordRun(name) {
+		if !lex.HasPrefixFold(s, scope+".") {
+			continue
+		}
+
+		if name := s[len(scope)+1:]; isWordRun(name) {
 			return []string{s, scope, name}
 		}
 	}
@@ -693,12 +697,12 @@ func loopPath(s string) []string {
 }
 
 // indexedRead is
-// ^((?:local|variables|this|arguments)\.[\w.]+|[A-Za-z_]\w*)\s*\[[^\]]*\]$:
+// ^((?i:local|variables|this|arguments)\.[\w.]+|[A-Za-z_]\w*)\s*\[[^\]]*\]$:
 // a keyed element read of a plain or scoped name, and the name.
 func indexedRead(s string) []string {
 	for _, scope := range scopeWords {
 		c := exprCursor{s: s}
-		if c.lit(scope+".") && c.run(isWordOrDot) != "" {
+		if c.fold(scope+".") && c.run(isWordOrDot) != "" {
 			name := s[:c.i]
 			if c.keyedTail() {
 				return []string{s, name}
@@ -802,7 +806,7 @@ func isDottedName(s string) bool {
 	return true
 }
 
-// listingRead is ^((?:variables\.)?[A-Za-z_]\w*)\s*\[: the struct a
+// listingRead is ^((?:(?i:variables)\.)?[A-Za-z_]\w*)\s*\[: the struct a
 // registry listing's element read reads: the struct the listing merges
 // into, under a key. Group 1 is the listing's name.
 func listingRead(s string) []string {
@@ -821,7 +825,7 @@ func listingRead(s string) []string {
 		return []string{s[:c.i], name}
 	}
 
-	if c := (exprCursor{s: s}); c.lit("variables.") {
+	if c := (exprCursor{s: s}); c.fold("variables.") {
 		if m := read(c); m != nil {
 			return m
 		}

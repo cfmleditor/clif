@@ -94,6 +94,15 @@ func HasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
+// TrimPrefixFold is s without prefix, matched in any letter case.
+func TrimPrefixFold(s, prefix string) string {
+	if !HasPrefixFold(s, prefix) {
+		return s
+	}
+
+	return s[len(prefix):]
+}
+
 // UTF16Len is the length of s in UTF-16 code units, what an LSP character
 // counts: two for a rune outside the Basic Multilingual Plane, one otherwise.
 func UTF16Len(s string) int {

@@ -6,6 +6,7 @@ import (
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -133,10 +134,11 @@ type classifyRule struct {
 	judgement bool
 	verdict   Verdict
 	applies   func(r *Resolver, in *classifyInput) bool
-	// guard, when set, is the part of applies that does not read the index's
-	// counts: a rule with one is decided by how many components declare a
-	// name, so a call it could apply to is settled after the run
-	// (classifyPending). applies is guard and the count test.
+	// guard, when set, is the part of applies that does not read what the
+	// index holds of other files: a rule with one is decided by how many
+	// components declare a name, or by which templates they include, so a call
+	// it could apply to is settled after the run
+	// (classifyPending). applies is guard and the index's test.
 	guard func(r *Resolver, in *classifyInput) bool
 }
 
@@ -160,7 +162,10 @@ var classifyRules = []classifyRule{
 	},
 	{"namedComponentDeclares", true, Accepted, func(r *Resolver, in *classifyInput) bool { return r.namedComponentDeclares(in.call, in.reason) }, nil},
 	{"nativeMemberOfUnknown", true, Builtin, func(r *Resolver, in *classifyInput) bool { return r.isNativeMemberOfUnknown(in.call, in.reason) }, nil},
-	{"templateFunction", true, Accepted, func(r *Resolver, in *classifyInput) bool { return r.isTemplateFunctionCall(in.call, in.reason) }, nil},
+	{
+		"templateFunction", true, Accepted, func(r *Resolver, in *classifyInput) bool { return r.isTemplateFunctionCall(in.call, in.reason) },
+		func(_ *Resolver, in *classifyInput) bool { return templateFunctionGuard(in.call, in.reason) },
+	},
 	{
 		"distinctiveMember", true, Accepted, func(r *Resolver, in *classifyInput) bool { return r.isDistinctiveMember(in.call, in.reason) },
 		func(r *Resolver, in *classifyInput) bool { return r.distinctiveGuard(in.call, in.reason) },
@@ -396,7 +401,7 @@ func (r *Resolver) assignedFromUntypedFunction(call *parser.CallSite, reason str
 		return false
 	}
 
-	name := strings.TrimPrefix(call.Variable, "local.")
+	name := lex.TrimPrefixFold(call.Variable, "local.")
 	if name == "" || strings.ContainsAny(name, ".[(") {
 		return false
 	}
@@ -439,7 +444,17 @@ func declaresNoReturnType(fd *parser.FunctionDef) bool {
 // by its extends chain not holding the name, which is no more proof that the
 // base's own include does not declare it.
 func (r *Resolver) isTemplateFunctionCall(call *parser.CallSite, reason string) bool {
-	bare := strings.Contains(reason, "no qualifier") || strings.Contains(reason, "not found in extends chain")
+	return templateFunctionGuard(call, reason) && r.templateDeclares(call.FuncName)
+}
 
-	return call.Variable == "" && len(call.Chain) == 0 && bare && r.templateDeclares(call.FuncName)
+// templateFunctionGuard is isTemplateFunctionCall but for which templates are
+// included: a component outside the index's globs joins it, with what it
+// includes, when something in the scan first resolves to it.
+func templateFunctionGuard(call *parser.CallSite, reason string) bool {
+	return call.Variable == "" && len(call.Chain) == 0 && isBareReason(reason)
+}
+
+// isBareReason reports whether reason is a bare call's that nothing answers.
+func isBareReason(reason string) bool {
+	return strings.Contains(reason, "no qualifier") || strings.Contains(reason, "not found in extends chain")
 }

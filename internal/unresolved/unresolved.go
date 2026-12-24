@@ -898,8 +898,8 @@ func settlePending(rep *Report, pending []pendingCall, opt *Options) {
 		case resolve.Unresolved:
 			rep.Calls = append(rep.Calls, p.entry)
 		case resolve.Builtin, resolve.GlobalDef, resolve.MissingBase:
-			// A pending call is only ever a receiver nothing typed, which these
-			// do not decide; set aside as they are elsewhere.
+			// A pending call is only ever a receiver nothing typed or a bare call
+			// nothing answers, which these do not decide; set aside as they are elsewhere.
 		}
 	}
 }

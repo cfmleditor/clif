@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -89,6 +90,38 @@ func TestACountRuleIsDecidedAgainstTheIndexAtSettleTime(t *testing.T) {
 	})
 }
 
+// A bare call nothing answers may be to a function an included template
+// declares, and a component outside the index's globs joins the index, with
+// what it includes, when something in the scan first resolves to it. Decided
+// at once, the call was reported in about one run of four.
+func TestAnIncludedTemplatesFunctionIsLookedForAtSettleTime(t *testing.T) {
+	dir := t.TempDir()
+
+	template := filepath.Join(dir, "objects.cfm")
+	if err := os.WriteFile(template, []byte(`<cfscript>function createFromRootXyz() {}</cfscript>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	r := &Resolver{FS: vfs.OS{}, Index: index.New(), WorkspaceFolders: []string{dir}}
+	pr := parser.Parse(cfpath.ToURI(filepath.Join(dir, "Runner.cfc")), `component { function f() { createFromRootXyz(); } }`)
+	call := parser.CallSite{FuncName: "createFromRootXyz", Caller: "f"}
+
+	c := r.ClassifyCall(&call, pr, dir, ClassifyOptions{DeferCounts: true})
+	if c.Pending == nil {
+		t.Fatalf("verdict %v with no pending; a template not indexed yet may declare the function", c.Verdict)
+	}
+
+	if v, rule := c.Pending.Settle(r); v != Unresolved || rule != "" {
+		t.Errorf("settled %v by %q while nothing includes the template, want Unresolved", v, rule)
+	}
+
+	r.Index.IndexFile(cfpath.ToURI(filepath.Join(dir, "Global.cfc")), `component { include "objects.cfm"; }`)
+
+	if v, rule := c.Pending.Settle(r); v != Accepted || rule != "templateFunction" {
+		t.Errorf("settled %v by %q once a component includes the template, want Accepted by templateFunction", v, rule)
+	}
+}
+
 // A call no count rule can reach is decided at once, as it always was.
 func TestACallNoCountRuleCanReachIsNotLeftOpen(t *testing.T) {
 	dir := t.TempDir()
@@ -98,7 +131,6 @@ func TestACallNoCountRuleCanReachIsNotLeftOpen(t *testing.T) {
 
 	for name, call := range map[string]parser.CallSite{
 		"a chained call":           {FuncName: "someFuncXyz", Variable: "x", Chain: []string{"f"}},
-		"a bare call":              {FuncName: "someFuncXyz"},
 		"a plain built-in":         {FuncName: "arrayAppend"},
 		"a name no rule can match": {FuncName: "ab", Variable: "x", Chain: []string{"f"}},
 	} {

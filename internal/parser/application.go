@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/abspath"
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // envName is how a variable is remembered: lowercased, without the local. or
@@ -59,6 +60,10 @@ func evalPathTerm(term string, env map[string]string, appDir string) (string, bo
 
 	if lit, ok := stringLiteral(term); ok {
 		return lit, true
+	}
+
+	if v, ok := interpolatedPath(term, env, appDir); ok {
+		return v, true
 	}
 
 	if arg, ok := callArg(term, "expandPath"); ok {
@@ -122,6 +127,54 @@ func evalPathTerm(term string, env map[string]string, appDir string) (string, bo
 	}
 
 	return "", false
+}
+
+// interpolatedPath evaluates a string with expressions in it, as older code
+// writes a path: `"#expandPath( "./" )#lib"`. Every expression must be one
+// evalPathExpr reads.
+func interpolatedPath(term string, env map[string]string, appDir string) (string, bool) {
+	if len(term) < 2 || !lex.IsQuote(term[0]) || !strings.Contains(term, "#") {
+		return "", false
+	}
+
+	sc := NewScriptScanner(term)
+	if sc.NextSkipComments().Kind != TokString || sc.Pos() != len(term) {
+		return "", false
+	}
+
+	var b strings.Builder
+
+	for rest := term[1 : len(term)-1]; rest != ""; {
+		text, after, found := strings.Cut(rest, "#")
+		b.WriteString(text)
+
+		if !found {
+			break
+		}
+
+		inner, tail, closed := strings.Cut(after, "#")
+		if !closed {
+			return "", false
+		}
+
+		rest = tail
+
+		if inner == "" {
+			// A doubled # is the character.
+			b.WriteByte('#')
+
+			continue
+		}
+
+		v, ok := evalPathExpr(inner, env, appDir)
+		if !ok {
+			return "", false
+		}
+
+		b.WriteString(v)
+	}
+
+	return b.String(), b.Len() > 0
 }
 
 // splitConcat splits an expression at the & operators outside strings and

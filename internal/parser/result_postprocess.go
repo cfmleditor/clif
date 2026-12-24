@@ -451,6 +451,10 @@ func (pr *ParseResult) filterCallsByName() {
 
 		pr.Calls = append(pr.Calls, call)
 	}
+
+	// The functions' calls came out of a map: a search lists them in one
+	// order every run, the order AllCalls gives.
+	sortCallsLikeAllCalls(pr.Calls)
 }
 
 func sortScopes(scopes []FuncScope) {
