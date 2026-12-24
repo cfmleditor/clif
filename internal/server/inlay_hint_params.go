@@ -28,7 +28,7 @@ type callArgSpan struct {
 // parameterInlayHints is the parameter-name hints of content within want.
 // Each carries its parameter's tooltip; with lazy, the tooltip is left for
 // inlayHint/resolve and the hint carries the data that finds it again.
-func (s *Server) parameterInlayHints(docURI uri.URI, file, content string, want protocol.Range, lazy bool) []protocol.InlayHint {
+func (s *Server) parameterInlayHints(docURI uri.URI, content string, want protocol.Range, lazy bool) []protocol.InlayHint {
 	if content == "" {
 		return nil
 	}
@@ -43,7 +43,7 @@ func (s *Server) parameterInlayHints(docURI uri.URI, file, content string, want 
 		return protocol.Position{Line: conv.Uint32(line), Character: conv.Uint32(columns.column(line, off))}
 	}
 
-	baseDir := filepath.Dir(file)
+	calls := s.callsOf(docURI, content)
 	wantEndOff := positionToByteOffset(content, lines, want.End)
 
 	var hints []protocol.InlayHint
@@ -56,9 +56,9 @@ func (s *Server) parameterInlayHints(docURI uri.URI, file, content string, want 
 
 		switch r.Kind {
 		case parser.RegionScript:
-			hints = s.appendCallHints(hints, docURI, baseDir, r.Text, r.Offset, wantEndOff, posOf, want)
+			hints = s.appendCallHints(hints, calls, r.Text, r.Offset, wantEndOff, posOf, want)
 		case parser.RegionTag:
-			hints = s.appendTagExprHints(hints, docURI, baseDir, r.Text, r.Offset, wantEndOff, posOf, want)
+			hints = s.appendTagExprHints(hints, calls, r.Text, r.Offset, wantEndOff, posOf, want)
 		default:
 		}
 	}
@@ -74,7 +74,7 @@ func (s *Server) parameterInlayHints(docURI uri.URI, file, content string, want 
 	return hints
 }
 
-func (s *Server) appendTagExprHints(hints []protocol.InlayHint, docURI uri.URI, baseDir, text string, baseOffset, wantEndOff int, posOf func(int) protocol.Position, want protocol.Range) []protocol.InlayHint {
+func (s *Server) appendTagExprHints(hints []protocol.InlayHint, calls *docCalls, text string, baseOffset, wantEndOff int, posOf func(int) protocol.Position, want protocol.Range) []protocol.InlayHint {
 	for i := 0; i < len(text); {
 		lt := strings.IndexByte(text[i:], '<')
 		if lt < 0 {
@@ -125,7 +125,7 @@ func (s *Server) appendTagExprHints(hints []protocol.InlayHint, docURI uri.URI, 
 		}
 
 		if bodyEnd > exprStart {
-			hints = s.appendCallHints(hints, docURI, baseDir, text[exprStart:bodyEnd], baseOffset+exprStart, wantEndOff, posOf, want)
+			hints = s.appendCallHints(hints, calls, text[exprStart:bodyEnd], baseOffset+exprStart, wantEndOff, posOf, want)
 		}
 
 		i = tagEnd + 1
@@ -178,7 +178,7 @@ func findExprTagClose(text string, from int) int {
 	return -1
 }
 
-func (s *Server) appendCallHints(hints []protocol.InlayHint, docURI uri.URI, baseDir, text string, baseOffset, wantEndOff int, posOf func(int) protocol.Position, want protocol.Range) []protocol.InlayHint {
+func (s *Server) appendCallHints(hints []protocol.InlayHint, calls *docCalls, text string, baseOffset, wantEndOff int, posOf func(int) protocol.Position, want protocol.Range) []protocol.InlayHint {
 	toks := scanAllTokens(text)
 	matchClose := buildBracketMatches(toks)
 	padRight := true
@@ -234,7 +234,7 @@ func (s *Server) appendCallHints(hints []protocol.InlayHint, docURI uri.URI, bas
 
 		callLine := posOf(baseOffset + toks[i].Offset).Line
 		qualifier, isNew := callQualifier(toks, i)
-		params := s.resolveCallParams(qualifier, name, isNew, docURI, baseDir, callLine)
+		params := s.resolveCallParams(calls, baseOffset+toks[i].Offset, qualifier, name, isNew, callLine)
 
 		if len(params) == 0 || !arityMatches(args, params) {
 			continue
@@ -438,12 +438,24 @@ func callQualifier(toks []parser.Token, nameIdx int) (qualifier string, isNew bo
 	return b.String(), false
 }
 
-func (s *Server) resolveCallParams(qualifier, name string, isNew bool, docURI uri.URI, baseDir string, line uint32) []paramHintSpec {
+func (s *Server) resolveCallParams(calls *docCalls, at int, qualifier, name string, isNew bool, line uint32) []paramHintSpec {
+	docURI, baseDir := calls.docURI, filepath.Dir(calls.file)
+
 	if isNew {
 		if def := s.getResolver().ResolveFunc(qualifier, "init", baseDir); def != nil {
 			return userFuncParams(def)
 		}
 
+		return nil
+	}
+
+	if def := calls.funcAt(at); def != nil {
+		return userFuncParams(def)
+	}
+
+	// `a.b().len( x )`: on what a call returns, which was not followed. It is
+	// neither this file's len nor the built-in.
+	if qualifier == "" && at > 0 && calls.content[at-1] == '.' {
 		return nil
 	}
 

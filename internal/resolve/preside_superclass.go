@@ -130,6 +130,12 @@ func under(path, dir string) bool {
 	return len(path) > len(prefix) && strings.EqualFold(path[:len(prefix)], prefix)
 }
 
+// ExtendsChain is a component's file and those it extends, nearest first, as
+// far as they resolve.
+func (r *Resolver) ExtendsChain(path string) []string {
+	return r.forCaller(filepath.Dir(path)).extendsChainOf(path)
+}
+
 // extendsChainOf is path and the components it extends, as far as they
 // resolve: the chain presideSuperClassFunc reads a bare call's file by.
 func (r *Resolver) extendsChainOf(path string) []string {

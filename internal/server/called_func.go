@@ -32,52 +32,150 @@ type calledParse struct {
 // The caller holds the document's lock (lockDoc): the parse is kept, and
 // resolving a call memoises into it.
 func (s *Server) calledFunc(docURI uri.URI, content string, at int) *parser.FunctionDef {
+	return s.callsOf(docURI, content).funcAt(at)
+}
+
+// docCalls answers what the calls in one document reach, keeping the calls of
+// each function it was asked about: parameter hints ask about a screenful.
+type docCalls struct {
+	s       *Server
+	docURI  uri.URI
+	file    string
+	content string
+	lines   parser.LineTable
+	scopes  map[int]*scopeCalls // by the line a function starts on; -1 outside
+}
+
+// scopeCalls is one function's calls, by where the method's name starts.
+type scopeCalls struct {
+	pr    *parser.ParseResult
+	calls map[int]*parser.CallSite
+}
+
+func (s *Server) callsOf(docURI uri.URI, content string) *docCalls {
+	return &docCalls{
+		s: s, docURI: docURI, file: cfpath.FromURI(string(docURI)), content: content,
+		lines: parser.NewLineTable(content), scopes: map[int]*scopeCalls{},
+	}
+}
+
+// around is the calls of the function around byte at, or those outside any.
+func (d *docCalls) around(at int) *scopeCalls {
+	line := d.lines.LineOf(at)
+	start := -1
+
+	live := d.s.parseResultOf(d.docURI)
+	if live != nil && live.Content == d.content {
+		start = live.FuncScopeAt(line).Start
+	}
+
+	if found := d.scopes[start]; found != nil {
+		return found
+	}
+
+	pr, calls := d.s.callsAround(d.docURI, d.file, d.content, line)
+	found := &scopeCalls{pr: pr, calls: make(map[int]*parser.CallSite, len(calls))}
+
+	for i := range calls {
+		if calls[i].HasSpan {
+			found.calls[int(calls[i].StartByte)] = &calls[i]
+		}
+	}
+
+	// Without the live parse there is no telling which function was meant by
+	// the next question.
+	if start >= 0 || live != nil && live.Content == d.content {
+		d.scopes[start] = found
+	}
+
+	return found
+}
+
+// funcAt is calledFunc for this document.
+func (d *docCalls) funcAt(at int) *parser.FunctionDef {
+	content := d.content
+
 	end := at
 	for end < len(content) && lex.IsIdent(content[end]) {
 		end++
 	}
 
-	if at < 0 || end == at || !strings.HasPrefix(strings.TrimLeft(content[end:], " \t\r\n"), "(") {
+	if d.file == "" || at < 0 || end == at || !strings.HasPrefix(strings.TrimLeft(content[end:], " \t\r\n"), "(") {
 		return nil
 	}
 
-	file := cfpath.FromURI(string(docURI))
-	if file == "" {
+	found := d.around(at)
+
+	call := found.calls[at]
+	if call == nil {
 		return nil
 	}
 
-	pr, calls := s.callsAround(docURI, file, content, at)
-
-	for i := range calls {
-		call := &calls[i]
-		if !call.HasSpan || int(call.StartByte) != at {
-			continue
+	// `var widget.render()` is recorded as a bare render: what is written
+	// before the dot says otherwise.
+	if call.Variable == "" && call.Component == "" && len(call.Chain) == 0 && at > 0 && content[at-1] == '.' {
+		if q := qualifierBeforeOffset(content, at); !strings.EqualFold(q, "super") && !isVariableScope(q) {
+			return nil
 		}
-
-		// `var widget.render()` is recorded as a bare render: what is written
-		// before the dot says otherwise.
-		if call.Variable == "" && call.Component == "" && len(call.Chain) == 0 && at > 0 && content[at-1] == '.' {
-			if q := qualifierBeforeOffset(content, at); !strings.EqualFold(q, "super") && !isVariableScope(q) {
-				return nil
-			}
-		}
-
-		return s.targetFunc(call, pr, filepath.Dir(file))
 	}
 
-	return nil
+	return d.s.targetFunc(call, found.pr, filepath.Dir(d.file))
 }
 
-// callsAround is the calls of the function around byte at, or, outside any,
+// resultBefore is the file of the component that the call ending just before
+// byte dot returns, for `a.getRole( x ).` with the cursor after the dot, or "".
+func (d *docCalls) resultBefore(dot int) string {
+	end := len(strings.TrimRight(d.content[:dot], " \t\r\n"))
+	if d.file == "" || end == 0 || d.content[end-1] != ')' {
+		return ""
+	}
+
+	found := d.around(end - 1)
+	dir := filepath.Dir(d.file)
+
+	var last *parser.CallSite
+
+	// `f( g() )` ends one byte after `g()` does: the call is the one that ends
+	// here, and of two, the later is the last of a chain.
+	for _, call := range found.calls {
+		if int(call.EndByte) == end && (last == nil || call.StartByte > last.StartByte) {
+			last = call
+		}
+	}
+
+	if last == nil {
+		return ""
+	}
+
+	def := d.s.targetFunc(last, found.pr, dir)
+	if def == nil {
+		return ""
+	}
+
+	return d.s.returnedFile(def)
+}
+
+// returnedFile is the file of the component def returns, or "" when that is
+// not one component.
+func (s *Server) returnedFile(def *parser.FunctionDef) string {
+	r := s.getResolver()
+
+	comp := r.ReturnComponentOf(def)
+	if comp == "" || strings.HasPrefix(comp, "$") || strings.Contains(comp, "|") {
+		return ""
+	}
+
+	return r.ComponentPath(comp, filepath.Dir(cfpath.FromURI(string(def.URI))))
+}
+
+// callsAround is the calls of the function around a line, or, outside any,
 // those of the file outside its functions, with the parse they are typed by.
 //
 // In a function they come from the document's own parse, which every edit keeps
 // up to date and which reads that one body: signature help asks at each
 // keystroke. It records no calls outside functions, so those take a parse of
 // their own, kept until the text or the index changes.
-func (s *Server) callsAround(docURI uri.URI, file, content string, at int) (*parser.ParseResult, []parser.CallSite) {
-	line := strings.Count(content[:at], "\n")
-
+func (s *Server) callsAround(docURI uri.URI, file, content string, line int) (*parser.ParseResult, []parser.CallSite) {
 	if pr := s.parseResultOf(docURI); pr != nil && pr.Content == content {
 		if scope := pr.FuncScopeAt(line); scope.Start >= 0 {
 			calls := pr.FuncCalls(scope.Start, scope.End)

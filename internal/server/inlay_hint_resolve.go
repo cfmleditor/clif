@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -78,7 +77,7 @@ func (s *Server) handleInlayHintResolve(_ context.Context, rawParams []byte) (an
 	}
 
 	at := protocol.Range{Start: hint.Position, End: hint.Position}
-	made := s.parameterInlayHints(data.URI, cfpath.FromURI(string(data.URI)), content, at, false)
+	made := s.parameterInlayHints(data.URI, content, at, false)
 
 	i := slices.IndexFunc(made, func(h protocol.InlayHint) bool {
 		got, ok := h.Label.(protocol.String)

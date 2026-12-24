@@ -82,10 +82,11 @@ func (s *Server) handleInlineCompletion(_ context.Context, rawParams []byte) (an
 	}
 
 	at := inlineAt{
-		docURI: docURI,
-		line:   params.Position.Line,
-		prefix: text[:col],
-		suffix: text[col:],
+		docURI:  docURI,
+		line:    params.Position.Line,
+		content: content,
+		prefix:  text[:col],
+		suffix:  text[col:],
 	}
 
 	snippet := s.inlineArguments(content, &at, params.Position.Character)
@@ -109,10 +110,11 @@ func (s *Server) handleInlineCompletion(_ context.Context, rawParams []byte) (an
 
 // inlineAt is the cursor's line, split at the cursor.
 type inlineAt struct {
-	docURI uri.URI
-	line   uint32
-	prefix string
-	suffix string
+	docURI  uri.URI
+	line    uint32
+	content string
+	prefix  string
+	suffix  string
 }
 
 // inlineArguments is the snippet of a call's required arguments, when the
@@ -226,7 +228,11 @@ func (s *Server) requiredArguments(call *parser.SignatureCall, at *inlineAt) []s
 			args = append(args, arg{def.Arguments[i].Name, needsPassing(&def.Arguments[i])})
 		}
 	default:
-		def := s.resolveUserFunc(call.Qualifier, call.Name, at.docURI, at.line)
+		def := s.calledFunc(at.docURI, at.content, call.NameStart)
+		if def == nil {
+			def = s.resolveUserFunc(call.Qualifier, call.Name, at.docURI, at.line)
+		}
+
 		if def == nil || overloaded(def) {
 			return nil
 		}

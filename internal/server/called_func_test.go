@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,5 +189,114 @@ func TestCallsOutsideFunctionsKeepTheirParse(t *testing.T) {
 
 	if s.lastCalled.pr != nil {
 		t.Error("the parse outlived the text it was made from")
+	}
+}
+
+// memberFiles is a page and the components it uses: an Author extends a Being,
+// and has a method with a built-in function's name.
+func memberFiles(page string) [][2]string {
+	return [][2]string{
+		{"Page.cfc", "component extends=\"PageBase\" {\n\tfunction run() {\n\t\tvar a = new Author();\n" + page + "\n\t}\n}"},
+		{"PageBase.cfc", `component extends="PageRoot" { function baseFn( baseArg ) {} }`},
+		{"PageRoot.cfc", `component { function rootFn( rootArg ) {} }`},
+		{"Author.cfc", `component extends="Being" { Role function getRole( authorArg ) { return new Role(); } function len( authorLen ) {} }`},
+		{"Being.cfc", `component { function breathe( beingArg ) {} function len( beingLen ) {} }`},
+		{"Role.cfc", `component { function getRole( roleArg ) {} function allows( what ) {} }`},
+	}
+}
+
+func TestCompletionOffersWhatACallCanReach(t *testing.T) {
+	author, role := "getRole len breathe", "getRole allows"
+
+	for _, c := range []struct{ page, at, want string }{
+		{"a.x();", "a.|x", author},
+		{"a.getRole().x();", "getRole().|x", role},
+		{"a.getRole( \")\" ).x();", ").|x", role},
+		{"a.getRole()\n\t.x();", "\t.|x", role},
+		{`y = "#a.x()#";`, "a.|x", author},
+		{"this.x();", "this.|x", "run baseFn rootFn"},
+		{"super.x();", "super.|x", "baseFn rootFn"},
+	} {
+		t.Run(c.page, func(t *testing.T) {
+			s, _, at := calledWorkspace(t, memberFiles(c.page))
+
+			if got := strings.Join(completedLabels(t, s, at(c.at)), " "); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// An inherited function is called by its bare name, and an argument list
+// belongs to the function called, not to a built-in of its name.
+func TestCompletionOffersInheritedFunctionsAndTheirArguments(t *testing.T) {
+	s, _, at := calledWorkspace(t, memberFiles("bas\n\t\ta.len( );\n\t\ta.getRole().getRole( );"))
+
+	for marked, want := range map[string]string{
+		"bas|": "baseFn", "len( |": "authorLen=", "().getRole( |": "roleArg=",
+	} {
+		if !slices.Contains(completedLabels(t, s, at(marked)), want) {
+			t.Errorf("%s: %s is not offered", marked, want)
+		}
+	}
+}
+
+func completedLabels(t *testing.T, s *Server, raw []byte) []string {
+	t.Helper()
+
+	got, err := s.handleCompletion(t.Context(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list, ok := got.(*protocol.CompletionList)
+	if !ok {
+		t.Fatalf("completion answered %T", got)
+	}
+
+	labels := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		labels = append(labels, list.Items[i].Label)
+	}
+
+	return labels
+}
+
+// A chained call is neither a built-in function nor its first receiver's.
+func TestParameterHintsFollowAChain(t *testing.T) {
+	s, doc, _ := calledWorkspace(t, memberFiles(`a.getRole( 1 ).getRole( 2 );
+a.len( 3 );
+a.breathe( 4 );
+a.getRole( 5 ).len( 6 );`))
+
+	content, _ := s.getDocument(doc)
+
+	var got []string
+
+	for _, h := range s.parameterInlayHints(doc, content, protocol.Range{End: protocol.Position{Line: 99}}, false) {
+		label, _ := h.Label.(protocol.String)
+		got = append(got, string(label))
+	}
+
+	if want := "authorArg: roleArg: authorLen: beingArg: authorArg:"; strings.Join(got, " ") != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestTypeDefinitionFollowsAChain(t *testing.T) {
+	s, _, at := calledWorkspace(t, memberFiles("a.getRole( 1 ).getRole( 2 );"))
+
+	first, err := s.handleTypeDefinition(t.Context(), at("|getRole( 1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if loc, ok := first.(protocol.Location); !ok || filepath.Base(string(loc.URI)) != "Role.cfc" {
+		t.Errorf("the first call: got %v, want Role.cfc", first)
+	}
+
+	// Role's getRole returns nothing; Author's, on the same line, a Role.
+	if second, err := s.handleTypeDefinition(t.Context(), at("|getRole( 2")); err != nil || second != nil {
+		t.Errorf("the second call: got %v, %v", second, err)
 	}
 }

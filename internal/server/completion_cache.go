@@ -3,6 +3,7 @@
 package server
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -207,6 +208,18 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 			SortText:         optStr(SortUserFunctions + f.Name),
 		})
 	}
+
+	// An inherited function is called by its bare name too.
+	inherited := s.memberItemsOf(s.basesOf(docURI), true)
+	inherited = slices.DeleteFunc(inherited, func(it protocol.CompletionItem) bool {
+		return it.Kind != protocol.CompletionItemKindMethod
+	})
+
+	for i := range inherited {
+		inherited[i].Kind = protocol.CompletionItemKindFunction
+	}
+
+	items = appendNewItems(items, inherited)
 
 	s.compCache.PutFile(docURI, items)
 
