@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.9.10]
+
+### Performance
+
+- **MCP live workspace releases frozen batch caches and shares one resolver across tools.** After initial workspace indexing, `mcpWorkspace` drops the frozen `vfs.CacheMetadata` (up to 128 MiB) and disables `SnapshotScan` via `Resolver.EndBatchMode`, using single-pass `WalkCFML` refreshes. `find_unresolved_calls` (`unresolved.ScanWithResolver`), live `explore` (1 workspace walk instead of 2), and `lint` now share that live workspace instead of building up to 2 extra full workspace indexes. On Wheels (1,882 files), warm `explore` is ~31% faster (`0.16s` to `0.11s`, `-11.5 MB` RSS), `find_references` is 2.6× faster (`0.26s` to `0.10s`), and repeat `find_unresolved_calls` is ~43% faster (`0.97s` to `0.55s`).
+- **Shared daemon index reuse and bounded LSP concurrency.** Subsequent daemon clients (including `clif mcp --daemon`) skip re-parsing files already present in the shared workspace index on initial connect, `applyWatchedFileChanges` bursts are serialized, and `reloadLintConfig` bounds concurrent `relint` workers to `min(GOMAXPROCS, 4)`.
+- **Bounded resolver caches and faster repeated-save updates.** The 8 `spanCache`s now live inside `pathCaches` (evicted by `InvalidatePaths`) with a 16 MiB content budget, non-snapshot `sourceInfos` is bounded at 256 entries, `resolve.ForgetText` also evicts `parser.sharedTokens`, `callerIndex.addUnique` avoids duplicate file IDs on repeated saves, and `InvalidateAppMappingsCache` clears `assumedSourceMemo`.
+
+### Fixed
+
+- **Daemon per-session log isolation and full LSP session teardown.** Each daemon session now forks its own log sink (`cflog.Fork`) so abrupt disconnects no longer pin dead `*Server` instances or misroute/silence another editor's Output panel logs. Added idempotent `Server.Close()` teardown of timers, in-flight `lintCancels`, refreshers, open buffers, caches, and resolver on exit or disconnect.
+- **LSP `didClose` races and diagnostic store cleanup.** Closing a document now cancels in-flight lint scans, prunes empty `diagnosticStore` entries, and guards the `didOpen` completion-cache goroutine against repopulating closed files.
+- **Supervisor child exit grace and pipe cleanup.** The supervisor now kills a wedged child after `ExitGrace` (5s) if it ignores stdin EOF after the editor disconnects, and closes pipes on `startServerChild` setup errors.
+- **MCP freshness, `--watch` backoff, SQLite pool/PRAGMA hygiene, and query bounds.** Live `mcpWorkspace` refreshes now read current disk bytes instead of stale `metadataCache` entries. `clif mcp --watch` uses exponential backoff (`3s` to `60s`) on persistent build errors and skips live `VACUUM` (`PruneCacheNoVacuum`), while `clif mcp` handles `SIGINT`/`SIGTERM` cleanly to flush/close SQLite, watcher, daemon, and debug handles. SQLite configures `synchronous=NORMAL` in the DSN with bounded connection pools (`MaxOpenConns(1)` for writes, `MaxOpenConns(4)` + `cache_size(-8000)` for reads), `Store.Islands` closes its cursor before nested queries, and `Store.Impact` (`5,000` visited BFS cap + capped `Nodes`/`AffectedFiles`/`EntryPoints`) and MCP tool `limit` parameters are capped at `1,000`.
+
 ## [0.9.9]
 
 ### Performance
