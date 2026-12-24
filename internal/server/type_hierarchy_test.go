@@ -86,7 +86,9 @@ func TestTypeHierarchyResolvesSupertypesAndSubtypes(t *testing.T) {
 		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
 
+	for path, src := range files {
 		openDoc(t, s, uri.File(path), src)
 	}
 

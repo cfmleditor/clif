@@ -400,7 +400,8 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   client did not accept dynamic file watching, which reports the same changes.
   `TestFileOperationsKeepTheIndexInStep`.
 - **What a call at the cursor reaches** (`called_func.go`): definition, hover, signature help,
-  references and both directions of call hierarchy ask `calledFunc` first, which finds the call
+  references, type definition, parameter hints, argument completion, inline completion and
+  both directions of call hierarchy ask `calledFunc` first (`docCalls` for many calls at once), which finds the call
   site by its byte offset and follows it with `ResolveCallTarget`, the unresolved report's answer.
   `resolveUserFunc`, which goes by the text before the name and cannot follow a chain, is the
   fallback. Inside a function the calls come from the document's own parse; outside one from a
@@ -408,6 +409,11 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   makes about the same document (`ensureFuncRefsIndexed`) must not discard it: each hover then
   parsed the whole file. `TestACallIsFollowedAlikeByEveryFeature`,
   `TestCallsOutsideFunctionsKeepTheirParse`.
+- **Members after a dot** (`dotCompletionMethods`): every list goes through `memberItemsOf` over
+  `Resolver.ExtendsChain`, so inherited methods are in it, the nearest of two with one name. After
+  `f( x ).` the component is what the call returns (`docCalls.resultBefore`). The bare names in a
+  file's cached items include inherited functions as of its last rebuild.
+  `TestCompletionOffersWhatACallCanReach`.
 - **Inline completion** (`inline_completion.go`, LSP 3.18): ghost text only where the index
   settles it — a call's required arguments after its `(` (the builtin only for an unqualified
   name, a user function unqualified only from this file or its extends chain, qualified through

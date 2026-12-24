@@ -9,6 +9,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -52,6 +53,14 @@ func (s *Server) typeDefinitionAnswer(_ context.Context, rawParams []byte) (any,
 
 	line := int(params.Position.Line)
 	char := byteCol(content, line, params.Position.Character)
+
+	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
+		if file := s.returnedFile(def); file != "" {
+			return protocol.Location{URI: cfpath.ToURI(file)}, nil
+		}
+
+		return nil, nil
+	}
 
 	comp := s.typeAt(content, line, char, docURI)
 	if comp == "" {

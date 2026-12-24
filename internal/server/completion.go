@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -152,7 +153,7 @@ func completionContextAt(params *protocol.CompletionParams, content string, hasD
 		(hasDoc && strings.HasSuffix(parser.TextBeforeCursor(content, line, c.char), "<"))
 	c.triggeredByClose = byChar && c.triggerChar == ">"
 	c.triggeredByDot = (byChar && c.triggerChar == ".") ||
-		(hasDoc && parser.WordBeforeDot(content, line, c.char) != "")
+		(hasDoc && (parser.WordBeforeDot(content, line, c.char) != "" || afterCallDot(content, line, c.char)))
 
 	if hasDoc {
 		c.closing = parser.IsClosingTagContext(content, line, c.char)
@@ -375,6 +376,10 @@ func (s *Server) hashExprDotItems(params *protocol.CompletionParams, cc *complet
 		return modItems
 	}
 
+	if CompletionDotMethods {
+		return s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.char)
+	}
+
 	return s.queryColumnItems(params.TextDocument.URI, content, parser.WordBeforeDot(content, line, cc.char), line, cc.char)
 }
 
@@ -422,58 +427,30 @@ func (s *Server) scopeArgumentsCompletion(docURI uri.URI, line int) []protocol.C
 	return nil
 }
 
-// superCompletion returns functions from the parent component (extends).
+// superCompletion returns the functions of the components the file extends.
 func (s *Server) superCompletion(docURI uri.URI) []protocol.CompletionItem {
-	s.mu.RLock()
-	pr := s.parseResults[docURI]
-	s.mu.RUnlock()
+	return s.memberItemsOf(s.basesOf(docURI), false)
+}
 
-	if pr == nil || pr.Extends == "" {
+// basesOf is the files of the components docURI extends, nearest first.
+func (s *Server) basesOf(docURI uri.URI) []string {
+	path := cfpath.FromURI(string(docURI))
+	if !strings.EqualFold(filepath.Ext(path), ".cfc") {
 		return nil
 	}
 
-	currentPath := fileuri.Path(docURI)
-	baseDir := filepath.Dir(currentPath)
+	return s.getResolver().ExtendsChain(path)[1:]
+}
 
-	cfcPath := s.getResolver().ComponentPath(pr.Extends, baseDir)
-	if cfcPath == "" {
-		return nil
+// afterCallDot reports whether the cursor follows the dot of `f( x ).`, on one
+// line or two.
+func afterCallDot(content string, line, char int) bool {
+	at := parser.PositionToOffset(content, line, 0) + char
+	if at < 2 || at > len(content) || content[at-1] != '.' {
+		return false
 	}
 
-	defs := s.getResolver().EnsureIndexed(cfcPath)
-
-	items := make([]protocol.CompletionItem, 0, len(defs))
-
-	for _, d := range defs {
-		var detail strings.Builder
-		detail.WriteString(d.Name)
-		detail.WriteByte('(')
-
-		for i := range d.Arguments {
-			arg := &d.Arguments[i]
-			if i > 0 {
-				detail.WriteString(", ")
-			}
-
-			if arg.Type != "" {
-				detail.WriteString(arg.Type)
-				detail.WriteByte(' ')
-			}
-
-			detail.WriteString(arg.Name)
-		}
-
-		detail.WriteString(")")
-		items = append(items, protocol.CompletionItem{
-			Label:  d.Name,
-			Kind:   protocol.CompletionItemKindMethod,
-			Detail: optStr(detail.String()),
-
-			SortText: optStr(SortUserFunctions + d.Name),
-		})
-	}
-
-	return items
+	return strings.HasSuffix(strings.TrimRight(content[:at-1], " \t\r\n"), ")")
 }
 
 // dotCompletionMethods returns completion items for methods on a component
@@ -485,6 +462,13 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 
 	// If no simple word, check for call expression before dot: e.g. getService("tours").
 	if varName == "" {
+		if afterCallDot(content, line, char) {
+			dot := parser.PositionToOffset(content, line, 0) + char - 1
+			if file := s.callsOf(docURI, content).resultBefore(dot); file != "" {
+				return s.memberItemsOf(s.getResolver().ExtendsChain(file), true)
+			}
+		}
+
 		callExpr := callExprBeforeDot(parser.LineTextAt(content, line), char)
 		if callExpr == "" {
 			return nil
@@ -500,7 +484,7 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 			return nil
 		}
 
-		return s.methodCompletionItems(cfcPath)
+		return s.memberItemsOf(s.getResolver().ExtendsChain(cfcPath), true)
 	}
 
 	// Scope dot completion: VARIABLES., ARGUMENTS., THIS., SUPER.
@@ -508,7 +492,9 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	case "VARIABLES":
 		return s.compCache.GetFuncStale(docURI, "__variables__")
 	case "THIS":
-		return s.compCache.GetFuncStale(docURI, "__this__")
+		own := s.compCache.GetFuncStale(docURI, "__this__")
+
+		return appendNewItems(slices.Clone(own), s.memberItemsOf(s.basesOf(docURI), false))
 	case "ARGUMENTS":
 		return s.scopeArgumentsCompletion(docURI, line)
 	case "SUPER":
@@ -600,38 +586,71 @@ func (s *Server) componentMemberItems(component string, docURI uri.URI) []protoc
 		return nil
 	}
 
-	// Get function defs from the index (already cached), fall back to parsing
-	cfcURI := cfpath.ToURI(cfcPath)
-	defs := s.getResolver().EnsureIndexed(cfcPath)
+	return s.memberItemsOf(s.getResolver().ExtendsChain(cfcPath), false)
+}
 
-	thisVars := s.index.ThisVarsForFile(cfcURI)
+// memberItemsOf lists the this-scope properties and the methods of the
+// components in files, a component and those it extends: of two of one name,
+// the first, which is the one a call reaches. With snippets, a method is
+// inserted as a call with its required arguments.
+func (s *Server) memberItemsOf(files []string, snippets bool) []protocol.CompletionItem {
+	var items []protocol.CompletionItem
 
-	if len(defs) == 0 && len(thisVars) == 0 {
-		return nil
-	}
+	for _, file := range files {
+		// From the index when it holds the file, else parsed now.
+		defs := s.getResolver().EnsureIndexed(file)
 
-	items := make([]protocol.CompletionItem, 0, len(defs)+len(thisVars))
-	for _, v := range thisVars {
-		items = append(items, protocol.CompletionItem{
-			Label:    v,
-			Kind:     protocol.CompletionItemKindProperty,
-			SortText: optStr(SortLocalVariables + v),
-		})
-	}
+		var found []protocol.CompletionItem
 
-	for _, d := range defs {
-		item := protocol.CompletionItem{
-			Label:  d.Name,
-			Kind:   protocol.CompletionItemKindMethod,
-			Detail: optStr(signatureDetail(d.Name, d.Arguments)),
-
-			SortText: optStr(SortUserFunctions + d.Name),
-		}
-		if doc := stubDocMarkup(d); doc != nil {
-			item.Documentation = doc
+		for _, v := range s.index.ThisVarsForFile(cfpath.ToURI(file)) {
+			found = append(found, protocol.CompletionItem{
+				Label:    v,
+				Kind:     protocol.CompletionItemKindProperty,
+				SortText: optStr(SortLocalVariables + v),
+			})
 		}
 
-		items = append(items, item)
+		for _, d := range defs {
+			item := protocol.CompletionItem{
+				Label:  d.Name,
+				Kind:   protocol.CompletionItemKindMethod,
+				Detail: optStr(signatureDetail(d.Name, d.Arguments)),
+
+				SortText: optStr(SortUserFunctions + d.Name),
+			}
+			if snippets {
+				item.InsertText = optStr(callSnippet(d.Name, requiredArgs(d.Arguments)))
+				item.InsertTextFormat = protocol.InsertTextFormatSnippet
+			}
+
+			if doc := stubDocMarkup(d); doc != nil {
+				item.Documentation = doc
+			}
+
+			found = append(found, item)
+		}
+
+		items = appendNewItems(items, found)
+	}
+
+	return items
+}
+
+// appendNewItems appends to items those of more with a label it has not.
+func appendNewItems(items, more []protocol.CompletionItem) []protocol.CompletionItem {
+	if len(items) == 0 {
+		return more
+	}
+
+	have := make(map[string]bool, len(items))
+	for i := range items {
+		have[strings.ToLower(items[i].Label)] = true
+	}
+
+	for i := range more {
+		if !have[strings.ToLower(more[i].Label)] {
+			items = append(items, more[i])
+		}
 	}
 
 	return items
@@ -669,10 +688,16 @@ func (s *Server) argumentCompletion(content string, docURI uri.URI, line, char i
 		return nil
 	}
 
-	var def *parser.FunctionDef
+	// A call that is followed to its declaration, before a built-in of its name.
+	call := s.parseResultOf(docURI).SignatureCallAt(content, line, utf16Len(parser.LineTextAt(content, line)[:min(char, len(parser.LineTextAt(content, line)))]))
+	if !strings.EqualFold(call.Name, funcName) {
+		call = parser.SignatureCall{NameStart: -1}
+	}
+
+	def := s.calledFunc(docURI, content, call.NameStart)
 
 	// Try builtin
-	if e, ok := docs.LookupFunction(funcName); ok {
+	if e, ok := docs.LookupFunction(funcName); ok && def == nil && qualifier == "" {
 		var items []protocol.CompletionItem
 
 		for i := range e.Params {
@@ -694,7 +719,7 @@ func (s *Server) argumentCompletion(content string, docURI uri.URI, line, char i
 	}
 
 	// Try qualified user function
-	if qualifier != "" {
+	if def == nil && qualifier != "" {
 		def = s.resolveUserFunc(qualifier, funcName, docURI, conv.Uint32(line))
 	}
 	// Try unqualified
@@ -725,39 +750,6 @@ func (s *Server) argumentCompletion(content string, docURI uri.URI, line, char i
 			InsertTextFormat: protocol.InsertTextFormatPlainText,
 			SortText:         optStr(SortFuncArguments + arg.Name),
 		})
-	}
-
-	return items
-}
-
-// methodCompletionItems returns completion items for all functions in a CFC file.
-func (s *Server) methodCompletionItems(cfcPath string) []protocol.CompletionItem {
-	defs := s.getResolver().EnsureIndexed(cfcPath)
-	items := make([]protocol.CompletionItem, 0, len(defs))
-
-	for _, d := range defs {
-		var detail strings.Builder
-		detail.WriteString(d.Name)
-		detail.WriteByte('(')
-
-		writeArgDetail(&detail, d.Arguments)
-		insertText := callSnippet(d.Name, requiredArgs(d.Arguments))
-
-		item := protocol.CompletionItem{
-			Label:  d.Name,
-			Kind:   protocol.CompletionItemKindMethod,
-			Detail: optStr(detail.String()),
-
-			InsertText: optStr(insertText),
-
-			InsertTextFormat: protocol.InsertTextFormatSnippet,
-			SortText:         optStr(SortUserFunctions + d.Name),
-		}
-		if doc := stubDocMarkup(d); doc != nil {
-			item.Documentation = doc
-		}
-
-		items = append(items, item)
 	}
 
 	return items
