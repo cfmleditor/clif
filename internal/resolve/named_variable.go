@@ -210,6 +210,9 @@ const minDistinctiveName = 10
 // built-in) that exactly one component of the workspace declares. A name that
 // specific is not shared by chance, so the receiver is that component or
 // something that quacks like it; a generic name (`get`, `process`) says nothing.
+// The words are read from the call or from the declaration, whichever shows
+// them: CFML ignores case, and `x.schedulewithfixeddelay()` is the call
+// `x.scheduleWithFixedDelay()` is.
 func (r *Resolver) isDistinctiveMember(call *parser.CallSite, reason string) bool {
 	if !r.distinctiveGuard(call, reason) {
 		return false
@@ -230,13 +233,13 @@ func (r *Resolver) isDistinctiveMember(call *parser.CallSite, reason string) boo
 		only = d
 	}
 
-	return only != nil
+	return only != nil && (len(camelWords(call.FuncName)) >= 2 || len(camelWords(only.Name)) >= 2)
 }
 
-// distinctiveGuard is isDistinctiveMember but for how many components declare
-// the name.
+// distinctiveGuard is isDistinctiveMember but for what the components that
+// declare the name say: how many they are, and how they spell it.
 func (r *Resolver) distinctiveGuard(call *parser.CallSite, reason string) bool {
-	return noRefReceiver(call, reason) && len(call.FuncName) >= minDistinctiveName && len(camelWords(call.FuncName)) >= 2 && !IsBuiltin(call.FuncName) && r.Index != nil
+	return noRefReceiver(call, reason) && len(call.FuncName) >= minDistinctiveName && !IsBuiltin(call.FuncName) && r.Index != nil
 }
 
 // javaIdioms are the methods of the Java collection and iterator interfaces a
