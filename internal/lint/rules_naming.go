@@ -727,7 +727,16 @@ func scanScriptVarNameSites(tokens *tokenCache, text string, baseOffset int, bod
 		case parser.TokLBrace:
 			isStruct := i > 0 && isStructLiteralPredecessor(toks[i-1])
 			sc2.braceStack = append(sc2.braceStack, isStruct)
+			sc2.callStack = append(sc2.callStack, false)
+		case parser.TokLParen:
+			sc2.callStack = append(sc2.callStack, i > 0 && opensCallArguments(toks[i-1]))
+		case parser.TokLBracket:
+			sc2.callStack = append(sc2.callStack, false)
+		case parser.TokRParen, parser.TokRBracket:
+			sc2.closeBracket()
 		case parser.TokRBrace:
+			sc2.closeBracket()
+
 			if len(sc2.braceStack) > 0 {
 				sc2.braceStack = sc2.braceStack[:len(sc2.braceStack)-1]
 			}
@@ -740,18 +749,50 @@ func scanScriptVarNameSites(tokens *tokenCache, text string, baseOffset int, bod
 	return sc2.sites
 }
 
+// opensCallArguments reports whether a parenthesis after prev opens a call's
+// arguments, or a function's parameters, rather than a condition or a grouping.
+func opensCallArguments(prev parser.Token) bool {
+	switch prev.Kind {
+	case parser.TokRParen, parser.TokRBracket:
+		return true
+	case parser.TokIdent:
+		switch low := strings.ToLower(prev.Value); low {
+		case "function", "lock", "transaction", "savecontent", "param":
+			return true
+		default:
+			return !cfmlKeywords[low] || cfmlTypeNames[low]
+		}
+	default:
+		return false
+	}
+}
+
 // varNameScan is scanScriptVarNameSites' state: the tokens, the open braces
-// (true for a struct literal's) and the sites found so far.
+// (true for a struct literal's), every open bracket (true for a call's
+// arguments) and the sites found so far.
 type varNameScan struct {
 	toks       []parser.Token
 	baseOffset int
 	bodies     *spanIndex
 	braceStack []bool
+	callStack  []bool
 	sites      []varNameSite
 }
 
 func (s *varNameScan) add(tok parser.Token, ignoreAllCaps bool) {
 	s.sites = append(s.sites, varNameSite{name: tok.Value, offset: s.baseOffset + tok.Offset, ignoreAllCaps: ignoreAllCaps})
+}
+
+func (s *varNameScan) closeBracket() {
+	if n := len(s.callStack); n > 0 {
+		s.callStack = s.callStack[:n-1]
+	}
+}
+
+// inArguments reports whether the scan is directly inside a call's arguments,
+// where `name = value` names the called function's argument, not a variable.
+func (s *varNameScan) inArguments() bool {
+	return len(s.callStack) > 0 && s.callStack[len(s.callStack)-1]
 }
 
 // callsAt reports whether the token after i opens a call's arguments.
@@ -826,6 +867,10 @@ func (s *varNameScan) ident(i int) int {
 
 	// 4. Bare assignment `name = ...` (outside functions -> ignoreAllCaps, e.g. `VARIABLE = 10` in component body)
 	case isDirectAssignLHS(toks, i) && !cfmlKeywords[low] && !cfmlScopes[low]:
+		if s.inArguments() {
+			break
+		}
+
 		s.add(tok, !s.bodies.inBody(s.baseOffset+tok.Offset))
 
 	// 5. Bare read of an identifier with a `$` in its name inside a function

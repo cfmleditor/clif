@@ -60,6 +60,10 @@
 - **Find references finds a component with no dot in its name.** `clif refs Base` and MCP looked only for a function called that.
 - **Renaming a component updates `extends=Base` and `implements=IBase`**, written without quotes, and find references sees them.
 - **`clif graph --level` refuses a level it doesn't know.** It drew the default one.
+- **Lint leaves the argument names of a call alone.** The variable-name rules reported `id` in `foo( id = 1 )` as a variable too short, though the name is the called function's. CFLint does not.
+- **A component's attributes may sit on lines of their own.** `threadSafe` or `singleton` alone on a line of the header, or an attribute with no value of a property or a script tag, was reported as `MISSING_SEMI`, an error.
+- **Lines without a semicolon are read one at a time in two more places.** After `this.mappings[ "/a" ] = root`, or a value ending in a word after an operator, assignments up to the next `;` were lost, and lint reported their variables as undefined. After `this.autoMap = true`, the function on the next line had the return type `true`.
+
 
 ## [0.9.10]
 

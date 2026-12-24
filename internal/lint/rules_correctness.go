@@ -378,6 +378,18 @@ func isScriptTagStatement(name string) bool {
 	return ok
 }
 
+// opensAttributes reports whether word starts a statement whose attributes may
+// run over the next lines, one of them a bare name: a component's header
+// (`threadSafe`, `singleton`), a property's, or a script tag's.
+func opensAttributes(word string) bool {
+	switch strings.ToLower(word) {
+	case "component", "interface", "property":
+		return true
+	default:
+		return isScriptTagStatement(word)
+	}
+}
+
 func scanMissingSemi(fc *FileContext, text string, baseOffset int) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
@@ -387,6 +399,8 @@ func scanMissingSemi(fc *FileContext, text string, baseOffset int) []report.Issu
 		curLine  = -1
 		parenD   = 0
 		brackD   = 0
+		header   = false // in a declaration's header or a script tag's attributes
+		prev     parser.Token
 	)
 
 	flush := func(nextTok parser.Token) {
@@ -400,7 +414,7 @@ func scanMissingSemi(fc *FileContext, text string, baseOffset int) []report.Issu
 		// Only flag standalone identifier statements (e.g. `name_1` on its own line
 		// followed by another statement on the next line) to match CFLint's parser
 		// recovery behavior without false positives on modern semicolon-optional CFScript.
-		if len(lineToks) == 1 && first.Kind == parser.TokIdent && !isControlOrDeclKeyword(first.Value) && !isScriptTagStatement(first.Value) &&
+		if !header && len(lineToks) == 1 && first.Kind == parser.TokIdent && !isControlOrDeclKeyword(first.Value) && !isScriptTagStatement(first.Value) &&
 			nextTok.Kind == parser.TokIdent && parenD == 0 && brackD == 0 {
 			out = append(out, fc.IssueAt(baseOffset+last.Offset, fmt.Sprintf("End of statement(;) expected instead of %s.", first.Value), first.Value))
 		}
@@ -434,9 +448,16 @@ func scanMissingSemi(fc *FileContext, text string, baseOffset int) []report.Issu
 			if brackD > 0 {
 				brackD--
 			}
+		case parser.TokLBrace, parser.TokSemicolon:
+			header = false
+		case parser.TokIdent:
+			if prev.Kind == parser.TokIdent && len(lineToks) <= 1 && opensAttributes(prev.Value) || strings.EqualFold(prev.Value, "function") {
+				header = true
+			}
 		default:
 		}
 
+		prev = tok
 		lineToks = append(lineToks, tok)
 	}
 

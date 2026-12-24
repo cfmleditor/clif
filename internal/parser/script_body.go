@@ -440,7 +440,7 @@ func (p *scriptParser) handleBodyToken(tok Token, depth int, afterLT bool) {
 			return
 		}
 
-		if !afterLT && peek.Kind == TokIdent && !isKeyword(tok.Value) && looksLikeTagAttrs(p.sc) {
+		if !afterLT && peek.Kind == TokIdent && !isKeyword(tok.Value) && looksLikeTagAttrs(p.sc) && !p.endsExpression(tok) {
 			p.parseScriptTagAttrs()
 
 			return
