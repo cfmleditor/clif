@@ -28,7 +28,7 @@ func negativeReceiverTypeGuards(tokens []parser.Token, ifIdx, start int, delimit
 
 	var from, to int
 	if script {
-		from, to = negativeScriptGuardSpan(tokens, end+1)
+		from, to = negativeScriptGuardSpan(tokens, end+1, isUnbracedBody(tokens, ifIdx))
 	} else {
 		from, to = negativeTagGuardSpan(tokens, end+1)
 	}
@@ -206,13 +206,38 @@ func isEqualsFalse(tail []parser.Token) bool {
 	return false
 }
 
-func negativeScriptGuardSpan(tokens []parser.Token, thenStart int) (from, to int) {
+// isUnbracedBody reports whether the statement at tokens[i] is the whole body
+// of an if or a loop written without braces, so may not run at all.
+func isUnbracedBody(tokens []parser.Token, i int) bool {
+	if i == 0 {
+		return false
+	}
+
+	if isAnyWord(tokens[i-1], "do") {
+		return true
+	}
+
+	if tokens[i-1].Kind != parser.TokRParen {
+		return false
+	}
+
+	open := matchingOpenBackward(tokens, i-1, parser.TokLParen, parser.TokRParen)
+
+	return open > 0 && isAnyWord(tokens[open-1], "if", "for", "while")
+}
+
+func negativeScriptGuardSpan(tokens []parser.Token, thenStart int, unbraced bool) (from, to int) {
 	thenEnd, exits := scriptThenOutcome(tokens, thenStart)
 	if thenEnd < 0 || thenEnd >= len(tokens) {
 		return 0, 0
 	}
 
 	if exits {
+		// The code after it runs whether or not the check did.
+		if unbraced {
+			return 0, 0
+		}
+
 		return tokens[thenEnd].Offset, enclosingScriptBlockEnd(tokens, thenEnd)
 	}
 
@@ -403,24 +428,36 @@ func skipParenControlStmt(tokens []parser.Token, pos int) int {
 	return skipControlBody(tokens, rparen+1)
 }
 
+// skipControlBody skips the statement an if, a loop or an else runs. Without
+// braces that is one statement, itself perhaps an if or a loop: an exit in it
+// is not one the block always takes.
 func skipControlBody(tokens []parser.Token, pos int) int {
-	if pos >= len(tokens) {
-		return -1
-	}
+	for pos < len(tokens) {
+		if tokens[pos].Kind == parser.TokLBrace {
+			rbrace := producerGroupEnd(tokens, pos, parser.TokLBrace, parser.TokRBrace)
+			if rbrace < 0 {
+				return -1
+			}
 
-	if tokens[pos].Kind == parser.TokLBrace {
-		rbrace := producerGroupEnd(tokens, pos, parser.TokLBrace, parser.TokRBrace)
-		if rbrace < 0 {
-			return -1
+			return rbrace + 1
 		}
 
-		return rbrace + 1
+		switch {
+		case isAnyWord(tokens[pos], "if", "for", "while", "switch") && pos+1 < len(tokens) && tokens[pos+1].Kind == parser.TokLParen:
+			rparen := producerGroupEnd(tokens, pos+1, parser.TokLParen, parser.TokRParen)
+			if rparen < 0 {
+				return -1
+			}
+
+			pos = rparen + 1
+		case isAnyWord(tokens[pos], "try", "do"):
+			pos++
+		default:
+			return skipSimpleStmt(tokens, pos)
+		}
 	}
 
-	// Single-statement control body (e.g. `if (x) return;`): skip through its
-	// terminating semicolon or line break so an exit inside it is not misread
-	// as an unconditional top-level exit.
-	return skipSimpleStmt(tokens, pos)
+	return -1
 }
 
 func skipSimpleStmt(tokens []parser.Token, start int) int {

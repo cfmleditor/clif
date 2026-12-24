@@ -59,6 +59,10 @@ func (r *Resolver) loopElementD(call *parser.CallSite, pr *parser.ParseResult, b
 		return ""
 	}
 
+	if r.reboundInLoop(pr, name, loop, call) {
+		return ""
+	}
+
 	collection := loop.collection
 
 	// A script for-in over a struct binds its keys, which are strings: a
@@ -83,6 +87,35 @@ func (r *Resolver) loopElementD(call *parser.CallSite, pr *parser.ParseResult, b
 	}
 
 	return comp
+}
+
+// reboundInLoop reports whether the loop's body has always given name another
+// value by the time it gets to call: `for ( e in a ) { e = next(); e.go(); }`.
+func (r *Resolver) reboundInLoop(pr *parser.ParseResult, name string, loop loopSpan, call *parser.CallSite) bool {
+	use := int(call.StartByte)
+	if !call.HasSpan {
+		at, ok := lineOffset(pr.Content, int(call.Line))
+		if !ok {
+			return false
+		}
+
+		use = at
+	}
+
+	as := pr.Assignments()
+
+	for _, i := range slices.Backward(assignmentsNaming(pr, name)) {
+		a := &as[i]
+		if a.Line < loop.header {
+			break
+		}
+
+		if a.Operator == "=" && a.Value[1] <= use && assignsName(a, pr.Content, name) && r.lifeOf(pr, name, a.At, a.Value[1]).closes >= use {
+			return true
+		}
+	}
+
+	return false
 }
 
 // enclosingScope is the innermost function scope holding line.
@@ -585,6 +618,16 @@ func (r *Resolver) elementOfAt(expression string, header, start, beforeByte int,
 
 func (r *Resolver) localElementOf(name, self string, header, start, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int, leaf string) (string, bool) {
 	rhs, assignedLine, assignedAt, assignedEnd, ok := r.localAssignmentBefore(pr, name, start, header, beforeByte)
+
+	// A callback's parameter is not the variable of that name outside it.
+	if beforeByte > 0 {
+		for closure := range r.closuresHolding(pr, beforeByte) {
+			if lex.ContainsFold(closure.params, name) && (!ok || assignedAt < closure.from) {
+				return "", true
+			}
+		}
+	}
+
 	if !ok {
 		return "", false
 	}

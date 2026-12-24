@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -101,6 +102,12 @@ func (r *Resolver) callbackReturns(callback []parser.Token, header int, caller s
 			}
 		}
 
+		if !closureReadsKnown(params, body, expr, func(value []parser.Token, at int) string {
+			return r.argumentExprComponent(value, conv.Uint32(header+max(0, at-1)), caller, pr, baseDir, lookupCtx{depth: depth + 1})
+		}) {
+			return ""
+		}
+
 		comp := r.argumentExprComponent(expr, conv.Uint32(line), caller, pr, baseDir, lookupCtx{depth: depth + 1})
 		if strings.HasPrefix(comp, "$") {
 			return ""
@@ -137,6 +144,102 @@ func (r *Resolver) callbackReturns(callback []parser.Token, header int, caller s
 
 	// Named function reference: `list.map( makeOther )` or `list.map( this.makeOther )`.
 	return r.namedCallbackReturnComponent(cb, caller, pr, baseDir)
+}
+
+// closureReadsKnown reports whether what expr, returned by a callback, reads
+// can be typed by the code around the callback. Its own parameters cannot, and
+// neither can a variable its body gives a value typed calls unknown: the
+// enclosing function may have another variable of the same name.
+func closureReadsKnown(params []string, body, expr []parser.Token, typed func(value []parser.Token, line int) string) bool {
+	return closureValueKnown(params, body, expr, typed, map[string]bool{})
+}
+
+// closureValueKnown reads each variable once: seen holds those read or being
+// read, and one that is not known ends the search.
+func closureValueKnown(params []string, body, expr []parser.Token, typed func(value []parser.Token, line int) string, seen map[string]bool) bool {
+	expr = producerUnwrap(expr)
+	if len(expr) == 0 {
+		return false
+	}
+
+	// `new Total( x )` is a Total whatever x is.
+	if strings.EqualFold(expr[0].Value, "new") {
+		return true
+	}
+
+	for i, t := range expr {
+		// The value is what its first name leads to, or, in `a ? b : c` and
+		// `a ?: b`, what any does.
+		if i > 0 && !slices.ContainsFunc(expr, func(t parser.Token) bool { return t.Kind == parser.TokQuestion }) {
+			break
+		}
+
+		if t.Kind != parser.TokIdent || i > 0 && tokensDot(expr, i-1) {
+			continue
+		}
+
+		name := strings.ToLower(t.Value)
+		if name == "arguments" || lex.ContainsFold(params, name) {
+			return false
+		}
+
+		at := i
+		if name == "local" && i+2 < len(expr) && tokensDot(expr, i+1) {
+			at = i + 2
+			name = strings.ToLower(expr[at].Value)
+		}
+
+		// `held[ 1 ]` is an element of what the body gave held.
+		if at+1 < len(expr) && expr[at+1].Kind == parser.TokLBracket || seen[name] {
+			continue
+		}
+
+		seen[name] = true
+
+		if !closureWritesKnown(params, body, name, typed, seen) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func tokensDot(tokens []parser.Token, i int) bool {
+	return i < len(tokens) && tokens[i].Kind == parser.TokDot
+}
+
+// closureWritesKnown reports whether every value body gives name is known.
+func closureWritesKnown(params []string, body []parser.Token, name string, typed func(value []parser.Token, line int) string, seen map[string]bool) bool {
+	for i, t := range body {
+		if t.Kind != parser.TokIdent || !strings.EqualFold(t.Value, name) || i > 0 && tokensDot(body, i-1) && (i < 2 || !strings.EqualFold(body[i-2].Value, "local")) {
+			continue
+		}
+
+		if !isAssignedAt(body, i+1) {
+			// `var x;` and `for ( var x in found )` give it no value read here.
+			if i > 0 && isAnyWord(body[i-1], "var") {
+				return false
+			}
+
+			continue
+		}
+
+		end := skipSimpleStmt(body, i)
+		if body[i+1].Kind != parser.TokEquals || end <= i+2 {
+			return false
+		}
+
+		value := body[i+2 : end]
+		if value[len(value)-1].Kind == parser.TokSemicolon {
+			value = value[:len(value)-1]
+		}
+
+		if !closureValueKnown(params, body, value, typed, seen) || typed(value, int(t.Line)) == "" {
+			return false
+		}
+	}
+
+	return true
 }
 
 // unionOf is every component a and b name, each once, sorted and joined.

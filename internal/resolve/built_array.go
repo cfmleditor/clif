@@ -145,10 +145,8 @@ func (r *Resolver) changesParameter(fd *parser.FunctionDef) bool {
 // target is at `at` and value ends at end still holds only what it was built
 // with at use.
 func (r *Resolver) heldUntil(pr *parser.ParseResult, name string, at, end int, use byteSpan) bool {
-	key := "arrayLife\t" + strings.ToLower(name) + "\t" + strconv.Itoa(at)
-	life, _ := pr.Memo(key, func() any { return arrayLifeOf(pr, r.owner().fileTokens(pr), name, at, end) }).(*arrayLife)
-
-	if life == nil || use.to > life.closes {
+	life := r.lifeOf(pr, name, at, end)
+	if use.to > life.closes {
 		return false
 	}
 
@@ -175,6 +173,18 @@ func (r *Resolver) heldUntil(pr *parser.ParseResult, name string, at, end int, u
 	}
 
 	return true
+}
+
+// lifeOf is arrayLifeOf, read once per assignment.
+func (r *Resolver) lifeOf(pr *parser.ParseResult, name string, at, end int) *arrayLife {
+	key := "arrayLife\t" + strings.ToLower(name) + "\t" + strconv.Itoa(at)
+
+	life, _ := pr.Memo(key, func() any { return arrayLifeOf(pr, r.owner().fileTokens(pr), name, at, end) }).(*arrayLife)
+	if life == nil {
+		return &arrayLife{}
+	}
+
+	return life
 }
 
 // lifeScan walks the tokens after an assignment.

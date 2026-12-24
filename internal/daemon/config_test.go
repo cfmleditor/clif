@@ -352,3 +352,23 @@ func TestMappingsImplyTheConfigFolder(t *testing.T) {
 		t.Errorf("an explicit mapping of the folder's name must win, got %v", m)
 	}
 }
+
+// TestFindConfigReadsAByteOrderMark: Windows editors save one, encoding/json
+// refuses it, and the whole config was passed over without a word.
+func TestFindConfigReadsAByteOrderMark(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, "\ufeff"+`{"workspaceName":"marked"}`)
+
+	cfg, err := FindConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg == nil || cfg.Name != "marked" {
+		t.Fatalf("expected marked, got %+v", cfg)
+	}
+
+	if cfg.raw() == nil {
+		t.Error("the config's settings were not read")
+	}
+}

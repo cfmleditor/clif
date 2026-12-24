@@ -186,3 +186,22 @@ func TestNoInternalPackageCallsOSReadFile(t *testing.T) {
 		t.Fatalf("checked %d files; the walk is not reaching internal/", checked)
 	}
 }
+
+func TestReadRegularLeavesOutAByteOrderMark(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.cfc")
+	if err := os.WriteFile(path, []byte("\ufeffcomponent {}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if data, err := ReadRegular(path); err != nil || string(data) != "component {}" {
+		t.Errorf("ReadRegular = %q, %v", data, err)
+	}
+
+	if text, err := (OS{}).ReadFileString(path); err != nil || text != "component {}" {
+		t.Errorf("ReadFileString = %q, %v", text, err)
+	}
+
+	if data, err := ReadRegularRaw(path); err != nil || string(data) != "\ufeffcomponent {}" {
+		t.Errorf("ReadRegularRaw = %q, %v", data, err)
+	}
+}

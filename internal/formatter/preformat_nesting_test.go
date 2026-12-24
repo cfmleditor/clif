@@ -63,3 +63,30 @@ func TestSelfCloseConversionPreservesContent(t *testing.T) {
 		t.Errorf("void element not converted\ngot:\n%s", out)
 	}
 }
+
+// TestOnlyVoidElementsSelfClose: an element with no end tag here may have it in
+// another branch, or in the footer template. `<div class="wrap">` came back as
+// `<div class="wrap" />`, and so did <html>, <a> and <table>.
+func TestOnlyVoidElementsSelfClose(t *testing.T) {
+	for _, src := range []string{
+		"<cfoutput>\n<div class=\"wrap\">\n<table>\n<tr>\n#x#\n</cfoutput>\n",
+		"<cfif a>\n<div class=\"x\">\n<cfelse>\n<div class=\"y\">\n</cfif>\ntext\n</div>\n",
+		"<html lang=\"en\">\n<body>\n<ul>\n<li>one\n<li>two\n</ul>\n",
+	} {
+		out := format(t, src)
+		if strings.Contains(out, "/>") {
+			t.Errorf("an element that takes content was closed:\n%s", out)
+		}
+
+		if next := format(t, out); next != out {
+			t.Errorf("not idempotent\n--- first ---\n%s\n--- second ---\n%s", out, next)
+		}
+	}
+
+	out := format(t, "<div>\n<br>\n<IMG src=\"a.png\">\n<input name=\"b\">\n")
+	for _, want := range []string{"<br />", "<IMG src=\"a.png\" />", "<input name=\"b\" />"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%s missing:\n%s", want, out)
+		}
+	}
+}

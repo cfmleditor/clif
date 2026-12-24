@@ -1,6 +1,7 @@
 package vfs
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +30,24 @@ var ErrTooLarge = errors.New("file too large")
 // opening a FIFO for reading otherwise waits for a writer, and the check comes
 // from the opened file, so nothing can be swapped in between the check and the
 // read.
+//
+// A UTF-8 byte-order mark is left out. An editor does not count it, so a column
+// on line 1 was off by it, and a rename's edit in a file nobody had open landed
+// one character along; and encoding/json refuses it, which left a .clif.json
+// unread. Whoever writes back what it read wants [ReadRegularRaw].
 func ReadRegular(path string) ([]byte, error) {
+	data, err := ReadRegularRaw(path)
+
+	return TrimBOM(data), err
+}
+
+// TrimBOM is data without the UTF-8 byte-order mark it may start with.
+func TrimBOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+}
+
+// ReadRegularRaw is ReadRegular with the file's bytes as they are.
+func ReadRegularRaw(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|openFlags, 0) //nolint:gosec // the read every file goes through; callers choose the path
 	if err != nil {
 		return nil, err

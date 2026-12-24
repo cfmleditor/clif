@@ -294,3 +294,46 @@ b.cfm">`,
 		}
 	}
 }
+
+// TestWillRenameFilesInAFileWithAByteOrderMark: an editor's columns do not
+// count the mark, so an edit that did replaced one character too far along.
+func TestWillRenameFilesInAFileWithAByteOrderMark(t *testing.T) {
+	const src = `component extends="models.User" {}`
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "models"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	oldCFC := filepath.Join(dir, "models", "User.cfc")
+	kid := filepath.Join(dir, "Kid.cfc")
+
+	for path, text := range map[string]string{oldCFC: "component {}", kid: "\ufeff" + src} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := newTestServer()
+	s.WorkspaceFolders = []string{dir}
+
+	s.clientDocChanges = false
+
+	res, err := s.handleWillRenameFiles(context.Background(), mustMarshal(protocol.RenameFilesParams{Files: []protocol.FileRename{{
+		OldURI: string(cfpath.ToURI(oldCFC)), NewURI: string(cfpath.ToURI(filepath.Join(dir, "models", "Account.cfc"))),
+	}}}))
+
+	edit, ok := res.(*protocol.WorkspaceEdit)
+	if err != nil || !ok || edit == nil {
+		t.Fatalf("handleWillRenameFiles = %#v, %v", res, err)
+	}
+
+	edits := edit.Changes[cfpath.ToURI(kid)]
+	if len(edits) != 1 {
+		t.Fatalf("got %d edits, want 1", len(edits))
+	}
+
+	if got := src[edits[0].Range.Start.Character:edits[0].Range.End.Character]; got != "models.User" {
+		t.Errorf("the edit replaces %q, want models.User", got)
+	}
+}

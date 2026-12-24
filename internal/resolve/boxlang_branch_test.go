@@ -93,6 +93,9 @@ func TestBoxLangAssertion(t *testing.T) {
 		want     bool
 	}{
 		{"", "", true},
+		// As a formatter writes it.
+		{"){fail(arguments.message)}}", "){fail(arguments.message);}}", true},
+		{`"Range")){fail(arguments.message)}`, `"Range")){fail(arguments.message);}`, true},
 		{"TestBox.AssertionFailed", "Other", false},
 		{"arguments.actual.clamp(1)", "arguments.actual=other;arguments.actual.clamp(1)", false},
 	} {

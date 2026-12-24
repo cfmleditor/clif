@@ -195,7 +195,12 @@ func (r *Resolver) keyedReceiverElement(variable string, line uint32, caller str
 	stem := keyedReceiverStem(variable)
 
 	if stem != "" {
-		elem = r.elementOf(stem, int(line), 0, caller, pr, baseDir, ctx.depth+1, ctx.leaf)
+		beforeByte := 0
+		if ctx.call != nil && ctx.call.HasSpan {
+			beforeByte = int(ctx.call.StartByte)
+		}
+
+		elem = r.elementOfAt(stem, int(line), 0, beforeByte, caller, pr, baseDir, ctx.depth+1, ctx.leaf)
 
 		if elem != "" && strings.HasPrefix(elem, "$") && !strings.HasPrefix(elem, familyPrefix) {
 			tr.addf("%q's keyed element read %q names reads against a dynamic element — no answer of its own", variable, stem)
