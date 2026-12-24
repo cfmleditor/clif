@@ -575,7 +575,7 @@ func formatOneFile(path string, opts *formatter.Options, write bool, links symli
 // formatter made of it. clif format writes or prints the result; clif check
 // compares the two.
 func formatFile(path string, opts *formatter.Options) (content, out []byte, err error) {
-	content, err = vfs.ReadRegular(path)
+	content, err = vfs.ReadRegularRaw(path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -651,7 +651,7 @@ func writeFileInPlace(path string, original, out []byte, links symlinkRule) erro
 
 	// Re-read rather than trusting the content from before Format ran: a write
 	// landing on top of an edit made in the meantime would discard it silently.
-	current, err := vfs.ReadRegular(target)
+	current, err := vfs.ReadRegularRaw(target)
 	if err != nil {
 		return fmt.Errorf("re-reading file before overwrite: %w", err)
 	}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // git runs git in repo and returns its stdout, or an error carrying its stderr.
@@ -100,7 +102,9 @@ func gitStagedContent(repo, path string) ([]byte, error) {
 		return nil, err
 	}
 
-	return git(repo, "show", ":"+filepath.ToSlash(rel))
+	data, err := git(repo, "show", ":"+filepath.ToSlash(rel))
+
+	return vfs.TrimBOM(data), err
 }
 
 // gitAddedLines are the lines each file gains or changes, by absolute path and

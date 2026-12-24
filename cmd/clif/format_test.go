@@ -375,3 +375,18 @@ func TestFormatOptionsForAllowNonWhitespace(t *testing.T) {
 		t.Error("--allow-non-whitespace did not disable the guard")
 	}
 }
+
+// TestFormatOneFileKeepsAByteOrderMark: every other read leaves the mark out.
+func TestFormatOneFileKeepsAByteOrderMark(t *testing.T) {
+	src := "\ufeffcomponent {\n        function a() {\n                return 1;\n        }\n}\n"
+	path := writeTemp(t, "marked.cfc", src)
+
+	if err := formatOneFile(path, new(cliOpts()), true, symlinkRule{}); err != nil {
+		t.Fatalf("formatOneFile: %v", err)
+	}
+
+	after, _ := os.ReadFile(path)
+	if string(after) == src || !strings.HasPrefix(string(after), "\ufeffcomponent") {
+		t.Errorf("want it reindented, its mark kept, got %q", after)
+	}
+}

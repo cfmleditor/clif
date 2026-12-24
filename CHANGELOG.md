@@ -23,6 +23,10 @@
 - **A callback's own names are no longer mixed up with the function's around it.** What a `map()` or `reduce()` callback returned, or an array read inside a callback, was typed from an outer variable that happened to share the name. A loop variable given another value before the call is no longer taken for the loop's element either.
 - **The formatter leaves an opening tag open.** One whose closing tag is in another branch or template, as in a header file's `<div class="wrap">` or `<html>`, was rewritten as `<div class="wrap" />`. Only tags that never have content, such as `<br>` and `<img>`, are now self-closed.
 - **A stray accented character no longer costs a file its scan.** One outside a string, in a value written over several lines, made `clif unresolved` give up on the whole file and editor requests in it fail.
+- **Files that start with a byte-order mark**, as some Windows editors save them:
+  - Renaming a component's file no longer edits one character too far along on the first line of a file that wasn't open.
+  - A `.clif.json` with one is read. It was silently ignored.
+  - Lint findings on the first line give the right column.
 
 ## [0.9.10]
 

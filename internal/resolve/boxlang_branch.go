@@ -110,7 +110,7 @@ func (r *Resolver) boxLangAssertion(pr *parser.ParseResult, c *parser.CallSite) 
 		return false
 	}
 
-	body := wheelsTokens(pr.Content[start:c.StartByte])
+	body := withoutOptionalSemicolons(wheelsTokens(pr.Content[start:c.StartByte]))
 
 	name := strings.TrimPrefix(strings.ToLower(c.Variable), "arguments.")
 	if len(writesTo(onLines(pr.Assignments(), scope.Start, int(c.Line)), name, writeRule{compound: true, scopes: []string{"arguments"}})) != 0 {
@@ -119,10 +119,17 @@ func (r *Resolver) boxLangAssertion(pr *parser.ParseResult, c *parser.CallSite) 
 
 	switch strings.ToLower(c.FuncName) {
 	case "union", "intersection", "difference", "symmetricdifference":
-		return strings.Contains(methods["isthisaset"].body, wheelsTokens(`return isInstanceOf(arguments.target,"BoxSet")`)) && strings.Contains(methods["isaset"].body, wheelsTokens("if(!isThisASet(arguments.actual)){fail(arguments.message)}")) && strings.Contains(body, wheelsTokens("isASet("+c.Variable+",arguments.message)"))
+		return strings.Contains(methods["isthisaset"].body, wheelsTokens(`return isInstanceOf(arguments.target,"BoxSet")`)) && strings.Contains(withoutOptionalSemicolons(methods["isaset"].body), wheelsTokens("if(!isThisASet(arguments.actual)){fail(arguments.message)}")) && strings.Contains(body, wheelsTokens("isASet("+c.Variable+",arguments.message)"))
 	case "hasto", "getto", "clamp":
 		return strings.Contains(body, wheelsTokens(`if(!isInstanceOf(arguments.actual,"Range")||!isInstanceOf(arguments.expected,"Range")){fail(arguments.message)}`)) || strings.Contains(body, wheelsTokens(`if(!isInstanceOf(`+c.Variable+`,"Range")){fail(arguments.message)}`))
 	}
 
 	return false
+}
+
+// withoutOptionalSemicolons is tokens, as wheelsTokens writes them, without the
+// `;` CFScript allows but does not need before a `}`. TestBox leaves it out and
+// a formatter writes it.
+func withoutOptionalSemicolons(tokens string) string {
+	return strings.ReplaceAll(tokens, "\t;\t}", "\t}")
 }
