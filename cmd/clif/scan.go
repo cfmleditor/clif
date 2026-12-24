@@ -15,6 +15,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/language"
 	"github.com/cfmleditor/clif/internal/lex"
+	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -179,7 +180,10 @@ func scanFiles(files []string, stderr io.Writer) []scanError {
 						continue
 					}
 
-					perFile[idx] = parseErrors(f, content)
+					if r := cflog.Guard(nil, "parse scan panic", func() { perFile[idx] = parseErrors(f, content) }, cflog.String("file", f)); r != nil {
+						// Not a clean file: nothing was checked.
+						perFile[idx] = []scanError{{file: f, lang: "cfml", line: 1, col: 1, message: fmt.Sprintf("not parsed: internal error: %v", r)}}
+					}
 				}
 			}()
 		}

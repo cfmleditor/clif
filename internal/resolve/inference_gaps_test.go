@@ -4,7 +4,7 @@ import "testing"
 
 func inferenceGapComponents(page string) map[string]string {
 	return map[string]string{
-		"Other.cfc":   `component { function ok(){} }`,
+		"Other.cfc":   `component { function ok(){} Product function next( n ){ return new Product(); } }`,
 		"Product.cfc": `component { function prod(){} }`,
 		"CustomCollection.cfc": `component {
 			Product function map( fn ) { return new Product(); }
@@ -264,6 +264,8 @@ func TestReduceReturnComponentInference(t *testing.T) {
 	const (
 		notOther   = "method 'missing' not found in Other"
 		notProduct = "method 'missing' not found in Product"
+		notEither  = "method 'missing' not found in Other|Product"
+		unknown    = "variable 'res' has no component ref"
 	)
 
 	for name, tc := range map[string]struct {
@@ -306,6 +308,36 @@ func TestReduceReturnComponentInference(t *testing.T) {
 			`var c = new CustomCollection(); var res = c.reduce( function( acc, item ){ return acc; }, new Other() ); res.prod(); res.ok();`,
 			map[string]string{"res.prod": "", "res.ok": "method 'ok' not found in Product"},
 		},
+		// The callback's result replaces the initial value, so a call only that
+		// result has is not missing.
+		"callback returns another component": {
+			`var res = list.reduce( function( acc, item ){ return new Product(); }, new Other() ); res.prod(); res.ok(); res.missing();`,
+			map[string]string{"res.prod": "", "res.ok": "", "res.missing": notEither},
+		},
+		"arrow callback returns another component": {
+			`var res = arrayReduce( list, ( acc, item ) => new Product( acc ), new Other() ); res.prod(); res.missing();`,
+			map[string]string{"res.prod": "", "res.missing": notEither},
+		},
+		"callback returns an unknown value": {
+			`var res = list.reduce( function( acc, item ){ return item; }, new Other() ); res.prod();`,
+			map[string]string{"res.prod": unknown},
+		},
+		"callback returns either parameter": {
+			`var res = list.reduce( function( acc, item ){ if ( item.x ) { return item; } return acc; }, new Other() ); res.prod();`,
+			map[string]string{"res.prod": unknown},
+		},
+		"callback reassigns the accumulator": {
+			`var res = list.reduce( function( acc, item ){ acc = item; return acc; }, new Other() ); res.prod();`,
+			map[string]string{"res.prod": unknown},
+		},
+		"callback returns a method on the accumulator": {
+			`var res = list.reduce( function( acc, item ){ return acc.next( item ); }, new Other() ); res.prod(); res.missing();`,
+			map[string]string{"res.prod": "", "res.missing": notEither},
+		},
+		"named callback": {
+			`var res = list.reduce( makeProduct, new Other() ); res.prod(); res.missing();`,
+			map[string]string{"res.prod": "", "res.missing": notEither},
+		},
 		"reduce without initial value stays unknown": {
 			`var res = list.reduce( function( acc, item ){ return acc; } ); res.ok();`,
 			map[string]string{"res.ok": "variable 'res' has no component ref"},
@@ -313,7 +345,7 @@ func TestReduceReturnComponentInference(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeFiles(t, dir, inferenceGapComponents("component {\n\tfunction run( list ) {\n\t\t"+tc.body+"\n\t}\n}"))
+			writeFiles(t, dir, inferenceGapComponents("component {\n\tProduct function makeProduct( acc, item ) { return new Product(); }\n\tfunction run( list ) {\n\t\t"+tc.body+"\n\t}\n}"))
 			expectReasons(t, reasonsIn(t, dir, "Page.cfc"), tc.want)
 		})
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -253,7 +254,15 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, ownedBytes bool, 
 					continue
 				}
 
-				rc, err := rcCache.forFile(file)
+				var (
+					rc  *RCConfig
+					err error
+				)
+
+				if r := recovering("lint configuration panic", file, func() { rc, err = rcCache.forFile(file) }); r != nil {
+					err = fmt.Errorf("reading the lint configuration for %s: internal error: %v", file, r)
+				}
+
 				if err != nil {
 					fail(err)
 

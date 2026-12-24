@@ -185,3 +185,20 @@ func TestCallHonoursItsContext(t *testing.T) {
 		t.Fatal("want a deadline error")
 	}
 }
+
+func TestAPanickingEventCallbackKeepsTheRest(t *testing.T) {
+	var got []string
+
+	c := &Client{evQ: []Event{{Name: "bad"}, {Name: "good"}}, onEvent: func(e Event) {
+		if e.Name == "bad" {
+			panic("boom")
+		}
+
+		got = append(got, e.Name)
+	}}
+	c.drain()
+
+	if len(got) != 1 || got[0] != "good" {
+		t.Errorf("delivered %v, want [good]", got)
+	}
+}

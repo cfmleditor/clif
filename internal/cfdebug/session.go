@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/cfmleditor/clif/internal/jdwp"
+	cflog "github.com/cfmleditor/clif/internal/log"
 )
 
 // ThreadID identifies a server thread (a ColdFusion request thread, usually).
@@ -294,8 +295,10 @@ func (s *Session) watchClasses(ctx context.Context) error {
 	for range attachWorkers {
 		wg.Go(func() {
 			for c := range work {
-				s.class(c.ID, c.Signature)
-				s.registerCFClass(c.ID)
+				cflog.Guard(nil, "debugger class panic", func() {
+					s.class(c.ID, c.Signature)
+					s.registerCFClass(c.ID)
+				}, cflog.String("class", c.Signature))
 			}
 		})
 	}
@@ -409,7 +412,7 @@ func (s *Session) drainEvents() {
 		}
 
 		for i := range q {
-			s.opts.OnEvent(q[i])
+			cflog.Guard(nil, "debugger event callback panic", func() { s.opts.OnEvent(q[i]) })
 		}
 	}
 }

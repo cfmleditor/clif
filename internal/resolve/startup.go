@@ -187,8 +187,8 @@ func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSi
 			}
 		}
 
-		if ret := r.reduceInitialComponent(args, 2, call.Line, beforeByte, call.Caller, pr, baseDir, 0); ret != "" {
-			tr.addf("%q returns %q from its initial value", first, ret)
+		if ret := r.reduceResult(args, 2, call.Line, beforeByte, call.Caller, pr, baseDir, 0); ret != "" {
+			tr.addf("%q returns %q: its initial value or what its callback returns", first, ret)
 
 			rest := *call
 			rest.Chain = call.Chain[1:]

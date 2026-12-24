@@ -75,46 +75,83 @@ func (r *Resolver) isKnownStructReceiver(receiver string, header int, caller str
 // Returns "" when any return path is unknown, primitive, or missing.
 func (r *Resolver) mapCallbackElement(args string, callbackIndex int, header int, caller string, pr *parser.ParseResult, baseDir string, depth int) string {
 	pieces := producerSplit(producerTokens(args))
-	if callbackIndex >= len(pieces) || len(pieces[callbackIndex]) == 0 {
+	if callbackIndex >= len(pieces) {
 		return ""
 	}
 
-	cb := producerUnwrap(pieces[callbackIndex])
+	return r.callbackReturns(pieces[callbackIndex], header, caller, pr, baseDir, depth, nil)
+}
+
+// stepTyper types an expression a callback returns from the callback's own
+// parameters, and reports whether it is the one to answer for expr.
+type stepTyper func(params []string, body, expr []parser.Token) (string, bool)
+
+// callbackReturns is the component every path of the callback returns, or "".
+// own, when not nil, is asked for each returned expression first.
+func (r *Resolver) callbackReturns(callback []parser.Token, header int, caller string, pr *parser.ParseResult, baseDir string, depth int, own stepTyper) string {
+	cb := producerUnwrap(callback)
 	if len(cb) == 0 {
 		return ""
 	}
 
-	// Arrow function: `( params ) => body` or `param => body`.
-	if arrow := findTopLevelArrow(cb); arrow >= 0 {
-		body := cb[arrow+2:]
-		if len(body) == 0 {
-			return ""
-		}
-
-		if body[0].Kind == parser.TokLBrace {
-			closeBrace := producerGroupEnd(body, 0, parser.TokLBrace, parser.TokRBrace)
-			if closeBrace != len(body)-1 {
-				return ""
+	typed := func(params []string, body, expr []parser.Token, line int) string {
+		if own != nil {
+			if comp, ok := own(params, body, producerUnwrap(expr)); ok {
+				return comp
 			}
-
-			return r.closureBodyReturnComponent(body[1:closeBrace], header, caller, pr, baseDir, depth)
 		}
 
-		comp := r.argumentExprComponent(body, conv.Uint32(header), caller, pr, baseDir, lookupCtx{depth: depth + 1})
-		if comp == "" || strings.HasPrefix(comp, "$") {
+		comp := r.argumentExprComponent(expr, conv.Uint32(line), caller, pr, baseDir, lookupCtx{depth: depth + 1})
+		if strings.HasPrefix(comp, "$") {
 			return ""
 		}
 
 		return comp
 	}
 
+	// Arrow function: `( params ) => body` or `param => body`.
+	if arrow := findTopLevelArrow(cb); arrow >= 0 {
+		body, params := cb[arrow+2:], paramNames(producerUnwrap(cb[:arrow]))
+		if len(body) == 0 {
+			return ""
+		}
+
+		if body[0].Kind != parser.TokLBrace {
+			return typed(params, body, body, header)
+		}
+
+		closeBrace := producerGroupEnd(body, 0, parser.TokLBrace, parser.TokRBrace)
+		if closeBrace != len(body)-1 {
+			return ""
+		}
+
+		body = body[1:closeBrace]
+
+		return closureBodyReturns(body, header, func(expr []parser.Token, line int) string { return typed(params, body, expr, line) })
+	}
+
 	// Inline function literal: `[returnType] function [name]( params ) { body }`.
-	if body, ok := inlineFunctionBody(cb); ok {
-		return r.closureBodyReturnComponent(body, header, caller, pr, baseDir, depth)
+	if params, body, ok := inlineFunction(cb); ok {
+		return closureBodyReturns(body, header, func(expr []parser.Token, line int) string { return typed(params, body, expr, line) })
 	}
 
 	// Named function reference: `list.map( makeOther )` or `list.map( this.makeOther )`.
 	return r.namedCallbackReturnComponent(cb, caller, pr, baseDir)
+}
+
+// unionOf is every component a and b name, each once, sorted and joined.
+func unionOf(a, b string) string {
+	var all []string
+
+	for alt := range strings.SplitSeq(a+"|"+b, "|") {
+		if alt != "" && !slices.ContainsFunc(all, func(held string) bool { return cfpath.SamePath(held, alt) }) {
+			all = append(all, alt)
+		}
+	}
+
+	slices.Sort(all)
+
+	return strings.Join(all, "|")
 }
 
 func findTopLevelArrow(tokens []parser.Token) int {
@@ -140,7 +177,8 @@ func findTopLevelArrow(tokens []parser.Token) int {
 	return -1
 }
 
-func inlineFunctionBody(tokens []parser.Token) ([]parser.Token, bool) {
+// inlineFunction is a function literal's parameter names and body.
+func inlineFunction(tokens []parser.Token) (params []string, body []parser.Token, ok bool) {
 	fnIdx := -1
 	if len(tokens) >= 4 && tokens[0].Kind == parser.TokIdent && strings.EqualFold(tokens[0].Value, "function") {
 		fnIdx = 0
@@ -149,7 +187,7 @@ func inlineFunctionBody(tokens []parser.Token) ([]parser.Token, bool) {
 	}
 
 	if fnIdx < 0 {
-		return nil, false
+		return nil, nil, false
 	}
 
 	pos := fnIdx + 1
@@ -158,33 +196,31 @@ func inlineFunctionBody(tokens []parser.Token) ([]parser.Token, bool) {
 	}
 
 	if pos >= len(tokens) || tokens[pos].Kind != parser.TokLParen {
-		return nil, false
+		return nil, nil, false
 	}
 
 	rparen := producerGroupEnd(tokens, pos, parser.TokLParen, parser.TokRParen)
 	if rparen < 0 || rparen+1 >= len(tokens) || tokens[rparen+1].Kind != parser.TokLBrace {
-		return nil, false
+		return nil, nil, false
 	}
 
 	rbrace := producerGroupEnd(tokens, rparen+1, parser.TokLBrace, parser.TokRBrace)
 	if rbrace != len(tokens)-1 {
-		return nil, false
+		return nil, nil, false
 	}
 
-	return tokens[rparen+2 : rbrace], true
+	return paramNames(tokens[pos+1 : rparen]), tokens[rparen+2 : rbrace], true
 }
 
-// closureBodyReturnComponent collects every top-level return inside a closure
+// closureBodyReturns collects every top-level return inside a closure
 // body (skipping nested closure bodies) and verifies that all paths return a
 // concrete component and control cannot fall off the end without returning.
-func (r *Resolver) closureBodyReturnComponent(body []parser.Token, header int, caller string, pr *parser.ParseResult, baseDir string, depth int) string {
+func closureBodyReturns(body []parser.Token, header int, typed func(expr []parser.Token, line int) string) string {
 	if !scriptBlockExits(body) && !endsWithExitingIfElse(body) {
 		return ""
 	}
 
-	var elements []string
-
-	foundReturn := false
+	union := ""
 
 	for i := 0; i < len(body); i++ {
 		if body[i].Kind == parser.TokLBrace && closureBody(body, i) {
@@ -208,29 +244,15 @@ func (r *Resolver) closureBodyReturnComponent(body []parser.Token, header int, c
 			return ""
 		}
 
-		retLine := conv.Uint32(header + max(0, int(body[i].Line)-1))
-		comp := r.argumentExprComponent(expr, retLine, caller, pr, baseDir, lookupCtx{depth: depth + 1})
-
-		if comp == "" || strings.HasPrefix(comp, "$") {
+		comp := typed(expr, header+max(0, int(body[i].Line)-1))
+		if comp == "" {
 			return ""
 		}
 
-		foundReturn = true
-
-		for alt := range strings.SplitSeq(comp, "|") {
-			if !slices.ContainsFunc(elements, func(held string) bool { return cfpath.SamePath(held, alt) }) {
-				elements = append(elements, alt)
-			}
-		}
+		union = unionOf(union, comp)
 	}
 
-	if !foundReturn {
-		return ""
-	}
-
-	slices.Sort(elements)
-
-	return strings.Join(elements, "|")
+	return union
 }
 
 // endsWithExitingIfElse reports whether body ends in `if (...) { ... } else { ... }`

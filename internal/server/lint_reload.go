@@ -113,24 +113,29 @@ func (s *Server) reloadLintConfig(ctx context.Context, fileCfg *config.JSON) {
 
 	if len(toRelint) > 0 {
 		s.safeGo("relint", func() {
-			workers := min(len(toRelint), max(1, min(runtime.GOMAXPROCS(0), 4)))
-			sem := make(chan struct{}, workers)
-
-			var wg sync.WaitGroup
-
-			for _, u := range toRelint {
-				sem <- struct{}{}
-
-				wg.Go(func() {
-					defer func() { <-sem }()
-
-					s.runDiagnostics(ctx, u)
-				})
-			}
-
-			wg.Wait()
+			s.relint(toRelint, func(u uri.URI) { s.runDiagnostics(ctx, u) })
 		})
 	}
+}
+
+// relint runs scan for each of uris, a few at a time, and returns when all are
+// done. A panic in one costs that file its scan and no other.
+func (s *Server) relint(uris []uri.URI, scan func(uri.URI)) {
+	sem := make(chan struct{}, min(len(uris), runtime.GOMAXPROCS(0), 4))
+
+	var wg sync.WaitGroup
+
+	for _, u := range uris {
+		sem <- struct{}{}
+
+		wg.Go(func() {
+			defer func() { <-sem }()
+
+			s.recovering("relint", func() { scan(u) })
+		})
+	}
+
+	wg.Wait()
 }
 
 // warnIncludesShadow reports, once per .cflintrc, that the session's

@@ -269,6 +269,24 @@ func Recovered(l Logger, msg string, r any, kv ...any) {
 	}
 }
 
+// Guard runs fn, recording a panic in it with Recovered and returning the
+// panic's value, or nil when fn finished. A goroutine needs one of its own: no
+// recovery in the code that started it reaches it, and the panic ends the
+// process.
+func Guard(l Logger, msg string, fn func(), kv ...any) (panicked any) {
+	defer func() {
+		if r := recover(); r != nil {
+			Recovered(l, msg, r, kv...)
+
+			panicked = r
+		}
+	}()
+
+	fn()
+
+	return nil
+}
+
 // stringFields renders the string fields of kv as " key=value" pairs, for a
 // line that names the file a panic was recovered on.
 func stringFields(kv []any) string {

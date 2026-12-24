@@ -107,3 +107,22 @@ func TestIncludesShadowWarnedOncePerCFLintRC(t *testing.T) {
 		t.Errorf("lists now match, but warned about %v", srv.shadowWarned)
 	}
 }
+
+// A panic while one open file is linted again costs that file its scan, not
+// every editor its server.
+func TestRelintSurvivesAPanic(t *testing.T) {
+	uris := []uri.URI{uri.File("/a.cfc"), uri.File("/b.cfc"), uri.File("/c.cfc"), uri.File("/d.cfc"), uri.File("/e.cfc"), uri.File("/f.cfc")}
+	scanned := make(chan uri.URI, len(uris))
+
+	newTestServer().relint(uris, func(u uri.URI) {
+		if u == uris[0] {
+			panic("boom")
+		}
+
+		scanned <- u
+	})
+
+	if len(scanned) != len(uris)-1 {
+		t.Errorf("%d files were linted, want %d", len(scanned), len(uris)-1)
+	}
+}

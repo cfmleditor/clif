@@ -49,37 +49,6 @@ func (r *Resolver) arrayLiteralElement(expression string, header int, caller str
 	return strings.Join(elements, "|")
 }
 
-// arrayMutatedBetween reports whether content between fromByte and toByte
-// performs an in-place mutation on the array variable name (e.g. `name.append`,
-// `name[i] =`, or `arrayAppend(name, ...)`), which invalidates an element type
-// inferred from the array's initial literal.
-func arrayMutatedBetween(content, name string, fromByte, toByte int) bool {
-	if fromByte < 0 || toByte <= fromByte || toByte > len(content) || name == "" {
-		return false
-	}
-
-	tokens := allTokens(content[fromByte:toByte])
-	for i, t := range tokens {
-		if t.Kind != parser.TokIdent {
-			continue
-		}
-
-		if strings.EqualFold(t.Value, name) && (i == 0 || tokens[i-1].Kind != parser.TokDot) {
-			if isArrayMemberMutation(tokens, i) || isArrayIndexedWrite(tokens, i) {
-				return true
-			}
-		}
-
-		if isArrayMutatingBuiltin(t.Value) && i+2 < len(tokens) && tokens[i+1].Kind == parser.TokLParen && (i == 0 || tokens[i-1].Kind != parser.TokDot) {
-			if tokens[i+2].Kind == parser.TokIdent && strings.EqualFold(tokens[i+2].Value, name) {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
 func isArrayMemberMutation(tokens []parser.Token, nameIdx int) bool {
 	if nameIdx+3 >= len(tokens) || tokens[nameIdx+1].Kind != parser.TokDot || tokens[nameIdx+2].Kind != parser.TokIdent || tokens[nameIdx+3].Kind != parser.TokLParen {
 		return false

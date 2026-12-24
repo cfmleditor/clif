@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/codemap"
+	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/route"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -250,7 +251,15 @@ func scanRoutes(paths []string, quiet bool) routeScanResult {
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			res, unres, decl := scanFileRoutes(fsys, root, scanRoots, file, configs.For(file))
+			var (
+				res, unres []routeFinding
+				decl       []declarativeRouteFinding
+			)
+
+			cflog.Guard(nil, "route scan panic", func() {
+				res, unres, decl = scanFileRoutes(fsys, root, scanRoots, file, configs.For(file))
+			}, cflog.String("file", file))
+
 			if len(res) == 0 && len(unres) == 0 && len(decl) == 0 {
 				return
 			}

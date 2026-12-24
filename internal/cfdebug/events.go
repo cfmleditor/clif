@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"github.com/cfmleditor/clif/internal/jdwp"
+	cflog "github.com/cfmleditor/clif/internal/log"
 )
 
 func (s *Session) eventLoop() {
 	defer func() { _ = s.conn.Close() }()
 
-	prepCh := startEventWorker(s.handleClassPrepare)
-	stopCh := startEventWorker(s.handleStop)
+	prepCh := startEventWorker(func(es *jdwp.EventSet) { s.handled(es, s.handleClassPrepare) })
+	stopCh := startEventWorker(func(es *jdwp.EventSet) { s.handled(es, s.handleStop) })
 
 	defer close(prepCh)
 	defer close(stopCh)
@@ -54,6 +55,25 @@ func (s *Session) eventLoop() {
 	}
 
 	s.finish()
+}
+
+// handled runs handle on es. A panic in it is recorded and the thread let go:
+// the server suspended it for this event, and with nobody left to resume it the
+// request it is serving would hang. The connection and the session stay.
+func (s *Session) handled(es *jdwp.EventSet, handle func(*jdwp.EventSet)) {
+	if cflog.Guard(nil, "debugger event panic", func() { handle(es) }) == nil {
+		return
+	}
+
+	th := es.Events[0].Thread
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Not listed as stopped either: it is about to run.
+	s.dropStopped(th)
+	s.resume(es.SuspendPolicy, th)
+	s.emit(Event{Kind: EventMessage, Message: "clif failed on an event from the server and let the request go on (an internal error, recorded on stderr or in the crash log)."})
 }
 
 // startEventWorker runs fn sequentially on queued EventSets using an unbounded
@@ -839,7 +859,9 @@ func (s *Session) Pause(t ThreadID) error {
 
 	_ = s.conn.ResumeThread(th)
 
-	time.AfterFunc(pauseGrace, func() { s.pauseTimedOut(th) })
+	time.AfterFunc(pauseGrace, func() {
+		cflog.Guard(nil, "debugger pause panic", func() { s.pauseTimedOut(th) })
+	})
 
 	return nil
 }

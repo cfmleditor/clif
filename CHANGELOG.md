@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`clif mcp` stops on SIGTERM and SIGINT again.** Since 0.9.10 it ignored both while it waited for a request, so a client that signalled it without closing the pipe left it running. A second signal now ends it at once.
+- **CommandBox tasks stay recognised after a save.** Clearing the path caches also forgot which files `box.json` runs as tasks, so in the editor and over MCP every call a task makes on its base was reported from then on (14 of them in ColdBox).
+- **What `reduce()` returns includes what its callback returns.** It was typed by the initial value alone, so a method only the callback's result has was reported as missing. It is now either of the two, and unknown when the callback returns something that cannot be read.
+- **An array a function builds is typed only while its contents are known.** `a = [ new A() ]` still typed `a[ 1 ]` after a function appended to it, through another variable holding it, later in the same loop, or when it was replaced in only one branch, and calls on its elements were reported as missing from `A`.
+- **A panic while open files are linted again no longer ends the server.** It is logged, and only the file it happened in goes without its results.
+- **A panic in the debugger no longer ends `clif debug`, the editor's debug adapter or `clif mcp`.** A request that fails is answered with an error, and a web request stopped when it happened is let go rather than left hanging on the server. `clif scan`, `clif routes`, `clif mcp --watch` and the setup steps of the lint and unresolved scans recover the same way.
+
 ## [0.9.10]
 
 ### Performance
