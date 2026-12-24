@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **A method's case no longer decides whether a call is reported as unresolved.** On a variable clif cannot type, a call to a method only one component declares is accepted when its name is specific enough, which was judged by the capitals in the call: `x.scheduleWithFixedDelay()` was accepted and `x.schedulewithfixeddelay()` was reported.
 - **`clif format` works on files saved in Windows-1252.** An accented letter in an attribute's value, such as a page's `<meta content="...">`, was written back as an unknown character, so the file was refused, or with `whitespaceOnly` off the letter was lost.
 - **`clif format` keeps a file's line endings.** A file with Windows line endings was written back with LF on most lines and CRLF left inside comments and queries, and `clif check` with the `format` check reported every such file, formatted or not. A file with old Mac endings (CR alone) came out mixed too, or was refused.
 - **The unresolved report is the same every run.** A bare call to a function that an included template declares was reported or not depending on which file the scan happened to read first, when the component including the template is outside the indexed files. In Wheels one such call appeared in about one run of four, enough to fail `clif check` against a baseline now and then.
