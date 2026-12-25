@@ -82,7 +82,7 @@ func TestScanFilesParallelMatchesSequentialOrder(t *testing.T) {
 
 	var stderr bytes.Buffer
 
-	got := scanFiles(files, &stderr)
+	got, _ := scanFiles(files, &stderr)
 
 	var want []scanError
 

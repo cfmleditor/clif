@@ -13,6 +13,10 @@
 
 ### Fixed
 
+- **One file that can't be read no longer stops `clif lint`.** A link to nothing, or a file this user may not open, ended the run (and `clif check`'s lint) without a single finding. The rest are now linted, the file is named and the exit status is still 2; a known-issues report is still not written from part of the files.
+- **`clif scan` fails when it couldn't read a file.** It said so on stderr, then "No parse errors found" and exited 0, even when that was the only file it was given.
+- **`clif format` fails when its output can't be written.** `clif format a.cfc > b.cfc` on a full disk left part of a file and exited 0.
+- **A report that can't be written keeps the old one.** On a full disk `clif lint --write` and `--out`, `clif unresolved --write`, `clif suppressions --update-baseline` and the editor's exports had already emptied the committed file.
 - **A `.clif.json` that does not parse is reported, with the line and column.** It was ignored without a word. `clif check` then ran its default checks in place of the ones you configured, and could pass; it now exits 2, as does `clif lint`, and `clif format` refuses the file rather than format it in a style your project did not choose. Other commands print the problem and carry on.
 - **`clif lint` no longer passes when a `workspacePaths` folder does not exist.** With a typo in one it linted nothing and exited 0. It now lints what it can and exits 2, as `clif check` does, and writes no report.
 - **Mistakes in `.clif.json` are pointed out.** A setting or lint rule that doesn't exist, and a value a setting doesn't take, did nothing or the wrong thing without a word: a misspelt rule in `linting.includes` left lint with nothing to check, and `"scopeCase": "Upper"` wrote scopes in lower case. Commands now warn, and the editor logs it. A key starting with `$`, `_` or `//` is left for schemas and comments. `clif lint` and `clif check` warn about a `.cflintrc` too: an `includes` entry that is no rule or has no `code`, and a list called `include` or `exclude`.

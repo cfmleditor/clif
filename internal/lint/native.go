@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -141,7 +142,9 @@ func (n *NativeRunner) Registry() *Registry {
 
 // Lint runs native rules over files read from disk. Each is read by the worker
 // that lints it, and let go with it: read all first, a workspace's whole source
-// was held until the last file was done.
+// was held until the last file was done. One that cannot be read (a link to
+// nothing, a file gone since it was listed) does not stop the rest: they are
+// returned with a report.UnreadError.
 func (n *NativeRunner) Lint(ctx context.Context, files []string) (*report.Run, error) {
 	return n.lintAll(ctx, len(files), true,
 		func(i int) string { return files[i] },
@@ -230,6 +233,7 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, ownedBytes bool, 
 		wg           sync.WaitGroup
 		firstErr     error
 		pendingFiles []*pendingLintFile
+		unread       = map[int]error{}
 	)
 
 	fail := func(err error) {
@@ -276,9 +280,12 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, ownedBytes bool, 
 
 				raw, err := read(idx)
 				if err != nil {
-					fail(err)
+					mu.Lock()
 
-					return
+					unread[idx] = err
+					mu.Unlock()
+
+					continue
 				}
 
 				if notSource(raw) {
@@ -317,6 +324,15 @@ func (n *NativeRunner) lintAll(ctx context.Context, count int, ownedBytes bool, 
 	}
 
 	sortRunIssues(run.Issues)
+
+	if len(unread) > 0 {
+		errs := make([]error, 0, len(unread))
+		for _, idx := range slices.Sorted(maps.Keys(unread)) {
+			errs = append(errs, unread[idx])
+		}
+
+		return run, &report.UnreadError{Errs: errs}
+	}
 
 	return run, nil
 }
