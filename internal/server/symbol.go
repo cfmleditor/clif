@@ -23,7 +23,10 @@ import (
 // The symbol picker sends each prefix while the user types. Keep those broad,
 // transient one- and two-character responses bounded; once the query is
 // specific enough, return the complete match set again.
-const workspaceSymbolShortQueryLimit = 1000
+const (
+	workspaceSymbolShortQueryLimit = 1000
+	workspaceSymbolLongQueryLimit  = 5000
+)
 
 func (s *Server) handleDocumentSymbol(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.DocumentSymbolParams
@@ -326,17 +329,26 @@ func (s *Server) handleWorkspaceSymbol(_ context.Context, rawParams []byte) (any
 	var defs []*parser.FunctionDef
 
 	if len(query) < 3 {
-		selection := workspaceSymbolHeap{query: query}
+		selection := workspaceSymbolHeap{query: query, limit: workspaceSymbolShortQueryLimit}
 		if !s.index.VisitMatchingFunctionBatches(match, selection.visit) {
 			// Function definitions changed between batches. Retry from a full
 			// snapshot so the results still all come from one generation.
-			selection = workspaceSymbolHeap{query: query}
+			selection = workspaceSymbolHeap{query: query, limit: workspaceSymbolShortQueryLimit}
 			selection.visit(s.index.FunctionsMatching(match))
 		}
 
 		defs = selection.results()
 	} else {
-		defs = browsableWorkspaceSymbols(s.index.FunctionsMatching(match))
+		// Rank exact and prefix matches ahead of arbitrary substring matches
+		// (avoiding random Go map iteration order) and apply a high safety cap
+		// so very broad 3+ char queries on large monorepos stay bounded.
+		selection := workspaceSymbolHeap{query: query, limit: workspaceSymbolLongQueryLimit}
+		if !s.index.VisitMatchingFunctionBatches(match, selection.visit) {
+			selection = workspaceSymbolHeap{query: query, limit: workspaceSymbolLongQueryLimit}
+			selection.visit(s.index.FunctionsMatching(match))
+		}
+
+		defs = selection.sortedResults()
 	}
 
 	if s.workspaceSymbolDefer {
@@ -423,7 +435,16 @@ func compareWorkspaceSymbols(a, b *parser.FunctionDef, query string) int {
 type workspaceSymbolHeap struct {
 	defs   []*parser.FunctionDef
 	query  string
+	limit  int
 	capped bool
+}
+
+func (h *workspaceSymbolHeap) maxResults() int {
+	if h.limit > 0 {
+		return h.limit
+	}
+
+	return workspaceSymbolShortQueryLimit
 }
 
 func (h *workspaceSymbolHeap) Len() int { return len(h.defs) }
@@ -455,9 +476,10 @@ func (h *workspaceSymbolHeap) visit(defs []*parser.FunctionDef) {
 }
 
 func (h *workspaceSymbolHeap) consider(def *parser.FunctionDef) {
-	if len(h.defs) < workspaceSymbolShortQueryLimit {
+	limit := h.maxResults()
+	if len(h.defs) < limit {
 		if len(h.defs) == cap(h.defs) {
-			capacity := min(max(8, 2*len(h.defs)), workspaceSymbolShortQueryLimit)
+			capacity := min(max(8, 2*len(h.defs)), limit)
 			h.defs = append(make([]*parser.FunctionDef, 0, capacity), h.defs...)
 		}
 
@@ -483,6 +505,14 @@ func (h *workspaceSymbolHeap) results() []*parser.FunctionDef {
 			return compareWorkspaceSymbols(a, b, h.query)
 		})
 	}
+
+	return h.defs
+}
+
+func (h *workspaceSymbolHeap) sortedResults() []*parser.FunctionDef {
+	slices.SortFunc(h.defs, func(a, b *parser.FunctionDef) int {
+		return compareWorkspaceSymbols(a, b, h.query)
+	})
 
 	return h.defs
 }

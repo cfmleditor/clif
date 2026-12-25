@@ -213,6 +213,8 @@ type Server struct {
 	docVersions      map[uri.URI]int32               // the version the client last gave each open document
 	clientDocChanges bool                            // the client takes versioned document edits
 	lifecycleCache   map[uri.URI]lifecycleCached     // the lifecycle actions of an Application.cfc, by text
+	inheritedCache   map[uri.URI]inheritedCached     // cached inherited completion items per open document, by index generation
+	closed           atomic.Bool                     // set once Close begins so background indexing/linter init exits early
 	diagSendMu       sync.Mutex                      // orders a diagnostics store with its publish/enqueue
 	diagSender       diagSender                      // coalescing async push sender for active sessions
 	structure        map[uri.URI]*structureState     // the open documents' structure checks; see scheduleStructureDiagnostics
@@ -258,6 +260,7 @@ func (s *Server) stopBackgroundWork() {
 // scans, log sink, open-document buffers, caches, and resolver). Safe to call
 // repeatedly on shutdown, exit, or abrupt disconnect.
 func (s *Server) Close() {
+	s.closed.Store(true)
 	s.stopBackgroundWork()
 
 	s.mu.Lock()
@@ -278,10 +281,12 @@ func (s *Server) Close() {
 	clear(s.crOnlyDocs)
 	clear(s.docVersions)
 	clear(s.lifecycleCache)
+	clear(s.inheritedCache)
 	clear(s.changeCount)
 	clear(s.editedDocs)
 	clear(s.changeWindowStart)
 	clear(s.reparsePending)
+	s.linter = nil
 	s.routeScanKey = ""
 	s.routeScanRefs = nil
 	s.lastResolveKey = ""
@@ -367,6 +372,7 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		cacheTimers:              make(map[uri.URI]*time.Timer),
 		reindexTimers:            make(map[uri.URI]*time.Timer),
 		lifecycleCache:           make(map[uri.URI]lifecycleCached),
+		inheritedCache:           make(map[uri.URI]inheritedCached),
 		docVersions:              make(map[uri.URI]int32),
 		structure:                make(map[uri.URI]*structureState),
 		reparsePending:           make(map[uri.URI]bool),
@@ -491,7 +497,7 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 }
 
 func (s *Server) initLinter() {
-	if !s.Linting {
+	if !s.Linting || s.closed.Load() {
 		return
 	}
 
@@ -514,6 +520,10 @@ func (s *Server) initLinter() {
 		return
 	}
 
+	if s.closed.Load() {
+		return
+	}
+
 	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
 
 	// Asked for at each lint, not once: the session's resolver is dropped and
@@ -530,7 +540,9 @@ func (s *Server) initLinter() {
 	lint.AttachCFMLEngine(runner, s.CFMLEngine)
 
 	s.mu.Lock()
-	s.linter = runner
+	if !s.closed.Load() {
+		s.linter = runner
+	}
 	s.mu.Unlock()
 	s.log.Info("lint engine ready", cflog.String("engine", engineName))
 }
@@ -882,6 +894,10 @@ func (s *Server) invalidateResolver() {
 	// The route resolver closes over the index and the workspace roots too, so it
 	// goes stale on exactly the same events.
 	s.invalidateRoutes()
+
+	s.mu.Lock()
+	clear(s.inheritedCache)
+	s.mu.Unlock()
 
 	s.resolverMu.Lock()
 	s.resolver = nil

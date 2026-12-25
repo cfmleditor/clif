@@ -169,7 +169,7 @@ func (idx *Index) indexWhole(fileURI uri.URI, f ParsedFile, includes []string) {
 	}
 
 	idx.storeFileLocked(fileURI, fk, funcs, refs, f.Disk)
-	idx.setDiskStampLocked(fk, f.Stamp)
+	idx.setDiskStampLocked(fk, uri.URI(strings.Clone(string(fileURI))), f.Stamp)
 }
 
 // entityWasRead reports whether the index has read this file's ORM entity.
@@ -357,7 +357,7 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 	}
 
 	// A template read for its includes has a stamp and no functions.
-	maps.DeleteFunc(idx.diskStamps, func(key string, _ DiskStamp) bool { return remove(key) })
+	maps.DeleteFunc(idx.diskStamps, func(key string, _ diskStampEntry) bool { return remove(key) })
 
 	idx.sweepHierarchyLocked(remove)
 

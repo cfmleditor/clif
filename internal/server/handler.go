@@ -936,6 +936,7 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 
 	s.mu.Lock()
 	delete(s.lifecycleCache, docURI)
+	delete(s.inheritedCache, docURI)
 	delete(s.docVersions, docURI)
 	s.mu.Unlock()
 
@@ -1010,10 +1011,21 @@ func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error)
 	}
 
 	docURI := params.TextDocument.URI
-
-	s.invalidateSourceFile(fileuri.Path(docURI))
-
 	filePath := fileuri.Path(docURI)
+
+	// Saving aligns disk with the buffer, so closing without further edits does
+	// not need to re-read and re-parse the file in restoreFromDisk.
+	s.mu.Lock()
+	delete(s.editedDocs, docURI)
+	s.mu.Unlock()
+
+	if s.sharedIndex && cfpath.IsCFMLFile(filePath) {
+		if stamp := s.diskStamp(filePath); stamp != (index.DiskStamp{}) {
+			s.index.SetDiskStamp(docURI, stamp)
+		}
+	}
+
+	s.invalidateSourceFileOnSave(filePath)
 
 	// A saved file's known issues are anchored again, since an edit above one
 	// moves the line it is on.

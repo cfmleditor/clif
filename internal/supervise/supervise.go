@@ -770,13 +770,33 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 	}
 
 	if s.restarting {
-		s.queue = append(s.queue, msg)
+		if len(s.queue) < maxRestartQueue {
+			s.queue = append(s.queue, msg)
+
+			return nil, nil, false
+		}
+
+		// Queue is full while restarting: fail excess editor calls with
+		// ContentModified (removing them from editorPending) and drop excess
+		// notifications (stateful doc/config notifications are already tracked
+		// in s.docs and replayed separately).
+		if call, ok := msg.(*jsonrpc2.Call); ok {
+			delete(s.editorPending, call.ID())
+
+			reply := jsonrpc2.NewResponse(call.ID(), nil, jsonrpc2.NewError(contentModified, "language server restarting"))
+
+			return reply, s.opts.Editor, false
+		}
 
 		return nil, nil, false
 	}
 
 	return msg, s.stream, closeAfter
 }
+
+// maxRestartQueue bounds how many editor messages are buffered while the
+// supervisor waits for a restarted language server to initialize.
+const maxRestartQueue = 1024
 
 // track notes what a notification changes in the session, and says whether
 // the replay carries it.

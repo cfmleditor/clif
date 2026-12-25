@@ -157,11 +157,42 @@ func (s *Server) invalidateSourceFile(file string) {
 	}
 }
 
-// callerFileChanged tells the resolver, when one is built, that file changed
-// on disk, so the callers it searches when typing an argument are the file's
-// current ones (resolve.Resolver.CallerFileChanged). A resolver dropped
-// instead builds its caller index afresh.
-func (s *Server) callerFileChanged(file string) {
+// invalidateSourceFileOnSave invalidates caches for a saved file synchronously
+// on the LSP read loop, while dispatching CallerFileChanged asynchronously so a
+// save never stalls the read loop behind an in-flight PrepareCallerIndex build.
+func (s *Server) invalidateSourceFileOnSave(file string) {
+	if file == "" {
+		return
+	}
+
+	if !cfpath.IsCFMLFile(file) && !s.isMappingJSON(file) {
+		if r := s.peekResolver(); r != nil && r.DiscoveryReadsFile(file) {
+			s.invalidateNonSourceCaches(file)
+		}
+
+		return
+	}
+
+	r := s.getResolver()
+	if isApplicationFile(file) || s.isMappingJSON(file) || r.DiscoveryAffected(file) {
+		s.invalidateResolver()
+	} else {
+		r.InvalidatePaths()
+		s.invalidateRoutes()
+		s.recordCallerFile(file)
+		s.safeGo("callerFileChanged", func() {
+			if cur := s.peekResolver(); cur != nil {
+				cur.CallerFileChanged(file)
+			}
+		})
+	}
+
+	if cfpath.IsCFMLFile(file) || s.isMappingJSON(file) {
+		cfpath.InvalidateAppMappingsCache()
+	}
+}
+
+func (s *Server) recordCallerFile(file string) {
 	if !cfpath.IsCFMLFile(file) {
 		return
 	}
@@ -175,6 +206,18 @@ func (s *Server) callerFileChanged(file string) {
 		s.inferArgsFiles = append(slices.Clip(s.inferArgsFiles), file)
 	}
 	s.resolverMu.Unlock()
+}
+
+// callerFileChanged tells the resolver, when one is built, that file changed
+// on disk, so the callers it searches when typing an argument are the file's
+// current ones (resolve.Resolver.CallerFileChanged). A resolver dropped
+// instead builds its caller index afresh.
+func (s *Server) callerFileChanged(file string) {
+	if !cfpath.IsCFMLFile(file) {
+		return
+	}
+
+	s.recordCallerFile(file)
 
 	if r := s.peekResolver(); r != nil {
 		r.CallerFileChanged(file)
