@@ -10,7 +10,7 @@ public class cfindex2ecfm1234567 {
 
     public static void main(String[] args) throws Exception {
         cfindex2ecfm1234567 page = new cfindex2ecfm1234567();
-        for (int req = 1; ; req++) { page.runPage(req); Thread.sleep(50); }
+        System.in.read(); for (int req = 1; ; req++) { page.runPage(req); Thread.sleep(50); }
     }
 
     Object runPage(int req) { pageContext.begin(req); Map<String, Object> v = pageContext.SymTab_findBuiltinScope("VARIABLES");

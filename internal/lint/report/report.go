@@ -71,11 +71,22 @@ type Report struct {
 // known-issues file relative to that directory, its header naming the engine
 // that found them. It also returns how many issues fell under no target.
 func Reports(found map[string][]protocol.Diagnostic, targets []string, version, engine string) ([]Report, int) {
+	return reports(found, targets, version, engine, func(file string) string { return knownissues.DeepestTarget(file, targets) })
+}
+
+// WholeReport is Reports for one report that leaves nothing out, a file outside
+// target's directory being named from there ("../two/a.cfc"): what is printed
+// has nowhere else to say what it did not hold.
+func WholeReport(found map[string][]protocol.Diagnostic, target, version, engine string) ([]Report, int) {
+	return reports(found, []string{target}, version, engine, func(string) string { return target })
+}
+
+func reports(found map[string][]protocol.Diagnostic, targets []string, version, engine string, targetOf func(file string) string) ([]Report, int) {
 	rows := map[string][]knownissues.Row{}
 	left := 0
 
 	for file, diags := range found {
-		t := knownissues.DeepestTarget(file, targets)
+		t := targetOf(file)
 
 		rel, err := filepath.Rel(filepath.Dir(t), file)
 		if t == "" || err != nil {

@@ -81,6 +81,8 @@ func FindConfig(dir string) (*Config, error) {
 				continue
 			}
 
+			config.ReportProblems(p, data)
+
 			if raw.WorkspaceName == "" {
 				raw.WorkspaceName = filepath.Dir(p)
 			}

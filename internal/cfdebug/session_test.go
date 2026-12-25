@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -124,12 +125,31 @@ func rewriteUTF8(class []byte, from, to string) ([]byte, error) {
 func startServer(t *testing.T, classes string) <-chan string {
 	t.Helper()
 
+	addrs, serve := startHeldServer(t, classes)
+	serve()
+
+	return addrs
+}
+
+// startHeldServer is startServer, but the fixture serves no request until serve
+// is called. It resumes as soon as a debugger attaches, so on a slow machine
+// requests went by before a test had set its breakpoint, and one that names the
+// request it stops on failed.
+func startHeldServer(t *testing.T, classes string) (addresses <-chan string, serve func()) {
+	t.Helper()
+
 	cmd := exec.CommandContext(t.Context(), "java",
 		"-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:0",
 		"-cp", classes, "cfindex2ecfm1234567")
 	cmd.Stderr = os.Stderr
 
 	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The fixture waits for its input to end.
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +176,7 @@ func startServer(t *testing.T, classes string) <-chan string {
 		}
 	}()
 
-	return addrs
+	return addrs, sync.OnceFunc(func() { _ = stdin.Close() })
 }
 
 func nextAddr(t *testing.T, addrs <-chan string) string {
@@ -176,13 +196,17 @@ type harness struct {
 	t      *testing.T
 	s      *Session
 	events chan Event
+	// serve lets the fixture start on its requests. Waiting for an event calls
+	// it, so the breakpoints a test sets first see every request.
+	serve func()
 }
 
 func attach(t *testing.T) *harness {
 	t.Helper()
 
-	addr := nextAddr(t, startServer(t, compileFixture(t)))
-	h := &harness{t: t, events: make(chan Event, 256)}
+	addrs, serve := startHeldServer(t, compileFixture(t))
+	addr := nextAddr(t, addrs)
+	h := &harness{t: t, events: make(chan Event, 256), serve: serve}
 
 	s, err := Attach(t.Context(), addr, &Options{
 		OnEvent:  func(e Event) { h.events <- e },
@@ -200,6 +224,7 @@ func attach(t *testing.T) *harness {
 
 func (h *harness) waitStop() *Stop {
 	h.t.Helper()
+	h.serve()
 
 	deadline := time.After(30 * time.Second)
 
@@ -450,11 +475,11 @@ func TestDetachResumesTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := &harness{t: t, s: s, events: events}
+	h := &harness{t: t, s: s, events: events, serve: func() {}}
 	h.waitStop()
 	s.Detach()
 
-	again := &harness{t: t, events: make(chan Event, 64)}
+	again := &harness{t: t, events: make(chan Event, 64), serve: func() {}}
 
 	s2, err := Attach(t.Context(), nextAddr(t, addrs), &Options{OnEvent: func(e Event) { again.events <- e }})
 	if err != nil {

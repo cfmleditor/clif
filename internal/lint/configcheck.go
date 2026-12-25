@@ -32,6 +32,12 @@ const ConfigFile = ".cflintrc"
 // false. A broken file above that point is never read, so it is not an error
 // here either.
 func CheckConfigs(files []string) error {
+	return eachConfigDir(files, checkConfigIn)
+}
+
+// eachConfigDir calls visit once for each folder whose .cflintrc applies to one
+// of files, from the file's own upwards, until visit says to stop.
+func eachConfigDir(files []string, visit func(dir string) (stop bool, err error)) error {
 	checked := map[string]bool{}
 
 	for _, f := range files {
@@ -47,7 +53,7 @@ func CheckConfigs(files []string) error {
 
 			checked[dir] = true
 
-			stop, err := checkConfigIn(dir)
+			stop, err := visit(dir)
 			if err != nil {
 				return err
 			}

@@ -542,6 +542,8 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 		configPath = env.cfg.Path
 	}
 
+	warnLintConfig(env.cfg, engineName, lintOverrides, files)
+
 	for _, sh := range lint.ShadowedIncludes(files, lintOverrides.Includes, configPath) {
 		env.logf("warning: %s\n", sh)
 	}

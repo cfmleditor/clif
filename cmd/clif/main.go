@@ -809,4 +809,11 @@ func reportUntrustedConfigs() {
 			fmt.Fprintf(os.Stderr, "clif: ignoring %s: %s\n", path, reason)
 		}
 	})
+
+	// A config that is used, with something in it that does nothing.
+	config.ReportProblemsTo(func(path, problem string) {
+		if _, dup := seen.LoadOrStore(path+"\x00"+problem, true); !dup {
+			fmt.Fprintf(os.Stderr, "clif: warning: %s: %s\n", path, problem)
+		}
+	})
 }
