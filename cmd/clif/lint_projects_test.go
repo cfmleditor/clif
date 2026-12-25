@@ -106,6 +106,11 @@ func TestLintUsesEachProjectsOwnSettings(t *testing.T) {
 
 	slices.Sort(apart)
 
+	// Nor does naming a project inside another beside it list anything twice.
+	if got := lintedLines(t, dir, filepath.Join("all", "off", "nested"), "all"); !slices.Equal(got, apart) {
+		t.Errorf("a project named twice over: %v\napart: %v", got, apart)
+	}
+
 	if len(apart) != 6 {
 		t.Fatalf("each alone finds %v, want two of plain and nested, one of include and quiet", apart)
 	}
@@ -135,17 +140,21 @@ func TestLintUsesEachProjectsOwnSettings(t *testing.T) {
 	}
 }
 
-// Under a config that does not parse, a project's files were linted by another's
-// settings; the run cannot be trusted instead.
-func TestLintRefusesAProjectWhoseConfigDoesNotParse(t *testing.T) {
+// Under a config that cannot be used, a project's files were linted by another's
+// settings; the run cannot be trusted instead, and names the config.
+func TestLintRefusesAProjectWhoseConfigCannotBeUsed(t *testing.T) {
 	dir := t.TempDir()
 	writeLintProject(t, filepath.Join(dir, "good"), "{}")
-	writeLintProject(t, filepath.Join(dir, "bad"), `{"linting": `)
 
-	for _, args := range [][]string{{"lint", "-q", "good", "bad"}, {"lint", "-q", "."}, {"check", "-q", "good", "bad"}} {
-		out, code := runClif(t, dir, args...)
-		if code != 2 || !strings.Contains(out, filepath.Join("bad", ".clif.json")) {
-			t.Errorf("%v: exit %d\n%s", args, code, out)
+	// The last two parse, and ask for what lint cannot do.
+	for _, config := range []string{`{"linting": `, `{"linting": {"engine": "nope"}}`, `{"linting": {"excludeFiles": ["("]}}`} {
+		writeLintProject(t, filepath.Join(dir, "bad"), config)
+
+		for _, args := range [][]string{{"lint", "-q", "good", "bad"}, {"lint", "-q", "."}, {"check", "-q", "good", "bad"}} {
+			out, code := runClif(t, dir, args...)
+			if code != 2 || !strings.Contains(out, filepath.Join("bad", ".clif.json")) {
+				t.Errorf("%s: %v: exit %d\n%s", config, args, code, out)
+			}
 		}
 	}
 }

@@ -52,6 +52,11 @@ func lintProjects(used *daemon.Config, scanRoots, files []string) ([]lintProject
 					return nil, fmt.Errorf("the config says what lint reports, and one cannot be used: %w", err)
 				}
 
+				// Deleted since it was found, with nothing above it.
+				if cfg == nil {
+					cfg = used
+				}
+
 				of[path] = len(projects)
 				projects = append(projects, lintProject{cfg: cfg})
 			}
@@ -134,7 +139,11 @@ type lintRun struct {
 // lint lints each project by its own settings and returns the findings as one
 // run. sources, when not nil, holds the content to lint in place of the files'.
 func (r *lintRun) lint(projects []lintProject, sources []report.Source) (*report.Run, error) {
-	content := make(map[string]report.Source, len(sources))
+	var content map[string]report.Source
+	if sources != nil {
+		content = make(map[string]report.Source, len(sources))
+	}
+
 	for _, s := range sources {
 		content[s.Path] = s
 	}
@@ -147,29 +156,17 @@ func (r *lintRun) lint(projects []lintProject, sources []report.Source) (*report
 			continue
 		}
 
-		if i > 0 {
+		if i > 0 && p.cfg != nil {
 			r.logf("Using config: %s for %d of the files\n", p.cfg.Path, len(p.files))
 		}
 
-		runner, err := r.runner(p)
+		run, err := r.lintOne(p, content)
 		if err != nil {
-			return nil, err
-		}
-
-		var run *report.Run
-
-		if sources == nil {
-			run, err = runner.Lint(context.Background(), p.files)
-		} else {
-			own := make([]report.Source, 0, len(p.files))
-			for _, f := range p.files {
-				own = append(own, content[f])
+			// Which of several configs asks for what cannot be done.
+			if p.cfg != nil {
+				err = fmt.Errorf("linting by %s: %w", p.cfg.Path, err)
 			}
 
-			run, err = runner.LintContent(context.Background(), own)
-		}
-
-		if err != nil {
 			return nil, err
 		}
 
@@ -183,6 +180,25 @@ func (r *lintRun) lint(projects []lintProject, sources []report.Source) (*report
 	merged.Sort()
 
 	return merged, nil
+}
+
+// lintOne lints p's files, or, when content is not nil, what it holds for them.
+func (r *lintRun) lintOne(p *lintProject, content map[string]report.Source) (*report.Run, error) {
+	runner, err := r.runner(p)
+	if err != nil {
+		return nil, err
+	}
+
+	if content == nil {
+		return runner.Lint(context.Background(), p.files)
+	}
+
+	sources := make([]report.Source, 0, len(p.files))
+	for _, f := range p.files {
+		sources = append(sources, content[f])
+	}
+
+	return runner.LintContent(context.Background(), sources)
 }
 
 // runner is the engine p's settings ask for, with its warnings about them said.
