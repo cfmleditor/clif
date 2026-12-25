@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -282,9 +283,16 @@ func hookInstall(args []string) {
 		if err := os.WriteFile(path, []byte(script), 0o755); err != nil { //nolint:gosec // a hook must be executable
 			cflintFailf("could not write %s: %v\n", path, err)
 		}
+
+		// A file already there keeps its mode, and git ignores a hook that is
+		// not executable.
+		if err := os.Chmod(path, 0o755); err != nil { //nolint:gosec // a hook must be executable
+			cflintFailf("could not make %s executable: %v\n", path, err)
+		}
 	}
 
 	rel := hooksPath(repo, dir)
+	before := hooksDir(repo)
 
 	if prev := gitConfig(repo, "core.hooksPath"); prev != rel {
 		if _, err := git(repo, "config", "core.hooksPath", rel); err != nil {
@@ -294,10 +302,65 @@ func hookInstall(args []string) {
 		if prev != "" {
 			fmt.Fprintf(os.Stderr, "core.hooksPath was %s; this clone no longer runs the hooks there.\n", prev)
 		}
+
+		if lost := hooksOnlyIn(before, dir); len(lost) > 0 {
+			fmt.Fprintf(os.Stderr, "No longer run: %s. Copy them from %s to %s to keep them.\n", strings.Join(lost, ", "), before, rel)
+
+			if slices.Contains(lost, "pre-push") {
+				fmt.Fprintln(os.Stderr, "If this repository uses Git LFS, its pre-push hook is what uploads the files.")
+			}
+		}
 	}
 
 	fmt.Fprintf(os.Stderr, "Installed the clif pre-commit hook in %s and set core.hooksPath to it.\n", rel)
 	fmt.Fprintf(os.Stderr, "Commit %s so every clone has it. Git does not copy core.hooksPath, so each clone runs `clif hook install` once; `clif hook check` fails on one that has not.\n", rel)
+}
+
+// hooksDir is the directory git runs repo's hooks from.
+func hooksDir(repo string) string {
+	out, err := git(repo, "rev-parse", "--git-path", "hooks")
+	if err != nil {
+		cflintFailf("%v\n", err)
+	}
+
+	dir := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(repo, dir)
+	}
+
+	return dir
+}
+
+// hooksOnlyIn names the hooks git runs from the directory from that to has no
+// hook in place of. git's own samples end in .sample and run nothing.
+func hooksOnlyIn(from, to string) []string {
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return nil
+	}
+
+	var names []string
+
+	for _, e := range entries {
+		path := filepath.Join(from, e.Name())
+		if filepath.Ext(path) != "" || !executable(path) {
+			continue
+		}
+
+		if _, err := os.Stat(filepath.Join(to, e.Name())); err != nil {
+			names = append(names, e.Name())
+		}
+	}
+
+	return names
+}
+
+// executable reports whether git runs the hook at path. On Windows, which has
+// no executable bit, it runs any file.
+func executable(path string) bool {
+	info, err := os.Stat(path)
+
+	return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0)
 }
 
 // hooksPath is how core.hooksPath names dir: from the repository's root when it
@@ -370,19 +433,16 @@ func hookCheck(args []string) {
 
 	repo := hookRepo()
 
-	out, err := git(repo, "rev-parse", "--git-path", "hooks")
-	if err != nil {
-		cflintFailf("%v\n", err)
+	path := filepath.Join(hooksDir(repo), "pre-commit")
+
+	hook, err := vfs.ReadRegular(path)
+	if err == nil && !executable(path) {
+		fmt.Printf("%s is not executable, so git ignores it. Make it so (chmod +x), or install clif's with:\n  clif hook install\n", path)
+		os.Exit(exitCFLintFindings)
 	}
 
-	hooksDir := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(hooksDir) {
-		hooksDir = filepath.Join(repo, hooksDir)
-	}
-
-	hook, err := vfs.ReadRegular(filepath.Join(hooksDir, "pre-commit"))
 	if err == nil && runsClif(hook) {
-		fmt.Printf("ok: the pre-commit hook runs clif (%s)\n", filepath.Join(hooksDir, "pre-commit"))
+		fmt.Printf("ok: the pre-commit hook runs clif (%s)\n", path)
 
 		return
 	}

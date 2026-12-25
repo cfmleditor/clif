@@ -104,9 +104,10 @@ func gitPaths(repo string, out []byte) []string {
 }
 
 // gitStagedFiles are the files staged in repo, added, copied, modified or
-// renamed: a deleted file has nothing to lint.
+// renamed: a deleted file has nothing to lint, and neither has a submodule,
+// whatever its name ends in.
 func gitStagedFiles(repo string) ([]string, error) {
-	out, err := git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
+	out, err := git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--ignore-submodules=all", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -121,8 +122,13 @@ func gitChangedFiles(repo, ref string) ([]string, error) {
 		return nil, err
 	}
 
-	out, err := git(repo, "diff", "--name-only", "--diff-filter=ACMR", "-z", ref+"...HEAD")
+	out, err := git(repo, "diff", "--name-only", "--diff-filter=ACMR", "--ignore-submodules=all", "-z", ref+"...HEAD")
 	if err != nil {
+		// What a CI job that fetched one commit gets.
+		if strings.Contains(err.Error(), "no merge base") {
+			err = fmt.Errorf("%w; in a shallow clone, fetch more history (git fetch --unshallow, or fetch-depth: 0 for actions/checkout)", err)
+		}
+
 		return nil, err
 	}
 
@@ -156,8 +162,12 @@ func gitStagedContent(repo, path string) ([]byte, error) {
 // gitAddedLines are the lines each file gains or changes, by absolute path and
 // 1-based line: staged ones, or those since ref's merge base with HEAD. A
 // finding outside them was already there before the change.
+//
+// A .gitattributes can say -diff, or name a filter that shows a file as other
+// text: git then gives no lines, or another file's, and every finding was
+// dropped as untouched. --text and --no-textconv ask for the file's own.
 func gitAddedLines(repo string, staged bool, ref string) (map[string]map[int]bool, error) {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--diff-filter=ACMR"}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--diff-filter=ACMR"}
 	if staged {
 		args = append(args, "--cached")
 	} else {

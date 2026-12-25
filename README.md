@@ -1724,7 +1724,7 @@ clif cflint --format json src/                         # CFLint's own -json sche
 
 **A pre-commit hook.** `clif hook install` writes a `pre-commit` hook into
 `.githooks/`, at the repository's root, and points this clone's
-`core.hooksPath` at it. The hook runs `clif cflint --staged --strict`.
+`core.hooksPath` at it. The hook runs `clif lint --staged --strict`.
 
 ```sh
 clif hook install                                  # lint what is committed; every CFLint level fails
@@ -1740,9 +1740,10 @@ than leaving it silently unlinted. Some more behaviour:
 
 - **Without clif:** on a machine without clif, the hook stops the commit and
   says so.
-- **Skipping:** `SKIP=cflint` (or `PREK_SKIP=cflint`) skips it for one commit.
+- **Skipping:** `SKIP=lint` (or `PREK_SKIP=lint`) skips it for one commit.
 - **Other hooks:** install leaves a hook it didn't write alone, unless given
-  `--force`.
+  `--force`. Git runs hooks from one directory only, so install names any in
+  `.git/hooks` that stop running, for you to copy into `.githooks/`.
 - **The log:** `--log` appends one line per commit attempt,
   `TIMESTAMP | TICKET | HASH | PASS/FAIL | REPO | MESSAGE`. A `post-commit`
   hook fills in the hash and message, so a blocked commit keeps `--------`.
