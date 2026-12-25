@@ -188,8 +188,10 @@ func bestPerOp(fn func(*perfTimer)) (best, worst time.Duration) {
 // that is always red teaches people to stop reading it.
 //
 // 5x rather than the 3x claimed, because 3x costs sensitivity nobody has and
-// buys flakiness everyone pays for. The regressions a test like this can catch
-// at all are algorithmic — a lost memo, a regex recompiled per call, an
+// buys flakiness everyone pays for: `make release` runs this beside every
+// other package, and once the baselines recorded here were less than half the
+// real cost, which left 2x, three busy jobs failed it. The regressions a test
+// like this can catch at all are algorithmic — a lost memo, a regex recompiled per call, an
 // accidental O(n^2) — and those are an order of magnitude, not 20%; for 20%
 // there are the benchmarks beside it, which the perf job publishes every run.
 // Meanwhile 3x has only 1.5x left once a build is running in another terminal,
@@ -222,19 +224,19 @@ func TestParsePerformance(t *testing.T) {
 		maxPerOp time.Duration
 		fn       func(*perfTimer)
 	}{
-		// Baseline ~185µs.
-		{"Parse_ScriptCFC", 900 * time.Microsecond, func(*perfTimer) {
+		// Baseline ~460µs.
+		{"Parse_ScriptCFC", 2300 * time.Microsecond, func(*perfTimer) {
 			Parse("file:///bench.cfc", benchScriptCFC)
 		}},
-		// Baseline ~320µs.
-		{"Parse_TagCFC", 1600 * time.Microsecond, func(*perfTimer) {
+		// Baseline ~290µs.
+		{"Parse_TagCFC", 1450 * time.Microsecond, func(*perfTimer) {
 			Parse("file:///bench.cfc", benchTagCFC)
 		}},
-		// Baseline ~195µs. ApplyEdit consumes the result it edits — it rewrites
+		// Baseline ~430µs. ApplyEdit consumes the result it edits — it rewrites
 		// Content and shifts every scope after the edit — so each iteration
 		// needs a fresh one, and building it is setup rather than the thing
 		// being measured.
-		{"ApplyEdit_InFunc", time.Millisecond, func(tm *perfTimer) {
+		{"ApplyEdit_InFunc", 2150 * time.Microsecond, func(tm *perfTimer) {
 			tm.pause()
 
 			pr := Parse("file:///bench.cfc", benchScriptCFC)
@@ -243,10 +245,10 @@ func TestParsePerformance(t *testing.T) {
 
 			pr.ApplyEdit(4, 0, 4, 0, "\t\tvar z = 1;\n")
 		}},
-		// Baseline ~8µs. FuncVars memoizes per function, so the invalidation is
+		// Baseline ~24µs. FuncVars memoizes per function, so the invalidation is
 		// part of the operation: without it every iteration after the first is
 		// a map lookup and the case measures nothing.
-		{"FuncVars", 40 * time.Microsecond, func(tm *perfTimer) {
+		{"FuncVars", 120 * time.Microsecond, func(tm *perfTimer) {
 			tm.pause()
 
 			pr := Parse("file:///bench.cfc", benchScriptCFC)

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`clif lint` and `clif check` lint each file by its own project's settings.** One run went by one `.clif.json`, the one above the first path, so another project's `linting` settings had no effect in a run over both or over a folder above them. Each file now goes by the nearest one above it, as in `clif unresolved` and `clif format`, and so it does in the MCP lint tool. A `.clif.json` further down that sets no `linting` means the defaults for its files, not the settings of one above it. One that does not parse ends the run with exit 2.
+
 ### Performance
 
 - **Looking at an unchanged file again is as quick as the first time.** Once a large file had been read a second time, in the editor or over MCP, every lookup in it compared the whole text: a repeat scan of a 12,000-line component took three to four times as long as the first.
@@ -13,14 +17,9 @@
 - **`clif lint` no longer passes when a `workspacePaths` folder does not exist.** With a typo in one it linted nothing and exited 0. It now lints what it can and exits 2, as `clif check` does, and writes no report.
 - **Mistakes in `.clif.json` are pointed out.** A setting or lint rule that doesn't exist, and a value a setting doesn't take, did nothing or the wrong thing without a word: a misspelt rule in `linting.includes` left lint with nothing to check, and `"scopeCase": "Upper"` wrote scopes in lower case. Commands now warn, and the editor logs it. A key starting with `$`, `_` or `//` is left for schemas and comments. `clif lint` and `clif check` warn about a `.cflintrc` too: an `includes` entry that is no rule or has no `code`, and a list called `include` or `exclude`.
 - **`clif lint` prints every finding.** Linting two projects at once left the second one's out of the report, and in a project reached through a symlink `clif lint --staged`, which the pre-commit hook runs, blocked the commit without showing why. A file outside the first project's folder is now listed as `../two/page.cfm`.
-- **`clif lint` and `clif check` lint each file by its own project's settings.** One run went by one `.clif.json`, the one above the first path, so another project's `linting` settings had no effect in a run over both or over a folder above them. Each file now goes by the nearest one above it, as in `clif unresolved` and `clif format`, and so it does in the MCP lint tool. A `.clif.json` further down that sets no `linting` means the defaults for its files, not the settings of one above it. One that does not parse ends the run with exit 2.
 - **An `@CFLintIgnore` comment is no longer taken for a hint.** Suppressing any rule above a component or a function also silenced `COMPONENT_HINT_MISSING` or `FUNCTION_HINT_MISSING` there, and a `//` one between a real hint and its function had the hint reported missing. `ARG_HINT_MISSING_SCRIPT` no longer reads `@index` as describing an argument called `id`.
-- **`clif mcp` stops when it is told to.** It waited for the tool call it was running to finish, which with a client that no longer read the answer was never, and with a debugger `wait` up to two minutes. The call now gets one second.
-- **Saving a framework's config file in the editor takes effect again** in an editor that does not watch files, for files that are not CFML, such as a plugin's `config.xml`.
 - **Deleting `extends` or `implements` in the editor takes effect before saving.** The old base's functions were still offered as completions, and other features went on using it.
-- **Functions of a parent component created outside the editor are always offered.** A completion asked for while clif was taking in the new file could leave them out until something else changed.
 - **Paths that overlap are read once.** `clif lint app app/models` listed and counted every finding under `app/models` twice, and so did `clif check` with any of its checks.
-- **No edit is lost while a crashed server restarts.** With over 1,024 messages waiting, one could be dropped, and the server's copy of the file was no longer the editor's.
 - **A run on one folder or file finds components in the rest of the project.** With a `.clif.json` that names no `workspacePaths`, `clif lint`, `clif check` and `clif unresolved` looked components up from the folder given alone, so `extends="framework.one"` was an error on `clif lint site` and fine on `clif lint .`. They are now looked up from the config's folder too.
 - **A lint baseline covers what it was written from.** A finding quoting text of several lines was reported as new straight after the baseline was written, and so was a function or component already listed as too long or too complex whenever its size changed.
 - **A project named through a symlink is read.** Every command found no files in it, so `clif check` passed it, and the editor indexed nothing when the folder it opened was a link.
@@ -38,7 +37,7 @@
 - **An editor joining a project already open elsewhere sees files as they are now.** Since 0.9.10 it took the shared index as it stood, so files changed while nothing was watching them, after a branch switch say, kept their old functions. It now reads the files that changed, and forgets the ones deleted.
 - **Closing a file without saving forgets the edits.** Completion, workspace symbols and go-to-definition kept answering from the discarded text until the file was next written.
 - **A re-index asked for while another is running is no longer ignored.** It runs when that one finishes.
-- **`clif mcp` stops on SIGTERM and SIGINT again.** Since 0.9.10 it ignored both while it waited for a request, so a client that signalled it without closing the pipe left it running. A second signal now ends it at once.
+- **`clif mcp` stops on SIGTERM and SIGINT again.** Since 0.9.10 it ignored both while it waited for a request, so a client that signalled it without closing the pipe left it running. A tool call it is running gets one second to finish. A second signal ends it at once.
 - **CommandBox tasks stay recognised after a save.** Clearing the path caches also forgot which files `box.json` runs as tasks, so in the editor and over MCP every call a task makes on its base was reported from then on (14 of them in ColdBox).
 - **What `reduce()` returns includes what its callback returns.** It was typed by the initial value alone, so a method only the callback's result has was reported as missing. It is now either of the two, and unknown when the callback returns something that cannot be read.
 - **An array a function builds is typed only while its contents are known.** `a = [ new A() ]` still typed `a[ 1 ]` after a function appended to it, through another variable holding it, later in the same loop, or when it was replaced in only one branch, and calls on its elements were reported as missing from `A`.
