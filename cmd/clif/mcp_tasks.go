@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"go.lsp.dev/protocol"
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
 
@@ -273,24 +276,32 @@ func referencesResult(entries []refs.Entry, scanned int, target string, limit in
 
 // initMCPLintEngine builds the lint engine for the MCP lint tool, sharing the
 // live mcpWorkspace resolver when it governs the same config.
-func initMCPLintEngine(ws *mcpWorkspace, root string, abs []string) (lint.Engine, bool, error) {
+//
+// The rules read the whole project cfg is of, whatever paths were asked for:
+// the workspace under root, or the folder of a project within it.
+func initMCPLintEngine(ws *mcpWorkspace, root string, cfg *daemon.Config) (lint.Engine, bool, error) {
 	minSeverity := ""
 	engineName := ""
 
 	var (
 		lintOverrides lint.ConfigOverrides
 		resolved      *config.Resolved
-		cfg           *daemon.Config
 	)
 
 	wsRoots := []string{root}
 
-	if _, cfg = governingConfig(abs); cfg != nil {
+	if cfg != nil {
 		minSeverity = cfg.LintMinSeverity()
 		engineName = cfg.LintEngine()
 		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
 		resolved = cfg.Resolved()
-		wsRoots = report.ScanRoots([]string{root}, filepath.Dir(cfg.Path), cfg.WorkspaceFolders())
+
+		dir := filepath.Dir(cfg.Path)
+		if report.Within(dir, root) {
+			wsRoots = []string{dir}
+		}
+
+		wsRoots = report.ScanRoots(wsRoots, dir, cfg.WorkspaceFolders())
 	}
 
 	// Stderr: stdout is the protocol's.
@@ -336,9 +347,8 @@ func attachMCPLintWorkspace(r lint.Engine, env *explainEnv) {
 	}))
 }
 
-// configVersion names the config that governs paths, as it is on disk now.
-func configVersion(paths []string) string {
-	_, cfg := governingConfig(paths)
+// configVersion names cfg, as it is on disk now.
+func configVersion(cfg *daemon.Config) string {
 	if cfg == nil {
 		return ""
 	}
@@ -351,16 +361,39 @@ func configVersion(paths []string) string {
 	return fmt.Sprintf("%s %d %d", cfg.Path, info.ModTime().UnixNano(), info.Size())
 }
 
-// newMCPLinterWithWorkspace builds the lint tool. The runner is made on the
-// first call, since making it downloads CFLint when it is not cached, and a
-// server most sessions never ask to lint should not pay that at startup.
+// newMCPLinterWithWorkspace builds the lint tool, which lints each file by its
+// own project's settings, as clif lint does. A runner is made on the first call
+// that needs it, since making one can download CFLint, and a server most
+// sessions never ask to lint should not pay that at startup.
 func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
 	var (
-		mu       sync.Mutex
-		runner   lint.Engine
-		sharedWS bool
-		madeFor  string
+		mu sync.Mutex
+		// runner is the live workspace's project's, kept between calls: settings
+		// since edited need a new one (madeFor), and so does every other
+		// project, whose files are read outside the workspace.
+		runner  lint.Engine
+		madeFor string
 	)
+
+	engineFor := func(cfg *daemon.Config) (lint.Engine, error) {
+		made := configVersion(cfg)
+		if runner != nil && made == madeFor {
+			// Refresh the shared live workspace before linting so edited files
+			// on disk are reflected without rebuilding a separate index.
+			if env, _, wsErr := ws.get(); wsErr == nil && env != nil {
+				attachMCPLintWorkspace(runner, env)
+			}
+
+			return runner, nil
+		}
+
+		r, shared, err := initMCPLintEngine(ws, root, cfg)
+		if err == nil && shared {
+			runner, madeFor = r, made
+		}
+
+		return r, err
+	}
 
 	return func(paths []string, limit int) (any, error) {
 		abs, err := absPaths(root, paths)
@@ -371,31 +404,36 @@ func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
 		mu.Lock()
 		defer mu.Unlock()
 
-		// Another project's settings, settings since edited, and files read
-		// outside the live workspace all need a new runner.
-		if made := configVersion(abs); runner == nil || !sharedWS || made != madeFor {
-			r, shared, initErr := initMCPLintEngine(ws, root, abs)
-			if initErr != nil {
-				return nil, initErr
-			}
-
-			runner, sharedWS, madeFor = r, shared, made
-		} else {
-			// Refresh the shared live workspace before linting so edited files
-			// on disk are reflected without rebuilding a separate index.
-			if env, _, wsErr := ws.get(); wsErr == nil && env != nil {
-				attachMCPLintWorkspace(runner, env)
-			}
-		}
-
 		files := cfpath.CollectCFML(vfs.OS{}, abs)
 		if len(files) == 0 {
 			return nil, errors.New("no CFML files under the paths given")
 		}
 
-		found, err := runner.ScanFiles(context.Background(), files)
+		_, used := governingConfig(abs)
+
+		projects, err := lintProjects(used, abs, files)
 		if err != nil {
-			return nil, fmt.Errorf("cflint failed: %w", err)
+			return nil, err
+		}
+
+		found := map[string][]protocol.Diagnostic{}
+
+		for i := range projects {
+			if len(projects[i].files) == 0 {
+				continue
+			}
+
+			r, err := engineFor(projects[i].cfg)
+			if err != nil {
+				return nil, err
+			}
+
+			own, err := r.ScanFiles(context.Background(), projects[i].files)
+			if err != nil {
+				return nil, fmt.Errorf("lint failed: %w", err)
+			}
+
+			maps.Copy(found, own)
 		}
 
 		out := mcp.Limited("findings", report.Findings(found), limit)

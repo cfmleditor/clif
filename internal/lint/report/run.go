@@ -72,6 +72,18 @@ type Source struct {
 	Content []byte
 }
 
+// Add takes in the findings and totals of other, a run over other files. The
+// issues are in order again after a Sort.
+func (run *Run) Add(other *Run) {
+	if run.Version == "" {
+		run.Version = other.Version
+	}
+
+	run.Issues = append(run.Issues, other.Issues...)
+	run.TotalFiles += other.TotalFiles
+	run.TotalLines += other.TotalLines
+}
+
 // Sort orders the issues by file, line, column and rule. The processes of one
 // run finish in any order, so without it the same project gave a differently
 // ordered report each time.
