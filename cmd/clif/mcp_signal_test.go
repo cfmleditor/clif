@@ -57,3 +57,71 @@ func TestMCPServeReturnsAPanic(t *testing.T) {
 		t.Errorf("got %v, want an error naming the panic", err)
 	}
 }
+
+func TestMCPServeContextWaitIdleSynchronizesInFlightCall(t *testing.T) {
+	in, client := io.Pipe()
+	defer func() { _ = client.Close() }()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	srv := &mcp.Server{
+		LookupDocs: func(_, _, _ string, _ int) (any, error) {
+			close(started)
+			<-release
+
+			return map[string]any{"ok": true}, nil
+		},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() {
+		done <- serveUntil(ctx, func() error { return srv.ServeContext(ctx, in, io.Discard) })
+	}()
+
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_docs","arguments":{"query":"len"}}}` + "\n"
+	if _, err := io.WriteString(client, req); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tool handler never started")
+	}
+
+	// Signal cancels ctx while tool handler is still running.
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expected nil on context cancel, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serveUntil did not return after cancel")
+	}
+
+	waitDone := make(chan struct{})
+
+	go func() {
+		srv.WaitIdle()
+		close(waitDone)
+	}()
+
+	select {
+	case <-waitDone:
+		t.Fatal("WaitIdle returned while tool handler was still running")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+
+	select {
+	case <-waitDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitIdle did not return after tool handler finished")
+	}
+}

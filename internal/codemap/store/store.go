@@ -102,16 +102,24 @@ CREATE TABLE IF NOT EXISTS file_cache (
 
 // Open opens or creates a database at path.
 func Open(path string) (*Store, error) {
-	// Setting synchronous=NORMAL in the DSN ensures every pooled connection
-	// inherits it, and a single writer connection eliminates lock contention
-	// between concurrent cache flushes while minimizing open FDs and page caches.
-	db, err := open(path, "&_pragma=synchronous(NORMAL)")
+	// Setting synchronous=NORMAL and a bounded cache_size in the DSN ensures
+	// every pooled connection inherits them. On file-backed WAL databases,
+	// allowing up to 4 connections lets parallel codemap.Build Cache.Load
+	// workers read concurrently while Cache.writeMu serializes batched writes.
+	// In-memory databases stay on a single connection because SQLite allocates
+	// a separate :memory: database per connection.
+	db, err := open(path, "&_pragma=synchronous(NORMAL)&_pragma=cache_size(-8000)")
 	if err != nil {
 		return nil, err
 	}
 
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
+	if path == ":memory:" {
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+	} else {
+		db.SetMaxOpenConns(4)
+		db.SetMaxIdleConns(2)
+	}
 
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()

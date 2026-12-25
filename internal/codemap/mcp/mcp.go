@@ -18,11 +18,13 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/codemap/store"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -111,6 +113,11 @@ type Server struct {
 	CloseDebug    func()
 	SyncStatus    func() map[string]any
 	ConfigSummary func() (any, error)
+
+	// dispatchMu serializes request dispatch with graceful shutdown (WaitIdle),
+	// so closing Store/daemon/debug on a signal never races an active tool call.
+	dispatchMu sync.Mutex
+	stopped    bool
 }
 
 type request struct {
@@ -179,12 +186,29 @@ func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
 // response for it would see an unsolicited message with a null id and, depending
 // on the client, drop the connection.
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
+	return s.ServeContext(context.Background(), in, out)
+}
+
+// ServeContext reads requests until the input ends or ctx is cancelled. Once
+// ctx is cancelled, no further requests are dispatched even if a line arrives
+// after cancellation; callers should call WaitIdle before closing resources
+// shared with tool handlers.
+func (s *Server) ServeContext(ctx context.Context, in io.Reader, out io.Writer) error {
 	reader := bufio.NewReaderSize(in, 1<<20)
 	writer := bufio.NewWriter(out)
 	enc := json.NewEncoder(writer)
 
 	for {
 		line, err := readBoundedLine(reader, maxMCPLineBytes)
+
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return nil
+			default:
+			}
+		}
+
 		if errors.Is(err, errLineTooLong) {
 			resp := &response{
 				JSONRPC: "2.0", ID: json.RawMessage("null"),
@@ -198,7 +222,7 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 		}
 
 		if strings.TrimSpace(string(line)) != "" {
-			if writeErr := s.handleLine(line, enc, writer); writeErr != nil {
+			if writeErr := s.handleLineContext(ctx, line, enc, writer); writeErr != nil {
 				return writeErr
 			}
 		}
@@ -213,7 +237,35 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 	}
 }
 
+// WaitIdle stops further request dispatch and blocks until any in-flight
+// request completes. Pair with a cancelled ServeContext before closing Store,
+// daemon, or debug handles.
+func (s *Server) WaitIdle() {
+	s.dispatchMu.Lock()
+	s.stopped = true
+	s.dispatchMu.Unlock()
+}
+
 func (s *Server) handleLine(line []byte, enc *json.Encoder, writer *bufio.Writer) error {
+	return s.handleLineContext(context.Background(), line, enc, writer)
+}
+
+func (s *Server) handleLineContext(ctx context.Context, line []byte, enc *json.Encoder, writer *bufio.Writer) error {
+	s.dispatchMu.Lock()
+	defer s.dispatchMu.Unlock()
+
+	if s.stopped {
+		return nil
+	}
+
+	if ctx != nil {
+		select {
+		case <-ctx.Done():
+			return nil
+		default:
+		}
+	}
+
 	var req request
 
 	if err := json.Unmarshal(line, &req); err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -328,6 +329,14 @@ func finishGraph(f *graphFlags, m *codemap.Map, db *store.Store, cache *store.Ca
 // utility globs and then written with the flags as typed, so --hide-utility set
 // in config silently did nothing to the report.
 func buildGraph(f *graphFlags) (*codemap.Map, error) {
+	return buildGraphCtx(context.Background(), f)
+}
+
+func buildGraphCtx(ctx context.Context, f *graphFlags) (*codemap.Map, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	// One metadata and content cache for the whole run, shared by every
 	// resolver: NewBatchResolver wraps the file system it is given, so handing
 	// each config's resolver the bare one gave each a cache of its own, and a
@@ -355,6 +364,10 @@ func buildGraph(f *graphFlags) (*codemap.Map, error) {
 	files := cfpath.CollectCFML(fsys, scanRoots)
 	if len(files) == 0 {
 		return nil, fmt.Errorf("no CFML files found under %s", strings.Join(scanRoots, ", "))
+	}
+
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	configs := newConfigSet(fsys, shared, &fallback)
@@ -410,10 +423,14 @@ func buildGraph(f *graphFlags) (*codemap.Map, error) {
 		opts.Progress = graphProgress()
 	}
 
-	m := codemap.Build(&opts)
+	m := codemap.BuildContext(ctx, &opts)
 
 	if !f.quiet {
 		fmt.Fprintf(os.Stderr, "\n")
+	}
+
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 
 	if err := finishGraph(f, m, db, cache); err != nil {

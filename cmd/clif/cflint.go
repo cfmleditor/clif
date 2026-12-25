@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -277,6 +278,19 @@ func checkCFLintFlags(fl *cflintFlags) {
 	}
 }
 
+func findLintConfig(dir string) *daemon.Config {
+	cfg, err := daemon.FindConfig(dir)
+	if err != nil {
+		if _, ok := errors.AsType[*daemon.InvalidConfigError](err); !ok {
+			cflintFailf("reading config for %s: %v\n", dir, err)
+		}
+
+		cflintFailf("the config says what lint reports: fix it and run again\n")
+	}
+
+	return cfg
+}
+
 // cmdCFLint runs CFLint and writes the result: a known-issues report (to
 // stdout relative to the project's .clif.json, to one file with --out, or to
 // the files the editor's clif.exportCFLint writes with --write), or CFLint's
@@ -312,11 +326,7 @@ func cmdCFLint(args []string) {
 
 	var wsFolders []string
 
-	cfg, err := daemon.FindConfig(dir)
-	if err != nil {
-		cflintFailf("the config says what lint reports: fix it and run again\n")
-	}
-
+	cfg := findLintConfig(dir)
 	if cfg != nil {
 		configPath = cfg.Path
 		configDir = filepath.Dir(cfg.Path)

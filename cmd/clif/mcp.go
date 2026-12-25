@@ -334,10 +334,14 @@ func cmdMCP(args []string) {
 		defer srv.CloseDebug()
 	}
 
-	err := serveUntil(sigCtx, func() error { return srv.Serve(os.Stdin, os.Stdout) })
+	err := serveUntil(sigCtx, func() error { return srv.ServeContext(sigCtx, os.Stdin, os.Stdout) })
 
 	// What is left is the cleanup. A second signal ends the process if that hangs.
 	stopSignals()
+
+	// Wait for any in-flight tool call to finish before closing the DB, daemon
+	// socket, or debug session; once sigCtx is cancelled no new calls start.
+	srv.WaitIdle()
 
 	if err != nil {
 		// Drain any in-flight sync, detach any live debug session, close the

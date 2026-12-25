@@ -2,6 +2,7 @@ package codemap
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -202,6 +203,12 @@ const builderVersion = 1
 // workspace: holding a few thousand ExtractCalls parse trees at once is gigabytes,
 // and holding eight is nothing.
 func Build(opts *Options) *Map {
+	return BuildContext(context.Background(), opts)
+}
+
+// BuildContext is Build with cancellation support via ctx. When ctx is
+// cancelled, indexing and scanning stop early and return the partial map.
+func BuildContext(ctx context.Context, opts *Options) *Map {
 	defer resolve.BatchTextCaches()()
 
 	// A copy: the defaults below are filled into it, and must not reach the
@@ -225,6 +232,14 @@ func Build(opts *Options) *Map {
 		opts.ConfigFor = func(string) FileConfig { return single }
 	}
 
+	ctxDone := func() bool {
+		return ctx != nil && ctx.Err() != nil
+	}
+
+	if ctxDone() {
+		return &Map{Root: root, Level: LevelFunction}
+	}
+
 	// Before the index pass: indexing a file is what fills the caller index.
 	if opts.InferArgs {
 		defer inferArgsFrom(opts)()
@@ -233,6 +248,10 @@ func Build(opts *Options) *Map {
 	fingerprint := indexPass(opts)
 
 	m := &Map{Root: root, Level: LevelFunction, Fingerprint: fingerprint}
+	if ctxDone() {
+		return m
+	}
+
 	c := newCollector(m)
 
 	results := make(chan *FileGraph, opts.Workers*2)
@@ -244,6 +263,10 @@ func Build(opts *Options) *Map {
 	for range opts.Workers {
 		wg.Go(func() {
 			for f := range jobs {
+				if ctxDone() {
+					continue
+				}
+
 				results <- scanFileRecovered(opts, root, f, fingerprint)
 			}
 		})
@@ -253,7 +276,15 @@ func Build(opts *Options) *Map {
 		defer close(jobs)
 
 		for _, f := range opts.Files {
-			jobs <- f
+			if ctx != nil {
+				select {
+				case <-ctx.Done():
+					return
+				case jobs <- f:
+				}
+			} else {
+				jobs <- f
+			}
 		}
 	}()
 
@@ -283,10 +314,18 @@ func Build(opts *Options) *Map {
 		c.merge(r)
 	}
 
+	if ctxDone() {
+		return m
+	}
+
 	// The index holds everything the scan reached now, so the calls whose
 	// fate rests on a count are decided against the same index however the
 	// workers were scheduled.
 	for _, r := range open {
+		if ctxDone() {
+			return m
+		}
+
 		r.settle(opts)
 
 		if opts.Cache != nil && r.cacheHash != "" {
