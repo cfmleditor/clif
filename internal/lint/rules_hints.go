@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -183,48 +184,100 @@ func checkFunctionTypeAny(fc *FileContext) []report.Issue {
 // hasPrecedingDocComment reports whether a non-empty block comment (`/* ... */`
 // or `<!--- ... --->`) immediately precedes offset (ignoring whitespace).
 func hasPrecedingDocComment(src string, offset int) bool {
+	return hasNonEmptyDocText(precedingDocComment(src, offset))
+}
+
+// precedingDocComment is what the block comment before offset says, or "". A comment that only
+// suppresses a rule describes nothing: it is stepped over, so it neither
+// stands in for a hint nor hides the one above it.
+func precedingDocComment(src string, offset int) string {
 	if offset <= 0 || offset > len(src) {
-		return false
+		return ""
 	}
 
-	before := strings.TrimRight(src[:offset], " \t\r\n")
-	if strings.HasSuffix(before, "*/") {
-		openIdx := strings.LastIndex(before, "/*")
-		if openIdx < 0 || openIdx+2 > len(before)-2 {
+	before := src[:offset]
+
+	for {
+		before = strings.TrimRight(before, " \t\r\n")
+
+		start, body := lastComment(before)
+
+		// A line comment is a note, not a hint.
+		if start < 0 || !onlySuppresses(body) && strings.HasPrefix(before[start:], "//") {
+			return ""
+		}
+
+		if !onlySuppresses(body) {
+			return body
+		}
+
+		before = before[:start]
+	}
+}
+
+// lastComment is where the comment text ends with starts, and what it says, or
+// -1. A line comment counts only on a line of its own.
+func lastComment(text string) (start int, body string) {
+	if inner, ok := strings.CutSuffix(text, "*/"); ok {
+		if at := strings.LastIndex(inner, "/*"); at >= 0 {
+			return at, inner[at+len("/*"):]
+		}
+
+		return -1, ""
+	}
+
+	if inner, ok := strings.CutSuffix(text, "--->"); ok {
+		if at := strings.LastIndex(inner, "<!---"); at >= 0 {
+			return at, inner[at+len("<!---"):]
+		}
+
+		return -1, ""
+	}
+
+	line := strings.LastIndexByte(text, '\n') + 1
+	indent := len(text[line:]) - len(strings.TrimLeft(text[line:], " \t"))
+
+	if note, ok := strings.CutPrefix(text[line+indent:], "//"); ok {
+		return line + indent, note
+	}
+
+	return -1, ""
+}
+
+// onlySuppresses reports whether every line of a comment that says anything is
+// an @CFLintIgnore.
+func onlySuppresses(body string) bool {
+	found := false
+
+	for line := range strings.SplitSeq(body, "\n") {
+		t := docText(line)
+		if t == "" {
+			continue
+		}
+
+		if !strings.HasPrefix(t, "@CFLintIgnore") {
 			return false
 		}
 
-		body := before[openIdx+2 : len(before)-2]
-
-		return hasNonEmptyDocText(body)
+		found = true
 	}
 
-	if strings.HasSuffix(before, "--->") {
-		openIdx := strings.LastIndex(before, "<!---")
-		if openIdx < 0 || openIdx+5 > len(before)-4 {
-			return false
-		}
-
-		body := before[openIdx+5 : len(before)-4]
-
-		return hasNonEmptyDocText(body)
-	}
-
-	return false
+	return found
 }
 
 func hasNonEmptyDocText(body string) bool {
 	for line := range strings.SplitSeq(body, "\n") {
-		t := strings.TrimSpace(line)
-		t = strings.TrimLeft(t, "*")
-		t = strings.TrimSpace(t)
-
-		if t != "" {
+		if docText(line) != "" {
 			return true
 		}
 	}
 
 	return false
+}
+
+// docText is what one line of a block comment says, without its leading stars.
+func docText(line string) string {
+	return strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "*"))
 }
 
 // hasHintAttrInHeader checks whether a script component/function header contains
@@ -416,7 +469,7 @@ func checkArgHintMissingScript(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		doc := precedingDocCommentBody(src, sp.Start)
+		doc := precedingDocComment(src, sp.Start)
 		a := &unusedFuncAnalysis{localSeen: map[string]bool{}, used: map[string]bool{}, paramNames: map[string]bool{}}
 		collectUnusedScriptParams(pText, sp.Params+1, a)
 
@@ -432,24 +485,6 @@ func checkArgHintMissingScript(fc *FileContext) []report.Issue {
 	return out
 }
 
-func precedingDocCommentBody(src string, offset int) string {
-	if offset <= 0 || offset > len(src) {
-		return ""
-	}
-
-	before := strings.TrimRight(src[:offset], " \t\r\n")
-	if !strings.HasSuffix(before, "*/") {
-		return ""
-	}
-
-	openIdx := strings.LastIndex(before, "/*")
-	if openIdx < 0 || openIdx+2 > len(before)-2 {
-		return ""
-	}
-
-	return before[openIdx+2 : len(before)-2]
-}
-
 func hasDocArgTag(doc, argName string) bool {
 	if doc == "" {
 		return false
@@ -462,8 +497,9 @@ func hasDocArgTag(doc, argName string) bool {
 		low := strings.ToLower(t)
 
 		if strings.HasPrefix(low, tag) {
-			rest := strings.TrimSpace(t[len(tag):])
-			if rest != "" {
+			// "@index" describes index, not an argument called id.
+			rest := t[len(tag):]
+			if rest != "" && !lex.IsIdent(rest[0]) && strings.TrimSpace(rest) != "" {
 				return true
 			}
 		}
