@@ -2011,7 +2011,7 @@ The `check` block says what runs and what fails it, every key optional:
 |---|---|---|
 | `checks` | `["lint"]` | The checks to run. `--checks` replaces it. |
 | `<check>.maxFindings` | `0` | How many findings the check may have and still pass. |
-| `<check>.baseline` | the generated reports | `lint` and `unresolved`: a known-issues file, relative to the config, whose entries are not counted. Without one, the reports the config's `knownIssues` entries generate for that check (what `clif lint --write` and `clif unresolved --write` keep current) are the baseline, so committing them gates CI on new findings only. `"none"`, or `--no-baseline`, counts everything. A finding matches an entry by file and message, not line. |
+| `<check>.baseline` | the generated reports | `lint` and `unresolved`: a known-issues file, relative to the config, whose entries are not counted. Without one, the reports the config's `knownIssues` entries generate for that check (what `clif lint --write` and `clif unresolved --write` keep current) are the baseline, so committing them gates CI on new findings only. `"none"`, or `--no-baseline`, counts everything. A finding matches an entry by file and message, not line, and not by the size in the message of a function or component that is too long or too complex. |
 | `lint.minSeverity` | `linting.minSeverity` | The least severe lint level counted. `--min-severity` replaces it. |
 
 The lint check was called `cflint`. That name still works, in `checks`, as the
@@ -2020,7 +2020,7 @@ block's key and in `--checks`; output always says `lint`.
 A child config's block merges into its parent's key by key, so a child naming
 only a threshold keeps the parent's checks. Exit status is 0 when every check
 passes, 1 when one found more than it allows, and 2 when one could not run
-(the linter unavailable, a `.cflintrc` that does not parse, a baseline that does
+(the linter unavailable, a `.clif.json` or `.cflintrc` that does not parse, a baseline that does
 not exist) or the command was used wrongly.
 
 ### References

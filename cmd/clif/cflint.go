@@ -105,7 +105,7 @@ Exit status:
      the report format: a regeneration, expected to hold findings)
   1  findings
   2  the run could not be trusted: a path that does not exist, an unparseable
-     .cflintrc, linter unavailable or failing, not a git repository
+     .clif.json or .cflintrc, linter unavailable or failing, not a git repository
      for --staged/--changed, or a usage error
 `
 
@@ -312,7 +312,12 @@ func cmdCFLint(args []string) {
 
 	var wsFolders []string
 
-	if cfg, _ := daemon.FindConfig(dir); cfg != nil {
+	cfg, err := daemon.FindConfig(dir)
+	if err != nil {
+		cflintFailf("the config says what lint reports: fix it and run again\n")
+	}
+
+	if cfg != nil {
 		configPath = cfg.Path
 		configDir = filepath.Dir(cfg.Path)
 		minSeverity = cfg.LintMinSeverity()

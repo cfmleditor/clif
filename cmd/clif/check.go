@@ -69,8 +69,8 @@ Options:
 Exit status:
   0  every check passed
   1  a check found more than it allows
-  2  a check could not run (linter unavailable, an unparseable .cflintrc,
-     a baseline that does not exist, inputs or directories that
+  2  a check could not run (linter unavailable, an unparseable .clif.json
+     or .cflintrc, a baseline that does not exist, inputs or directories that
      cannot be read), a path that does not exist, or a usage error
 `
 
@@ -281,7 +281,12 @@ func newCheckEnv(fl *checkFlags) *checkEnv {
 	env.configDir = dir
 	env.rules = config.ResolveCheck(nil, dir)
 
-	if cfg, _ := daemon.FindConfig(dir); cfg != nil {
+	cfg, err := daemon.FindConfig(dir)
+	if err != nil {
+		checkFailf("the config says which checks run and what they allow: fix it and run again\n")
+	}
+
+	if cfg != nil {
 		env.cfg = cfg
 		env.configDir = filepath.Dir(cfg.Path)
 		env.rules = cfg.ResolvedCheck()
@@ -377,7 +382,14 @@ func (env *checkEnv) runFormat(res *checkResult) error {
 	var readErrors []error
 
 	for _, f := range files {
-		content, out, err := formatFile(f, new(optionsFor(f)))
+		opts, err := optionsFor(f)
+		if err != nil {
+			readErrors = append(readErrors, fmt.Errorf("%s: %w", f, err))
+
+			continue
+		}
+
+		content, out, err := formatFile(f, &opts)
 		if err != nil {
 			env.logf("  format refused %s: %v\n", f, err)
 
@@ -785,7 +797,7 @@ func findingLine(check string, f *checkFinding) string {
 
 	tag := strings.TrimSpace(check + " " + f.Rule)
 
-	return fmt.Sprintf("%s:%s: [%s] %s", displayPath(f.File), pos, tag, f.Message)
+	return fmt.Sprintf("%s:%s: [%s] %s", displayPath(f.File), pos, tag, strings.Join(strings.Fields(f.Message), " "))
 }
 
 // githubAnnotation is an ::error workflow command for f.

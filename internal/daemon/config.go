@@ -2,7 +2,10 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"path/filepath"
 
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -37,10 +40,26 @@ type Config struct {
 // directory of its own — the IntelliJ plugin does — gave every project on the
 // machine the same name, so all of them did. A shared index means one project's
 // symbols answering another's go-to-definition and workspace-symbol queries.
+//
+// A config that cannot be read or parsed does not end the walk, and is told to
+// the reporter config.ReportUntrustedTo sets. The error is then an
+// [*InvalidConfigError] for the nearest one, beside whatever config was found
+// above it (nil when none was): a caller for whom running without the settings
+// that file holds would be wrong, not just less precise, checks it.
 func FindConfig(dir string) (*Config, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
+	}
+
+	var invalid error
+
+	skip := func(path string, err error) {
+		config.ReportSkipped(path, err.Error())
+
+		if invalid == nil {
+			invalid = &InvalidConfigError{Path: path, Err: err}
+		}
 	}
 
 	d := abs
@@ -50,17 +69,23 @@ func FindConfig(dir string) (*Config, error) {
 		for _, p := range config.CandidatesIn(d) {
 			data, err := vfs.ReadRegular(p)
 			if err != nil {
+				skip(p, err)
+
 				continue
 			}
 
 			var raw configJSON
-			if json.Unmarshal(data, &raw) == nil {
-				if raw.WorkspaceName == "" {
-					raw.WorkspaceName = filepath.Dir(p)
-				}
+			if err := json.Unmarshal(data, &raw); err != nil {
+				skip(p, jsonErrorAt(data, err))
 
-				return &Config{Path: p, Name: raw.WorkspaceName}, nil
+				continue
 			}
+
+			if raw.WorkspaceName == "" {
+				raw.WorkspaceName = filepath.Dir(p)
+			}
+
+			return &Config{Path: p, Name: raw.WorkspaceName}, invalid
 		}
 
 		parent := filepath.Dir(d)
@@ -71,7 +96,39 @@ func FindConfig(dir string) (*Config, error) {
 		d = parent
 	}
 
-	return nil, nil
+	return nil, invalid
+}
+
+// InvalidConfigError is a config file that exists and whose settings are not
+// used, as it cannot be read or parsed.
+type InvalidConfigError struct {
+	Path string
+	Err  error
+}
+
+func (e *InvalidConfigError) Error() string { return e.Path + ": " + e.Err.Error() }
+
+func (e *InvalidConfigError) Unwrap() error { return e.Err }
+
+// jsonErrorAt is err with the line and column of data it was found at, which
+// encoding/json gives as a byte offset.
+func jsonErrorAt(data []byte, err error) error {
+	offset := int64(-1)
+
+	if e, ok := errors.AsType[*json.SyntaxError](err); ok {
+		offset = e.Offset
+	} else if e, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		offset = e.Offset
+	}
+
+	if offset < 0 || offset > int64(len(data)) {
+		return err
+	}
+
+	// Offset counts the bytes read, the one at fault included.
+	before := data[:max(offset-1, 0)]
+
+	return fmt.Errorf("line %d, column %d: %w", bytes.Count(before, []byte("\n"))+1, len(before)-bytes.LastIndexByte(before, '\n'), err)
 }
 
 func (c *Config) raw() *configJSON {

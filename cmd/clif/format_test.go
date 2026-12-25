@@ -331,7 +331,7 @@ func TestFormatOptionsForReadsConfig(t *testing.T) {
 		t.Fatalf("writing config: %v", err)
 	}
 
-	opts := formatOptionsFor("", false)(filepath.Join(dir, "sub", "page.cfm"))
+	opts := formatOptions(t, "", false, filepath.Join(dir, "sub", "page.cfm"))
 
 	if opts.IndentWidth != 2 {
 		t.Errorf("indentWidth: want 2, got %d", opts.IndentWidth)
@@ -357,7 +357,7 @@ func TestFormatOptionsForReadsConfig(t *testing.T) {
 // TestFormatOptionsForDefaultsWithoutConfig checks a file with no config above
 // it still gets the documented defaults rather than a zero-valued option set.
 func TestFormatOptionsForDefaultsWithoutConfig(t *testing.T) {
-	opts := formatOptionsFor("", false)(filepath.Join(t.TempDir(), "page.cfm"))
+	opts := formatOptions(t, "", false, filepath.Join(t.TempDir(), "page.cfm"))
 
 	if opts.IndentWidth != 4 || opts.LineWidth != 100 || opts.AttrBreakThreshold != 4 {
 		t.Errorf("defaults not applied: indent=%d width=%d attrs=%d", opts.IndentWidth, opts.LineWidth, opts.AttrBreakThreshold)
@@ -371,7 +371,7 @@ func TestFormatOptionsForDefaultsWithoutConfig(t *testing.T) {
 // TestFormatOptionsForAllowNonWhitespace checks the flag still loosens the
 // guard once the value comes from config rather than from the flag alone.
 func TestFormatOptionsForAllowNonWhitespace(t *testing.T) {
-	if formatOptionsFor("", true)(filepath.Join(t.TempDir(), "page.cfm")).WhitespaceOnly {
+	if formatOptions(t, "", true, filepath.Join(t.TempDir(), "page.cfm")).WhitespaceOnly {
 		t.Error("--allow-non-whitespace did not disable the guard")
 	}
 }
@@ -389,4 +389,16 @@ func TestFormatOneFileKeepsAByteOrderMark(t *testing.T) {
 	if string(after) == src || !strings.HasPrefix(string(after), "\ufeffcomponent") {
 		t.Errorf("want it reindented, its mark kept, got %q", after)
 	}
+}
+
+// formatOptions is formatOptionsFor's answer for one path, which must have one.
+func formatOptions(t *testing.T, root string, allowNonWhitespace bool, path string) formatter.Options {
+	t.Helper()
+
+	opts, err := formatOptionsFor(root, allowNonWhitespace)(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return opts
 }
