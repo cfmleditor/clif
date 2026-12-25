@@ -402,7 +402,7 @@ func cmdCFLint(args []string) {
 		lint.AttachAudit(runner, fl.rules, fl.noSuppress)
 	}
 
-	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, lintIncludeRoots(wsFolders, scanRoots)))
+	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, cfg, scanRoots), lintIncludeRoots(wsFolders, scanRoots)))
 	lint.AttachUnresolvedChecker(runner, lintUnresolved(scanRoots))
 
 	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes, configPath) {

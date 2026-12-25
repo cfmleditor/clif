@@ -43,7 +43,7 @@ func TestImplicitScopeSeesWorkspaceWrites(t *testing.T) {
 	part := write("part.cfm", `<cfoutput>#gendersStruct# #alsoNeverSet#</cfoutput>`)
 
 	runner := NewNativeRunner(DefaultRegistry, "", "test")
-	runner.SetResolver(WorkspaceResolver(nil, []string{dir}))
+	runner.SetResolver(WorkspaceResolver(nil, []string{dir}, []string{dir}))
 
 	run, err := runner.Lint(context.Background(), []string{page, part})
 	if err != nil {

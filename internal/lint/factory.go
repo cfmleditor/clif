@@ -137,7 +137,10 @@ func ConfigOverridesFromResolved(r *config.Resolved) ConfigOverrides {
 // frameworks, beans, ...) as `clif explain` and `clif unresolved` build theirs,
 // so a rule asking what a variable holds gets the answer those commands give.
 // With no config it knows only the workspace folders.
-func WorkspaceResolver(r *config.Resolved, folders []string) *resolve.Resolver {
+//
+// folders are where a component is looked up, and includes the directories
+// whose files are read for the templates they include (IndexIncludes).
+func WorkspaceResolver(r *config.Resolved, folders, includes []string) *resolve.Resolver {
 	var res *resolve.Resolver
 
 	if r == nil {
@@ -147,7 +150,7 @@ func WorkspaceResolver(r *config.Resolved, folders []string) *resolve.Resolver {
 		res = resolve.NewBatchResolver(vfs.OS{}, index.New(), &s)
 	}
 
-	IndexIncludes(res, folders)
+	IndexIncludes(res, includes)
 
 	return res
 }

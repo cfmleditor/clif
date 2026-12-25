@@ -101,7 +101,7 @@ func TestUnscopedRequestVariable(t *testing.T) {
 	}
 
 	runner := NewNativeRunner(DefaultRegistry, "", "test")
-	runner.SetResolver(WorkspaceResolver(nil, []string{dir}))
+	runner.SetResolver(WorkspaceResolver(nil, []string{dir}, []string{dir}))
 
 	run, err := runner.Lint(context.Background(), files)
 	if err != nil {

@@ -42,7 +42,7 @@ func TestImplicitStructSeesAncestorsAndIncludes(t *testing.T) {
 </cffunction>`)
 
 	runner := NewNativeRunner(DefaultRegistry, "", "test")
-	runner.SetResolver(WorkspaceResolver(nil, []string{dir}))
+	runner.SetResolver(WorkspaceResolver(nil, []string{dir}, []string{dir}))
 
 	run, err := runner.Lint(context.Background(), []string{child, lib})
 	if err != nil {
