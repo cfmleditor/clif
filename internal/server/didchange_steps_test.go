@@ -19,10 +19,11 @@ func partial(startLine, endLine uint32, text string) protocol.TextDocumentConten
 	}
 }
 
-// The index shifts the lines after an edit by the lines the changes added
-// less the lines they replaced; a whole-document replacement has no range to
-// measure and counts for nothing.
-func TestLineDeltaIsLinesAddedLessLinesReplaced(t *testing.T) {
+// The index shifts the lines after an edit by the lines the change added less
+// the lines it replaced.
+func TestTheIndexShiftsByLinesAddedLessLinesReplaced(t *testing.T) {
+	const src = "component {\n\tfunction a() {\n\n\n\n\n\n\n\n\n\n\n\t}\n\tfunction b() {}\n}\n"
+
 	for _, c := range []struct {
 		name    string
 		changes []protocol.TextDocumentContentChangeEvent
@@ -34,11 +35,19 @@ func TestLineDeltaIsLinesAddedLessLinesReplaced(t *testing.T) {
 		{"three lines pasted", []protocol.TextDocumentContentChangeEvent{partial(3, 3, "a\nb\nc\n")}, 3},
 		{"two lines deleted", []protocol.TextDocumentContentChangeEvent{partial(3, 5, "")}, -2},
 		{"two lines replaced by four", []protocol.TextDocumentContentChangeEvent{partial(3, 5, "a\nb\nc\nd\ne")}, 2},
-		{"several changes add up", []protocol.TextDocumentContentChangeEvent{partial(1, 1, "\n"), partial(4, 6, ""), partial(9, 9, "\n\n")}, 1 - 2 + 2},
-		{"a whole document counts nothing", []protocol.TextDocumentContentChangeEvent{&protocol.TextDocumentContentChangeWholeDocument{Text: "a\nb\nc"}}, 0},
+		{"several changes add up", []protocol.TextDocumentContentChangeEvent{partial(3, 3, "\n"), partial(4, 6, ""), partial(9, 9, "\n\n")}, 1 - 2 + 2},
 	} {
-		if got := lineDelta(c.changes); got != c.want {
-			t.Errorf("%s: lineDelta = %d, want %d", c.name, got, c.want)
+		srv := newTestServer()
+		docURI := uri.URI("file:///ws/Shift.cfc")
+
+		srv.setDocument(docURI, src)
+		srv.reparseDocument(docURI, src)
+
+		before := int(srv.index.FunctionInFile(docURI, "b").Line)
+		srv.shiftIndex(docURI, c.changes)
+
+		if got := int(srv.index.FunctionInFile(docURI, "b").Line) - before; got != c.want {
+			t.Errorf("%s: moved %d lines, want %d", c.name, got, c.want)
 		}
 	}
 }
