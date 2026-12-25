@@ -51,7 +51,6 @@ func TestServerCloseClearsSessionResources(t *testing.T) {
 	defer finish()
 
 	s.mu.Lock()
-	s.cacheTimers[docURI] = time.AfterFunc(time.Hour, func() {})
 	s.reindexTimers[docURI] = time.AfterFunc(time.Hour, func() {})
 	s.lintTimers[docURI] = time.AfterFunc(time.Hour, func() {})
 	s.routeDiag = map[uri.URI]*structureState{
@@ -73,7 +72,7 @@ func TestServerCloseClearsSessionResources(t *testing.T) {
 		t.Fatalf("expected documents and parseResults cleared, got %d/%d", len(s.documents), len(s.parseResults))
 	}
 
-	if len(s.cacheTimers) != 0 || len(s.reindexTimers) != 0 || len(s.lintTimers) != 0 || len(s.lintCancels) != 0 {
+	if len(s.reindexTimers) != 0 || len(s.lintTimers) != 0 || len(s.lintCancels) != 0 {
 		t.Fatal("expected all timer and cancel maps cleared on Close()")
 	}
 

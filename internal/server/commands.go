@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/deps"
@@ -270,7 +269,6 @@ func (s *Server) cmdRestartDaemon(ctx context.Context, _ []protocol.LSPAny) (any
 	cfpath.InvalidateAppMappingsCache()
 	s.mu.Lock()
 	s.parseResults = make(map[uri.URI]*parser.ParseResult)
-	s.funcRanges = make(map[uri.URI][]cache.FuncRange)
 	s.mu.Unlock()
 	s.compCache.InvalidateAll()
 	s.safeGo("reindex", s.indexWorkspace)

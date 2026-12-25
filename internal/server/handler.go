@@ -15,7 +15,6 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
-	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
@@ -582,7 +581,6 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 
 	s.mu.Lock()
 	s.parseResults[docURI] = pr
-	s.funcRanges[docURI] = scopesToFuncRanges(pr)
 	s.mu.Unlock()
 
 	s.reindexFromParseResult(docURI, pr)
@@ -671,12 +669,6 @@ func (s *Server) handleDidChange(_ context.Context, rawParams []byte) (any, erro
 
 		s.setDocument(docURI, content)
 
-		// Deferred reparse gets its own timer map. Sharing cacheTimers with
-		// debounceCacheRebuild meant the two kinds of pending work occupied one
-		// slot per document: the first non-rapid keystroke after a burst armed a
-		// cache rebuild, which Stop()ped the reindex sitting in the slot and
-		// dropped it. The paste that triggered the burst then never made it into
-		// the index at all.
 		s.scheduleReparse(docURI)
 
 		return nil, nil
@@ -702,7 +694,7 @@ func (s *Server) handleDidChange(_ context.Context, rawParams []byte) (any, erro
 		return nil, nil
 	}
 
-	s.afterEdit(docURI, pr, content, lastKind, editLine, params.ContentChanges)
+	s.afterEdit(docURI, pr, lastKind, editLine, params.ContentChanges)
 
 	return nil, nil
 }
@@ -758,22 +750,16 @@ func applyChanges(content string, pr *parser.ParseResult, changes []protocol.Tex
 
 // afterEdit brings the server's views of docURI up to an incremental edit
 // that has been applied to its parse.
-func (s *Server) afterEdit(docURI uri.URI, pr *parser.ParseResult, content string, lastKind parser.EditKind, editLine int, changes []protocol.TextDocumentContentChangeEvent) {
-	// Update funcRanges from the parse result
+func (s *Server) afterEdit(docURI uri.URI, pr *parser.ParseResult, lastKind parser.EditKind, editLine int, changes []protocol.TextDocumentContentChangeEvent) {
 	switch lastKind {
 	case parser.EditGlobal, parser.EditFull:
-		// Signatures changed — update funcRanges and the index
-		s.mu.Lock()
-		s.funcRanges[docURI] = scopesToFuncRanges(pr)
-		s.mu.Unlock()
+		// Signatures changed: update the index
 		s.reindexFromParseResult(docURI, pr)
 	case parser.EditInFunc:
-		// Only function body changed — shift index lines and rebuild local vars
+		// Only function body changed — shift index lines
 		if delta := lineDelta(changes); delta != 0 {
 			s.index.ShiftLines(docURI, editLine, delta)
 		}
-
-		s.debounceCacheRebuild(docURI, content, editLine)
 
 		if pr.OutlineDue() {
 			s.scheduleOutlineReparse(docURI)
@@ -831,27 +817,6 @@ func (s *Server) editsInPlace(docURI uri.URI, pr *parser.ParseResult, changes []
 	return !isFull && pr.EditInFunction(int(r.Start.Line), int(r.End.Line), int(r.Start.Character))
 }
 
-const cacheRebuildDelay = 150 * time.Millisecond
-
-// debounceCacheRebuild resets the debounce timer for a file's completion cache rebuild.
-func (s *Server) debounceCacheRebuild(docURI uri.URI, content string, editLine int) {
-	s.mu.Lock()
-	if t, ok := s.cacheTimers[docURI]; ok {
-		t.Stop()
-	}
-
-	s.cacheTimers[docURI] = time.AfterFunc(cacheRebuildDelay, func() {
-		defer func() {
-			if r := recover(); r != nil {
-				cflog.Recovered(s.log, "goroutine panic", r, cflog.String("label", "cacheRebuild"))
-			}
-		}()
-
-		s.rebuildCompletionCache(docURI, content, editLine)
-	})
-	s.mu.Unlock()
-}
-
 // applyEdit replaces the text in the given range with newText.
 func applyEdit(content string, r protocol.Range, newText string) string {
 	return parser.ApplyEdit(content, int(r.Start.Line), int(r.Start.Character), int(r.End.Line), int(r.End.Character), newText)
@@ -891,7 +856,6 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 	s.mu.Lock()
 	delete(s.parseResults, docURI)
 	delete(s.semTokenResults, docURI)
-	delete(s.funcRanges, docURI)
 	delete(s.changeCount, docURI)
 	delete(s.changeWindowStart, docURI)
 	delete(s.reparsePending, docURI)
@@ -903,7 +867,7 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 	// existing. Stopping them is also the only thing that bounds these maps: a
 	// long session that opens and closes many files otherwise keeps a timer and
 	// a mutex per file it has ever seen.
-	for _, timers := range []map[uri.URI]*time.Timer{s.cacheTimers, s.reindexTimers, s.lintTimers} {
+	for _, timers := range []map[uri.URI]*time.Timer{s.reindexTimers, s.lintTimers} {
 		if t, ok := timers[docURI]; ok {
 			t.Stop()
 			delete(timers, docURI)
@@ -1203,7 +1167,6 @@ func (s *Server) reparseDocument(docURI uri.URI, content string) {
 
 	s.mu.Lock()
 	s.parseResults[docURI] = pr
-	s.funcRanges[docURI] = scopesToFuncRanges(pr)
 	s.mu.Unlock()
 
 	s.reindexFromParseResult(docURI, pr)
@@ -1245,35 +1208,6 @@ func (s *Server) reindexFromParseResult(docURI uri.URI, pr *parser.ParseResult) 
 }
 
 // resolverRefs scans content for assignments whose RHS matches a component resolver.
-// scopesToFuncRanges converts ParseResult scopes to cache.FuncRange slice.
-//
-// The name comes straight off the scope. It used to be recovered instead by
-// scanning pr.Funcs for a definition declared on the scope's opening line,
-// which is quadratic in the file's function count, and every caller runs this
-// holding s.mu — the lock the whole server takes to reach any of its per-URI
-// maps. On a 200-function component that was 62µs of write-locked work per
-// didOpen and per signature-changing edit, against 3.6µs for the copy.
-//
-// The scan looked defensive because tagParser builds its own FuncScopes
-// without a Name, but those never reach pr.Scopes: a tag region's scopes come
-// from findTagFuncScopes and a script region's from scriptParser, and both name
-// them (internal/parser/result.go). TestFuncScopesAreNamedByBothParsers pins
-// that, and the two spellings were checked to agree on every function in the
-// 5,624-file corpus before the scan was removed.
-func scopesToFuncRanges(pr *parser.ParseResult) []cache.FuncRange {
-	ranges := make([]cache.FuncRange, 0, len(pr.Scopes))
-
-	for _, sc := range pr.Scopes {
-		ranges = append(ranges, cache.FuncRange{
-			Name:  sc.Name,
-			Start: sc.Start,
-			End:   sc.End,
-		})
-	}
-
-	return ranges
-}
-
 func (s *Server) handleDidChangeWorkspaceFolders(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.DidChangeWorkspaceFoldersParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {

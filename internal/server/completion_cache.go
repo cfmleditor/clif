@@ -4,11 +4,9 @@ package server
 
 import (
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/cfmleditor/clif/internal/cache"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/resolve"
@@ -82,23 +80,12 @@ type inheritedFrom struct {
 // functions (cached per index generation), and the enclosing function's local
 // variables.
 func (s *Server) completionFromCache(docURI uri.URI, line int) []protocol.CompletionItem {
-	s.mu.RLock()
-	funcs := s.funcRanges[docURI]
-	s.mu.RUnlock()
-
 	builtins := s.builtinFuncItems()
 	fileItems := s.compCache.GetFile(docURI)
 
-	var funcItems []protocol.CompletionItem
-
-	idx := sort.Search(len(funcs), func(i int) bool {
-		return funcs[i].End >= line
-	})
-	if idx < len(funcs) && line >= funcs[idx].Start {
-		funcItems = s.compCache.GetFuncStale(docURI, funcs[idx].Name)
-	}
-
+	funcItems := s.funcNameItems(docURI, line)
 	inherited := s.inheritedFuncItemsCached(docURI)
+
 	if len(fileItems) == 0 && len(funcItems) == 0 && len(inherited) == 0 {
 		return builtins
 	}
@@ -180,51 +167,67 @@ func (s *Server) inheritedFuncItems(docURI uri.URI) []protocol.CompletionItem {
 	return items
 }
 
-// rebuildCompletionCache pre-computes completion items for scopes in a file.
-// editLine indicates which line was edited; only the function containing that line
-// has its local vars scanned. Pass -1 to skip function scanning (file-level only).
-func (s *Server) rebuildCompletionCache(docURI uri.URI, content string, editLine int) {
-	start := time.Now()
+// funcNameItems is what the function around line calls its own by a bare name:
+// its arguments and its local variables.
+func (s *Server) funcNameItems(docURI uri.URI, line int) []protocol.CompletionItem {
+	args := s.scopeArgumentsCompletion(docURI, line)
+	for i := range args {
+		args[i].SortText = optStr(SortLocalVariables + args[i].Label)
+	}
 
-	defer s.lockDoc(docURI)()
+	return appendNewItems(args, s.localVarItems(docURI, line))
+}
 
+// localScopeItems is what follows `local.` on line: the function's variables
+// without its arguments, which are not in that scope.
+func (s *Server) localScopeItems(docURI uri.URI, line int) []protocol.CompletionItem {
+	args := s.scopeArgumentsCompletion(docURI, line)
+
+	return slices.DeleteFunc(s.localVarItems(docURI, line), func(v protocol.CompletionItem) bool {
+		return slices.ContainsFunc(args, func(a protocol.CompletionItem) bool { return strings.EqualFold(a.Label, v.Label) })
+	})
+}
+
+// funcScopeAt is the function line is in, starting at -1 when it is in none, and
+// the document's parse. The parse moves its functions with every edit; a copy of
+// their lines the server kept beside it did not when a line was added inside
+// one, and every function below was then looked for where it had been.
+//
+// The caller holds the document's lock.
+func (s *Server) funcScopeAt(docURI uri.URI, line int) (parser.FuncScope, *parser.ParseResult) {
 	s.mu.RLock()
-	funcs := s.funcRanges[docURI]
 	pr := s.parseResults[docURI]
 	s.mu.RUnlock()
 
-	if editLine >= 0 {
-		// Binary search — funcRanges is sorted by Start line
-		idx := sort.Search(len(funcs), func(i int) bool {
-			return funcs[i].End >= editLine
-		})
-		if idx < len(funcs) && editLine >= funcs[idx].Start {
-			f := funcs[idx]
-			hash := cache.HashScope(content, f.Start, f.End)
-
-			if s.compCache.GetFunc(docURI, f.Name, hash) == nil {
-				var vars []string
-				if pr != nil {
-					vars = pr.FuncVars(f.Start, f.End)
-				} else {
-					vars = parser.VarsInFunc(content, f.Start, f.End)
-				}
-
-				items := make([]protocol.CompletionItem, 0, len(vars))
-				for _, v := range vars {
-					items = append(items, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
-				}
-
-				s.compCache.PutFunc(docURI, f.Name, hash, items)
-				s.log.Debug("completion: func vars rebuilt",
-					cflog.String("uri", string(docURI)),
-					cflog.String("func", f.Name),
-					cflog.Int("vars", len(vars)),
-					cflog.Duration("dur", time.Since(start)),
-				)
-			}
-		}
+	if pr == nil {
+		return parser.FuncScope{Start: -1, End: -1}, nil
 	}
+
+	scope := pr.FuncScopeAt(line)
+
+	return scope, pr
+}
+
+// localVarItems is the variables the function around line declares. They are
+// read from the parse, which follows every edit and reads one function again:
+// kept in the cache instead, and put there a while after an edit in the
+// function, they were missing until it had been edited.
+//
+// The caller holds the document's lock.
+func (s *Server) localVarItems(docURI uri.URI, line int) []protocol.CompletionItem {
+	scope, pr := s.funcScopeAt(docURI, line)
+	if scope.Start < 0 {
+		return nil
+	}
+
+	vars := pr.FuncVars(scope.Start, scope.End)
+	items := make([]protocol.CompletionItem, 0, len(vars))
+
+	for _, v := range vars {
+		items = append(items, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
+	}
+
+	return items
 }
 
 // rebuildFileCompletionCache rebuilds the file-level completion cache (builtins + globals).
@@ -302,7 +305,7 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 		varsItems = append(varsItems, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
 	}
 
-	s.compCache.PutFunc(docURI, "__variables__", 0, varsItems)
+	s.compCache.PutFunc(docURI, "__variables__", varsItems)
 
 	thisItems := make([]protocol.CompletionItem, 0, len(pr.Funcs))
 	for _, v := range pr.ThisVars() {
@@ -340,7 +343,7 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 		})
 	}
 
-	s.compCache.PutFunc(docURI, "__this__", 0, thisItems)
+	s.compCache.PutFunc(docURI, "__this__", thisItems)
 	s.log.Debug("completion: file globals rebuilt",
 		cflog.String("uri", string(docURI)),
 		cflog.Int("globals", len(globals)),

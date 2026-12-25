@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/cache"
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -39,8 +38,13 @@ func (s *Server) handleInlineValue(_ context.Context, rawParams []byte) (any, er
 	}
 
 	s.mu.RLock()
-	funcs := s.funcRanges[docURI]
+	pr := s.parseResults[docURI]
 	s.mu.RUnlock()
+
+	var funcs []parser.FuncScope
+	if pr != nil {
+		funcs = pr.Scopes
+	}
 
 	values := computeInlineValues(content, funcs, params.Range, params.Context)
 	if values == nil {
@@ -52,7 +56,7 @@ func (s *Server) handleInlineValue(_ context.Context, rawParams []byte) (any, er
 
 func computeInlineValues(
 	content string,
-	funcs []cache.FuncRange,
+	funcs []parser.FuncScope,
 	viewRange protocol.Range,
 	ctx protocol.InlineValueContext,
 ) []protocol.InlineValue {
@@ -189,8 +193,8 @@ func computeInlineValues(
 	return out
 }
 
-func enclosingFuncRange(funcs []cache.FuncRange, line int) (cache.FuncRange, bool) {
-	var best cache.FuncRange
+func enclosingFuncRange(funcs []parser.FuncScope, line int) (parser.FuncScope, bool) {
+	var best parser.FuncScope
 
 	found := false
 

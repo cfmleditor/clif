@@ -69,10 +69,6 @@ func TestDidCloseReleasesEverythingHeldForTheDocument(t *testing.T) {
 	if _, ok := srv.parseResults[docURI]; ok {
 		t.Error("parse result still held for a closed document")
 	}
-
-	if _, ok := srv.funcRanges[docURI]; ok {
-		t.Error("function ranges still held for a closed document")
-	}
 }
 
 // The per-URI maps and what didClose releases are the same list written twice.
