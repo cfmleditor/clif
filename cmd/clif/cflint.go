@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -296,6 +297,10 @@ func findLintConfig(dir string) *daemon.Config {
 // block names that lint does not know (lint.ConfigProblems), and what the
 // .cflintrc files of the files linted do (lint.RCProblems).
 func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides, files []string) {
+	for _, path := range otherLintConfigs(cfg, files) {
+		fmt.Fprintf(os.Stderr, "clif: warning: the linting settings in %s are not used: run clif on that folder alone to lint by them\n", path)
+	}
+
 	// linting.includes replaces every .cflintrc's.
 	if len(o.Includes) == 0 {
 		for _, p := range lint.RCProblems(files, engine) {
@@ -310,6 +315,47 @@ func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides, f
 	for _, p := range lint.ConfigProblems(engine, cfg.LintMinSeverity(), o) {
 		fmt.Fprintf(os.Stderr, "clif: warning: %s: %s\n", cfg.Path, p)
 	}
+}
+
+// otherLintConfigs are the config files, other than the one a run goes by, that
+// govern some of files and have linting settings. One run lints by one config:
+// `clif lint one two` applied one's rules to two's files, and to neither when a
+// folder above both was given, without saying so.
+func otherLintConfigs(used *daemon.Config, files []string) []string {
+	nearest := map[string]string{}
+
+	var governing func(dir string) string
+
+	governing = func(dir string) string {
+		path, seen := nearest[dir]
+		if seen {
+			return path
+		}
+
+		if found := config.CandidatesIn(dir); len(found) > 0 {
+			path = found[0]
+		} else if parent := filepath.Dir(dir); parent != dir {
+			path = governing(parent)
+		}
+
+		nearest[dir] = path
+
+		return path
+	}
+
+	others := map[string]bool{}
+
+	for _, f := range files {
+		if path := governing(filepath.Dir(f)); path != "" && (used == nil || !cfpath.SamePath(path, used.Path) && !sameFile(path, used.Path)) {
+			others[path] = true
+		}
+	}
+
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(others)), func(path string) bool {
+		cfg, _ := daemon.FindConfig(filepath.Dir(path))
+
+		return cfg == nil || cfg.Path != path || cfg.LintMinSeverity() == "" && lint.ConfigOverridesFromResolved(cfg.Resolved()).Empty()
+	})
 }
 
 // cmdCFLint runs CFLint and writes the result: a known-issues report (to
@@ -586,12 +632,16 @@ func selectCFLintFiles(fl *cflintFlags, dir string, roots, scanRoots []string) c
 
 	sel := cflintSelection{repo: repo}
 
-	// git names files under the repository's real path, so the paths given are
-	// compared by theirs: on macOS /tmp is /private/tmp, and a path through a
+	// The paths given are compared by their real path, as the files are: on macOS /tmp is /private/tmp, and a path through a
 	// symlinked directory held none of git's files. With no paths given, the
 	// whole repository is linted, as git diff --cached reports it from any
 	// directory in it.
-	within := []string{repo}
+	realRepo := repo
+	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
+		realRepo = resolved
+	}
+
+	within := []string{realRepo}
 
 	if len(fl.roots) > 0 {
 		within = within[:0]
@@ -606,7 +656,8 @@ func selectCFLintFiles(fl *cflintFlags, dir string, roots, scanRoots []string) c
 	}
 
 	for _, p := range paths {
-		if !cfpath.IsCFMLFile(p) || !slices.ContainsFunc(within, func(r string) bool { return report.Within(p, r) }) {
+		onDisk := realRepo + strings.TrimPrefix(p, repo)
+		if !cfpath.IsCFMLFile(p) || !slices.ContainsFunc(within, func(r string) bool { return report.Within(onDisk, r) }) {
 			continue
 		}
 
@@ -682,15 +733,18 @@ func lintSelection(runner lint.Engine, sel *cflintSelection) (*report.Run, error
 // writeCFLintReports writes the known-issues report: to stdout, or to the
 // files --out or --write name.
 func writeCFLintReports(fl *cflintFlags, run *report.Run, engineName string, targets, writeRoots []string, logf func(string, ...any)) {
+	if !fl.write && fl.out == "" {
+		reports, _ := report.WholeReport(run.Diagnostics(), targets[0], version, engineName)
+		for _, r := range reports {
+			fmt.Print(r.Content)
+		}
+
+		return
+	}
+
 	reports, left := report.Reports(run.Diagnostics(), targets, version, engineName)
 
 	for _, r := range reports {
-		if !fl.write && fl.out == "" {
-			fmt.Print(r.Content)
-
-			continue
-		}
-
 		// Owner-only, as the server writes the same report for .exportCFLint.
 		// cflintTargets checked a --write target against the directories
 		// linted; the write holds it to them too. --out is the user's own

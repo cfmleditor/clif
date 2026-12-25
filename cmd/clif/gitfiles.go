@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -40,7 +41,52 @@ func gitTopLevel(dir string) (string, error) {
 		return "", fmt.Errorf("not in a git repository (%w)", err)
 	}
 
-	return filepath.FromSlash(strings.TrimSpace(string(out))), nil
+	return asReached(filepath.FromSlash(strings.TrimSpace(string(out))), dir), nil
+}
+
+// asReached is repo, which git gives by its real path, as dir names it, when
+// dir is in it and reached through a symlink above it: the config, the report
+// and the baseline all go by that name. A staged finding was under none of them
+// in such a project, and the hook blocked a commit without saying what for.
+func asReached(repo, dir string) string {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return repo
+	}
+
+	rel, err := filepath.Rel(repo, resolved)
+	if err != nil {
+		return repo
+	}
+
+	named := filepath.Clean(dir)
+	if rel != "." {
+		above, ok := strings.CutSuffix(named, string(filepath.Separator)+rel)
+		if !ok {
+			return repo
+		}
+
+		named = above
+	}
+
+	if !sameFile(named, repo) {
+		return repo
+	}
+
+	return named
+}
+
+// sameFile reports whether two paths are one file or directory on disk,
+// however each is spelled.
+func sameFile(a, b string) bool {
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+
+	y, err := os.Stat(b)
+
+	return err == nil && os.SameFile(x, y)
 }
 
 // gitPaths turns git's NUL-separated, repository-relative names into absolute
