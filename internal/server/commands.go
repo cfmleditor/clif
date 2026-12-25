@@ -267,11 +267,11 @@ func (s *Server) cmdRestartDaemon(ctx context.Context, _ []protocol.LSPAny) (any
 	})
 	s.invalidateResolveCache()
 	cfpath.InvalidateAppMappingsCache()
-	s.mu.Lock()
-	s.parseResults = make(map[uri.URI]*parser.ParseResult)
-	s.mu.Unlock()
 	s.compCache.InvalidateAll()
-	s.safeGo("reindex", s.indexWorkspace)
+	s.safeGo("reindex", func() {
+		s.reparseOpenDocuments()
+		s.indexWorkspace()
+	})
 	s.log.Info("daemon restart triggered via command")
 
 	return nil, nil

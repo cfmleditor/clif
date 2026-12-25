@@ -88,6 +88,16 @@ func (pr *ParseResult) FuncLinks(funcStart, funcEnd int) []DocumentLink {
 	return nil
 }
 
+// lockedReadBody is readBody for a function's refs, under its lock, which a
+// panic in the walk releases too: the next request for the file would wait for
+// it for good.
+func (pr *ParseResult) lockedReadBody(scope FuncScope) {
+	pr.bodies.mu.Lock()
+	defer pr.bodies.mu.Unlock()
+
+	pr.readBody(scope, true)
+}
+
 // cachedFuncRefs is the refs and links the parse filed under the function at
 // [start, end]: those of its walk, typed by its passes, or, where it did not
 // type them (Shallow) or an edit has changed the body since, those of its walk
@@ -95,10 +105,7 @@ func (pr *ParseResult) FuncLinks(funcStart, funcEnd int) []DocumentLink {
 // not the function's own (`y = …` without var) is filed for the file, and a
 // function nested in this one has its own.
 func (pr *ParseResult) cachedFuncRefs(funcStart, funcEnd int) ([]ComponentRef, []DocumentLink) {
-	b := &pr.bodies
-	b.mu.Lock()
-	pr.readBody(FuncScope{Start: funcStart, End: funcEnd}, true)
-	b.mu.Unlock()
+	pr.lockedReadBody(FuncScope{Start: funcStart, End: funcEnd})
 
 	key := funcKey(funcStart, funcEnd)
 

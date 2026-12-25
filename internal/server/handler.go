@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,6 +186,15 @@ func (s *Server) dispatch() jsonrpc2.Handler {
 
 			s.traceLSPRequest(req, result, err, dur)
 			s.logTrace(req, result, err, dur)
+
+			// Nobody is told how a notification ended, and jsonrpc2 closes the
+			// connection when one returns an error: a message that cannot be
+			// read, or a panic already recovered, would end the session.
+			if err != nil && !req.IsCall() {
+				s.log.Warn("notification dropped", cflog.String("method", req.Method()), cflog.Err(err))
+
+				err = nil
+			}
 		}()
 
 		s.noteFocus(req.Method(), req.Params())
@@ -1163,6 +1173,26 @@ func (s *Server) reparseDocument(docURI uri.URI, content string) {
 	s.mu.Unlock()
 
 	s.reindexFromParseResult(docURI, pr)
+}
+
+// reparseOpenDocuments parses and indexes every open document again, and
+// rebuilds its completion list. The workspace index leaves them out, so nothing
+// else would until they are edited.
+func (s *Server) reparseOpenDocuments() {
+	s.mu.RLock()
+	open := slices.Collect(maps.Keys(s.documents))
+	s.mu.RUnlock()
+
+	for _, docURI := range open {
+		func() {
+			defer s.lockDoc(docURI)()
+
+			if content, stillOpen := s.getDocument(docURI); stillOpen {
+				s.reparseDocument(docURI, content)
+				s.rebuildFileCompletionCacheFromPR(docURI, s.parseResultOf(docURI))
+			}
+		}()
+	}
 }
 
 // restoreOpenDocument indexes an open document again when a deletion of its

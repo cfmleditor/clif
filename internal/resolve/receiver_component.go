@@ -27,6 +27,10 @@ import (
 // of its members, whose marker would split on its "|" into bare member paths)
 // are not one component, so they are reported as unknown.
 func (r *Resolver) ComponentOf(variable string, line uint32, pr *parser.ParseResult, baseDir string) string {
+	if pr == nil {
+		return ""
+	}
+
 	caller := pr.FuncScopeAt(int(line)).Name
 
 	comp, _ := r.receiverComponent(variable, line, caller, "", pr, baseDir, nil)

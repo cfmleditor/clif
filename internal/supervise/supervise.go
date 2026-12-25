@@ -681,6 +681,15 @@ func (s *supervisor) logf(format string, args ...any) {
 func (s *supervisor) pumpEditor(ctx context.Context) {
 	for {
 		msg, _, err := s.opts.Editor.Read(ctx)
+		if errors.Is(err, jsonrpc2.ErrParse) || errors.Is(err, jsonrpc2.ErrInvalidRequest) {
+			// The message was read whole and is not JSON-RPC, so the next
+			// one still starts where it should: one bad message ended the
+			// session for good.
+			s.logf("dropped a message from the editor that cannot be read: %v", err)
+
+			continue
+		}
+
 		if err != nil {
 			s.mu.Lock()
 			s.editorClosed = true

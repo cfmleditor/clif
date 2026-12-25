@@ -82,11 +82,7 @@ func (pr *ParseResult) FuncVars(funcStart, funcEnd int) []string {
 	}
 	pr.funcVarsMu.Unlock()
 
-	b := &pr.bodies
-	b.mu.Lock()
-	pr.readBody(FuncScope{Start: funcStart, End: funcEnd}, false)
-	vars := b.funcVarNames(funcStart, funcEnd)
-	b.mu.Unlock()
+	vars := pr.readFuncVarNames(funcStart, funcEnd)
 
 	pr.funcVarsMu.Lock()
 	if pr.funcVars == nil {
@@ -97,6 +93,19 @@ func (pr *ParseResult) FuncVars(funcStart, funcEnd int) []string {
 	pr.funcVarsMu.Unlock()
 
 	return vars
+}
+
+// readFuncVarNames is the names FuncVars caches. Its lock is released by a
+// panic too, as lockedReadBody's is.
+func (pr *ParseResult) readFuncVarNames(funcStart, funcEnd int) []string {
+	b := &pr.bodies
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	pr.readBody(FuncScope{Start: funcStart, End: funcEnd}, false)
+
+	return b.funcVarNames(funcStart, funcEnd)
 }
 
 type funcVarSet struct {

@@ -158,6 +158,7 @@ type Server struct {
 	mappingJSONDirs       map[string]bool
 	discoveryDependencies *resolve.DiscoveryDependencies
 	beansResolver         *resolve.Resolver // resolver whose bean roots the index contains
+	beansMu               sync.Mutex        // held while the bean map is built; taken before mu
 	index                 *index.Index
 	sharedIndex           bool // true when index is shared across daemon sessions
 	indexing              atomic.Bool
@@ -901,23 +902,26 @@ func (s *Server) invalidateResolver() {
 	s.resolverMu.Unlock()
 }
 
-// ensureBeansLoaded lazily builds the bean map on first access.
+// ensureBeansLoaded lazily builds the bean map on first access. The build reads
+// the disk, so it holds a lock of its own: under s.mu every request waited for
+// it, and a panic in it would have left the server locked for good.
 func (s *Server) ensureBeansLoaded() {
 	resolver := s.getResolver()
-	s.mu.RLock()
+	loaded := func() bool {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
 
-	if s.beansResolver == resolver {
-		s.mu.RUnlock()
+		return s.beansResolver == resolver
+	}
 
+	if loaded() {
 		return
 	}
 
-	s.mu.RUnlock()
+	s.beansMu.Lock()
+	defer s.beansMu.Unlock()
 
-	s.mu.Lock()
-	if s.beansResolver == resolver {
-		s.mu.Unlock()
-
+	if loaded() {
 		return
 	}
 
@@ -926,8 +930,10 @@ func (s *Server) ensureBeansLoaded() {
 		s.log.Info("bean map built (lazy)", cflog.Int("beans", len(beans)))
 	}
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	s.beansResolver = resolver
-	s.mu.Unlock()
 }
 
 func (s *Server) notify(ctx context.Context, method string, params any) {
