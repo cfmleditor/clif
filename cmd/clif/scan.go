@@ -89,7 +89,8 @@ func cmdScan(args []string) {
 
 	slices.Sort(files)
 
-	errs := scanFiles(files, os.Stderr)
+	errs, unread := scanFiles(files, os.Stderr)
+	scanned := len(files) - unread
 
 	out := os.Stdout
 
@@ -110,11 +111,11 @@ func cmdScan(args []string) {
 
 	switch format {
 	case "json":
-		err = writeScanJSON(w, errs, len(files))
+		err = writeScanJSON(w, errs, scanned)
 	case "md", "markdown":
-		err = writeScanMarkdown(w, errs, len(files))
+		err = writeScanMarkdown(w, errs, scanned)
 	default:
-		err = writeScanText(w, errs, len(files))
+		err = writeScanText(w, errs, scanned)
 	}
 
 	if err != nil {
@@ -126,16 +127,21 @@ func cmdScan(args []string) {
 	}
 
 	if outPath != "" {
-		fmt.Fprintf(os.Stderr, "Wrote %s (%d parse errors in %d files)\n", outPath, len(errs), len(files))
+		fmt.Fprintf(os.Stderr, "Wrote %s (%d parse errors in %d files)\n", outPath, len(errs), scanned)
+	}
+
+	if unread > 0 {
+		fatalf("not everything was scanned: %d of %d files could not be read\n", unread, len(files))
 	}
 }
 
 // scanFiles reads and parses files in parallel across a bounded worker pool,
-// returning errors in the exact input order of files.
-func scanFiles(files []string, stderr io.Writer) []scanError {
+// returning errors in the exact input order of files, and how many files could
+// not be read.
+func scanFiles(files []string, stderr io.Writer) (errs []scanError, unread int) {
 	n := len(files)
 	if n == 0 {
-		return nil
+		return nil, 0
 	}
 
 	perFile := make([][]scanError, n)
@@ -191,10 +197,10 @@ func scanFiles(files []string, stderr io.Writer) []scanError {
 		wg.Wait()
 	}
 
-	var errs []scanError
-
 	for i, f := range files {
 		if readErrs[i] != nil {
+			unread++
+
 			_, _ = fmt.Fprintf(stderr, "  skip %s: %v\n", f, readErrs[i])
 
 			continue
@@ -203,7 +209,7 @@ func scanFiles(files []string, stderr io.Writer) []scanError {
 		errs = append(errs, perFile[i]...)
 	}
 
-	return errs
+	return errs, unread
 }
 
 func defaultScanFormat(outPath string) string {

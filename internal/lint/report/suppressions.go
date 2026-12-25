@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -215,7 +215,7 @@ func WriteSuppressionBaseline(path string, s *Suppressions) error {
 		return err
 	}
 
-	return os.WriteFile(path, append(out, '\n'), 0o644) //nolint:gosec // a baseline committed to the repository, read by everyone
+	return confine.Replace(path, append(out, '\n'), 0o644) // a baseline committed to the repository, read by everyone
 }
 
 // Change is how one count moved against the baseline. Code is empty for the

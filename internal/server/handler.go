@@ -765,6 +765,15 @@ func (s *Server) afterEdit(docURI uri.URI, pr *parser.ParseResult, kind parser.E
 		// Signatures changed: update the index
 		s.reindexFromParseResult(docURI, pr)
 	case parser.EditInFunc:
+		// Two windows on one project share the index. When both have the file
+		// open, saving in one makes the other's editor send the same edit, and
+		// moving the entries for it again left them wrong in both for good.
+		if s.index.WrittenByOther(docURI, s.session) {
+			s.scheduleReparse(docURI)
+
+			return
+		}
+
 		// Only function body changed — shift index lines
 		s.shiftIndex(docURI, changes)
 
@@ -1225,6 +1234,7 @@ func (s *Server) reindexFromParseResult(docURI uri.URI, pr *parser.ParseResult) 
 	// already holds them.
 	s.index.IndexParsedFile(docURI, index.ParsedFile{
 		PR:             pr,
+		Writer:         s.session,
 		DelegatesKnown: true,
 		EntityIfRead:   cfpath.IsCFCFile(string(docURI)) && len(s.WorkspaceFolders) > 0 && !s.isIncludedPath(string(docURI)),
 	})

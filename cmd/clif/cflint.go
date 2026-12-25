@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -405,6 +406,16 @@ func cmdCFLint(args []string) {
 	lr := lintRun{engine: fl.engineSaid(logf), minSeverity: fl.lintSeverity, unresolved: lintUnresolved(scanRoots), logf: logf, rules: fl.rules, noSuppress: fl.noSuppress}
 
 	run, err := lr.lint(projects, sel.sources)
+
+	// As for a directory that cannot be read: a report or a baseline is not
+	// written without them, and anything else says so once it has said what
+	// it found.
+	var unread *report.UnreadError
+	if errors.As(err, &unread) && !fl.regenerating() {
+		sel.unread = errors.Join(sel.unread, unread)
+		err = nil
+	}
+
 	if err != nil {
 		cflintFailf("%v\n", err)
 	}
@@ -664,7 +675,7 @@ func writeCFLintReports(fl *cflintFlags, run *report.Run, engineName string, tar
 		// cflintTargets checked a --write target against the directories
 		// linted; the write holds it to them too. --out is the user's own
 		// path and goes wherever it names.
-		write := func() error { return os.WriteFile(r.Path, []byte(r.Content), 0o600) }
+		write := func() error { return confine.Replace(r.Path, []byte(r.Content), 0o600) }
 		if fl.write {
 			write = func() error { return confine.WriteFile(r.Path, []byte(r.Content), 0o600, writeRoots) }
 		}
@@ -709,7 +720,7 @@ func writeCFLintFormat(fl *cflintFlags, run *report.Run, root string, logf func(
 		return
 	}
 
-	if err := os.WriteFile(fl.out, []byte(b.String()), 0o600); err != nil {
+	if err := confine.Replace(fl.out, []byte(b.String()), 0o600); err != nil {
 		cflintFailf("could not write %s: %v\n", fl.out, err)
 	}
 

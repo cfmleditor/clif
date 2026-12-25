@@ -11,11 +11,23 @@ package report
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 
 	"go.lsp.dev/protocol"
 )
+
+// UnreadError is what a run could not read among the files it was given. The
+// run is returned beside it, with what the others hold.
+type UnreadError struct {
+	Errs []error
+}
+
+func (e *UnreadError) Error() string { return errors.Join(e.Errs...).Error() }
+
+// Unwrap gives each file's own error.
+func (e *UnreadError) Unwrap() []error { return e.Errs }
 
 // Issue represents a single lint issue, in CFLint's JSON schema.
 type Issue struct {

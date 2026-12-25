@@ -160,7 +160,8 @@ type Server struct {
 	beansResolver         *resolve.Resolver // resolver whose bean roots the index contains
 	beansMu               sync.Mutex        // held while the bean map is built; taken before mu
 	index                 *index.Index
-	sharedIndex           bool // true when index is shared across daemon sessions
+	session               uint64 // this session's name in an index others share
+	sharedIndex           bool   // true when index is shared across daemon sessions
 	indexing              atomic.Bool
 	reindexAgain          atomic.Bool // a re-index was asked for while one was running
 	watchedMu             sync.Mutex  // serializes applyWatchedFileChanges bursts
@@ -326,6 +327,9 @@ func (s *Server) ExitCode() (int, bool) {
 	return int(s.exitCode.Load()), true
 }
 
+// sessions numbers the sessions of this process, from 1.
+var sessions atomic.Uint64
+
 // NewServer creates a new LSP server. If sharedIndex is non-nil it is used
 // instead of creating a private index, allowing multiple sessions to share one.
 func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index) *Server {
@@ -362,6 +366,7 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		Features:                 feat,
 		documents:                make(map[uri.URI]string),
 		index:                    idx,
+		session:                  sessions.Add(1),
 		sharedIndex:              isShared,
 		lintCancels:              make(map[uri.URI]*lintScan),
 		lintTimers:               make(map[uri.URI]*time.Timer),

@@ -138,6 +138,7 @@ type lintRun struct {
 
 // lint lints each project by its own settings and returns the findings as one
 // run. sources, when not nil, holds the content to lint in place of the files'.
+// Files that could not be read are a report.UnreadError beside the run.
 func (r *lintRun) lint(projects []lintProject, sources []report.Source) (*report.Run, error) {
 	var content map[string]report.Source
 	if sources != nil {
@@ -150,6 +151,8 @@ func (r *lintRun) lint(projects []lintProject, sources []report.Source) (*report
 
 	merged := &report.Run{}
 
+	var unread report.UnreadError
+
 	for i := range projects {
 		p := &projects[i]
 		if len(p.files) == 0 && len(projects) > 1 {
@@ -161,6 +164,13 @@ func (r *lintRun) lint(projects []lintProject, sources []report.Source) (*report
 		}
 
 		run, err := r.lintOne(p, content)
+
+		var part *report.UnreadError
+		if run != nil && errors.As(err, &part) {
+			unread.Errs = append(unread.Errs, part.Errs...)
+			err = nil
+		}
+
 		if err != nil {
 			// Which of several configs asks for what cannot be done.
 			if p.cfg != nil {
@@ -171,13 +181,21 @@ func (r *lintRun) lint(projects []lintProject, sources []report.Source) (*report
 		}
 
 		if len(projects) == 1 {
-			return run, nil
+			merged = run
+
+			break
 		}
 
 		merged.Add(run)
 	}
 
-	merged.Sort()
+	if len(projects) > 1 {
+		merged.Sort()
+	}
+
+	if len(unread.Errs) > 0 {
+		return merged, &unread
+	}
 
 	return merged, nil
 }

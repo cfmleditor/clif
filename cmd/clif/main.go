@@ -572,7 +572,11 @@ func formatOneFile(path string, opts *formatter.Options, write bool, links symli
 	}
 
 	if !write {
-		_, _ = os.Stdout.Write(out)
+		// A disk that filled, with the exit status saying all was written,
+		// left `clif format a.cfc > b.cfc` holding part of a file.
+		if _, err := os.Stdout.Write(out); err != nil {
+			return fmt.Errorf("writing output: %w", err)
+		}
 
 		return nil
 	}

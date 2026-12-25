@@ -533,6 +533,13 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	env.logf("lint: linting %d files...\n", len(files))
 
 	run, err := lr.lint(projects, nil)
+
+	if unread, ok := errors.AsType[*report.UnreadError](err); ok {
+		res.Skipped += len(unread.Errs)
+		walkErr = errors.Join(walkErr, unread)
+		err = nil
+	}
+
 	if err != nil {
 		return errors.Join(walkErr, err)
 	}
