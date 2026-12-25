@@ -1,11 +1,17 @@
 package main
 
 import (
+	"encoding/json/v2"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 func writeLintProject(t *testing.T, dir, config string) {
@@ -22,27 +28,151 @@ func writeLintProject(t *testing.T, dir, config string) {
 	}
 }
 
-// A report printed for two projects held the first one's findings only, and
-// the first one's lint settings went for both without a word.
+// A report printed for two projects held the first one's findings only.
 func TestLintOfTwoProjectsReportsBoth(t *testing.T) {
 	dir := t.TempDir()
 	writeLintProject(t, filepath.Join(dir, "one"), "{}")
-	writeLintProject(t, filepath.Join(dir, "two"), `{"linting": {"minSeverity": "ERROR"}}`)
+	writeLintProject(t, filepath.Join(dir, "two"), `{"linting": {"minSeverity": "INFO"}}`)
 
 	out, _ := runClif(t, dir, "lint", "-q", "one", "two")
 	if !strings.Contains(out, "\npage.cfm:1:1: ") || !strings.Contains(out, "\n../two/page.cfm:1:1: ") {
 		t.Errorf("not both projects' findings:\n%s", out)
 	}
 
-	unused := filepath.Join("two", ".clif.json") + " are not used"
-	if !strings.Contains(out, unused) {
-		t.Errorf("does not say two's settings are not used:\n%s", out)
+	// Neither project's findings change with the other in the run.
+	if n := strings.Count(out, "page.cfm:"); n != 4 {
+		t.Errorf("%d findings, want two a project:\n%s", n, out)
+	}
+}
+
+// lintedLines is the findings of a run as "path:line rule", sorted.
+func lintedLines(t *testing.T, dir string, args ...string) []string {
+	t.Helper()
+
+	out, code := runClif(t, dir, append([]string{"lint", "-q", "--format", "json", "--out", filepath.Join(dir, "out.json")}, args...)...)
+	if code > 1 {
+		t.Fatalf("lint %v: exit %d\n%s", args, code, out)
 	}
 
-	// one's config has no lint settings to miss, and a run on two uses its own.
-	for _, args := range [][]string{{"two", "one"}, {"two"}, {"one"}} {
-		if out, _ := runClif(t, dir, append([]string{"lint", "-q"}, args...)...); strings.Contains(out, "are not used") {
-			t.Errorf("lint %v warns:\n%s", args, out)
+	data, err := os.ReadFile(filepath.Join(dir, "out.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var rep struct{ Issues []report.Issue }
+	if err := json.Unmarshal(data, &rep, json.MatchCaseInsensitiveNames(true)); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := []string{}
+
+	for i := range rep.Issues {
+		loc := firstLocation(&rep.Issues[i])
+		lines = append(lines, fmt.Sprintf("%s:%d %s", loc.File, loc.Line, rep.Issues[i].ID))
+	}
+
+	slices.Sort(lines)
+
+	return lines
+}
+
+// Linting several projects at once, by name or by the folder over them, gives
+// what linting each alone does; every file went by the first path's config.
+func TestLintUsesEachProjectsOwnSettings(t *testing.T) {
+	dir := t.TempDir()
+	settings := map[string]string{
+		"plain":   `{}`,
+		"floor":   `{"linting": {"minSeverity": "ERROR"}}`,
+		"include": `{"linting": {"includes": ["AVOID_USING_CFDUMP_TAG"]}}`,
+		"off":     `{"linting": {"excludeFiles": [".*page.*"]}}`,
+		"quiet":   `{"linting": {"rules": {"AVOID_USING_CFDUMP_TAG": "off"}}}`,
+	}
+
+	names := slices.Sorted(maps.Keys(settings))
+	for _, n := range names {
+		writeLintProject(t, filepath.Join(dir, "all", n), settings[n])
+	}
+
+	// One inside another, whose settings are its own.
+	writeLintProject(t, filepath.Join(dir, "all", "off", "nested"), `{}`)
+
+	t.Chdir(dir)
+
+	var apart []string
+
+	for _, n := range names {
+		apart = append(apart, lintedLines(t, dir, filepath.Join("all", n))...)
+	}
+
+	slices.Sort(apart)
+
+	if len(apart) != 6 {
+		t.Fatalf("each alone finds %v, want two of plain and nested, one of include and quiet", apart)
+	}
+
+	paths := make([]string, 0, len(names))
+	for _, n := range names {
+		paths = append(paths, filepath.Join("all", n))
+	}
+
+	if got := lintedLines(t, dir, paths...); !slices.Equal(got, apart) {
+		t.Errorf("together: %v\napart: %v", got, apart)
+	}
+
+	slices.Reverse(paths)
+
+	if got := lintedLines(t, dir, paths...); !slices.Equal(got, apart) {
+		t.Errorf("in the other order: %v\napart: %v", got, apart)
+	}
+
+	if got := lintedLines(t, dir, "all"); !slices.Equal(got, apart) {
+		t.Errorf("the folder over them: %v\napart: %v", got, apart)
+	}
+
+	out, _ := runClif(t, dir, "check", "-q", "all")
+	if n := strings.Count(out, "page.cfm:"); n != len(apart) {
+		t.Errorf("check finds %d, want %d:\n%s", n, len(apart), out)
+	}
+}
+
+// Under a config that does not parse, a project's files were linted by another's
+// settings; the run cannot be trusted instead.
+func TestLintRefusesAProjectWhoseConfigDoesNotParse(t *testing.T) {
+	dir := t.TempDir()
+	writeLintProject(t, filepath.Join(dir, "good"), "{}")
+	writeLintProject(t, filepath.Join(dir, "bad"), `{"linting": `)
+
+	for _, args := range [][]string{{"lint", "-q", "good", "bad"}, {"lint", "-q", "."}, {"check", "-q", "good", "bad"}} {
+		out, code := runClif(t, dir, args...)
+		if code != 2 || !strings.Contains(out, filepath.Join("bad", ".clif.json")) {
+			t.Errorf("%v: exit %d\n%s", args, code, out)
+		}
+	}
+}
+
+// The MCP tool lints as the command does.
+func TestMCPLintUsesEachProjectsOwnSettings(t *testing.T) {
+	root := t.TempDir()
+	writeLintProject(t, filepath.Join(root, "one"), "{}")
+	writeLintProject(t, filepath.Join(root, "two"), `{"linting": {"minSeverity": "FATAL"}}`)
+
+	t.Chdir(root)
+
+	lint := newMCPLinterWithWorkspace(newMCPWorkspace(root), root)
+
+	for _, paths := range [][]string{{"."}, {"one", "two"}, {"two", "one"}} {
+		out, err := lint(paths, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		data, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := string(data); !strings.Contains(got, "one/page.cfm") || strings.Contains(got, "two/page.cfm") {
+			t.Errorf("%v: %s", paths, got)
 		}
 	}
 }
@@ -71,7 +201,7 @@ func TestLintStagedThroughASymlinkShowsTheFinding(t *testing.T) {
 	// name a process may be given resolved.
 	for _, args := range [][]string{{linked}, {project}} {
 		out, code := runClif(t, linked, append([]string{"lint", "--staged"}, args...)...)
-		if code != 1 || !strings.Contains(out, "\npage.cfm:1:1: ") || strings.Contains(out, "are not used") {
+		if code != 1 || !strings.Contains(out, "\npage.cfm:1:1: ") {
 			t.Errorf("lint --staged %v: exit %d\n%s", args, code, out)
 		}
 	}

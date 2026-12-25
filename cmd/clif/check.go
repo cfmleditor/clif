@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -135,12 +135,26 @@ type checkEnv struct {
 	fl        *checkFlags
 	roots     []string // absolute, each existing
 	logf      func(string, ...any)
+	warned    map[string]bool // what warnf has said
 }
 
 // warnf writes to stderr even under --quiet: it is for what the user must act
 // on, not progress.
+//
+// It says a thing once: a run asks for each project's lint engine.
 func (env *checkEnv) warnf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "warning: "+format, args...)
+	said := fmt.Sprintf("warning: "+format, args...)
+	if env.warned[said] {
+		return
+	}
+
+	if env.warned == nil {
+		env.warned = map[string]bool{}
+	}
+
+	env.warned[said] = true
+
+	fmt.Fprint(os.Stderr, said)
 }
 
 func checkFailf(format string, args ...any) {
@@ -474,24 +488,18 @@ func (env *checkEnv) lintEngineFor(rule *config.ResolvedCheckRule, configured st
 
 func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule) error {
 	scanRoots := env.roots
-	minSeverity := ""
-	engineName := ""
-
 	if env.cfg != nil {
 		scanRoots = report.ScanRoots(env.roots, env.configDir, env.cfg.WorkspaceFolders())
-		minSeverity = env.cfg.LintMinSeverity()
-		engineName = env.cfg.LintEngine()
 	}
 
-	switch {
-	case env.fl.minSeverity != "":
-		minSeverity = env.fl.minSeverity
-	case rule.MinSeverity != "":
+	// The floor for every project in the run; without one, each has its own.
+	floor := env.fl.minSeverity
+	if floor == "" && rule.MinSeverity != "" {
 		if _, ok := report.MinSeverityRank(rule.MinSeverity); !ok {
 			return fmt.Errorf("check.lint.minSeverity %q is not a lint level", rule.MinSeverity)
 		}
 
-		minSeverity = rule.MinSeverity
+		floor = rule.MinSeverity
 	}
 
 	files, walkErr := cfpath.CollectWithErrors(vfs.OS{}, scanRoots, cfpath.IsCFMLFile)
@@ -510,47 +518,21 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 		return err
 	}
 
-	engineName = env.lintEngineFor(rule, engineName)
-
-	runner, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
+	projects, err := lintProjects(env.cfg, scanRoots, files)
 	if err != nil {
-		return fmt.Errorf("linter unavailable: %w", err)
+		return err
 	}
 
-	var (
-		lintOverrides lint.ConfigOverrides
-		resolved      *config.Resolved
-		wsFolders     []string
-	)
-
-	if env.cfg != nil {
-		wsFolders = env.cfg.WorkspaceFolders()
-		lintOverrides = lint.ConfigOverridesFromResolved(env.cfg.Resolved())
-		resolved = env.cfg.Resolved()
-	}
-
-	lint.AttachConfigOverrides(runner, lintOverrides)
-	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, env.cfg, scanRoots), lintIncludeRoots(wsFolders, scanRoots)))
-	lint.AttachUnresolvedChecker(runner, lintUnresolved(scanRoots))
-
-	if resolved != nil {
-		lint.AttachCFMLEngine(runner, resolved.CFMLEngine)
-	}
-
-	configPath := ""
-	if env.cfg != nil {
-		configPath = env.cfg.Path
-	}
-
-	warnLintConfig(env.cfg, engineName, lintOverrides, files)
-
-	for _, sh := range lint.ShadowedIncludes(files, lintOverrides.Includes, configPath) {
-		env.logf("warning: %s\n", sh)
+	lr := lintRun{
+		engine:      func(configured string) string { return env.lintEngineFor(rule, configured) },
+		minSeverity: func(configured string) string { return cmp.Or(floor, configured) },
+		unresolved:  lintUnresolved(scanRoots),
+		logf:        env.logf,
 	}
 
 	env.logf("lint: linting %d files...\n", len(files))
 
-	run, err := runner.Lint(context.Background(), files)
+	run, err := lr.lint(projects, nil)
 	if err != nil {
 		return errors.Join(walkErr, err)
 	}

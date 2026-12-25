@@ -1711,6 +1711,11 @@ clif cflint --format json src/                         # CFLint's own -json sche
 - **Severity.** `--min-severity <level>` reports, and fails on, CFLint levels
   at or above it, overriding `linting.minSeverity`. `--strict` reports and
   fails on every level.
+- **Whose settings.** Each file goes by the `linting` block of the `.clif.json`
+  nearest above it, so one run can cover several projects, or a folder over them.
+  A nearer config is used on its own: one that sets no `linting` means the
+  defaults for its files. A file under no config goes by the first path's. An
+  editor session goes by one config, the one it was opened with.
 - **Configuration.** `.cflintrc` files and `@CFLintIgnore` comments are
   CFLint's own, and apply exactly as they do when CFLint is run directly.
   CFLint says nothing about a `.cflintrc` it can't parse and lints with its
@@ -2019,8 +2024,9 @@ The `check` block says what runs and what fails it, every key optional:
 The lint check was called `cflint`. That name still works, in `checks`, as the
 block's key and in `--checks`; output always says `lint`.
 
-A child config's block merges into its parent's key by key, so a child naming
-only a threshold keeps the parent's checks. Exit status is 0 when every check
+The `check` block used is the one in the `.clif.json` nearest the first path;
+one further down does not add to it. The lint check still lints each file by its
+own project's `linting` settings. Exit status is 0 when every check
 passes, 1 when one found more than it allows, and 2 when one could not run
 (the linter unavailable, a `.clif.json` or `.cflintrc` that does not parse, a baseline that does
 not exist) or the command was used wrongly.

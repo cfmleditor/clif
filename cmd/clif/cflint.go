@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,7 +13,6 @@ import (
 	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
-	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/knownissues"
 	"github.com/cfmleditor/clif/internal/lint"
 	"github.com/cfmleditor/clif/internal/lint/report"
@@ -33,6 +30,11 @@ rather than being silently replaced by default rules.
 Only the paths given are linted. Naming the config's own directory lints the
 folders its workspacePaths list beneath it; folders outside it are there for
 resolution and are never linted.
+
+Each file is linted by the linting settings of the .clif.json nearest above it,
+so several projects can be linted at once, or a folder holding them; a file
+under none goes by the first path's. Where a report goes is the first path's
+.clif.json's to say.
 
 What to lint:
   <path> ...          files and directories
@@ -167,6 +169,53 @@ func (fl *cflintFlags) regenerating() bool {
 	return fl.format == "report" && (fl.write || fl.out != "")
 }
 
+// lintEngine is the engine a project whose config names configured is linted
+// with. An unknown name stays as written, for NewEngine to refuse by name.
+func (fl *cflintFlags) lintEngine(configured string) string {
+	if len(fl.rules) > 0 || fl.noSuppress {
+		return config.LintEngineNative
+	}
+
+	if fl.engine != "" {
+		configured = fl.engine
+	}
+
+	if n, ok := config.NormalizeLintEngine(configured); ok {
+		return n
+	}
+
+	return configured
+}
+
+// engineSaid is lintEngine, saying once of each engine that it is deprecated.
+func (fl *cflintFlags) engineSaid(logf func(string, ...any)) func(configured string) string {
+	said := map[string]bool{}
+
+	return func(configured string) string {
+		name := fl.lintEngine(configured)
+
+		if notice := config.LintEngineDeprecation(name); notice != "" && !said[name] {
+			said[name] = true
+
+			logf("warning: %s\n", notice)
+		}
+
+		return name
+	}
+}
+
+// lintSeverity is the floor of a project whose config sets configured.
+func (fl *cflintFlags) lintSeverity(configured string) string {
+	switch {
+	case fl.strict:
+		return ""
+	case fl.minSeverity != "":
+		return fl.minSeverity
+	default:
+		return configured
+	}
+}
+
 func parseCFLintFlags(args []string) cflintFlags {
 	fl := cflintFlags{format: "report"}
 
@@ -280,84 +329,6 @@ func checkCFLintFlags(fl *cflintFlags) {
 	}
 }
 
-func findLintConfig(dir string) *daemon.Config {
-	cfg, err := daemon.FindConfig(dir)
-	if err != nil {
-		if _, ok := errors.AsType[*daemon.InvalidConfigError](err); !ok {
-			cflintFailf("reading config for %s: %v\n", dir, err)
-		}
-
-		cflintFailf("the config says what lint reports: fix it and run again\n")
-	}
-
-	return cfg
-}
-
-// warnLintConfig says on stderr, --quiet or not, what the config's linting
-// block names that lint does not know (lint.ConfigProblems), and what the
-// .cflintrc files of the files linted do (lint.RCProblems).
-func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides, files []string) {
-	for _, path := range otherLintConfigs(cfg, files) {
-		fmt.Fprintf(os.Stderr, "clif: warning: the linting settings in %s are not used: run clif on that folder alone to lint by them\n", path)
-	}
-
-	// linting.includes replaces every .cflintrc's.
-	if len(o.Includes) == 0 {
-		for _, p := range lint.RCProblems(files, engine) {
-			fmt.Fprintf(os.Stderr, "clif: warning: %s\n", p)
-		}
-	}
-
-	if cfg == nil {
-		return
-	}
-
-	for _, p := range lint.ConfigProblems(engine, cfg.LintMinSeverity(), o) {
-		fmt.Fprintf(os.Stderr, "clif: warning: %s: %s\n", cfg.Path, p)
-	}
-}
-
-// otherLintConfigs are the config files, other than the one a run goes by, that
-// govern some of files and have linting settings. One run lints by one config:
-// `clif lint one two` applied one's rules to two's files, and to neither when a
-// folder above both was given, without saying so.
-func otherLintConfigs(used *daemon.Config, files []string) []string {
-	nearest := map[string]string{}
-
-	var governing func(dir string) string
-
-	governing = func(dir string) string {
-		path, seen := nearest[dir]
-		if seen {
-			return path
-		}
-
-		if found := config.CandidatesIn(dir); len(found) > 0 {
-			path = found[0]
-		} else if parent := filepath.Dir(dir); parent != dir {
-			path = governing(parent)
-		}
-
-		nearest[dir] = path
-
-		return path
-	}
-
-	others := map[string]bool{}
-
-	for _, f := range files {
-		if path := governing(filepath.Dir(f)); path != "" && (used == nil || !cfpath.SamePath(path, used.Path) && !sameFile(path, used.Path)) {
-			others[path] = true
-		}
-	}
-
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(others)), func(path string) bool {
-		cfg, _ := daemon.FindConfig(filepath.Dir(path))
-
-		return cfg == nil || cfg.Path != path || cfg.LintMinSeverity() == "" && lint.ConfigOverridesFromResolved(cfg.Resolved()).Empty()
-	})
-}
-
 // cmdCFLint runs CFLint and writes the result: a known-issues report (to
 // stdout relative to the project's .clif.json, to one file with --out, or to
 // the files the editor's clif.exportCFLint writes with --write), or CFLint's
@@ -384,47 +355,22 @@ func cmdCFLint(args []string) {
 	minSeverity := ""
 	engineName := ""
 
-	var (
-		knownIssues   []config.KnownIssues
-		lintOverrides lint.ConfigOverrides
-		resolved      *config.Resolved
-		configPath    string
-	)
-
-	var wsFolders []string
+	var knownIssues []config.KnownIssues
 
 	cfg := findLintConfig(dir)
 	if cfg != nil {
-		configPath = cfg.Path
 		configDir = filepath.Dir(cfg.Path)
 		minSeverity = cfg.LintMinSeverity()
 		engineName = cfg.LintEngine()
-		lintOverrides = lint.ConfigOverridesFromResolved(cfg.Resolved())
-		resolved = cfg.Resolved()
 		knownIssues = cfg.KnownIssues()
-		wsFolders = cfg.WorkspaceFolders()
-		scanRoots = report.ScanRoots(roots, configDir, wsFolders)
+		scanRoots = report.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
 
 		logf("Using config: %s\n", cfg.Path)
 	} else if fl.write {
 		cflintFailf("--write needs a .clif.json to say where the report goes; use --out\n")
 	}
 
-	switch {
-	case fl.strict:
-		minSeverity = ""
-	case fl.minSeverity != "":
-		minSeverity = fl.minSeverity
-	}
-
-	if fl.engine != "" {
-		engineName = fl.engine
-	}
-
-	// An unknown name stays as written, for NewEngine to refuse by name.
-	if n, ok := config.NormalizeLintEngine(engineName); ok {
-		engineName = n
-	}
+	engineName = fl.lintEngine(engineName)
 
 	var targets []string
 	if fl.format == "report" {
@@ -438,49 +384,27 @@ func cmdCFLint(args []string) {
 	}
 
 	if fl.compare {
-		runLintComparison(&sel, minSeverity, logf)
+		runLintComparison(&sel, fl.lintSeverity(minSeverity), logf)
 
 		return
 	}
 
-	audit := len(fl.rules) > 0 || fl.noSuppress
-	if audit {
-		engineName = "native"
-
-		for _, c := range fl.rules {
-			if !lint.DefaultRegistry.Has(c) {
-				cflintFailf("--rules %s: no such native rule\n", c)
-			}
+	for _, c := range fl.rules {
+		if !lint.DefaultRegistry.Has(c) {
+			cflintFailf("--rules %s: no such native rule\n", c)
 		}
 	}
 
-	if notice := config.LintEngineDeprecation(engineName); notice != "" {
-		logf("warning: %s\n", notice)
-	}
-
-	warnLintConfig(cfg, engineName, lintOverrides, sel.files)
-
-	runner := buildLintEngine(engineName, minSeverity)
-	lint.AttachConfigOverrides(runner, lintOverrides)
-
-	if resolved != nil {
-		lint.AttachCFMLEngine(runner, resolved.CFMLEngine)
-	}
-
-	if audit {
-		lint.AttachAudit(runner, fl.rules, fl.noSuppress)
-	}
-
-	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, cfg, scanRoots), lintIncludeRoots(wsFolders, scanRoots)))
-	lint.AttachUnresolvedChecker(runner, lintUnresolved(scanRoots))
-
-	for _, sh := range lint.ShadowedIncludes(sel.files, lintOverrides.Includes, configPath) {
-		logf("warning: %s\n", sh)
+	projects, err := lintProjects(cfg, scanRoots, sel.files)
+	if err != nil {
+		cflintFailf("%v\n", err)
 	}
 
 	logf("Running lint (%s) over %d files...\n", engineName, len(sel.files))
 
-	run, err := lintSelection(runner, &sel)
+	lr := lintRun{engine: fl.engineSaid(logf), minSeverity: fl.lintSeverity, unresolved: lintUnresolved(scanRoots), logf: logf, rules: fl.rules, noSuppress: fl.noSuppress}
+
+	run, err := lr.lint(projects, sel.sources)
 	if err != nil {
 		cflintFailf("%v\n", err)
 	}
@@ -711,15 +635,6 @@ func runLintComparison(sel *cflintSelection, minSeverity string, logf func(strin
 
 	fmt.Printf("CFLint mode: per-file (%d workers)\n", workers)
 	fmt.Print(lint.FormatComparison(&cmp, nativeDur, cflintDur, 10))
-}
-
-func buildLintEngine(engineName, minSeverity string) lint.Engine {
-	runner, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
-	if err != nil {
-		cflintFailf("linter unavailable: %v\n", err)
-	}
-
-	return runner
 }
 
 func lintSelection(runner lint.Engine, sel *cflintSelection) (*report.Run, error) {
