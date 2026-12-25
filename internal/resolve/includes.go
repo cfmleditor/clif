@@ -424,6 +424,8 @@ func (r *Resolver) templatesNamed(name string) []string {
 	fsys := r.fs()
 
 	o.mu.Lock()
+	defer o.mu.Unlock()
+
 	if o.templateNames == nil {
 		o.templateNames = map[string][]string{}
 
@@ -436,7 +438,6 @@ func (r *Resolver) templatesNamed(name string) []string {
 	}
 
 	found := o.templateNames[strings.ToLower(name)]
-	o.mu.Unlock()
 
 	if len(found) == 0 || len(found) > maxNamedTemplates {
 		return nil

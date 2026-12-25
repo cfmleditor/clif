@@ -93,6 +93,14 @@ func (pr *ParseResult) RegionsOf(content string) []Region {
 	return pr.contentRegions()
 }
 
+// lockedContentRegions is contentRegions, under its lock.
+func (pr *ParseResult) lockedContentRegions() []Region {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+
+	return pr.contentRegions()
+}
+
 // IncludeSites is parser.IncludeSites of Content, from the includes the
 // parse's walk recorded.
 func (pr *ParseResult) IncludeSites() []IncludeSite {
@@ -103,9 +111,7 @@ func (pr *ParseResult) IncludeSites() []IncludeSite {
 
 	rec := pr.refRecord(false)
 
-	pr.mu.Lock()
-	regions := pr.contentRegions()
-	pr.mu.Unlock()
+	regions := pr.lockedContentRegions()
 
 	return includeSitesOf(content, rec, regions, pr.includeWrappers)
 }
@@ -116,9 +122,7 @@ func (pr *ParseResult) IncludeSites() []IncludeSite {
 // start asks about the code on that line, so a `<cfscript>function f() {`
 // line is script. RegionTag when no region ends after offset.
 func (pr *ParseResult) RegionKindFrom(offset int) RegionKind {
-	pr.mu.Lock()
-	regions := pr.contentRegions()
-	pr.mu.Unlock()
+	regions := pr.lockedContentRegions()
 
 	i, _ := slices.BinarySearchFunc(regions, offset, func(r Region, offset int) int {
 		if r.Offset+len(r.Text) <= offset {

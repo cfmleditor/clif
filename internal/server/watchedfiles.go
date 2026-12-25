@@ -330,10 +330,15 @@ func (s *Server) removeWatchedFile(fileURI uri.URI) watchedOutcome {
 
 // dropFileCaches clears the per-file caches that survive independently of the
 // index, so a closed file's stale parse or completion items cannot outlive the
-// change that invalidated them.
+// change that invalidated them. An open document keeps its parse, which is of
+// the buffer, not of the file.
 func (s *Server) dropFileCaches(fileURI uri.URI) {
 	s.mu.Lock()
-	delete(s.parseResults, fileURI)
+
+	if _, open := s.documents[fileURI]; !open {
+		delete(s.parseResults, fileURI)
+	}
+
 	s.mu.Unlock()
 
 	s.compCache.Invalidate(fileURI)
