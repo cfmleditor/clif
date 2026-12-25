@@ -131,3 +131,68 @@ func TestSupervisorLeavesAChildThatEndedItsSessionRunning(t *testing.T) {
 		t.Fatal("the daemon was killed")
 	}
 }
+
+func TestSupervisorRestartQueueBounded(t *testing.T) {
+	edSide, supSide := net.Pipe()
+	defer func() {
+		_ = edSide.Close()
+		_ = supSide.Close()
+	}()
+
+	editorStream := jsonrpc2.NewStream(supSide)
+	sup := &supervisor{
+		opts:          Options{Editor: editorStream},
+		docs:          make(map[string]*document),
+		editorPending: make(map[jsonrpc2.ID]string),
+		serverPending: make(map[jsonrpc2.ID]int),
+		restarting:    true,
+	}
+
+	for i := range maxRestartQueue {
+		call := jsonrpc2.NewCall(jsonrpc2.NewNumberID(int64(i+1)), "textDocument/hover", nil)
+
+		out, stream, closeAfter := sup.fromEditor(call)
+		if out != nil || stream != nil || closeAfter {
+			t.Fatalf("call %d unexpectedly forwarded while queue not full", i)
+		}
+	}
+
+	if got := len(sup.queue); got != maxRestartQueue {
+		t.Fatalf("queue len = %d, want %d", got, maxRestartQueue)
+	}
+
+	// An excess call gets an immediate ContentModified error response to the
+	// editor and is not left dangling in editorPending.
+	overflowID := jsonrpc2.NewNumberID(int64(maxRestartQueue + 1))
+	overflowCall := jsonrpc2.NewCall(overflowID, "textDocument/hover", nil)
+
+	out, stream, closeAfter := sup.fromEditor(overflowCall)
+	if closeAfter || stream != editorStream {
+		t.Fatalf("overflow call returned stream=%v closeAfter=%v, want editorStream/false", stream, closeAfter)
+	}
+
+	resp, ok := out.(*jsonrpc2.Response)
+	if !ok {
+		t.Fatalf("overflow reply type = %T, want *jsonrpc2.Response", out)
+	}
+
+	if resp.Err() == nil {
+		t.Fatal("expected error response for overflow call")
+	}
+
+	if _, pending := sup.editorPending[overflowID]; pending {
+		t.Fatal("overflow call remained in editorPending")
+	}
+
+	// Excess notifications are dropped without growing the queue.
+	note := jsonrpc2.NewNotification("$/progress", nil)
+
+	out, stream, _ = sup.fromEditor(note)
+	if out != nil || stream != nil {
+		t.Fatalf("overflow notification unexpectedly returned out=%v stream=%v", out, stream)
+	}
+
+	if got := len(sup.queue); got != maxRestartQueue {
+		t.Fatalf("queue grew to %d after overflow, want %d", got, maxRestartQueue)
+	}
+}

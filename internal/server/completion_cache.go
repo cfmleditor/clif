@@ -61,21 +61,22 @@ func (s *Server) applySnippetPolicy(items []protocol.CompletionItem) []protocol.
 	return out
 }
 
-// completionFromCache returns the items for the cursor's scope: the file's
-// cached ones (builtins, globals and its own functions), the inherited
-// functions, and the enclosing function's variables, cached by function.
-//
-// The inherited ones are read now, not cached: they change when another file
-// does, is created or is deleted, and when a file opened at startup is indexed.
+type inheritedCached struct {
+	gen   uint64
+	items []protocol.CompletionItem
+}
+
+// completionFromCache returns the items for the cursor's scope: the static
+// builtins, the file's cached own items (globals and functions), the inherited
+// functions (cached per index generation), and the enclosing function's local
+// variables.
 func (s *Server) completionFromCache(docURI uri.URI, line int) []protocol.CompletionItem {
 	s.mu.RLock()
 	funcs := s.funcRanges[docURI]
 	s.mu.RUnlock()
 
+	builtins := s.builtinFuncItems()
 	fileItems := s.compCache.GetFile(docURI)
-	if fileItems == nil {
-		fileItems = s.builtinFuncItems()
-	}
 
 	var funcItems []protocol.CompletionItem
 
@@ -86,19 +87,70 @@ func (s *Server) completionFromCache(docURI uri.URI, line int) []protocol.Comple
 		funcItems = s.compCache.GetFuncStale(docURI, funcs[idx].Name)
 	}
 
-	inherited := s.inheritedFuncItems(docURI)
-	if len(funcItems) == 0 && len(inherited) == 0 {
-		return fileItems
+	inherited := s.inheritedFuncItemsCached(docURI)
+	if len(fileItems) == 0 && len(funcItems) == 0 && len(inherited) == 0 {
+		return builtins
 	}
 
-	items := make([]protocol.CompletionItem, 0, len(fileItems)+len(inherited)+len(funcItems))
+	items := make([]protocol.CompletionItem, 0, len(builtins)+len(fileItems)+len(inherited)+len(funcItems))
+	items = append(items, builtins...)
 	items = append(items, fileItems...)
 
 	if len(inherited) > 0 {
-		items = appendNewItems(items, inherited)
+		builtinLabels := getBuiltinFuncLabels()
+
+		var fileLabels map[string]struct{}
+		if len(fileItems) > 0 {
+			fileLabels = make(map[string]struct{}, len(fileItems))
+			for i := range fileItems {
+				fileLabels[strings.ToLower(fileItems[i].Label)] = struct{}{}
+			}
+		}
+
+		for i := range inherited {
+			low := strings.ToLower(inherited[i].Label)
+			if _, ok := builtinLabels[low]; ok {
+				continue
+			}
+
+			if _, ok := fileLabels[low]; ok {
+				continue
+			}
+
+			items = append(items, inherited[i])
+		}
 	}
 
 	return append(items, funcItems...)
+}
+
+// inheritedFuncItemsCached returns inherited functions for docURI, caching the
+// resolved slice by the workspace index generation so keystrokes inside a file
+// do not repeatedly walk its inheritance chain.
+func (s *Server) inheritedFuncItemsCached(docURI uri.URI) []protocol.CompletionItem {
+	gen := s.index.Generation()
+
+	s.mu.RLock()
+	cached, ok := s.inheritedCache[docURI]
+	s.mu.RUnlock()
+
+	if ok && cached.gen == gen {
+		return cached.items
+	}
+
+	items := s.inheritedFuncItems(docURI)
+
+	s.mu.Lock()
+	if _, open := s.documents[docURI]; open {
+		if s.inheritedCache == nil {
+			s.inheritedCache = make(map[uri.URI]inheritedCached)
+		}
+
+		s.inheritedCache[docURI] = inheritedCached{gen: gen, items: items}
+	}
+	s.mu.Unlock()
+
+	return items
 }
 
 // inheritedFuncItems is the functions of the components docURI extends, which
@@ -200,11 +252,9 @@ func (s *Server) rebuildFileCompletionCache(docURI uri.URI) {
 func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.ParseResult) {
 	start := time.Now()
 
-	builtins := s.builtinFuncItems()
 	globals := pr.VariablesVars()
 	thisVarNames := pr.ThisVars()
-	items := make([]protocol.CompletionItem, 0, len(builtins)+len(globals)+len(thisVarNames)+len(pr.Funcs))
-	items = append(items, builtins...)
+	items := make([]protocol.CompletionItem, 0, len(globals)+len(thisVarNames)+len(pr.Funcs))
 	varPrefix := s.scopePrefix("variables")
 	thisPrefix := s.scopePrefix("this")
 

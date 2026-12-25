@@ -27,7 +27,7 @@ type Index struct {
 	implements    map[string][]string                          // lowercase URI -> the interfaces it implements; kept and dropped with extends
 	delegates     map[string][]parser.Delegate                 // lowercase URI -> the WireBox delegations it declares; kept and dropped with extends
 	fileURIs      map[string]uri.URI                           // lowercase URI -> the file's URI as indexed, in its real case; kept with fileFuncs
-	diskStamps    map[string]DiskStamp                         // each file's size and time when last read; see DiskStampOf
+	diskStamps    map[string]diskStampEntry                    // each file's size, time, and original URI when last read; see DiskStampOf
 	diskRevisions map[string]uint64                            // disk source revisions; kept with fileURIs
 	beans         map[string]string                            // lowercase bean name -> dot-path
 	// entities holds every file declaring an entity name: several
@@ -63,6 +63,19 @@ type Index struct {
 		gen    uint64
 		byName map[string][]Extender
 	}
+
+	// indexScanMu serializes full initial workspace scans across daemon sessions
+	// sharing this Index so a second client arriving mid-scan reuses the first
+	// client's work instead of spawning a duplicate 8-worker parse pass.
+	indexScanMu sync.Mutex
+}
+
+// LockIndexScan serializes initial workspace indexing across sessions sharing
+// this Index. Call the returned unlock function when the scan finishes.
+func (idx *Index) LockIndexScan() func() {
+	idx.indexScanMu.Lock()
+
+	return idx.indexScanMu.Unlock
 }
 
 // writeCountingMutex counts every write lock taken, so a reader caching an

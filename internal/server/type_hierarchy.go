@@ -75,6 +75,7 @@ func (s *Server) handleTypeHierarchySupertypes(_ context.Context, rawParams []by
 
 	extends, implements := s.supertypesOf(file)
 	out := []protocol.TypeHierarchyItem{}
+	seen := make(map[string]bool)
 
 	for _, name := range append([]string{extends}, implements...) {
 		if name == "" {
@@ -85,6 +86,13 @@ func (s *Server) handleTypeHierarchySupertypes(_ context.Context, rawParams []by
 		if parent == "" || cfpath.SamePath(parent, file) {
 			continue
 		}
+
+		key := strings.ToLower(filepath.Clean(parent))
+		if seen[key] {
+			continue
+		}
+
+		seen[key] = true
 
 		if item, ok := s.typeHierarchyItemForFile(parent); ok {
 			out = append(out, item)
@@ -117,6 +125,7 @@ func (s *Server) handleTypeHierarchySubtypes(_ context.Context, rawParams []byte
 	candidates := s.index.ExtendersByName()[base]
 	r := s.getResolver()
 	out := make([]protocol.TypeHierarchyItem, 0, len(candidates))
+	seen := make(map[string]bool, len(candidates))
 
 	for _, cand := range candidates {
 		candFile := cfpath.FromURI(cand.URI)
@@ -129,12 +138,26 @@ func (s *Server) handleTypeHierarchySubtypes(_ context.Context, rawParams []byte
 			continue
 		}
 
+		key := strings.ToLower(filepath.Clean(candFile))
+		if seen[key] {
+			continue
+		}
+
+		seen[key] = true
+
 		if item, ok := s.typeHierarchyItemForFile(candFile); ok {
 			out = append(out, item)
 		}
 	}
 
 	for _, impl := range collectImplementersFrom(file, s.index.ImplementersByName(), r) {
+		key := strings.ToLower(filepath.Clean(impl))
+		if seen[key] {
+			continue
+		}
+
+		seen[key] = true
+
 		if item, ok := s.typeHierarchyItemForFile(impl); ok {
 			out = append(out, item)
 		}

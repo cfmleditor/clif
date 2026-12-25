@@ -52,6 +52,7 @@ const (
 // Cached global completion items (never change at runtime).
 var (
 	builtinFuncItems     []protocol.CompletionItem
+	builtinFuncLabels    map[string]struct{}
 	builtinFuncItemsOnce sync.Once
 	memberFuncItems      []protocol.CompletionItem
 	memberFuncItemsOnce  sync.Once
@@ -60,11 +61,18 @@ var (
 	memberFuncEntries []string
 )
 
+func getBuiltinFuncLabels() map[string]struct{} {
+	_ = getBuiltinFuncItems()
+
+	return builtinFuncLabels
+}
+
 func getBuiltinFuncItems() []protocol.CompletionItem {
 	builtinFuncItemsOnce.Do(func() {
 		fns := docs.AllFunctions()
 		scopes := []string{"VARIABLES", "ARGUMENTS", "THIS", "SERVER", "APPLICATION", "REQUEST", "SESSION"}
 		builtinFuncItems = make([]protocol.CompletionItem, 0, len(fns)+len(scopes))
+		builtinFuncLabels = make(map[string]struct{}, len(fns)+len(scopes))
 
 		for _, fn := range fns {
 			var required []string
@@ -85,6 +93,7 @@ func getBuiltinFuncItems() []protocol.CompletionItem {
 				InsertTextFormat: protocol.InsertTextFormatSnippet,
 				SortText:         optStr(SortBuiltinFuncs + fn.Name),
 			})
+			builtinFuncLabels[strings.ToLower(fn.Name)] = struct{}{}
 		}
 
 		for i, s := range scopes {
@@ -93,6 +102,7 @@ func getBuiltinFuncItems() []protocol.CompletionItem {
 				Kind:     protocol.CompletionItemKindKeyword,
 				SortText: optStr(fmt.Sprintf("%s%d%s", SortScopes, i, s)),
 			})
+			builtinFuncLabels[strings.ToLower(s)] = struct{}{}
 		}
 	})
 

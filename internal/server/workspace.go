@@ -107,6 +107,18 @@ func (s *Server) indexWorkspaceWithMode(force bool) {
 }
 
 func (s *Server) indexWorkspaceOnce(force bool) {
+	if s.closed.Load() {
+		return
+	}
+
+	if s.sharedIndex {
+		defer s.index.LockIndexScan()()
+
+		if s.closed.Load() {
+			return
+		}
+	}
+
 	defer indexingGC()()
 
 	files, source := s.workspaceCFCFiles()
@@ -126,6 +138,11 @@ func (s *Server) indexWorkspaceOnce(force bool) {
 
 		if all > 0 && len(files) == 0 {
 			s.indexTemplates(reuse)
+
+			if s.closed.Load() {
+				return
+			}
+
 			s.workspaceIndexed.Store(true)
 			s.scheduleRefresh()
 			s.log.Info("reusing shared workspace index", cflog.String("source", source), cflog.Int("totalFiles", all))
@@ -200,6 +217,10 @@ func (s *Server) indexWorkspaceOnce(force bool) {
 	sem := make(chan struct{}, 8)
 
 	for _, f := range files {
+		if s.closed.Load() {
+			break
+		}
+
 		wg.Add(1)
 
 		sem <- struct{}{}
@@ -212,6 +233,10 @@ func (s *Server) indexWorkspaceOnce(force bool) {
 					cflog.Recovered(s.log, "panic during indexing", r, cflog.String("file", f))
 				}
 			}()
+
+			if s.closed.Load() {
+				return
+			}
 
 			pr, stamp, ok := s.parseForIndex(f)
 
@@ -229,9 +254,23 @@ func (s *Server) indexWorkspaceOnce(force bool) {
 	close(results)
 	indexWg.Wait()
 
+	if s.closed.Load() {
+		stopProgress()
+
+		return
+	}
+
 	s.indexTemplates(reuse)
 	stopProgress()
 
+	if s.closed.Load() {
+		return
+	}
+
+	s.finishIndexWorkspace(indexed, total, indexStart)
+}
+
+func (s *Server) finishIndexWorkspace(indexed, total int, indexStart time.Time) {
 	// Hand the scan's working memory back to the operating system.
 	//
 	// Indexing is a burst: every worker holds a file's text and its parse result,
@@ -290,10 +329,16 @@ func mb(b uint64) string {
 // with an untyped argument). With reuse, only the files whose includes the
 // index does not hold as they stand are read.
 func (s *Server) indexTemplates(reuse bool) {
+	if s.closed.Load() {
+		return
+	}
+
 	files := cfpath.CollectCFML(s.FS, s.searchRoots())
 	read := files
 
 	if reuse {
+		s.forgetDeletedTemplates(files)
+
 		read = slices.DeleteFunc(slices.Clone(files), func(f string) bool {
 			// An indexed component's includes came with its parse.
 			if cfpath.IsCFCFile(f) {
@@ -314,6 +359,10 @@ func (s *Server) indexTemplates(reuse bool) {
 		}
 	}
 
+	if s.closed.Load() {
+		return
+	}
+
 	// Building the resolver reads files of its own; it can wait until asked for.
 	if len(read) > 0 {
 		lint.IndexIncludesFiles(s.getResolver(), read)
@@ -321,6 +370,10 @@ func (s *Server) indexTemplates(reuse bool) {
 
 	for f, stamp := range stamps {
 		s.index.SetDiskStamp(uri.File(f), stamp)
+	}
+
+	if s.closed.Load() {
+		return
 	}
 
 	s.enableCallerInference(files)
@@ -355,6 +408,27 @@ func (s *Server) forgetDeletedFiles(present []string) {
 	for _, u := range s.index.ComponentFiles() {
 		path := cfpath.FromURI(string(u))
 		if here[path] || s.index.DiskStampOf(u) == (index.DiskStamp{}) {
+			continue
+		}
+
+		if _, err := s.FS.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			s.index.RemoveFile(u)
+		}
+	}
+}
+
+// forgetDeletedTemplates drops non-component files (such as `.cfm` templates)
+// whose include edges and disk stamps remain in a shared index after the file
+// was deleted on disk.
+func (s *Server) forgetDeletedTemplates(present []string) {
+	here := make(map[string]bool, len(present))
+	for _, f := range present {
+		here[f] = true
+	}
+
+	for _, u := range s.index.DiskStampFiles() {
+		path := cfpath.FromURI(string(u))
+		if cfpath.IsCFCFile(path) || here[path] {
 			continue
 		}
 
