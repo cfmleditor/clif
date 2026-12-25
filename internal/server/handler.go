@@ -677,7 +677,7 @@ func (s *Server) handleDidChange(_ context.Context, rawParams []byte) (any, erro
 	// A parse already lagging (a deferred reparse not yet run) must not be
 	// edited incrementally: its scopes are out of step with the positions in
 	// these changes. The text is applied and the reparse stays deferred.
-	content, deferred, lastKind, editLine := applyChanges(content, pr, params.ContentChanges, pr != nil && s.reparseIsPending(docURI))
+	content, deferred, kind := applyChanges(content, pr, params.ContentChanges, pr != nil && s.reparseIsPending(docURI))
 
 	s.setDocument(docURI, content)
 
@@ -694,7 +694,7 @@ func (s *Server) handleDidChange(_ context.Context, rawParams []byte) (any, erro
 		return nil, nil
 	}
 
-	s.afterEdit(docURI, pr, lastKind, editLine, params.ContentChanges)
+	s.afterEdit(docURI, pr, kind, params.ContentChanges)
 
 	return nil, nil
 }
@@ -702,9 +702,9 @@ func (s *Server) handleDidChange(_ context.Context, rawParams []byte) (any, erro
 // applyChanges applies changes to content, editing the parse in place for as
 // long as each one is inside a function body. An edit outside one, or a parse
 // already lagging (deferred), applies the rest as text alone and reports
-// deferred, for the caller to schedule the reparse. lastKind and editLine say
-// what the last incremental edit did to the parse and where.
-func applyChanges(content string, pr *parser.ParseResult, changes []protocol.TextDocumentContentChangeEvent, deferred bool) (out string, isDeferred bool, lastKind parser.EditKind, editLine int) {
+// deferred, for the caller to schedule the reparse. kind is the most any of them
+// did to the parse.
+func applyChanges(content string, pr *parser.ParseResult, changes []protocol.TextDocumentContentChangeEvent, deferred bool) (out string, isDeferred bool, kind parser.EditKind) {
 	for i, change := range changes {
 		r, text, isFull := changeRangeAndText(change)
 
@@ -727,39 +727,36 @@ func applyChanges(content string, pr *parser.ParseResult, changes []protocol.Tex
 			if pr != nil {
 				pr.ApplyFullReplace(content)
 
-				lastKind = parser.EditFull
+				kind = parser.EditFull
 			}
 		} else {
 			content = applyEdit(content, r, text)
-			editLine = int(r.Start.Line)
 
 			if pr != nil {
 				// The edited text is handed over rather than rebuilt: one copy
 				// of the document per keystroke instead of two.
-				lastKind = pr.ApplyEditResult(
+				kind = max(kind, pr.ApplyEditResult(
 					int(r.Start.Line), int(r.Start.Character),
 					int(r.End.Line), int(r.End.Character),
 					text, content,
-				)
+				))
 			}
 		}
 	}
 
-	return content, deferred, lastKind, editLine
+	return content, deferred, kind
 }
 
 // afterEdit brings the server's views of docURI up to an incremental edit
 // that has been applied to its parse.
-func (s *Server) afterEdit(docURI uri.URI, pr *parser.ParseResult, lastKind parser.EditKind, editLine int, changes []protocol.TextDocumentContentChangeEvent) {
-	switch lastKind {
+func (s *Server) afterEdit(docURI uri.URI, pr *parser.ParseResult, kind parser.EditKind, changes []protocol.TextDocumentContentChangeEvent) {
+	switch kind {
 	case parser.EditGlobal, parser.EditFull:
 		// Signatures changed: update the index
 		s.reindexFromParseResult(docURI, pr)
 	case parser.EditInFunc:
 		// Only function body changed — shift index lines
-		if delta := lineDelta(changes); delta != 0 {
-			s.index.ShiftLines(docURI, editLine, delta)
-		}
+		s.shiftIndex(docURI, changes)
 
 		if pr.OutlineDue() {
 			s.scheduleOutlineReparse(docURI)
@@ -785,22 +782,18 @@ func (s *Server) noteChange(docURI uri.URI, now time.Time) int {
 	return s.changeCount[docURI]
 }
 
-// lineDelta is how many lines changes add to the document: the lines each
-// writes less the lines it replaces. A whole-document replacement has no range
-// to measure and counts for nothing.
-func lineDelta(changes []protocol.TextDocumentContentChangeEvent) int {
-	delta := 0
-
+// shiftIndex moves docURI's index entries for changes, all inside functions, one
+// change at a time as the parse was: each is placed in the text the ones before
+// it left. Moved by their total from the last one's line, the functions between
+// two cursors that each added a line were off by the others' lines.
+func (s *Server) shiftIndex(docURI uri.URI, changes []protocol.TextDocumentContentChangeEvent) {
 	for _, change := range changes {
-		r, text, isFull := changeRangeAndText(change)
-		if isFull {
-			continue
+		r, text, _ := changeRangeAndText(change)
+
+		if delta := strings.Count(text, "\n") - (int(r.End.Line) - int(r.Start.Line)); delta != 0 {
+			s.index.ShiftLines(docURI, int(r.Start.Line), delta)
 		}
-
-		delta += strings.Count(text, "\n") - (int(r.End.Line) - int(r.Start.Line))
 	}
-
-	return delta
 }
 
 // editsInPlace reports whether changes can be applied to pr incrementally: a
