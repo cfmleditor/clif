@@ -29,6 +29,7 @@ type Index struct {
 	fileURIs      map[string]uri.URI                           // lowercase URI -> the file's URI as indexed, in its real case; kept with fileFuncs
 	diskStamps    map[string]diskStampEntry                    // each file's size, time, and original URI when last read; see DiskStampOf
 	diskRevisions map[string]uint64                            // disk source revisions; kept with fileURIs
+	writers       map[string]uint64                            // lowercase URI -> the ParsedFile.Writer its entries came from
 	beans         map[string]string                            // lowercase bean name -> dot-path
 	// entities holds every file declaring an entity name: several
 	// applications in one workspace may each declare one (Lucee's tests

@@ -128,7 +128,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 	s.watchedMu.Lock()
 	defer s.watchedMu.Unlock()
 
-	var indexed, removed, skipped, appChanged, mappingChanged, openChanged int
+	var indexed, removed, skipped, appChanged, mappingChanged, openChanged, notIndexed int
 
 	discoveryChanged := false
 	lintConfigChanged := false
@@ -174,6 +174,8 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 			removed++
 		case watchedOpenChanged:
 			openChanged++
+		case watchedNotIndexed:
+			notIndexed++
 		case watchedSkipped:
 			skipped++
 
@@ -200,7 +202,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 		s.reloadConfig(context.Background())
 	}
 
-	if indexed == 0 && removed == 0 && mappingChanged == 0 && openChanged == 0 && !discoveryChanged {
+	if indexed == 0 && removed == 0 && mappingChanged == 0 && openChanged == 0 && notIndexed == 0 && !discoveryChanged {
 		s.log.Debug("watched files: nothing to apply", cflog.Int("skipped", skipped))
 
 		return
@@ -212,7 +214,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 	if discoveryChanged || mappingChanged > 0 {
 		s.invalidateResolver()
 	} else {
-		// A batch that only removed files or changed open ones has nothing to
+		// A batch that indexed nothing (removals, open files) has nothing to
 		// drop from a resolver that is not built, and must not build one.
 		if r := s.peekResolver(); r != nil {
 			r.InvalidatePaths()
@@ -227,6 +229,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 		cflog.Int("indexed", indexed),
 		cflog.Int("removed", removed),
 		cflog.Int("openChanged", openChanged),
+		cflog.Int("notIndexed", notIndexed),
 		cflog.Int("skipped", skipped),
 		cflog.Int("applicationFiles", appChanged))
 
@@ -242,6 +245,7 @@ const (
 	watchedIndexed
 	watchedRemoved
 	watchedOpenChanged
+	watchedNotIndexed // a file the index leaves out, which the resolver may have read
 )
 
 // discoveryReads reports whether a changed file is one discovery depends on:
@@ -300,6 +304,14 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 		return watchedSkipped
 	}
 
+	// Nor one the walk does not reach: an update of vendor or node_modules, or
+	// a worktree edited under a dot-directory, added its components beside the
+	// project's until the next start. The resolver may have read it all the
+	// same, so what was read of it is still dropped.
+	if !s.index.HasFile(fileURI) && s.scanSkips(path) {
+		return watchedNotIndexed
+	}
+
 	stamp := s.diskStamp(path)
 
 	content, err := vfs.ReadString(s.FS, path)
@@ -319,6 +331,33 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 	s.dropFileCaches(fileURI)
 
 	return watchedIndexed
+}
+
+// scanSkips reports whether path is under a workspace root but in a directory
+// the scan of it does not descend into (cfpath.SkipScanDir), whichever root it
+// is read from. Index globs name their files, those included.
+func (s *Server) scanSkips(path string) bool {
+	if len(s.IndexGlobs) > 0 {
+		return false
+	}
+
+	skipped := false
+
+	for _, root := range s.searchRoots() {
+		rel, under := cfpath.Under(path, root)
+		if !under {
+			continue
+		}
+
+		dirs := strings.Split(rel, "/")
+		if !slices.ContainsFunc(dirs[:len(dirs)-1], cfpath.SkipScanDir) {
+			return false
+		}
+
+		skipped = true
+	}
+
+	return skipped
 }
 
 func (s *Server) removeWatchedFile(fileURI uri.URI) watchedOutcome {

@@ -85,6 +85,10 @@ type ParsedFile struct {
 	// EntityIfRead registers the file's ORM entity only when the index has read
 	// it before (RefreshEntity), instead of always (IndexEntity).
 	EntityIfRead bool
+
+	// Writer names the editor session whose buffer PR is of; 0 for a file read
+	// from disk. See WrittenByOther.
+	Writer uint64
 }
 
 // IndexParsedFile indexes a file from a parse the caller made: its functions
@@ -170,6 +174,28 @@ func (idx *Index) indexWhole(fileURI uri.URI, f ParsedFile, includes []string) {
 
 	idx.storeFileLocked(fileURI, fk, funcs, refs, f.Disk)
 	idx.setDiskStampLocked(fk, uri.URI(strings.Clone(string(fileURI))), f.Stamp)
+
+	if f.Writer != 0 {
+		if idx.writers == nil {
+			idx.writers = make(map[string]uint64)
+		}
+
+		idx.writers[fk] = f.Writer
+	}
+}
+
+// WrittenByOther reports whether fileURI's entries are not of writer's buffer:
+// another session sharing the index has the file open too and indexed it since,
+// or it was read from disk. Their lines are then those of another text, and
+// ShiftLines, which moves them by an edit to writer's, leaves them wrong.
+func (idx *Index) WrittenByOther(fileURI uri.URI, writer uint64) bool {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	fk := uriKey(fileURI)
+	_, indexed := idx.fileURIs[fk]
+
+	return indexed && idx.writers[fk] != writer
 }
 
 // entityWasRead reports whether the index has read this file's ORM entity.
@@ -472,6 +498,7 @@ func (idx *Index) removeFileEntries(fileURI uri.URI) {
 	key := uriKey(fileURI)
 	delete(idx.thisVars, key)
 	delete(idx.scopeRefs, key)
+	delete(idx.writers, key)
 	// Dropped with everything else, which is what makes the extends record
 	// self-invalidating: a re-index of any kind forgets it, and the next
 	// lookup re-establishes it from the file as it now stands.
