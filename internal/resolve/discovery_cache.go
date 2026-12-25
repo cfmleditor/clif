@@ -176,6 +176,15 @@ func (r *Resolver) InvalidatePaths() {
 	}
 }
 
+// PathEpoch moves each time InvalidatePaths drops what r found on disk, for a
+// caller that keeps an answer built from it.
+func (r *Resolver) PathEpoch() uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.pathCacheEpoch
+}
+
 func (r *Resolver) recordConfigurationSources() {
 	if r.Discovery == nil {
 		return

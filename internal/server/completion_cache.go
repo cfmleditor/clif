@@ -11,6 +11,7 @@ import (
 	"github.com/cfmleditor/clif/internal/cache"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -61,9 +62,19 @@ func (s *Server) applySnippetPolicy(items []protocol.CompletionItem) []protocol.
 	return out
 }
 
+// inheritedCached is a document's inherited functions and what they were read
+// from. The index is not all of it: a file that changes on disk is indexed
+// first and the resolver's paths dropped after, so an answer between the two
+// has the new index's generation and the old paths' component, or none.
 type inheritedCached struct {
-	gen   uint64
+	from  inheritedFrom
 	items []protocol.CompletionItem
+}
+
+type inheritedFrom struct {
+	gen      uint64
+	resolver *resolve.Resolver
+	paths    uint64
 }
 
 // completionFromCache returns the items for the cursor's scope: the static
@@ -125,16 +136,18 @@ func (s *Server) completionFromCache(docURI uri.URI, line int) []protocol.Comple
 }
 
 // inheritedFuncItemsCached returns inherited functions for docURI, caching the
-// resolved slice by the workspace index generation so keystrokes inside a file
+// resolved slice by the state it was read from (inheritedFrom) so keystrokes inside a file
 // do not repeatedly walk its inheritance chain.
 func (s *Server) inheritedFuncItemsCached(docURI uri.URI) []protocol.CompletionItem {
-	gen := s.index.Generation()
+	// Read before the answer is: a change during it leaves the entry behind.
+	r := s.getResolver()
+	from := inheritedFrom{gen: s.index.Generation(), resolver: r, paths: r.PathEpoch()}
 
 	s.mu.RLock()
 	cached, ok := s.inheritedCache[docURI]
 	s.mu.RUnlock()
 
-	if ok && cached.gen == gen {
+	if ok && cached.from == from {
 		return cached.items
 	}
 
@@ -146,7 +159,7 @@ func (s *Server) inheritedFuncItemsCached(docURI uri.URI) []protocol.CompletionI
 			s.inheritedCache = make(map[uri.URI]inheritedCached)
 		}
 
-		s.inheritedCache[docURI] = inheritedCached{gen: gen, items: items}
+		s.inheritedCache[docURI] = inheritedCached{from: from, items: items}
 	}
 	s.mu.Unlock()
 
