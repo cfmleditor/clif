@@ -110,7 +110,7 @@ func TestAFileDiscoveryReadInvalidatesTheKeptAnswer(t *testing.T) {
 
 // TestSavingADiscoveryFileInTheEditorInvalidatesTheKeptAnswer is the editor's
 // twin of TestAFileDiscoveryReadInvalidatesTheKeptAnswer: a save reaches
-// invalidateSourceFile, which asked about CFML and mapping JSON alone, so a
+// invalidateSourceFileOnSave, which asked about CFML and mapping JSON alone, so a
 // plugin's config.xml or a JSON marker saved in an editor that does not watch
 // files left the empty answer standing.
 func TestSavingADiscoveryFileInTheEditorInvalidatesTheKeptAnswer(t *testing.T) {
@@ -127,7 +127,10 @@ func TestSavingADiscoveryFileInTheEditorInvalidatesTheKeptAnswer(t *testing.T) {
 		t.Fatal("the resolver set was not built, so there is no answer to keep")
 	}
 
-	s.invalidateSourceFile(root + "/plugin/config.xml")
+	marker := protocol.TextDocumentIdentifier{URI: cfpath.ToURI(root + "/plugin/config.xml")}
+	if _, err := s.handleDidSave(t.Context(), mustJSON(t, protocol.DidSaveTextDocumentParams{TextDocument: marker})); err != nil {
+		t.Fatal(err)
+	}
 
 	if s.resolversBuilt {
 		t.Error("saving a file discovery read left the kept answer in place")

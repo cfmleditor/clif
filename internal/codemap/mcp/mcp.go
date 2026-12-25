@@ -238,7 +238,7 @@ func (s *Server) ServeContext(ctx context.Context, in io.Reader, out io.Writer) 
 }
 
 // WaitIdle stops further request dispatch and blocks until any in-flight
-// request completes. Pair with a cancelled ServeContext before closing Store,
+// request completes, however long that is. Pair with a cancelled ServeContext before closing Store,
 // daemon, or debug handles.
 func (s *Server) WaitIdle() {
 	s.dispatchMu.Lock()

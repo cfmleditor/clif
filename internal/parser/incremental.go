@@ -229,6 +229,10 @@ func (pr *ParseResult) reparseShallow() {
 	pr.outlineDue = false
 	pr.Accessors = false
 	pr.Persistent = false
+	// The header is only read for what it says: a base or an interface taken
+	// out of it has to be gone already, and an interface's parents are added
+	// to Implements, so each reparse listed them once more.
+	pr.Extends, pr.Implements = "", nil
 	pr.Funcs = pr.Funcs[:0]
 	// The properties are read again with the rest; kept, each reparse listed
 	// them once more, and every keystroke outside a function grew the list.

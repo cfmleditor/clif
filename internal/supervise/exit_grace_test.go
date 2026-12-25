@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.lsp.dev/jsonrpc2"
+	"go.lsp.dev/protocol"
 )
 
 // halfClosed is a pipe whose Close ends only what the child reads, as closing a
@@ -194,5 +195,33 @@ func TestSupervisorRestartQueueBounded(t *testing.T) {
 
 	if got := len(sup.queue); got != maxRestartQueue {
 		t.Fatalf("queue grew to %d after overflow, want %d", got, maxRestartQueue)
+	}
+}
+
+// With the queue full, an edit made after the replay took its snapshot was
+// dropped, and the new server's text was no longer the editor's; so were
+// shutdown and exit.
+func TestAFullRestartQueueKeepsWhatChangesTheSession(t *testing.T) {
+	sup := &supervisor{
+		docs:          map[string]*document{},
+		editorPending: map[jsonrpc2.ID]string{},
+		serverPending: map[jsonrpc2.ID]int{},
+		restarting:    true,
+		snapshot:      true,
+		queue:         make([]jsonrpc2.Message, maxRestartQueue),
+	}
+
+	change := jsonrpc2.RawMessage(`{"textDocument":{"uri":"file:///a.cfc","version":2},"contentChanges":[{"text":"x"}]}`)
+
+	for _, msg := range []jsonrpc2.Message{
+		jsonrpc2.NewNotification(protocol.MethodTextDocumentDidChange, change),
+		jsonrpc2.NewCall(jsonrpc2.NewNumberID(1), protocol.MethodShutdown, nil),
+		jsonrpc2.NewNotification(protocol.MethodExit, nil),
+	} {
+		before := len(sup.queue)
+
+		if out, _, _ := sup.fromEditor(msg); out != nil || len(sup.queue) != before+1 {
+			t.Errorf("%T was not queued: sent %v, queue %d to %d", msg, out, before, len(sup.queue))
+		}
 	}
 }
