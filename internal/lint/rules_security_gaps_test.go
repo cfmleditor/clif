@@ -112,7 +112,7 @@ func TestSecurityGap_InsecureAppSettingsInheritedSessionCookie(t *testing.T) {
 	}
 
 	runner := NewNativeRunner(DefaultRegistry, "", "test")
-	runner.SetResolver(WorkspaceResolver(nil, []string{dir}))
+	runner.SetResolver(WorkspaceResolver(nil, []string{dir}, []string{dir}))
 
 	run, err := runner.Lint(context.Background(), []string{childPath})
 	if err != nil {

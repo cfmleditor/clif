@@ -526,7 +526,7 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	}
 
 	lint.AttachConfigOverrides(runner, lintOverrides)
-	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, lintIncludeRoots(wsFolders, scanRoots)))
+	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, env.cfg, scanRoots), lintIncludeRoots(wsFolders, scanRoots)))
 	lint.AttachUnresolvedChecker(runner, lintUnresolved(scanRoots))
 
 	if resolved != nil {

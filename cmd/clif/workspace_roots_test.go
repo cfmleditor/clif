@@ -91,7 +91,8 @@ func TestCLIWorkspaceRootsPreserveExplicitPathsAndFileTargets(t *testing.T) {
 	file := filepath.Join(root, "svc", "Main.cfc")
 	folders := cliWorkspaceFolders(vfs.OS{}, cfg, []string{file, filepath.Dir(file), tools})
 
-	want := []string{filepath.Dir(file), tools}
+	// The config's own directory is looked in last.
+	want := []string{filepath.Dir(file), tools, root}
 	if !reflect.DeepEqual(folders, want) {
 		t.Fatalf("file lookup roots=%v, want %v", folders, want)
 	}

@@ -318,7 +318,7 @@ func initMCPLintEngine(ws *mcpWorkspace, root string, abs []string) (lint.Engine
 	}
 
 	if !sharedWS {
-		lint.AttachResolver(r, lint.WorkspaceResolver(resolved, wsRoots))
+		lint.AttachResolver(r, lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, cfg, wsRoots), wsRoots))
 		lint.AttachUnresolvedChecker(r, lintUnresolved(wsRoots))
 	}
 
