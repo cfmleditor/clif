@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -491,40 +490,16 @@ func (s *Server) resolveDeclarativeRoute(query string) map[string]any {
 		return text, true
 	}
 
-	for _, root := range roots {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil //nolint:nilerr // skip unreadable workspace entries
-			}
+	for _, p := range cfpath.CollectCFC(vfs.OS{}, roots) {
+		if seen[p] {
+			continue
+		}
 
-			if d.IsDir() {
-				name := d.Name()
-				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "target" {
-					return filepath.SkipDir
-				}
+		seen[p] = true
 
-				return nil
-			}
-
-			if !strings.EqualFold(filepath.Ext(p), ".cfc") {
-				return nil
-			}
-
-			if seen[p] {
-				return nil
-			}
-
-			seen[p] = true
-
-			content, ok := readContent(p)
-			if !ok {
-				return nil
-			}
-
+		if content, ok := readContent(p); ok {
 			declared = append(declared, routepkg.ScanDeclarativeRoutes(p, content)...)
-
-			return nil
-		})
+		}
 	}
 
 	matches := routepkg.MatchDeclarativeRoute(declared, query)

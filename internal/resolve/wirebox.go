@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/abspath"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -616,8 +617,9 @@ func (r *Resolver) inModuleMapping(component string) string {
 // module in sight — which is the module not being installed, not a
 // component that is missing.
 func (r *Resolver) uninstalledModule(component string) bool {
+	// A component named by its file may lie in a folder with an @ in its name.
 	_, ns, ok := strings.Cut(component, "@")
-	if !ok || ns == "" {
+	if !ok || ns == "" || abspath.Rooted(component) {
 		return false
 	}
 

@@ -298,7 +298,7 @@ func (s *Server) inlineCfinvoke(at *inlineAt) string {
 	case len(component) > 2 && strings.HasPrefix(component, "#") && strings.HasSuffix(component, "#") &&
 		!strings.Contains(component[1:len(component)-1], "#"):
 		def = s.resolveUserFunc(component[1:len(component)-1], method, at.docURI, at.line)
-	case component != "" && !strings.Contains(component, "#"):
+	case component != "" && !parser.IsRuntimePath(component):
 		def = s.getResolver().ResolveFunc(component, method, filepath.Dir(fileuri.Path(at.docURI)))
 	}
 

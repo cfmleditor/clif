@@ -9,6 +9,10 @@
 
 ### Fixed
 
+- **A project named through a symlink is read.** Every command found no files in it, so `clif check` passed it, and the editor indexed nothing when the folder it opened was a link.
+- **`clif deps` and `clif refs` answer in full for a relative folder.** `clif deps .` left out some of the dependencies it finds when given the full path, and `clif refs MyComponent .` most of the references. `clif routes` printed blank file names for one.
+- **A `#` or `@` in a folder's name changes nothing.** In a project under such a folder, a call on what `return this` answers was taken for a dynamic one: the code map and `clif deps` lost it, and a method that does not exist went unreported.
+- **Renaming a file, and finding a route's handler, work in a workspace whose own folder has a name scans skip**, such as `target` or one starting with a dot.
 - **A method's case no longer decides whether a call is reported as unresolved.** On a variable clif cannot type, a call to a method only one component declares is accepted when its name is specific enough, which was judged by the capitals in the call: `x.scheduleWithFixedDelay()` was accepted and `x.schedulewithfixeddelay()` was reported.
 - **`clif format` works on files saved in Windows-1252.** An accented letter in an attribute's value, such as a page's `<meta content="...">`, was written back as an unknown character, so the file was refused, or with `whitespaceOnly` off the letter was lost.
 - **`clif format` keeps a file's line endings.** A file with Windows line endings was written back with LF on most lines and CRLF left inside comments and queries, and `clif check` with the `format` check reported every such file, formatted or not. A file with old Mac endings (CR alone) came out mixed too, or was refused.

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
-	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -113,34 +112,14 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	}
 
 	// Scan remaining workspace CFML files on disk.
-	for _, root := range roots {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil //nolint:nilerr // skip unreadable workspace entries
-			}
+	for _, p := range cfpath.CollectCFML(vfs.OS{}, roots) {
+		if visited[filepath.Clean(p)] {
+			continue
+		}
 
-			if d.IsDir() {
-				name := d.Name()
-				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "target" {
-					return filepath.SkipDir
-				}
-
-				return nil
-			}
-
-			if !cfpath.IsCFMLFile(p) || visited[filepath.Clean(p)] {
-				return nil
-			}
-
-			raw, readErr := (vfs.OS{}).ReadFileString(p)
-			if readErr != nil {
-				return nil //nolint:nilerr // skip unreadable file
-			}
-
+		if raw, err := (vfs.OS{}).ReadFileString(p); err == nil {
 			processFile(p, lex.NormalizeLineBreaks(raw))
-
-			return nil
-		})
+		}
 	}
 
 	return s.buildFileRenameWorkspaceEdit(editsByURI), nil

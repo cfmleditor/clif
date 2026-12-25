@@ -220,13 +220,9 @@ func scanRoutes(paths []string, quiet bool) routeScanResult {
 	// One cache shared by every config's resolver; see buildGraph.
 	fsys := vfs.CacheMetadata(vfs.OS{})
 
-	root, err := filepath.Abs(paths[0])
+	root, err := absoluteGraphRoot(paths)
 	if err != nil {
 		fatalf("%v\n", err)
-	}
-
-	if info, err := os.Stat(root); err == nil && !info.IsDir() {
-		root = filepath.Dir(root)
 	}
 
 	configs, scanRoots, files := routeScanSetup(fsys, root, paths, quiet)

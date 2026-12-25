@@ -54,7 +54,10 @@ func workspaceResolver(args, files []string) *resolve.Resolver {
 
 	resolver := resolve.NewBatchResolver(fsys, index.New(), &settings)
 	resolver.LoadBeans(settings.BeanPaths)
-	resolver.IndexFiles(files, nil)
+	// The index keys a file by its URI, which a relative path has none of: under
+	// one, `deps .` and `refs x .` found no function a call could resolve to and
+	// left out part of their answer.
+	resolver.IndexFiles(absolutePaths(files), nil)
 
 	return resolver
 }
