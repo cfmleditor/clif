@@ -964,6 +964,8 @@ and architecture details.
 
 Place a `.clif.json` file in your project root to enable daemon mode and configure workspace indexing.
 
+Commands warn on stderr, and the editor in its log, about a key that is not a setting and a value a setting does not take. JSON has no comments; a key starting with `//`, `_` or `$` is ignored, so one can hold a note.
+
 The same settings can also be supplied by your editor as LSP `initializationOptions`, which is useful when you would rather not add a file to the project. `.clif.json` takes priority: it wins on every key it sets, and editor settings fill in the rest. See [Editor settings](#editor-settings) below.
 
 ```json

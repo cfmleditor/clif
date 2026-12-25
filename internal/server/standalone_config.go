@@ -303,6 +303,10 @@ func (s *Server) readConfigFile(path string) *config.JSON {
 		return nil
 	}
 
+	for _, problem := range config.Problems(data) {
+		s.log.Warn("config problem: "+problem, cflog.String("path", path))
+	}
+
 	return &cfg
 }
 

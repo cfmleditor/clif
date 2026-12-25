@@ -105,9 +105,10 @@ Exit status:
   0  no findings, or a known-issues report was written (--write, or --out in
      the report format: a regeneration, expected to hold findings)
   1  findings
-  2  the run could not be trusted: a path that does not exist, an unparseable
-     .clif.json or .cflintrc, linter unavailable or failing, not a git repository
-     for --staged/--changed, or a usage error
+  2  the run could not be trusted: a path or workspacePaths folder that does
+     not exist or cannot be read, an unparseable .clif.json or .cflintrc,
+     linter unavailable or failing, not a git repository for --staged/--changed,
+     or a usage error
 `
 
 // clif cflint's exit statuses. A gate reads 1 as "the code has findings" and
@@ -291,6 +292,18 @@ func findLintConfig(dir string) *daemon.Config {
 	return cfg
 }
 
+// warnLintConfig says on stderr, --quiet or not, what the config's linting
+// block names that lint does not know (lint.ConfigProblems).
+func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides) {
+	if cfg == nil {
+		return
+	}
+
+	for _, p := range lint.ConfigProblems(engine, cfg.LintMinSeverity(), o) {
+		fmt.Fprintf(os.Stderr, "clif: warning: %s: %s\n", cfg.Path, p)
+	}
+}
+
 // cmdCFLint runs CFLint and writes the result: a known-issues report (to
 // stdout relative to the project's .clif.json, to one file with --out, or to
 // the files the editor's clif.exportCFLint writes with --write), or CFLint's
@@ -391,6 +404,8 @@ func cmdCFLint(args []string) {
 		logf("warning: %s\n", notice)
 	}
 
+	warnLintConfig(cfg, engineName, lintOverrides)
+
 	runner := buildLintEngine(engineName, minSeverity)
 	lint.AttachConfigOverrides(runner, lintOverrides)
 
@@ -440,6 +455,16 @@ func cmdCFLint(args []string) {
 		}
 
 		writeCFLintFormat(&fl, run, root, logf)
+	}
+
+	finishCFLint(&fl, &sel, run)
+}
+
+// finishCFLint exits as a run that wrote what it found should: findings in
+// what could be read say nothing for what could not.
+func finishCFLint(fl *cflintFlags, sel *cflintSelection, run *report.Run) {
+	if sel.unread != nil {
+		cflintFailf("not everything was linted: %v\n", sel.unread)
 	}
 
 	if code := cflintExitCode(len(run.Issues), fl.regenerating()); code != 0 {
@@ -517,11 +542,22 @@ type cflintSelection struct {
 	// repo is the git repository's root for --staged and --changed, which
 	// SARIF paths are written relative to.
 	repo string
+	// unread is what of the paths given could not be read, a workspacePaths
+	// folder that does not exist say: with nothing found in the rest, the run
+	// passed.
+	unread error
 }
 
 func selectCFLintFiles(fl *cflintFlags, dir string, roots, scanRoots []string) cflintSelection {
 	if !fl.staged && fl.changed == "" {
-		return cflintSelection{files: cfpath.CollectCFML(vfs.OS{}, scanRoots)}
+		files, unread := cfpath.CollectWithErrors(vfs.OS{}, scanRoots, cfpath.IsCFMLFile)
+		// A report written without them would drop the entries for what could
+		// not be read.
+		if unread != nil && (len(files) == 0 || fl.regenerating()) {
+			cflintFailf("cannot be linted: %v\n", unread)
+		}
+
+		return cflintSelection{files: files, unread: unread}
 	}
 
 	repo, err := gitTopLevel(dir)
