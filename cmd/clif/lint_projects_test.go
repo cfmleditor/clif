@@ -171,7 +171,8 @@ func TestMCPLintUsesEachProjectsOwnSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := string(data); !strings.Contains(got, "one/page.cfm") || strings.Contains(got, "two/page.cfm") {
+		// A Windows path, with each backslash escaped, reads as any other.
+		if got := strings.ReplaceAll(string(data), `\\`, "/"); !strings.Contains(got, "one/page.cfm") || strings.Contains(got, "two/page.cfm") {
 			t.Errorf("%v: %s", paths, got)
 		}
 	}
