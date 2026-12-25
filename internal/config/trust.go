@@ -63,3 +63,11 @@ func ReportUntrustedTo(f func(path, reason string)) {
 
 	untrustedReporter.Store(&f)
 }
+
+// ReportSkipped tells the reporter ReportUntrustedTo set, if any, that a config
+// file is left out for another reason: it cannot be read or parsed.
+func ReportSkipped(path, reason string) {
+	if r := untrustedReporter.Load(); r != nil {
+		(*r)(path, reason)
+	}
+}

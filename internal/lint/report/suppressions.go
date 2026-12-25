@@ -276,6 +276,35 @@ func withoutNote(message string) string {
 	return before + ")"
 }
 
+// measured are the rules whose message gives the size of the code in
+// brackets, as in "Component is too long (532 lines)".
+var measured = map[string]bool{
+	"EXCESSIVE_ARGUMENTS": true, "EXCESSIVE_COMPONENT_LENGTH": true, "EXCESSIVE_FUNCTIONS": true,
+	"EXCESSIVE_FUNCTION_LENGTH": true, "FUNCTION_TOO_COMPLEX": true,
+}
+
+// baselineMessage is the part of a finding's message a baseline goes by. Runs
+// of whitespace count as one space, as a known-issues file writes them: a
+// message quoting text of several lines was new against the baseline just
+// written from it. The size a measured rule gives is left out, since each line
+// added to a component that is too long, or taken from it, changes it.
+func baselineMessage(code, message string) string {
+	message = strings.Join(strings.Fields(withoutNote(message)), " ")
+	if !measured[code] {
+		return message
+	}
+
+	before, rest, _ := strings.Cut(message, "(")
+	size, after, found := strings.Cut(rest, ")")
+
+	digits := strings.TrimSuffix(size, " lines")
+	if !found || digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return message
+	}
+
+	return before + after
+}
+
 // baselineKey matches a finding to a baseline entry: the file, the rule and
 // the message, not the line, so an edit above a finding does not make it new.
 type baselineKey struct {
@@ -286,7 +315,8 @@ type baselineKey struct {
 // returns how many it removed, and the baseline entries it found nothing for:
 // findings since fixed, which a regenerated baseline would drop.
 //
-// A finding matches an entry with the same file, rule and message, wherever it
+// A finding matches an entry with the same file, rule and message
+// (baselineMessage), wherever it
 // now is, since an edit above it moves it. Each entry matches one finding, so
 // when a file has more findings of one kind than the baseline lists, the extra
 // are new. Which of them is new is decided by line: each entry pairs with the
@@ -300,7 +330,7 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 
 	for i := range baseline {
 		e := &baseline[i]
-		k := baselineKey{filepath.Clean(e.Path), e.Code, withoutNote(e.Message)}
+		k := baselineKey{filepath.Clean(e.Path), e.Code, baselineMessage(e.Code, e.Message)}
 		entries[k] = append(entries[k], i)
 	}
 
@@ -308,7 +338,7 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 
 	for i := range run.Issues {
 		loc := FirstLocation(&run.Issues[i].Issue)
-		k := baselineKey{filepath.Clean(loc.File), run.Issues[i].ID, withoutNote(loc.Message)}
+		k := baselineKey{filepath.Clean(loc.File), run.Issues[i].ID, baselineMessage(run.Issues[i].ID, loc.Message)}
 		issues[k] = append(issues[k], i)
 	}
 

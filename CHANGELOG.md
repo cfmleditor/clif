@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- **A `.clif.json` that does not parse is reported, with the line and column.** It was ignored without a word. `clif check` then ran its default checks in place of the ones you configured, and could pass; it now exits 2, as does `clif lint`, and `clif format` refuses the file rather than format it in a style your project did not choose. Other commands print the problem and carry on.
+- **A lint baseline covers what it was written from.** A finding quoting text of several lines was reported as new straight after the baseline was written, and so was a function or component already listed as too long or too complex whenever its size changed.
 - **A project named through a symlink is read.** Every command found no files in it, so `clif check` passed it, and the editor indexed nothing when the folder it opened was a link.
 - **`clif deps` and `clif refs` answer in full for a relative folder.** `clif deps .` left out some of the dependencies it finds when given the full path, and `clif refs MyComponent .` most of the references. `clif routes` printed blank file names for one.
 - **A `#` or `@` in a folder's name changes nothing.** In a project under such a folder, a call on what `return this` answers was taken for a dynamic one: the code map and `clif deps` lost it, and a method that does not exist went unreported.

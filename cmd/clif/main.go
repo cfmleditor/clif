@@ -473,7 +473,12 @@ func cmdFormat(args []string) {
 	failed := false
 
 	for _, f := range files {
-		if err := formatOneFile(f, new(optionsFor(f)), write, links); err != nil {
+		opts, err := optionsFor(f)
+		if err == nil {
+			err = formatOneFile(f, &opts, write, links)
+		}
+
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %s: %v\n", f, err)
 
 			failed = true
@@ -493,10 +498,13 @@ func cmdFormat(args []string) {
 // editor did for the same file. Config is discovered from each file's own
 // directory upwards, matching how the LSP picks a config, unless --root names
 // one explicitly (same semantics as `explain --root`).
-func formatOptionsFor(configRoot string, allowNonWhitespace bool) func(path string) formatter.Options {
+//
+// A config that does not parse is an error: formatting with the defaults would
+// rewrite the file in a style its project did not choose.
+func formatOptionsFor(configRoot string, allowNonWhitespace bool) func(path string) (formatter.Options, error) {
 	cache := make(map[string]formatter.Options)
 
-	return func(path string) formatter.Options {
+	return func(path string) (formatter.Options, error) {
 		dir := configRoot
 
 		if dir == "" {
@@ -509,11 +517,17 @@ func formatOptionsFor(configRoot string, allowNonWhitespace bool) func(path stri
 		}
 
 		if opts, ok := cache[dir]; ok {
-			return opts
+			return opts, nil
 		}
 
 		fmtCfg := config.DefaultResolvedFormatting()
-		if cfg, err := daemon.FindConfig(dir); err == nil && cfg != nil {
+
+		cfg, err := daemon.FindConfig(dir)
+		if err != nil {
+			return formatter.Options{}, fmt.Errorf("not formatted, as its config cannot be used: %w", err)
+		}
+
+		if cfg != nil {
 			fmtCfg = cfg.ResolvedFormatting()
 		}
 
@@ -537,7 +551,7 @@ func formatOptionsFor(configRoot string, allowNonWhitespace bool) func(path stri
 
 		cache[dir] = opts
 
-		return opts
+		return opts, nil
 	}
 }
 
@@ -749,8 +763,8 @@ func writeAndSync(f *os.File, out []byte) error {
 }
 
 // reportUntrustedConfigs says on stderr, once per file, that a config file was
-// skipped because another user could have written it (config.TrustedCandidates).
-// Without it a planted file is ignored silently, and so is a project's own
+// skipped because another user could have written it (config.TrustedCandidates),
+// or because it cannot be read or parsed (daemon.FindConfig). Without it a planted file is ignored silently, and so is a project's own
 // config with the wrong owner or mode, which reads as clif ignoring it.
 func reportUntrustedConfigs() {
 	var seen sync.Map

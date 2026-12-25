@@ -495,9 +495,13 @@ func mcpCheckFormat(root string, paths []string, includeDiff bool, limit int) (a
 	)
 
 	for _, f := range files {
-		opts := optsFor(f)
+		var orig, formatted []byte
 
-		orig, formatted, ferr := formatFile(f, &opts)
+		opts, ferr := optsFor(f)
+		if ferr == nil {
+			orig, formatted, ferr = formatFile(f, &opts)
+		}
+
 		if ferr != nil {
 			errored++
 
