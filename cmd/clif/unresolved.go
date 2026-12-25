@@ -680,6 +680,60 @@ func perFileResolver(cfg *daemon.Config) func(base *resolve.Resolver, file strin
 	}
 }
 
+// perFileLiveResolver behaves like perFileResolver for long-lived sessions
+// (such as MCP): every child resolver exits batch mode immediately (dropping
+// frozen metadata caches and SnapshotScan) and the returned invalidate function
+// flushes path caches on all child resolvers after disk changes.
+func perFileLiveResolver(cfg *daemon.Config) (func(base *resolve.Resolver, file string) *resolve.Resolver, func()) {
+	var (
+		mu       sync.Mutex
+		set      *configSet
+		seen     = map[*resolve.Resolver]bool{}
+		children []*resolve.Resolver
+	)
+
+	resolverFor := func(base *resolve.Resolver, file string) *resolve.Resolver {
+		mu.Lock()
+		defer mu.Unlock()
+
+		if set == nil {
+			set = newConfigSet(base.FS, base.Index, &codemap.FileConfig{Resolver: base})
+			if cfg != nil && cfg.Path != "" {
+				set.use(cfg.Path, codemap.FileConfig{Resolver: base})
+			}
+
+			if cfg == nil {
+				set.assumeApps(base.WorkspaceFolders)
+			}
+		}
+
+		r := set.For(file).Resolver
+		if !seen[r] {
+			seen[r] = true
+
+			if r != base {
+				r.NativeEngine = base.NativeEngine
+				r.EndBatchMode(base.FS)
+				children = append(children, r)
+			}
+		}
+
+		return r
+	}
+
+	invalidate := func() {
+		mu.Lock()
+		list := slices.Clone(children)
+		mu.Unlock()
+
+		for _, r := range list {
+			r.InvalidatePaths()
+		}
+	}
+
+	return resolverFor, invalidate
+}
+
 // writeRuleCounts lists the calls the report did not check, by the rule that
 // let each through: the resolved count includes them, and a judgement rule is
 // a guess about the receiver, not a proof.

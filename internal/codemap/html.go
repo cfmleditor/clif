@@ -1,6 +1,7 @@
 package codemap
 
 import (
+	"bufio"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -62,17 +63,116 @@ func (m *Map) WriteHTML(w io.Writer, opts HTMLOptions) error {
 		return fmt.Errorf("encoding map: %w", err)
 	}
 
-	// In one pass: replaced one after another, a placeholder written in the title
-	// or the data was filled in by a later one.
-	page := strings.NewReplacer(
-		"__CODEMAP_TITLE__", escapeHTMLText(title),
-		"__D3_BUNDLE__", d3Bundle,
-		"__CODEMAP_DATA__", escapeJSONForScript(string(data)),
-	).Replace(viewerHTML)
+	const (
+		phTitle = "__CODEMAP_TITLE__"
+		phD3    = "__D3_BUNDLE__"
+		phData  = "__CODEMAP_DATA__"
+	)
 
-	_, err = io.WriteString(w, page)
+	bw := bufio.NewWriterSize(w, 64*1024)
+	rest := viewerHTML
 
-	return err
+	// Stream in one pass: replacements are written directly and never rescanned,
+	// so a placeholder inside the title or map data cannot trigger a later
+	// substitution, while avoiding multi-megabyte intermediate page/JSON strings.
+	for rest != "" {
+		pos := -1
+		token := ""
+
+		for _, ph := range []string{phTitle, phD3, phData} {
+			if idx := strings.Index(rest, ph); idx >= 0 && (pos < 0 || idx < pos) {
+				pos = idx
+				token = ph
+			}
+		}
+
+		if pos < 0 {
+			if _, err := bw.WriteString(rest); err != nil {
+				return err
+			}
+
+			break
+		}
+
+		if _, err := bw.WriteString(rest[:pos]); err != nil {
+			return err
+		}
+
+		switch token {
+		case phTitle:
+			if _, err := bw.WriteString(escapeHTMLText(title)); err != nil {
+				return err
+			}
+		case phD3:
+			if _, err := bw.WriteString(d3Bundle); err != nil {
+				return err
+			}
+		case phData:
+			if err := writeJSONForScript(bw, data); err != nil {
+				return err
+			}
+		}
+
+		rest = rest[pos+len(token):]
+	}
+
+	return bw.Flush()
+}
+
+// writeJSONForScript writes JSON bytes safely inside a <script> element without
+// copying the entire payload into an intermediate string.
+func writeJSONForScript(w *bufio.Writer, data []byte) error {
+	start := 0
+
+	for i := 0; i < len(data); i++ {
+		var esc string
+
+		step := 1
+
+		switch data[i] {
+		case '<':
+			esc = `\u003c`
+		case '>':
+			esc = `\u003e`
+		case '&':
+			esc = `\u0026`
+		case 0xe2:
+			if i+2 < len(data) && data[i+1] == 0x80 && (data[i+2] == 0xa8 || data[i+2] == 0xa9) {
+				if data[i+2] == 0xa8 {
+					esc = `\u2028`
+				} else {
+					esc = `\u2029`
+				}
+
+				step = 3
+			}
+		}
+
+		if esc == "" {
+			continue
+		}
+
+		if i > start {
+			if _, err := w.Write(data[start:i]); err != nil {
+				return err
+			}
+		}
+
+		if _, err := w.WriteString(esc); err != nil {
+			return err
+		}
+
+		start = i + step
+		i += step - 1
+	}
+
+	if start < len(data) {
+		_, err := w.Write(data[start:])
+
+		return err
+	}
+
+	return nil
 }
 
 // escapeJSONForScript makes a JSON payload safe inside a <script> element. A "</"

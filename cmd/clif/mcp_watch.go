@@ -50,16 +50,13 @@ type mcpMapWatcher struct {
 const maxWatchBackoff = 60 * time.Second
 
 func newMCPMapWatcher(root, dbPath string) *mcpMapWatcher {
-	w := &mcpMapWatcher{
+	return &mcpMapWatcher{
 		root:         root,
 		dbPath:       dbPath,
 		pollInterval: 3 * time.Second,
 		debounce:     2 * time.Second,
 		pending:      make(map[string]struct{}),
 	}
-	w.build = w.rebuild
-
-	return w
 }
 
 // Start takes an initial snapshot of the workspace and launches the background
@@ -138,7 +135,7 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 		return
 	}
 
-	panicked, err := w.buildRecovered()
+	panicked, err := w.buildRecovered(ctx)
 
 	w.mu.Lock()
 	w.syncing = false
@@ -150,6 +147,12 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 	}
 
 	if err != nil {
+		if ctx.Err() != nil {
+			w.mu.Unlock()
+
+			return
+		}
+
 		w.lastErr = err.Error()
 		w.consecutiveErrs++
 
@@ -186,7 +189,7 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 
 // buildRecovered runs the build, turning a panic into its error: the watch loop
 // is a goroutine of its own, and a panic there ended the MCP server.
-func (w *mcpMapWatcher) buildRecovered() (panicked bool, err error) {
+func (w *mcpMapWatcher) buildRecovered(ctx context.Context) (panicked bool, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			cflog.Recovered(nil, "mcp map rebuild panic", rec)
@@ -195,10 +198,14 @@ func (w *mcpMapWatcher) buildRecovered() (panicked bool, err error) {
 		}
 	}()
 
-	return false, w.build()
+	if w.build != nil {
+		return false, w.build()
+	}
+
+	return false, w.rebuildCtx(ctx)
 }
 
-func (w *mcpMapWatcher) rebuild() error {
+func (w *mcpMapWatcher) rebuildCtx(ctx context.Context) error {
 	flags := graphFlags{
 		db:       w.dbPath,
 		quiet:    true,
@@ -207,7 +214,7 @@ func (w *mcpMapWatcher) rebuild() error {
 		paths:    []string{w.root},
 	}
 
-	_, err := buildGraph(&flags)
+	_, err := buildGraphCtx(ctx, &flags)
 
 	return err
 }

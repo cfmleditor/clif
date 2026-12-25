@@ -547,20 +547,15 @@ const diffWindow = 400
 // removed line as "L<its line before> - text", an added one as "L<its line
 // after> + text".
 func lineDiff(before, after string, maxLines int) string {
-	a, b := strings.Split(before, "\n"), strings.Split(after, "\n")
-
-	same := 0
-	for same < len(a) && same < len(b) && a[same] == b[same] {
-		same++
+	same, a, aHas, b, bHas := trimDiffLines(before, after)
+	if !aHas && !bHas {
+		return ""
 	}
 
-	a, b = a[same:], b[same:]
-	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
-		a, b = a[:len(a)-1], b[:len(b)-1]
-	}
-
-	cut := len(a) > diffWindow || len(b) > diffWindow
-	a, b = a[:min(len(a), diffWindow)], b[:min(len(b), diffWindow)]
+	aLines, aCut := takeWindowLines(a, aHas, diffWindow)
+	bLines, bCut := takeWindowLines(b, bHas, diffWindow)
+	cut := aCut || bCut
+	aSlice, bSlice := aLines, bLines
 
 	var sb strings.Builder
 
@@ -580,21 +575,21 @@ func lineDiff(before, after string, maxLines int) string {
 	}
 
 show:
-	for i, h := range textdiff.Hunks(a, b) {
+	for i, h := range textdiff.Hunks(aSlice, bSlice) {
 		// Where the window cuts the two at different places, their ends differ
 		// for that alone.
-		if cut && i > 0 && (h.AEnd == len(a) || h.BEnd == len(b)) {
+		if cut && i > 0 && (h.AEnd == len(aSlice) || h.BEnd == len(bSlice)) {
 			break
 		}
 
 		for n := h.AStart; n < h.AEnd; n++ {
-			if !emit(n, "-", a[n]) {
+			if !emit(n, "-", aSlice[n]) {
 				break show
 			}
 		}
 
 		for n := h.BStart; n < h.BEnd; n++ {
-			if !emit(n, "+", b[n]) {
+			if !emit(n, "+", bSlice[n]) {
 				break show
 			}
 		}
@@ -605,6 +600,74 @@ show:
 	}
 
 	return sb.String()
+}
+
+// trimDiffLines strips identical leading and trailing lines from before and
+// after without allocating line slices for the whole file.
+func trimDiffLines(before, after string) (same int, a string, aHas bool, b string, bHas bool) {
+	a, aHas = before, true
+	b, bHas = after, true
+
+	for aHas && bHas {
+		al, aRest, aNext := strings.Cut(a, "\n")
+		bl, bRest, bNext := strings.Cut(b, "\n")
+
+		if al != bl {
+			break
+		}
+
+		same++
+		a, aHas = aRest, aNext
+		b, bHas = bRest, bNext
+	}
+
+	for aHas && bHas {
+		var (
+			al, aPrev string
+			aNext     bool
+		)
+
+		if idx := strings.LastIndexByte(a, '\n'); idx >= 0 {
+			al, aPrev, aNext = a[idx+1:], a[:idx], true
+		} else {
+			al = a
+		}
+
+		var (
+			bl, bPrev string
+			bNext     bool
+		)
+
+		if idx := strings.LastIndexByte(b, '\n'); idx >= 0 {
+			bl, bPrev, bNext = b[idx+1:], b[:idx], true
+		} else {
+			bl = b
+		}
+
+		if al != bl {
+			break
+		}
+
+		a, aHas = aPrev, aNext
+		b, bHas = bPrev, bNext
+	}
+
+	return same, a, aHas, b, bHas
+}
+
+func takeWindowLines(s string, has bool, limit int) (lines []string, truncated bool) {
+	for has {
+		if len(lines) == limit {
+			return lines, true
+		}
+
+		var line string
+
+		line, s, has = strings.Cut(s, "\n")
+		lines = append(lines, line)
+	}
+
+	return lines, false
 }
 
 // mcpReadSnippet reads a bounded, 1-based line-numbered source snippet from

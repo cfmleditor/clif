@@ -283,6 +283,10 @@ func newCheckEnv(fl *checkFlags) *checkEnv {
 
 	cfg, err := daemon.FindConfig(dir)
 	if err != nil {
+		if _, ok := errors.AsType[*daemon.InvalidConfigError](err); !ok {
+			checkFailf("reading config for %s: %v\n", dir, err)
+		}
+
 		checkFailf("the config says which checks run and what they allow: fix it and run again\n")
 	}
 

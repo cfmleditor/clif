@@ -22,12 +22,13 @@ import (
 type mcpWorkspace struct {
 	root string
 
-	mu          sync.Mutex
-	env         *explainEnv
-	cfg         *daemon.Config
-	cfgPath     string
-	cfgModTime  time.Time
-	fileModTime map[string]fileStamp
+	mu                 sync.Mutex
+	env                *explainEnv
+	cfg                *daemon.Config
+	cfgPath            string
+	cfgModTime         time.Time
+	fileModTime        map[string]fileStamp
+	invalidateChildren func()
 }
 
 func newMCPWorkspace(root string) *mcpWorkspace {
@@ -91,7 +92,7 @@ func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath
 	// now that bulk indexing is complete, so subsequent incremental refreshes
 	// read current disk bytes and caches remain bounded over long MCP sessions.
 	env.resolver.EndBatchMode(fsys)
-	env.opt.ResolverFor = perFileResolver(cfg)
+	env.opt.ResolverFor, w.invalidateChildren = perFileLiveResolver(cfg)
 
 	mtimes := make(map[string]fileStamp)
 
@@ -139,6 +140,10 @@ func (w *mcpWorkspace) refreshLocked() {
 
 	if len(changed) > 0 || removed {
 		w.env.resolver.InvalidatePaths()
+
+		if w.invalidateChildren != nil {
+			w.invalidateChildren()
+		}
 	}
 
 	if len(changed) > 0 {

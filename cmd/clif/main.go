@@ -19,7 +19,6 @@ import (
 	"github.com/cfmleditor/clif/internal/formatter"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/language"
-	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -502,7 +501,12 @@ func cmdFormat(args []string) {
 // A config that does not parse is an error: formatting with the defaults would
 // rewrite the file in a style its project did not choose.
 func formatOptionsFor(configRoot string, allowNonWhitespace bool) func(path string) (formatter.Options, error) {
-	cache := make(map[string]formatter.Options)
+	type cachedOpts struct {
+		opts formatter.Options
+		err  error
+	}
+
+	cache := make(map[string]cachedOpts)
 
 	return func(path string) (formatter.Options, error) {
 		dir := configRoot
@@ -516,15 +520,18 @@ func formatOptionsFor(configRoot string, allowNonWhitespace bool) func(path stri
 			dir = filepath.Dir(abs)
 		}
 
-		if opts, ok := cache[dir]; ok {
-			return opts, nil
+		if entry, ok := cache[dir]; ok {
+			return entry.opts, entry.err
 		}
 
 		fmtCfg := config.DefaultResolvedFormatting()
 
 		cfg, err := daemon.FindConfig(dir)
 		if err != nil {
-			return formatter.Options{}, fmt.Errorf("not formatted, as its config cannot be used: %w", err)
+			wrapped := fmt.Errorf("not formatted, as its config cannot be used: %w", err)
+			cache[dir] = cachedOpts{err: wrapped}
+
+			return formatter.Options{}, wrapped
 		}
 
 		if cfg != nil {
@@ -549,7 +556,7 @@ func formatOptionsFor(configRoot string, allowNonWhitespace bool) func(path stri
 			return language.Parse(language.CFML, src, nil)
 		}
 
-		cache[dir] = opts
+		cache[dir] = cachedOpts{opts: opts}
 
 		return opts, nil
 	}
@@ -604,7 +611,7 @@ func formatFile(path string, opts *formatter.Options) (content, out []byte, err 
 	}
 
 	lineBreak := lineBreakOf(content)
-	src := lex.NormalizeLineBreaksBytes(bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n")))
+	src := toLFBytes(content)
 
 	tree := language.Parse(language.CFML, src, nil)
 	defer tree.Close()
@@ -627,6 +634,34 @@ func formatFile(path string, opts *formatter.Options) (content, out []byte, err 
 	}
 
 	return content, out, nil
+}
+
+// toLFBytes normalizes both "\r\n" and lone "\r" line endings to "\n" in a
+// single pass, returning b directly without copying when it contains no '\r'.
+func toLFBytes(b []byte) []byte {
+	i := bytes.IndexByte(b, '\r')
+	if i < 0 {
+		return b
+	}
+
+	out := make([]byte, 0, len(b))
+	out = append(out, b[:i]...)
+
+	for ; i < len(b); i++ {
+		if b[i] == '\r' {
+			out = append(out, '\n')
+
+			if i+1 < len(b) && b[i+1] == '\n' {
+				i++
+			}
+
+			continue
+		}
+
+		out = append(out, b[i])
+	}
+
+	return out
 }
 
 // lineBreakOf is how most of content's lines end: "\r\n", "\n" or, in a file

@@ -119,3 +119,121 @@ func TestMCPUnresolvedReusesWorkspace(t *testing.T) {
 		t.Fatalf("mcpUnresolved(globalDefs=true) failed: %v", err)
 	}
 }
+
+func TestMCPWorkspaceChildResolverExitsBatchModeAndInvalidates(t *testing.T) {
+	root := t.TempDir()
+	subDir := filepath.Join(root, "subapp")
+
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(subDir, ".clif.json"), []byte(`{"workspaceName":"subapp"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	caller := filepath.Join(subDir, "Caller.cfc")
+	if err := os.WriteFile(caller, []byte("component { function run() { return new Target(); } }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := newMCPWorkspace(root)
+
+	env, _, err := ws.get()
+	if err != nil {
+		t.Fatalf("initial ws.get failed: %v", err)
+	}
+
+	child := env.opt.ResolverFor(env.resolver, caller)
+	if child == env.resolver {
+		t.Fatal("expected distinct child resolver for subapp .clif.json")
+	}
+
+	if child.SnapshotScan {
+		t.Fatal("expected child resolver to exit batch mode (SnapshotScan=false)")
+	}
+
+	// Initially Target.cfc does not exist, so ResolveFunc caches a path miss.
+	if got := child.ResolveFunc("Target", "ok", subDir); got != nil {
+		t.Fatalf("expected initial miss for Target.ok, got %+v", got)
+	}
+
+	// Create Target.cfc on disk and refresh workspace; child path cache must be invalidated.
+	target := filepath.Join(subDir, "Target.cfc")
+	if err := os.WriteFile(target, []byte("component { function ok() {} }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := ws.get(); err != nil {
+		t.Fatalf("refresh ws.get failed: %v", err)
+	}
+
+	if got := child.ResolveFunc("Target", "ok", subDir); got == nil || got.Name != "ok" {
+		t.Fatalf("after refresh, child.ResolveFunc(Target, ok) = %+v, want ok", got)
+	}
+}
+
+func TestFormatOptionsForCachesBrokenConfigErrors(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, ".clif.json")
+
+	if err := os.WriteFile(cfgPath, []byte("{broken json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	lookup := formatOptionsFor("", false)
+	if _, err := lookup(filepath.Join(dir, "A.cfc")); err == nil {
+		t.Fatal("expected error for broken .clif.json")
+	}
+
+	// Fix the config on disk; a second lookup for another file in the same
+	// directory should return the cached error without re-walking/re-reading.
+	if err := os.WriteFile(cfgPath, []byte(`{"workspaceName":"fixed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := lookup(filepath.Join(dir, "B.cfc")); err == nil {
+		t.Fatal("expected cached broken-config error for second file in same directory")
+	}
+}
+
+func TestToLFBytesZeroCopyAndNormalizes(t *testing.T) {
+	lf := []byte("line1\nline2\n")
+	got := toLFBytes(lf)
+
+	if &got[0] != &lf[0] {
+		t.Fatal("expected toLFBytes to return LF-only input without copying")
+	}
+
+	cases := map[string]string{
+		"a\r\nb\r\n":   "a\nb\n",
+		"a\rb\r":       "a\nb\n",
+		"a\r\nb\rc\nd": "a\nb\nc\nd",
+		"\r\n":         "\n",
+		"\r":           "\n",
+	}
+
+	for in, want := range cases {
+		if out := string(toLFBytes([]byte(in))); out != want {
+			t.Errorf("toLFBytes(%q) = %q, want %q", in, out, want)
+		}
+	}
+}
+
+func TestLineDiffStreamingEdgeCases(t *testing.T) {
+	if got := lineDiff("same\nlines\n", "same\nlines\n", 10); got != "" {
+		t.Fatalf("identical inputs returned %q, want empty", got)
+	}
+
+	if got := lineDiff("a", "a\nb", 10); got != "L2 + b\n" {
+		t.Fatalf("appended line without trailing LF = %q, want %q", got, "L2 + b\n")
+	}
+
+	if got := lineDiff("a\n", "a\nb\n", 10); got != "L2 + b\n" {
+		t.Fatalf("appended line with trailing LF = %q, want %q", got, "L2 + b\n")
+	}
+
+	if got := lineDiff("a\nb\n", "a\n", 10); got != "L2 - b\n" {
+		t.Fatalf("removed line with trailing LF = %q, want %q", got, "L2 - b\n")
+	}
+}

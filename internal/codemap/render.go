@@ -1,6 +1,7 @@
 package codemap
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -97,12 +98,25 @@ func label(idx map[string]*Node, id string) string {
 // mid-sized graph readable, and Graphviz is the only one of these formats that
 // does the layout well enough for them to be worth expressing.
 func (m *Map) WriteDOT(w io.Writer) error {
-	var b strings.Builder
+	bw := bufio.NewWriterSize(w, 64*1024)
 
-	b.WriteString("digraph codemap {\n")
-	b.WriteString("  rankdir=LR;\n  compound=true;\n")
-	b.WriteString("  node [shape=box style=\"rounded,filled\" fontname=\"Helvetica\" fontsize=10];\n")
-	b.WriteString("  edge [fontname=\"Helvetica\" fontsize=8];\n")
+	var writeErr error
+
+	writeStr := func(s string) {
+		if writeErr == nil {
+			_, writeErr = bw.WriteString(s)
+		}
+	}
+	writef := func(format string, args ...any) {
+		if writeErr == nil {
+			_, writeErr = fmt.Fprintf(bw, format, args...)
+		}
+	}
+
+	writeStr("digraph codemap {\n")
+	writeStr("  rankdir=LR;\n  compound=true;\n")
+	writeStr("  node [shape=box style=\"rounded,filled\" fontname=\"Helvetica\" fontsize=10];\n")
+	writeStr("  edge [fontname=\"Helvetica\" fontsize=8];\n")
 
 	groups := make(map[string][]*Node)
 	order := []string{}
@@ -121,13 +135,13 @@ func (m *Map) WriteDOT(w io.Writer) error {
 	sort.Strings(order)
 
 	for i, dir := range order {
-		fmt.Fprintf(&b, "  subgraph cluster_%d {\n    label=%q;\n    style=dotted;\n", i, dir)
+		writef("  subgraph cluster_%d {\n    label=%q;\n    style=dotted;\n", i, dir)
 
 		for _, n := range groups[dir] {
-			fmt.Fprintf(&b, "    %q [label=%q fillcolor=%q];\n", n.ID, dotLabel(n), fillFor(n))
+			writef("    %q [label=%q fillcolor=%q];\n", n.ID, dotLabel(n), fillFor(n))
 		}
 
-		b.WriteString("  }\n")
+		writeStr("  }\n")
 	}
 
 	for i := range m.Edges {
@@ -136,23 +150,26 @@ func (m *Map) WriteDOT(w io.Writer) error {
 			continue
 		}
 
-		attrs := []string{fmt.Sprintf("color=%q", colorFor(e.Kind))}
+		writef("  %q -> %q [color=%q", e.From, e.To, colorFor(e.Kind))
+
 		if e.Dynamic {
-			attrs = append(attrs, "style=dashed")
+			writeStr(" style=dashed")
 		}
 
 		if e.Count > 1 {
-			attrs = append(attrs, fmt.Sprintf("label=%q", strconv.Itoa(e.Count)))
+			writef(" label=%q", strconv.Itoa(e.Count))
 		}
 
-		fmt.Fprintf(&b, "  %q -> %q [%s];\n", e.From, e.To, strings.Join(attrs, " "))
+		writeStr("];\n")
 	}
 
-	b.WriteString("}\n")
+	writeStr("}\n")
 
-	_, err := io.WriteString(w, b.String())
+	if writeErr != nil {
+		return writeErr
+	}
 
-	return err
+	return bw.Flush()
 }
 
 func dotLabel(n *Node) string {
