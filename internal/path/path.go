@@ -805,11 +805,19 @@ func Collect(fsys vfs.FS, roots []string, keep func(path string) bool) []string 
 // readable files. It continues after a failed entry or root, so callers can
 // inspect what is accessible while reporting that their coverage is incomplete.
 // Directories SkipScanDir excludes are deliberately outside that coverage.
+//
+// A file under two of roots, one inside the other or one named twice, is listed
+// once: linted twice, it had every finding reported and counted twice.
 func CollectWithErrors(fsys vfs.FS, roots []string, keep func(path string) bool) ([]string, error) {
 	var (
 		files      []string
 		walkErrors []error
+		seen       map[string]bool
 	)
+
+	if len(roots) > 1 {
+		seen = map[string]bool{}
+	}
 
 	for _, root := range roots {
 		err := fsys.Walk(root, func(path string, info os.FileInfo, err error) error {
@@ -826,6 +834,15 @@ func CollectWithErrors(fsys vfs.FS, roots []string, keep func(path string) bool)
 			}
 
 			if info != nil && !info.IsDir() && keep(path) {
+				if seen != nil {
+					name := filepath.Clean(path)
+					if seen[name] {
+						return nil
+					}
+
+					seen[name] = true
+				}
+
 				files = append(files, path)
 			}
 

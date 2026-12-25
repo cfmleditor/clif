@@ -19,6 +19,7 @@
 - **Saving a framework's config file in the editor takes effect again** in an editor that does not watch files, for files that are not CFML, such as a plugin's `config.xml`.
 - **Deleting `extends` or `implements` in the editor takes effect before saving.** The old base's functions were still offered as completions, and other features went on using it.
 - **Functions of a parent component created outside the editor are always offered.** A completion asked for while clif was taking in the new file could leave them out until something else changed.
+- **Paths that overlap are read once.** `clif lint app app/models` listed and counted every finding under `app/models` twice, and so did `clif check` with any of its checks.
 - **No edit is lost while a crashed server restarts.** With over 1,024 messages waiting, one could be dropped, and the server's copy of the file was no longer the editor's.
 - **A run on one folder or file finds components in the rest of the project.** With a `.clif.json` that names no `workspacePaths`, `clif lint`, `clif check` and `clif unresolved` looked components up from the folder given alone, so `extends="framework.one"` was an error on `clif lint site` and fine on `clif lint .`. They are now looked up from the config's folder too.
 - **A lint baseline covers what it was written from.** A finding quoting text of several lines was reported as new straight after the baseline was written, and so was a function or component already listed as too long or too complex whenever its size changed.
