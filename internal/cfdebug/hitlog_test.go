@@ -107,6 +107,8 @@ func TestLogpointWritesAndDoesNotStop(t *testing.T) {
 
 	deadline := time.After(30 * time.Second)
 
+	h.serve()
+
 	for len(logs) < 3 {
 		select {
 		case e := <-h.events:
@@ -147,6 +149,8 @@ func TestLogpointHonoursItsCondition(t *testing.T) {
 	var logs []string
 
 	deadline := time.After(30 * time.Second)
+
+	h.serve()
 
 	for len(logs) < 2 {
 		select {

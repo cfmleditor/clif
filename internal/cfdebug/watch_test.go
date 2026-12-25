@@ -9,6 +9,7 @@ import (
 // noStopWithin fails if a thread stops before d passes.
 func (h *harness) noStopWithin(d time.Duration) {
 	h.t.Helper()
+	h.serve()
 
 	deadline := time.After(d)
 
