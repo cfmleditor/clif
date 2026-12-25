@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/cfmleditor/clif/internal/codemap/mcp"
 	"github.com/cfmleditor/clif/internal/codemap/store"
@@ -339,9 +340,9 @@ func cmdMCP(args []string) {
 	// What is left is the cleanup. A second signal ends the process if that hangs.
 	stopSignals()
 
-	// Wait for any in-flight tool call to finish before closing the DB, daemon
-	// socket, or debug session; once sigCtx is cancelled no new calls start.
-	srv.WaitIdle()
+	if sigCtx.Err() != nil {
+		waitForMCPCall(srv, mcpStopGrace)
+	}
 
 	if err != nil {
 		// Drain any in-flight sync, detach any live debug session, close the
@@ -363,6 +364,34 @@ func cmdMCP(args []string) {
 		}
 
 		fatalf("%v\n", err)
+	}
+}
+
+// mcpStopGrace is how long a tool call still running gets to finish once the
+// server is told to stop: less than clients wait before they kill it.
+const mcpStopGrace = time.Second
+
+// waitForMCPCall gives the tool call in flight up to grace to finish, so the
+// database and the daemon's socket are not closed under it; once sigCtx is
+// done no new call starts. It is only a grace: a scan can take a minute, and a
+// call whose answer no client reads any more never ends. The debugger is
+// detached first, which ends a call waiting for a breakpoint and lets the
+// requests it holds go on.
+func waitForMCPCall(srv *mcp.Server, grace time.Duration) {
+	if srv.CloseDebug != nil {
+		srv.CloseDebug()
+	}
+
+	idle := make(chan struct{})
+
+	go func() {
+		srv.WaitIdle()
+		close(idle)
+	}()
+
+	select {
+	case <-idle:
+	case <-time.After(grace):
 	}
 }
 

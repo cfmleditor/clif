@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -123,5 +124,51 @@ func TestMCPServeContextWaitIdleSynchronizesInFlightCall(t *testing.T) {
 	case <-waitDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("WaitIdle did not return after tool handler finished")
+	}
+}
+
+// A call that never ends, its answer read by nobody, kept the server running
+// after it was told to stop; one waiting for a breakpoint did for two minutes.
+func TestMCPStopDoesNotWaitForeverForACall(t *testing.T) {
+	for name, detachEndsIt := range map[string]bool{"stuck": false, "waiting for a breakpoint": true} {
+		t.Run(name, func(t *testing.T) {
+			release, started := make(chan struct{}), make(chan struct{})
+			end := sync.OnceFunc(func() { close(release) })
+
+			defer end()
+
+			srv := &mcp.Server{
+				LookupDocs: func(_, _, _ string, _ int) (any, error) {
+					close(started)
+					<-release
+
+					return "", nil
+				},
+			}
+
+			grace := 50 * time.Millisecond
+			if detachEndsIt {
+				srv.CloseDebug, grace = end, time.Hour
+			}
+
+			go func() {
+				_ = srv.Serve(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_docs","arguments":{"query":"len"}}}`+"\n"), io.Discard)
+			}()
+
+			<-started
+
+			stopped := make(chan struct{})
+
+			go func() {
+				waitForMCPCall(srv, grace)
+				close(stopped)
+			}()
+
+			select {
+			case <-stopped:
+			case <-time.After(10 * time.Second):
+				t.Fatal("still waiting for the call")
+			}
+		})
 	}
 }

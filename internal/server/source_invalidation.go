@@ -166,9 +166,8 @@ func (s *Server) invalidateSourceFileOnSave(file string) {
 	}
 
 	if !cfpath.IsCFMLFile(file) && !s.isMappingJSON(file) {
-		if r := s.peekResolver(); r != nil && r.DiscoveryReadsFile(file) {
-			s.invalidateNonSourceCaches(file)
-		}
+		// No caller index to wait for: a config discovery read, or a slug.
+		s.invalidateSourceFile(file)
 
 		return
 	}

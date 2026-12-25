@@ -717,10 +717,15 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// What a full restart queue may drop: a request nobody has answered yet, or
+	// a notification that leaves nothing behind.
+	droppable := false
+
 	switch m := msg.(type) {
 	case *jsonrpc2.Call:
 		method := strings.Clone(m.Method())
 		s.editorPending[m.ID()] = method
+		droppable = method != protocol.MethodShutdown
 
 		switch method {
 		case protocol.MethodInitialize:
@@ -734,7 +739,10 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 		method := strings.Clone(m.Method())
 		params := clone(m.Params())
 
-		if s.track(method, params) == replayed && s.restarting && !s.snapshot {
+		kind := s.track(method, params)
+		droppable = kind == relayed && method != protocol.MethodExit
+
+		if kind == replayed && s.restarting && !s.snapshot {
 			// The replay's snapshot, still to be taken, carries it.
 			return nil, nil, false
 		}
@@ -770,7 +778,7 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 	}
 
 	if s.restarting {
-		if len(s.queue) < maxRestartQueue {
+		if len(s.queue) < maxRestartQueue || !droppable {
 			s.queue = append(s.queue, msg)
 
 			return nil, nil, false
@@ -778,8 +786,9 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 
 		// Queue is full while restarting: fail excess editor calls with
 		// ContentModified (removing them from editorPending) and drop excess
-		// notifications (stateful doc/config notifications are already tracked
-		// in s.docs and replayed separately).
+		// notifications. One that changes the session is queued even so: the
+		// snapshot the replay sends was taken before it, and with an edit
+		// dropped the new server's text would no longer be the editor's.
 		if call, ok := msg.(*jsonrpc2.Call); ok {
 			delete(s.editorPending, call.ID())
 
@@ -795,7 +804,8 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 }
 
 // maxRestartQueue bounds how many editor messages are buffered while the
-// supervisor waits for a restarted language server to initialize.
+// supervisor waits for a restarted language server to initialize, beyond which
+// only those that change the session are.
 const maxRestartQueue = 1024
 
 // track notes what a notification changes in the session, and says whether
