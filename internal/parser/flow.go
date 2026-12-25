@@ -409,7 +409,7 @@ func unionComponents(a, b string) string {
 	switch {
 	case strings.EqualFold(a, b):
 		return a
-	case a == "$any" || b == "$any" || strings.Contains(a, "#") || strings.Contains(b, "#"):
+	case a == "$any" || b == "$any" || IsRuntimePath(a) || IsRuntimePath(b):
 		// A path still holding a runtime expression is dynamic once the
 		// expressions are replaced, and an alternative of it would be too.
 		return "$any"

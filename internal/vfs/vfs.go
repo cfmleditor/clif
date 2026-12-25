@@ -66,7 +66,29 @@ func (OS) ReadDir(path string) ([]fs.DirEntry, error) {
 	return os.ReadDir(path)
 }
 
-// Walk walks the file tree rooted at root.
+// Walk walks the file tree rooted at root. A root that is a symlink to a
+// directory is walked as that directory, with every path still under root:
+// filepath.Walk hands over the link alone, so a project named by a link was
+// one with no files, and `clif check` passed it. A link met below the root is
+// not followed, as before.
 func (OS) Walk(root string, fn filepath.WalkFunc) error {
-	return filepath.Walk(root, fn)
+	link, err := os.Lstat(root)
+	if err != nil || link.Mode()&fs.ModeSymlink == 0 {
+		return filepath.Walk(root, fn)
+	}
+
+	if target, err := os.Stat(root); err != nil || !target.IsDir() {
+		return filepath.Walk(root, fn)
+	}
+
+	// The separator has Lstat follow the link.
+	followed := root + string(filepath.Separator)
+
+	return filepath.Walk(followed, func(path string, info fs.FileInfo, err error) error {
+		if path == followed {
+			path = root
+		}
+
+		return fn(path, info, err)
+	})
 }

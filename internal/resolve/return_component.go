@@ -444,7 +444,7 @@ func (r *Resolver) sourcesReturn(fd *parser.FunctionDef, depth int, budget *int)
 // beside the declaring file. done is false when it declares none of those.
 func (r *Resolver) declaredReturn(fd *parser.FunctionDef) (ret string, done bool) {
 	switch {
-	case strings.Contains(fd.ReturnComponent, "#"):
+	case parser.IsRuntimePath(fd.ReturnComponent):
 		// `return new "builders.#name#.Builder"()`: a runtime path no
 		// expressionMappings entry covered is dynamic, as it is assigned to
 		// a variable (parser replaceExpressions).

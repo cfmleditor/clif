@@ -3,6 +3,7 @@ package parser
 import (
 	"cmp"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -348,8 +349,28 @@ func ExpressionMappingOrder(m map[string]string) []string {
 	return keys
 }
 
-func (pr *ParseResult) replaceExpressions(comp string) string {
+// IsRuntimePath reports whether a component path, or an alternative of a union
+// `a|b`, holds a `#expression#` the program fills in. A `#` in the path of a
+// component's own file, which is what `return this` answers, is a folder's
+// name: /projects/a#b/Foo.cfc. A path written in source never is one of those,
+// as it names a component without its extension.
+func IsRuntimePath(comp string) bool {
 	if !strings.Contains(comp, "#") {
+		return false
+	}
+
+	for alt := range strings.SplitSeq(comp, "|") {
+		file := filepath.IsAbs(alt) && strings.EqualFold(filepath.Ext(alt), ".cfc")
+		if !file && strings.Contains(alt, "#") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (pr *ParseResult) replaceExpressions(comp string) string {
+	if !IsRuntimePath(comp) {
 		return comp
 	}
 

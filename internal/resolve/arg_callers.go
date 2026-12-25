@@ -1148,7 +1148,7 @@ func (r *Resolver) argumentExprComponent(expr []parser.Token, line uint32, calle
 	comp := r.argumentExprComponentSource(expr, line, caller, pr, dir, ctx)
 	// A parser fallback can retain an interpolated constructor path. It is
 	// runtime evidence, not a literal component supplied by a caller.
-	if strings.Contains(comp, "#") {
+	if parser.IsRuntimePath(comp) {
 		return ""
 	}
 
