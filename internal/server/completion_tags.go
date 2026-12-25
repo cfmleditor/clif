@@ -4,7 +4,6 @@ package server
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
@@ -229,20 +228,9 @@ func tagNameItems() []protocol.CompletionItem {
 // findUnclosedTagsScoped scans for unclosed tags within the enclosing function body,
 // falling back to the full file if the cursor is outside any function.
 func (s *Server) findUnclosedTagsScoped(content string, docURI uri.URI, line, char int) []string {
-	s.mu.RLock()
-	funcs := s.funcRanges[docURI]
-	s.mu.RUnlock()
+	scope, _ := s.funcScopeAt(docURI, line)
 
-	startLine := 0
-	idx := sort.Search(len(funcs), func(i int) bool {
-		return funcs[i].End >= line
-	})
-
-	if idx < len(funcs) && line >= funcs[idx].Start {
-		startLine = funcs[idx].Start
-	}
-
-	return parser.FindUnclosedTags(content, startLine, line, char)
+	return parser.FindUnclosedTags(content, max(0, scope.Start), line, char)
 }
 
 // duplicateGtCompletion offers to remove a duplicate '>' when the user types

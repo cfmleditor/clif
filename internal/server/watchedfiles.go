@@ -334,7 +334,6 @@ func (s *Server) removeWatchedFile(fileURI uri.URI) watchedOutcome {
 func (s *Server) dropFileCaches(fileURI uri.URI) {
 	s.mu.Lock()
 	delete(s.parseResults, fileURI)
-	delete(s.funcRanges, fileURI)
 	s.mu.Unlock()
 
 	s.compCache.Invalidate(fileURI)

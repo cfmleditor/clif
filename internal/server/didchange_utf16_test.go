@@ -75,10 +75,6 @@ func TestDidChangeCountsUTF16Units(t *testing.T) {
 		for _, timer := range srv.reindexTimers {
 			timer.Stop()
 		}
-
-		for _, timer := range srv.cacheTimers {
-			timer.Stop()
-		}
 		srv.mu.Unlock()
 	}
 }

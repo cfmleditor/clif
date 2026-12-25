@@ -267,14 +267,6 @@ func BenchmarkKeystroke(b *testing.B) {
 			}
 
 			b.StopTimer()
-
-			// The keystroke arms a debounced completion-cache rebuild; stop it
-			// so it does not run into the next benchmark.
-			s.mu.Lock()
-			for _, t := range s.cacheTimers {
-				t.Stop()
-			}
-			s.mu.Unlock()
 		})
 	}
 }
@@ -331,30 +323,6 @@ func BenchmarkTyping(b *testing.B) {
 			}
 
 			b.StopTimer()
-
-			s.mu.Lock()
-			for _, t := range s.cacheTimers {
-				t.Stop()
-			}
-			s.mu.Unlock()
-		})
-	}
-}
-
-// scopesToFuncRanges runs holding s.mu on didOpen and on every
-// signature-changing edit, so its cost is paid by every other request in
-// flight.
-func BenchmarkScopesToFuncRanges(b *testing.B) {
-	for _, funcs := range []int{20, 200} {
-		b.Run(fmt.Sprintf("funcs%d", funcs), func(b *testing.B) {
-			pr := parser.Parse("file:///bench.cfc", benchDoc(funcs))
-
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for b.Loop() {
-				scopesToFuncRanges(pr)
-			}
 		})
 	}
 }

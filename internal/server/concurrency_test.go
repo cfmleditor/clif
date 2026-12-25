@@ -68,57 +68,6 @@ func TestDidChangeAgainstRapidChangeTimer(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 }
 
-// The two timer kinds used to share one slot per document in s.cacheTimers, so
-// the first ordinary keystroke after a burst armed a cache rebuild that
-// Stop()ped the pending reindex sitting in that slot and dropped it — the
-// pasted text never reached the index.
-func TestReindexAndCacheTimersDoNotShareASlot(t *testing.T) {
-	srv := newTestServer()
-	docURI := uri.URI("file:///timers.cfm")
-	body := "<cfscript>\nfunction f() { var a = 1; return a; }\n</cfscript>"
-	srv.setDocument(docURI, body)
-
-	burst := makeCall(t, protocol.MethodTextDocumentDidChange, protocol.DidChangeTextDocumentParams{
-		TextDocument: protocol.VersionedTextDocumentIdentifier{
-			TextDocumentIdentifier: protocol.TextDocumentIdentifier{URI: docURI},
-		},
-		ContentChanges: []protocol.TextDocumentContentChangeEvent{
-			&protocol.TextDocumentContentChangeWholeDocument{Text: body},
-		},
-	})
-
-	// Enough changes inside the window to trip the rapid-change path.
-	for range 8 {
-		if _, err := srv.handleDidChange(context.Background(), burst); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	srv.mu.RLock()
-	_, hasReindex := srv.reindexTimers[docURI]
-	srv.mu.RUnlock()
-
-	if !hasReindex {
-		t.Fatal("a rapid-change burst did not arm a deferred reindex")
-	}
-
-	// A cache rebuild armed afterwards must not disturb it.
-	srv.debounceCacheRebuild(docURI, body, 1)
-
-	srv.mu.RLock()
-	_, stillThere := srv.reindexTimers[docURI]
-	_, hasCache := srv.cacheTimers[docURI]
-	srv.mu.RUnlock()
-
-	if !stillThere {
-		t.Error("arming a cache rebuild cancelled the pending reindex")
-	}
-
-	if !hasCache {
-		t.Error("cache rebuild timer was not armed")
-	}
-}
-
 // lockDoc hands out plain sync.Mutexes, so a locked function calling another
 // locked function on the same goroutine hangs rather than nesting. didSave's
 // cache rebuild is the path where that is easiest to reintroduce: it takes the

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -403,22 +402,14 @@ func (s *Server) hashExprDotItems(params *protocol.CompletionParams, cc *complet
 
 // scopeArgumentsCompletion returns the declared arguments for the enclosing function.
 func (s *Server) scopeArgumentsCompletion(docURI uri.URI, line int) []protocol.CompletionItem {
-	s.mu.RLock()
-	funcs := s.funcRanges[docURI]
-	s.mu.RUnlock()
-
-	idx := sort.Search(len(funcs), func(i int) bool {
-		return funcs[i].End >= line
-	})
-	if idx >= len(funcs) || line < funcs[idx].Start {
+	scope, _ := s.funcScopeAt(docURI, line)
+	if scope.Start < 0 {
 		return nil
 	}
 
-	funcName := funcs[idx].Name
-
 	defs := s.index.FunctionsForFile(docURI)
 	for _, d := range defs {
-		if strings.EqualFold(d.Name, funcName) {
+		if strings.EqualFold(d.Name, scope.Name) {
 			items := make([]protocol.CompletionItem, 0, len(d.Arguments))
 
 			for _ai := range d.Arguments {
@@ -504,16 +495,18 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 		return s.memberItemsOf(s.getResolver().ExtendsChain(cfcPath), memberItems{snippets: true})
 	}
 
-	// Scope dot completion: VARIABLES., ARGUMENTS., THIS., SUPER.
+	// Scope dot completion: VARIABLES., ARGUMENTS., LOCAL., THIS., SUPER.
 	switch strings.ToUpper(varName) {
 	case "VARIABLES":
-		return s.compCache.GetFuncStale(docURI, "__variables__")
+		return s.compCache.GetFunc(docURI, "__variables__")
 	case "THIS":
-		own := s.compCache.GetFuncStale(docURI, "__this__")
+		own := s.compCache.GetFunc(docURI, "__this__")
 
 		return appendNewItems(slices.Clone(own), s.memberItemsOf(s.basesOf(docURI), memberItems{private: true}))
 	case "ARGUMENTS":
 		return s.scopeArgumentsCompletion(docURI, line)
+	case "LOCAL":
+		return s.localScopeItems(docURI, line)
 	case "SUPER":
 		return s.superCompletion(docURI)
 	}

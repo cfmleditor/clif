@@ -339,6 +339,8 @@ func (s *Server) unqualifiedDefinition(word string, docURI uri.URI) any {
 		return locations[0]
 	}
 
+	orderByNearest(locations, docURI)
+
 	return locations
 }
 

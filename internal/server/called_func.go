@@ -118,12 +118,17 @@ func (d *docCalls) outside(at int) *scopeCalls {
 func (d *docCalls) funcAt(at int) *parser.FunctionDef {
 	content := d.content
 
+	// Callers pass -1 where the text around the cursor is no call.
+	if d.file == "" || at < 0 {
+		return nil
+	}
+
 	end := at
 	for end < len(content) && lex.IsIdent(content[end]) {
 		end++
 	}
 
-	if d.file == "" || at < 0 || end == at || !strings.HasPrefix(strings.TrimLeft(content[end:], " \t\r\n"), "(") {
+	if end == at || !strings.HasPrefix(strings.TrimLeft(content[end:], " \t\r\n"), "(") {
 		return nil
 	}
 

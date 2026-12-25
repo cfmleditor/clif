@@ -6,7 +6,7 @@ import "testing"
 // it, whichever syntax the file is written in.
 //
 // This pins an invariant rather than a fix: it passed before the change that
-// made it worth stating. internal/server/handler.go: scopesToFuncRanges used to
+// made it worth stating. The server used to
 // recover the name by scanning pr.Funcs for a definition on the scope's opening
 // line — quadratic in the function count, and held under the server's map lock
 // — and now reads sc.Name directly. That is only equivalent while this holds,

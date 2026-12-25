@@ -207,8 +207,6 @@ type Server struct {
 	shadowChecked    map[string]bool
 	shadowWarned     map[string]bool
 	compCache        *cache.Cache
-	funcRanges       map[uri.URI][]cache.FuncRange   // cached function line ranges per file
-	cacheTimers      map[uri.URI]*time.Timer         // debounce timers for completion cache rebuild
 	reindexTimers    map[uri.URI]*time.Timer         // deferred-reparse timers; see scheduleReparse
 	docVersions      map[uri.URI]int32               // the version the client last gave each open document
 	clientDocChanges bool                            // the client takes versioned document edits
@@ -242,7 +240,7 @@ func (s *Server) stopBackgroundWork() {
 	s.stopDiagSender()
 
 	s.mu.Lock()
-	for _, timers := range []map[uri.URI]*time.Timer{s.cacheTimers, s.reindexTimers, s.lintTimers} {
+	for _, timers := range []map[uri.URI]*time.Timer{s.reindexTimers, s.lintTimers} {
 		for u, t := range timers {
 			t.Stop()
 			delete(timers, u)
@@ -277,7 +275,6 @@ func (s *Server) Close() {
 	clear(s.documents)
 	clear(s.parseResults)
 	clear(s.semTokenResults)
-	clear(s.funcRanges)
 	clear(s.crOnlyDocs)
 	clear(s.docVersions)
 	clear(s.lifecycleCache)
@@ -368,8 +365,6 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		lintCancels:              make(map[uri.URI]*lintScan),
 		lintTimers:               make(map[uri.URI]*time.Timer),
 		compCache:                cache.New(),
-		funcRanges:               make(map[uri.URI][]cache.FuncRange),
-		cacheTimers:              make(map[uri.URI]*time.Timer),
 		reindexTimers:            make(map[uri.URI]*time.Timer),
 		lifecycleCache:           make(map[uri.URI]lifecycleCached),
 		inheritedCache:           make(map[uri.URI]inheritedCached),
@@ -765,10 +760,6 @@ func (s *Server) flushReparse(docURI uri.URI) {
 	}
 
 	pr.ApplyFullReplace(latest)
-
-	s.mu.Lock()
-	s.funcRanges[docURI] = scopesToFuncRanges(pr)
-	s.mu.Unlock()
 
 	s.reindexFromParseResult(docURI, pr)
 }
