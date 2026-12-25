@@ -1,13 +1,16 @@
 package lint
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/lint/report"
+	"github.com/cfmleditor/clif/internal/vfs"
 )
 
 // ConfigProblems is what a .clif.json's linting block names that lint does not
@@ -43,6 +46,76 @@ func ConfigProblems(engine, minSeverity string, o ConfigOverrides) []string {
 				problems = append(problems, fmt.Sprintf("linting.rules sets %s to %q, which is not on, off or a lint level", code, o.Rules[code]))
 			}
 		}
+	}
+
+	return problems
+}
+
+// RCProblems is what the .cflintrc files that apply to files get wrong in their
+// lists of rules, each with the file's path: a list under a name lint does not
+// read, an entry with no code, and an include that is no rule of the native
+// engine's, a misspelled one or one of CFLint's clif has not. Lint is left
+// with fewer rules by it, down to none, and passed.
+func RCProblems(files []string, engine string) []string {
+	name, _ := config.NormalizeLintEngine(engine)
+
+	var problems []string
+
+	// CheckConfigs has read them all by now, and reported what it could not.
+	_ = eachConfigDir(files, func(dir string) (bool, error) {
+		path := filepath.Join(dir, ConfigFile)
+
+		rc, found, err := readRCFile(path)
+		if err != nil || !found {
+			return false, err
+		}
+
+		for _, p := range rcListProblems(path, &rc, name == config.LintEngineNative) {
+			problems = append(problems, path+": "+p)
+		}
+
+		return rc.InheritParent != nil && !*rc.InheritParent, nil
+	})
+
+	return problems
+}
+
+func rcListProblems(path string, rc *rcFile, native bool) []string {
+	var (
+		problems, unknown []string
+		noCode            int
+	)
+
+	if data, err := vfs.ReadRegular(path); err == nil {
+		var object map[string]json.RawMessage
+
+		_ = json.Unmarshal(data, &object)
+
+		for _, key := range []string{"include", "exclude"} {
+			if object[key] != nil {
+				problems = append(problems, fmt.Sprintf("%q is not read: the list is %q", key, key+"s"))
+			}
+		}
+	}
+
+	for _, e := range slices.Concat(rc.Includes, rc.Excludes) {
+		if strings.TrimSpace(e.Code) == "" {
+			noCode++
+		}
+	}
+
+	if noCode > 0 {
+		problems = append(problems, fmt.Sprintf("%d of the rules it lists have no \"code\"", noCode))
+	}
+
+	for _, e := range rc.Includes {
+		if native && strings.TrimSpace(e.Code) != "" && !DefaultRegistry.Has(e.Code) {
+			unknown = append(unknown, e.Code)
+		}
+	}
+
+	if len(unknown) > 0 {
+		problems = append(problems, "includes names what is not a rule: "+strings.Join(unknown, ", "))
 	}
 
 	return problems

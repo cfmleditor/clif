@@ -293,8 +293,16 @@ func findLintConfig(dir string) *daemon.Config {
 }
 
 // warnLintConfig says on stderr, --quiet or not, what the config's linting
-// block names that lint does not know (lint.ConfigProblems).
-func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides) {
+// block names that lint does not know (lint.ConfigProblems), and what the
+// .cflintrc files of the files linted do (lint.RCProblems).
+func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides, files []string) {
+	// linting.includes replaces every .cflintrc's.
+	if len(o.Includes) == 0 {
+		for _, p := range lint.RCProblems(files, engine) {
+			fmt.Fprintf(os.Stderr, "clif: warning: %s\n", p)
+		}
+	}
+
 	if cfg == nil {
 		return
 	}
@@ -404,7 +412,7 @@ func cmdCFLint(args []string) {
 		logf("warning: %s\n", notice)
 	}
 
-	warnLintConfig(cfg, engineName, lintOverrides)
+	warnLintConfig(cfg, engineName, lintOverrides, sel.files)
 
 	runner := buildLintEngine(engineName, minSeverity)
 	lint.AttachConfigOverrides(runner, lintOverrides)
