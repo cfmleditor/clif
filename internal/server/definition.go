@@ -124,6 +124,14 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 		return funcDefLocation(def), nil
 	}
 
+	if occ, ok := s.calledVariable(content, line, char, docURI); ok {
+		outcome = "calledVariable"
+
+		pos := rangePositioner(content, parser.NewLineTable(content))
+
+		return protocol.Location{URI: docURI, Range: protocol.Range{Start: pos(occ.Start), End: pos(occ.End)}}, nil
+	}
+
 	dt.mark("call")
 
 	// Check if there's a dot qualifier (e.g. persist.templateFunction)
@@ -195,7 +203,7 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 	// Check if cursor is on a component dot-path (new, createObject, extends, etc.)
 	dt.mark("resolverArg")
 
-	if comp := parser.ComponentPathAtCursor(content, line, char); comp != "" {
+	if comp := s.componentPathAt(content, line, char, docURI); comp != "" {
 		if loc := s.resolveComponentFileDef(comp, docURI); loc != nil {
 			s.log.Debug("definition: component path resolved", cflog.String("path", comp), cflog.String("target", string(loc.URI)))
 
@@ -218,6 +226,13 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 		// `src="#site.getAssetPath()#/x.js"`: a call written in the path.
 		if def := s.calledFuncAt(docURI, content, line, char); def != nil {
 			return funcDefLocation(def), "call", true
+		}
+
+		// `href="#base#/x.css"`: a variable.
+		if _, ok := s.variableReferences(word, content, docURI, line, char, true); ok {
+			if locs := s.resolveVariableDef(content, line, char, word, docURI); len(locs) > 0 {
+				return locs[0], "variable", true
+			}
 		}
 
 		// Cursor is inside a file path — don't fall through to word-based lookup

@@ -38,6 +38,12 @@ func (p *scriptParser) skipNestedFunction(tok Token, _ int) {
 		// parseArgList records the calls an argument default holds, and the
 		// names are the closure's parameters.
 		args := p.parseArgList()
+
+		// `function( item ) localmode=true { ... }`
+		if p.sc.PeekSkipComments().Kind == TokIdent {
+			p.skipFunctionAttrs()
+		}
+
 		p.scanNestedFunctionBody(argNames(args), true)
 
 		return

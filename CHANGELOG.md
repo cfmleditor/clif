@@ -14,6 +14,10 @@
 
 ### Fixed
 
+- **Calling a variable that holds a function no longer leads to a function elsewhere.** For `callback( 1 )` on an argument, or `logIt( x )` on a local closure, go to definition opened, and hover and signature help described, any function of that name in the workspace. Go to definition now goes to the variable.
+- **A variable passed as `component=handler` or `contentType=kind` is a variable.** It was read as a component's path: "find references" found nothing, and go to definition could open a component of that name.
+- **A callback with an attribute before its body is read.** What `function( row ) localmode=true { … }` declares was left out.
+- **Go to definition works for the variable of `for ( local.row in rows )`** and for one written in a path, `href="#base#/site.css"`.
 - **"Find references" on a variable finds every use, and only that variable's.** It left out `<cfloop query="rs">` and `<cfoutput query="rs">`, a CF tag written inside an HTML tag (`<li <cfif open>…`), what follows a bare `<` in a query, an expression that holds markup, and calls of a variable that holds a function. A callback's own parameter or variable was not found, or was mixed up with one of the same name around it. An argument that shares its name with a local gave no answer from its declaration.
 - **`var out.body = 1` declares `out`.** In script it declared a variable called `body`, so go to definition on `out` found nothing and completion offered `body`. `<cfset var local.x = 1>` declared one called `local`.
 - **Hovering over a word that is not a call no longer describes an unrelated function.** A variable called `left`, a key such as `url.root` and any word of a comment, a string or the page's text showed the function of that name, from anywhere in the workspace or built in. Tags, calls and the file's own functions are described as before.

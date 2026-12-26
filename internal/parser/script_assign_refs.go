@@ -119,7 +119,14 @@ func (p *scriptParser) parseBodyScopedVar(scopeTok Token, scope Scope) {
 		return
 	}
 
-	if p.sc.PeekSkipComments().Kind != TokEquals {
+	if next := p.sc.PeekSkipComments(); next.Kind != TokEquals {
+		// `for ( local.row in rows )`
+		if next.Kind == TokIdent && identEq(next.Value, "in") {
+			p.declareVar(nameTok, scope)
+
+			return
+		}
+
 		p.scopedCall(scopeTok, nameTok)
 
 		return

@@ -21,7 +21,11 @@ type VarOccurrence struct {
 // file/page-scoped bindings such as variables, this, url, etc.), the whole
 // document is searched while skipping bare occurrences inside shadowSpans (any
 // function that declares a local or argument of the same name).
-func FindVariableOccurrences(content, name string, scope Scope, funcSpan *FunctionSpan, allSpans, shadowSpans []FunctionSpan) []VarOccurrence {
+//
+// A call of the name is an occurrence of a local that is given a function, and,
+// when called says so, of any other: an argument may be a function, which only
+// the caller can tell from a function of the name.
+func FindVariableOccurrences(content, name string, scope Scope, funcSpan *FunctionSpan, allSpans, shadowSpans []FunctionSpan, called bool) []VarOccurrence {
 	if name == "" || content == "" {
 		return nil
 	}
@@ -32,6 +36,7 @@ func FindVariableOccurrences(content, name string, scope Scope, funcSpan *Functi
 		scope:       scope,
 		shadowSpans: shadowSpans,
 		outputSpans: OutputSpans(content),
+		called:      called,
 	}
 
 	if funcSpan != nil {
@@ -64,8 +69,8 @@ type varRefFinder struct {
 	shadowSpans []FunctionSpan
 	outputSpans [][2]int
 	occs        []VarOccurrence
-	// called is set when the variable is given a function, so that a call of
-	// its name is a use of it.
+	// called is set when the variable holds a function, so that a call of its
+	// name is a use of it.
 	called bool
 }
 
@@ -499,6 +504,11 @@ func functionBodyEnd(toks []Token, i int) int {
 
 		if shut := matching(toks, params, TokLParen, TokRParen); shut >= 0 {
 			open = shut + 1
+
+			// `function( item ) localmode=true { ... }`
+			for open < len(toks) && toks[open].Kind != TokLBrace && toks[open].Kind != TokSemicolon && toks[open].Kind != TokRParen {
+				open++
+			}
 		}
 	case isArrow(toks, i):
 		open = i + 2

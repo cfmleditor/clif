@@ -225,6 +225,12 @@ func (p *scriptParser) parseScopedVar(tok Token, scope Scope) {
 
 	eq := p.sc.PeekSkipComments()
 	if eq.Kind != TokEquals {
+		if eq.Kind == TokIdent && identEq(eq.Value, "in") {
+			p.declareVar(nameTok, scope)
+
+			return
+		}
+
 		if eq.Kind == TokLParen {
 			p.recordScopedMemberCall(tok, nameTok)
 
