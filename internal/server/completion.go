@@ -312,12 +312,16 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 			break
 		}
 
-		items = s.completionFromCache(params.TextDocument.URI, int(params.Position.Line))
+		items = s.expressionItems(params, content, char)
 		useSnippetDefault = true
 	case strCtx.comp.kind != componentPathNone:
 		if strCtx.comp.kind == componentPathCFC {
 			items = s.componentPathItems(params.Position, content, strCtx.comp)
 		}
+	case cc.inAttrValue && parser.IsInsideTagHash(content, int(params.Position.Line), char) && !cc.triggeredByDot:
+		// `href="#url(` over several lines.
+		items = s.expressionItems(params, content, char)
+		useSnippetDefault = true
 	case cc.inAttrValue:
 		// A `<` in script can read as a tag that the rest is an attribute of.
 		if cc.triggeredByDot && hasDoc && CompletionDotMethods {
@@ -389,24 +393,10 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 			items = tagNameItems()
 		}
 	default:
-		// Check if inside a function call — offer named argument completions first
 		if hasDoc {
-			if argItems := s.argumentCompletion(content, params.TextDocument.URI, int(params.Position.Line), char); len(argItems) > 0 {
-				items = append(items, argItems...)
-			}
-		}
-
-		// Nothing may be appended to items after this. The cached slice is
-		// handed over rather than copied when there is nothing to merge it
-		// with, so items can be the process-wide builtin list or a document's
-		// cache entry — either of which a later append could write into past
-		// its length, where a concurrent request is appending too. The copy
-		// this avoids is around half the bytes of a completion round trip:
-		// 383KB against the 742KB the whole request and its marshalling cost.
-		if cached := s.completionFromCache(params.TextDocument.URI, int(params.Position.Line)); len(items) == 0 {
-			items = cached
+			items = s.expressionItems(params, content, char)
 		} else {
-			items = append(items, cached...)
+			items = s.completionFromCache(params.TextDocument.URI, int(params.Position.Line))
 		}
 
 		useSnippetDefault = true
@@ -783,20 +773,44 @@ func signatureDetail(name string, args []parser.Argument) string {
 	return detail.String()
 }
 
-// argumentCompletion returns named argument completions when cursor is inside function parens.
+// expressionItems is what an expression can hold at the cursor: the argument
+// names of the call around it, then the document's cached names.
+//
+// Nothing may be appended to what it returns. The cached slice is handed over
+// rather than copied when there is nothing to merge it with, so it can be the
+// process-wide builtin list or a document's cache entry — either of which a
+// later append could write into past its length, where a concurrent request is
+// appending too. The copy this avoids is around half the bytes of a completion
+// round trip: 383KB against the 742KB the whole request and its marshalling
+// cost.
+func (s *Server) expressionItems(params *protocol.CompletionParams, content string, char int) []protocol.CompletionItem {
+	docURI, line := params.TextDocument.URI, int(params.Position.Line)
+
+	args := s.argumentCompletion(content, docURI, line, char)
+
+	cached := s.completionFromCache(docURI, line)
+	if len(args) == 0 {
+		return cached
+	}
+
+	return append(args, cached...)
+}
+
+// argumentCompletion is the argument names of the call whose brackets, on this
+// line or an earlier one, the cursor is in, where one can be written: not in an
+// argument's value.
 func (s *Server) argumentCompletion(content string, docURI uri.URI, line, char int) []protocol.CompletionItem {
-	funcName, qualifier, _ := parser.FindCallContext(content, line, char)
-	if funcName == "" {
+	text := parser.LineTextAt(content, line)
+
+	call := s.parseResultOf(docURI).SignatureCallAt(content, line, utf16Len(text[:min(char, len(text))]))
+	if call.Name == "" || !call.StartsArgument {
 		return nil
 	}
 
-	// A call that is followed to its declaration, before a built-in of its name.
-	call := s.parseResultOf(docURI).SignatureCallAt(content, line, utf16Len(parser.LineTextAt(content, line)[:min(char, len(parser.LineTextAt(content, line)))]))
-	if !strings.EqualFold(call.Name, funcName) {
-		call = parser.SignatureCall{NameStart: -1}
-	}
+	funcName, qualifier := call.Name, call.Qualifier
 
-	def := s.calledFunc(docURI, content, call.NameStart)
+	// A call that is followed to its declaration, before a built-in of its name.
+	def := s.calledAround(docURI, content, &call, line)
 
 	// Try builtin
 	if e, ok := docs.LookupFunction(funcName); ok && def == nil && qualifier == "" {

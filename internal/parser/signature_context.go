@@ -13,6 +13,10 @@ type SignatureCall struct {
 	ArgumentName    string
 	ArgumentIndex   int
 	NameStart       int // where Name starts, a byte offset in the text
+
+	// StartsArgument is whether an argument's name can stand at the cursor:
+	// nothing of the argument is written but the name the cursor ends.
+	StartsArgument bool
 }
 
 // SignatureCallAt scans through the cursor so strings, comments and nested
@@ -105,7 +109,7 @@ func hashSignatureCall(text string, cursor int) SignatureCall {
 		}
 
 		expr := text[hash+1:]
-		if hash+1 >= cursor || !lex.IsWordStart(expr[0]) {
+		if hash+1 >= cursor || !lex.IsWordStart(expr[0]) && expr[0] != '$' {
 			continue
 		}
 
@@ -153,6 +157,11 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 						return scanSignatureCall(expr, cursor-from, NewScriptScanner(expr)).from(from)
 					}
 				}
+
+				// A `#` not closed yet.
+				if c := hashSignatureCall(text[tok.Offset:cursor], cursor-tok.Offset); c.Name != "" {
+					return c.from(tok.Offset)
+				}
 			}
 		case TokComma:
 			if n := len(stack); n > 0 && stack[n-1].close == TokRParen {
@@ -163,7 +172,7 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 		}
 	}
 
-	for _, frame := range slices.Backward(stack) {
+	for i, frame := range slices.Backward(stack) {
 		if frame.close != TokRParen {
 			continue
 		}
@@ -177,11 +186,21 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 				ArgumentName:  signatureArgumentName(text[frame.argStart:cursor]),
 				ArgumentIndex: frame.argIndex,
 				NameStart:     len(before) - len(name),
+
+				StartsArgument: i == len(stack)-1 && argumentStarts(text[frame.argStart:cursor]),
 			}
 		}
 	}
 
 	return SignatureCall{}
+}
+
+// argumentStarts reports whether text, an argument up to the cursor, is no more
+// than the start of a name.
+func argumentStarts(text string) bool {
+	tok := NewScriptScanner(text).NextSkipComments()
+
+	return tok.Kind == TokEOF || tok.Kind == TokIdent && tok.Offset+len(tok.Value) == len(text)
 }
 
 func signatureArgumentName(text string) string {

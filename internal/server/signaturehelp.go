@@ -39,7 +39,7 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		return nil, nil
 	}
 
-	if def := s.calledFunc(docURI, content, call.NameStart); def != nil {
+	if def := s.calledAround(docURI, content, &call, line); def != nil {
 		return userSignatureHelp(def, &call), nil
 	}
 
