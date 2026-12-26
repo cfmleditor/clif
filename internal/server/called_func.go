@@ -235,6 +235,16 @@ func namesCallbackParameter(text, name string) bool {
 // (`a.getRole( x ).`). It asks about a call to a method no component has, so
 // the answer is the one the call about to be written will get.
 func (d *docCalls) receiverBefore(dot int) []string {
+	files := d.receiverAt(dot)
+	if len(files) == 0 {
+		files = d.receiverWhenFinished(dot)
+	}
+
+	return files
+}
+
+// receiverAt is receiverBefore from the calls of the text as it is.
+func (d *docCalls) receiverAt(dot int) []string {
 	end := len(strings.TrimRight(d.content[:dot], " \t\r\n"))
 	if d.file == "" || end == 0 {
 		return nil

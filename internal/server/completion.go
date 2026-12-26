@@ -14,6 +14,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -134,6 +135,7 @@ type completionContext struct {
 	tagName     string
 	triggerChar string
 	char        int // the cursor as a byte column; params.Position stays in UTF-16
+	dot         int // char without the member name being typed: just after the dot of `svc.sa`
 
 	triggeredByTag, triggeredByClose, triggeredByDot bool
 	closing, typingTag, inHashExpr, inAttrValue      bool
@@ -155,6 +157,12 @@ func completionContextAt(params *protocol.CompletionParams, content string, hasD
 	// edits that start at the cursor.
 	if hasDoc {
 		c.char = byteCol(content, line, params.Position.Character)
+
+		c.dot = c.char
+		for text := parser.LineTextAt(content, line); c.dot > 0 && c.dot <= len(text) && lex.IsIdent(text[c.dot-1]); {
+			c.dot--
+		}
+
 		if !inScript {
 			c.tagName = parser.FindEnclosingTag(content, line, c.char)
 		}
@@ -171,7 +179,7 @@ func completionContextAt(params *protocol.CompletionParams, content string, hasD
 		(hasDoc && strings.HasSuffix(parser.TextBeforeCursor(content, line, c.char), "<")))
 	c.triggeredByClose = !inScript && byChar && c.triggerChar == ">"
 	c.triggeredByDot = (byChar && c.triggerChar == ".") ||
-		(hasDoc && (parser.WordBeforeDot(content, line, c.char) != "" || afterCallDot(content, line, c.char)))
+		(hasDoc && (parser.WordBeforeDot(content, line, c.dot) != "" || afterClosingDot(content, line, c.dot)))
 
 	if hasDoc && !inScript {
 		c.closing = parser.IsClosingTagContext(content, line, c.char)
@@ -313,7 +321,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	case cc.inAttrValue:
 		// A `<` in script can read as a tag that the rest is an attribute of.
 		if cc.triggeredByDot && hasDoc && CompletionDotMethods {
-			if items = s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), char); len(items) > 0 {
+			if items = s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), cc.dot); len(items) > 0 {
 				break
 			}
 		}
@@ -343,7 +351,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		} else if CompletionDotMethods {
 			t1 := time.Now()
 
-			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), char); len(methods) > 0 {
+			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), cc.dot); len(methods) > 0 {
 				items = append(items, methods...)
 
 				s.log.Debug("completion: dotMethods", cflog.Duration("dur", time.Since(t1)))
@@ -418,10 +426,10 @@ func (s *Server) hashExprDotItems(params *protocol.CompletionParams, cc *complet
 	}
 
 	if CompletionDotMethods {
-		return s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.char)
+		return s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.dot)
 	}
 
-	return s.queryColumnItems(params.TextDocument.URI, content, parser.WordBeforeDot(content, line, cc.char), line, cc.char)
+	return s.queryColumnItems(params.TextDocument.URI, content, parser.WordBeforeDot(content, line, cc.dot), line, cc.dot)
 }
 
 // scopeArgumentsCompletion returns the declared arguments for the enclosing function.
@@ -475,15 +483,17 @@ func (s *Server) basesOf(docURI uri.URI) []string {
 	return s.getResolver().ExtendsChain(path)[1:]
 }
 
-// afterCallDot reports whether the cursor follows the dot of `f( x ).`, on one
-// line or two.
-func afterCallDot(content string, line, char int) bool {
+// afterClosingDot reports whether char follows the dot of `f( x ).` or
+// `items[ i ].`, on one line or two.
+func afterClosingDot(content string, line, char int) bool {
 	at := parser.PositionToOffset(content, line, 0) + char
 	if at < 2 || at > len(content) || content[at-1] != '.' {
 		return false
 	}
 
-	return strings.HasSuffix(strings.TrimRight(content[:at-1], " \t\r\n"), ")")
+	before := strings.TrimRight(content[:at-1], " \t\r\n")
+
+	return strings.HasSuffix(before, ")") || strings.HasSuffix(before, "]")
 }
 
 // dotCompletionMethods returns completion items for methods on a component
@@ -495,7 +505,7 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 
 	// If no simple word, check for call expression before dot: e.g. getService("tours").
 	if varName == "" {
-		if afterCallDot(content, line, char) {
+		if afterClosingDot(content, line, char) {
 			if items := s.receiverItems(content, docURI, line, char, memberItems{snippets: true}); len(items) > 0 {
 				return items
 			}
@@ -522,7 +532,9 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	// Scope dot completion: VARIABLES., ARGUMENTS., LOCAL., THIS., SUPER.
 	switch strings.ToUpper(varName) {
 	case "VARIABLES":
-		return s.compCache.GetFunc(docURI, "__variables__")
+		own := s.compCache.GetFunc(docURI, "__variables__")
+
+		return appendNewItems(slices.Clone(own), s.memberItemsOf(s.basesOf(docURI), memberItems{private: true, noThis: true}))
 	case "THIS":
 		own := s.compCache.GetFunc(docURI, "__this__")
 
@@ -668,6 +680,7 @@ func (s *Server) componentMemberItems(component string, docURI uri.URI) []protoc
 type memberItems struct {
 	snippets bool // a method is inserted as a call with its required arguments
 	private  bool // with private methods: for a component's own and its bases'
+	noThis   bool // without the this-scope properties: for the variables scope
 }
 
 // memberItemsOf lists the this-scope properties and the methods of the
@@ -682,7 +695,12 @@ func (s *Server) memberItemsOf(files []string, want memberItems) []protocol.Comp
 
 		var found []protocol.CompletionItem
 
-		for _, v := range s.index.ThisVarsForFile(cfpath.ToURI(file)) {
+		thisVars := s.index.ThisVarsForFile(cfpath.ToURI(file))
+		if want.noThis {
+			thisVars = nil
+		}
+
+		for _, v := range thisVars {
 			found = append(found, protocol.CompletionItem{
 				Label:    v,
 				Kind:     protocol.CompletionItemKindProperty,

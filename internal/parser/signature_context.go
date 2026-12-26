@@ -201,26 +201,49 @@ func signatureArgumentName(text string) string {
 	return name.Value
 }
 
+// InScript reports whether the byte column char of line is in script, a string
+// of it included. It is false when content is not the parse's Content.
+func (pr *ParseResult) InScript(content string, line, char int) bool {
+	return pr.scriptRegionAt(content, line, char) != nil
+}
+
+// scriptRegionAt is the script region that holds the byte column char of line,
+// or nil: a tag island in one is tags.
+func (pr *ParseResult) scriptRegionAt(content string, line, char int) *Region {
+	if pr.Content != content {
+		return nil
+	}
+
+	var script *Region
+
+	regions, cursor := pr.scriptRegions(), pr.offsetAt(line, char)
+	for i := range regions {
+		r := &regions[i]
+		if cursor < r.Offset || cursor > r.Offset+len(r.Text) {
+			continue
+		}
+
+		if r.Island {
+			return nil
+		}
+
+		if r.Kind == RegionScript && script == nil {
+			script = r
+		}
+	}
+
+	return script
+}
+
 // InScriptCode reports whether the byte column char of line is in script and
 // inside no string of it. It is false when content is not the parse's Content.
 func (pr *ParseResult) InScriptCode(content string, line, char int) bool {
-	if pr.Content != content {
+	region := pr.scriptRegionAt(content, line, char)
+	if region == nil {
 		return false
 	}
 
-	regions := pr.scriptRegions()
 	cursor := pr.offsetAt(line, char)
-
-	at := slices.IndexFunc(regions, func(r Region) bool {
-		return r.Kind == RegionScript && r.Offset <= cursor && cursor <= r.Offset+len(r.Text)
-	})
-	if at < 0 || slices.ContainsFunc(regions, func(r Region) bool {
-		return r.Island && r.Offset <= cursor && cursor <= r.Offset+len(r.Text)
-	}) {
-		return false
-	}
-
-	region := &regions[at]
 	start := region.Offset
 
 	if scope := pr.FuncScopeAt(line); scope.Start >= 0 {
