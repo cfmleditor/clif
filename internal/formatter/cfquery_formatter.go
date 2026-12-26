@@ -3,6 +3,7 @@ package formatter
 // cfquery_formatter.go — pretty-printer for the cfquery sub-grammar.
 
 import (
+	"bytes"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -81,10 +82,6 @@ func (f *Formatter) formatQueryChildren(root *sitter.Node) {
 		f.formatQueryNode(c, &first)
 	}
 
-	if f.pendingComma {
-		f.write(",")
-		f.pendingComma = false
-	}
 	// Ensure trailing newline
 	if !f.lastNL {
 		f.write("\n")
@@ -190,6 +187,23 @@ func (f *Formatter) formatQueryNode(n *sitter.Node, first *bool) {
 
 		*first = true
 
+	case "comment":
+		// A comment on a line of its own in the source stays on one.
+		if prev := n.PrevSibling(); prev != nil && !*first && f.hasNewlineBetween(prev.EndByte(), n.StartByte()) {
+			f.write("\n")
+
+			*first = true
+		}
+
+		f.querySeparator(first)
+		f.writeSQLComment(n)
+
+		if f.sqlComment {
+			f.write("\n")
+
+			*first = true
+		}
+
 	default:
 		// Other nodes: emit text inline
 		text := trimSpace(f.text(n))
@@ -221,17 +235,10 @@ func (f *Formatter) querySeparator(first *bool) {
 
 // formatQueryIfTag formats a <cfif> inside a query.
 func (f *Formatter) formatQueryIfTag(n *sitter.Node, first *bool) {
-	// Flush pending comma — if previous content is a regular item, trail it
-	if f.pendingComma {
-		f.pendingComma = false
-		if prev := n.PrevSibling(); prev != nil && prev.Kind() != "cf_if_tag" && prev.Kind() != "cf_tag" {
-			f.appendTrailingComma()
-		}
-	}
 	// If cfif is on the same source line as its prev sibling (no newline
 	// in between), emit inline to preserve constructs like:
 	// FROM <cfif cond>table_a<cfelse>table_b</cfif> alias
-	if prev := n.PrevSibling(); prev != nil && !f.hasNewlineBetween(prev.EndByte(), n.StartByte()) {
+	if prev := n.PrevSibling(); prev != nil && !*first && !f.hasNewlineBetween(prev.EndByte(), n.StartByte()) {
 		f.formatQueryCFIfInline(n)
 	} else {
 		f.formatQueryCFIf(n)
@@ -266,11 +273,6 @@ func (f *Formatter) formatQueryKeyword(n *sitter.Node, first *bool) {
 			f.write(" " + out)
 		} else {
 			if !*first {
-				if f.pendingComma {
-					f.pendingComma = false
-					f.appendTrailingComma()
-				}
-
 				f.write("\n")
 			}
 
@@ -354,11 +356,6 @@ func (f *Formatter) formatQueryIdentifier(n *sitter.Node, first *bool) {
 			f.write(" " + kw)
 		} else {
 			if !*first {
-				if f.pendingComma {
-					f.pendingComma = false
-					f.appendTrailingComma()
-				}
-
 				f.write("\n")
 			}
 
@@ -529,9 +526,20 @@ func (f *Formatter) formatQueryComma(n *sitter.Node, first *bool) {
 			*first = false
 		}
 	default:
-		// Trailing comma mode ("after")
+		// Trailing comma mode ("after"). What it follows is on the line above
+		// when that was a tag; a comma after a branch, a loop or a comment, or
+		// one that begins a branch, stays where it is: it depends on them.
 		if *first {
-			f.pendingComma = true
+			if prev := n.PrevSibling(); prev != nil && !endsQueryLine(prev.Kind()) {
+				f.appendTrailingComma()
+
+				return
+			}
+
+			f.writeIndent()
+			f.write(",")
+
+			*first = false
 		} else {
 			nextIsTag := n.NextSibling() != nil && n.NextSibling().Kind() == "cf_selfclose_tag"
 			if f.lineLen > f.opts.QueryLineWidth || nextIsTag {
@@ -544,6 +552,17 @@ func (f *Formatter) formatQueryComma(n *sitter.Node, first *bool) {
 				*first = false
 			}
 		}
+	}
+}
+
+// endsQueryLine reports whether a node of this kind in a query is one a comma
+// cannot be moved up to.
+func endsQueryLine(kind string) bool {
+	switch kind {
+	case "cf_if_tag", "cf_if_alt", "cf_tag", "cf_comment", "comment", "query_comment", "query_comma", "<cf", ">", "cf_start_tag", "cf_else_tag", "cf_elseif_tag":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -565,11 +584,6 @@ func (f *Formatter) formatQuerySelfCloseTag(n *sitter.Node, first *bool) {
 		(next != nil && next.Kind() == "query_identifier" && sqlKeywords[strings.ToUpper(f.text(next))]) {
 		*first = false
 	} else {
-		if f.pendingComma {
-			f.write(",")
-			f.pendingComma = false
-		}
-
 		f.write("\n")
 
 		*first = true
@@ -614,11 +628,6 @@ func (f *Formatter) formatQueryCFIf(n *sitter.Node) {
 		}
 
 		if kind == "cf_if_alt" {
-			if f.pendingComma {
-				f.write(",")
-				f.pendingComma = false
-			}
-
 			if !f.lastNL {
 				f.write("\n")
 			}
@@ -634,11 +643,6 @@ func (f *Formatter) formatQueryCFIf(n *sitter.Node) {
 		case 2:
 			f.formatQueryNode(c, &bodyFirst)
 		}
-	}
-
-	if f.pendingComma {
-		f.write(",")
-		f.pendingComma = false
 	}
 
 	if !f.lastNL {
@@ -718,11 +722,6 @@ func (f *Formatter) formatQueryCFIfAlt(n *sitter.Node) {
 			f.level++
 			tagEmitted = true
 		case "cf_if_alt":
-			if f.pendingComma {
-				f.write(",")
-				f.pendingComma = false
-			}
-
 			if !f.lastNL {
 				f.write("\n")
 			}
@@ -733,11 +732,6 @@ func (f *Formatter) formatQueryCFIfAlt(n *sitter.Node) {
 				f.formatQueryNode(c, &bodyFirst)
 			}
 		}
-	}
-
-	if f.pendingComma {
-		f.write(",")
-		f.pendingComma = false
 	}
 
 	if !f.lastNL {
@@ -806,33 +800,45 @@ func (f *Formatter) formatQueryParenthesized(n *sitter.Node, first *bool) {
 	case hasTag:
 		// Complex parenthesized node with tags - emit with indentation
 		f.writeParenWithTags(n)
-	case f.lineLen+f.parenInlineLen(n) <= f.opts.QueryLineWidth:
+	case f.queryFlat:
 		f.writeParenInline(n, adjacentToPrev)
+	case f.writeParenIfFits(n, adjacentToPrev):
 	default:
 		f.writeParenExpanded(n)
 	}
 }
 
-// parenInlineLen is how wide a parenthesized node is written on one line.
-func (f *Formatter) parenInlineLen(n *sitter.Node) int {
-	inlineLen := 1 // "("
+// writeParenIfFits writes a parenthesized node on one line if it fits there,
+// and otherwise writes nothing and reports false. What is measured is what is
+// written: measured in the source, whose spacing differs, a node at the limit
+// was laid out one way and the next format laid it out the other.
+func (f *Formatter) writeParenIfFits(n *sitter.Node, adjacentToPrev bool) bool {
+	// Writing drops no more than spaces, so most of what is too long is known
+	// to be without writing it. That keeps deeply nested ones linear.
+	room := f.opts.QueryLineWidth - f.lineLen
 
-	for i := range n.ChildCount() {
-		c := n.Child(i)
-		switch c.Kind() {
-		case "(", ")":
-		case "query_comma":
-			inlineLen += 2 // ", "
-		default:
-			if inlineLen > 1 {
-				inlineLen++ // space
-			}
-
-			inlineLen += len(trimSpace(f.text(c)))
+	for i := n.StartByte(); i < n.EndByte() && room >= 0; i++ {
+		if strings.IndexByte(" \t\r\n", f.src[i]) < 0 {
+			room--
 		}
 	}
 
-	return inlineLen + 1 // ")"
+	if room < 0 {
+		return false
+	}
+
+	saved := f.saveState()
+	f.queryFlat = true
+	f.writeParenInline(n, adjacentToPrev)
+	f.queryFlat = false
+
+	if f.lineLen <= f.opts.QueryLineWidth && bytes.IndexByte(f.out.Bytes()[saved.outLen:], '\n') < 0 {
+		return true
+	}
+
+	f.restoreState(&saved)
+
+	return false
 }
 
 // writeParenInline writes a parenthesized node that fits on the line.
@@ -1018,30 +1024,18 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 
 			f.write(")")
 		}
-	case "query_math_expression":
-		left := n.ChildByFieldName("left")
-		op := n.ChildByFieldName("operator")
-		right := n.ChildByFieldName("right")
+	case "query_math_expression", "query_comparison_expression":
+		f.formatQueryNodeInline(n.ChildByFieldName("left"))
 
-		f.formatQueryNodeInline(left)
-
-		if op != nil {
+		if op := n.ChildByFieldName("operator"); op != nil {
 			f.write(" " + f.text(op) + " ")
 		}
 
-		f.formatQueryNodeInline(right)
-	case "query_comparison_expression":
-		left := n.ChildByFieldName("left")
-		op := n.ChildByFieldName("operator")
-		right := n.ChildByFieldName("right")
-
-		f.formatQueryNodeInline(left)
-
-		if op != nil {
-			f.write(" " + f.text(op) + " ")
+		if f.writeOperandComments(n) {
+			f.writeIndent()
 		}
 
-		f.formatQueryNodeInline(right)
+		f.formatQueryNodeInline(n.ChildByFieldName("right"))
 	case "query_alias":
 		left := n.ChildByFieldName("left")
 		right := n.ChildByFieldName("right")
@@ -1055,6 +1049,11 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 
 		f.formatQueryNodeInline(left)
 		f.write(" = ")
+
+		if f.writeOperandComments(n) {
+			f.writeIndent()
+		}
+
 		f.formatQueryNodeInline(right)
 	case "query_operator":
 		f.write(" " + f.text(n))
@@ -1065,9 +1064,54 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 	case "parenthesized_query_node":
 		first := true
 		f.formatQueryParenthesized(n, &first)
+	case "comment":
+		f.writeSQLComment(n)
 	default:
 		f.write(trimSpace(f.text(n)))
 	}
+}
+
+// writeOperandComments writes the comments among an operator's operands, which
+// are no field of n, before its right one. It reports whether that is left to
+// begin a line.
+func (f *Formatter) writeOperandComments(n *sitter.Node) bool {
+	for i := range n.ChildCount() {
+		c := n.Child(i)
+
+		switch c.Kind() {
+		case "comment":
+			f.writeSQLComment(c)
+
+			if f.sqlComment {
+				f.write("\n")
+			} else {
+				f.write(" ")
+			}
+		case "cf_comment":
+			if !f.lastNL {
+				f.write("\n")
+			}
+
+			f.level++
+			f.writeIndent()
+			f.write(f.normalizeCFComment(trimSpace(f.text(c)), f.sourceIndent(c)))
+			f.write("\n")
+
+			f.level--
+		}
+	}
+
+	return f.lastNL
+}
+
+// writeSQLComment writes a comment in SQL. A `--` one runs to the end of its
+// line, so whatever is written next begins another (see write): joined to it,
+// a column or a condition was commented out.
+func (f *Formatter) writeSQLComment(n *sitter.Node) {
+	text := trimSpace(f.text(n))
+	f.write(text)
+
+	f.sqlComment = strings.HasPrefix(text, "--")
 }
 
 // writeQuerySelfCloseTag renders a cf_selfclose_tag with normalised attributes,
@@ -1082,26 +1126,7 @@ func (f *Formatter) writeQuerySelfCloseTag(n *sitter.Node) {
 // right-hand field node. If comments are present, the right node is emitted
 // on a new indented line; otherwise it's emitted inline.
 func (f *Formatter) emitQueryExtrasAndRight(n *sitter.Node, right *sitter.Node, first *bool) {
-	hasComment := false
-
-	for i := range n.ChildCount() {
-		c := n.Child(i)
-		if c.Kind() == "cf_comment" {
-			if !f.lastNL {
-				f.write("\n")
-			}
-
-			f.level++
-			f.writeIndent()
-			f.write(f.normalizeCFComment(trimSpace(f.text(c)), f.sourceIndent(c)))
-			f.write("\n")
-
-			f.level--
-			hasComment = true
-		}
-	}
-
-	if hasComment {
+	if f.writeOperandComments(n) {
 		*first = true
 		f.formatQueryNode(right, first)
 	} else {
@@ -1115,7 +1140,7 @@ func (f *Formatter) emitQueryExtrasAndRight(n *sitter.Node, right *sitter.Node, 
 	}
 }
 
-// queryNodeHasTag checks recursively if a node contains any CF tags,
+// queryNodeHasTag checks recursively if a node contains any CF tags or comments,
 // memoizing per node ID for the current query tree so deeply nested
 // parenthesized query expressions do not rescan subtrees quadratically.
 func (f *Formatter) queryNodeHasTag(n *sitter.Node) bool {
@@ -1137,7 +1162,7 @@ func (f *Formatter) queryNodeHasTag(n *sitter.Node) bool {
 	for i := range n.ChildCount() {
 		c := n.Child(i)
 		switch c.Kind() {
-		case "cf_selfclose_tag", "cf_if_tag", "cf_tag":
+		case "cf_selfclose_tag", "cf_if_tag", "cf_tag", "comment":
 			found = true
 		default:
 			if c.ChildCount() > 0 && f.queryNodeHasTag(c) {
