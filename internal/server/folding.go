@@ -98,7 +98,40 @@ func foldingRanges(pr *parser.ParseResult, content string) []protocol.FoldingRan
 	// The same lines are one fold: a script function is both a scope and a
 	// brace block, and a closure passed to a call can share both its lines
 	// with the call.
-	return slices.CompactFunc(folds, func(a, b protocol.FoldingRange) bool {
+	return slices.CompactFunc(nestFolds(folds), func(a, b protocol.FoldingRange) bool {
 		return a.StartLine == b.StartLine && a.EndLine == b.EndLine
 	})
+}
+
+// nestFolds shortens a fold that runs into another, as a comment does that ends
+// on the line a component begins on (`---><cfcomponent>`): VS Code drops the
+// second of two that overlap, which was the whole component. The first stops a
+// line sooner where the second begins on its last line; otherwise the second
+// ends with the first. folds are sorted by their first line, the longest first.
+func nestFolds(folds []protocol.FoldingRange) []protocol.FoldingRange {
+	var open []int // the folds around the one being read, by index
+
+	for i := range folds {
+		f := &folds[i]
+
+		for len(open) > 0 {
+			around := &folds[open[len(open)-1]]
+
+			if around.EndLine == f.StartLine {
+				around.EndLine--
+			}
+
+			if around.EndLine >= f.StartLine {
+				f.EndLine = min(f.EndLine, around.EndLine)
+
+				break
+			}
+
+			open = open[:len(open)-1]
+		}
+
+		open = append(open, i)
+	}
+
+	return slices.DeleteFunc(folds, func(f protocol.FoldingRange) bool { return f.EndLine <= f.StartLine })
 }

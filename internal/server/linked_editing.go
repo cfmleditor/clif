@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
-	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
@@ -57,20 +56,40 @@ type linkedTagOpen struct {
 	nameEnd   int
 }
 
+// linkedTags are the tags open around the one being read, outermost first.
+type linkedTags struct {
+	open []linkedTagOpen
+	// at is where in open the tags of a name are, blocks where the <cfif>s and
+	// other CFML blocks are.
+	at     map[string][]int
+	blocks []int
+	// unsure is, for a name, how many of the outermost open tags cannot be
+	// told their closing tag (see pop).
+	unsure map[string]int
+}
+
+func (l *linkedTags) push(tag linkedTagOpen) {
+	at := len(l.open)
+	l.open = append(l.open, tag)
+	l.at[tag.lowerName] = append(l.at[tag.lowerName], at)
+
+	if isCFMLBlock(tag.lowerName) {
+		l.blocks = append(l.blocks, at)
+	}
+}
+
 // findLinkedTagPair performs a single-pass O(N) tag match over tag regions in
 // content and returns the byte spans [start, end] of the opening and closing
 // tag names if cursor lies on either name.
 func findLinkedTagPair(content string, cursor int) (openName, closeName [2]int, ok bool) {
-	var stack []linkedTagOpen
-
-	openCount := make(map[string]int)
+	tags := linkedTags{at: map[string][]int{}, unsure: map[string]int{}}
 
 	for _, r := range parser.ClassifyRegions(content) {
 		if r.Kind != parser.RegionTag {
 			continue
 		}
 
-		if o, c, found := scanLinkedTagRegion(r.Text, r.Offset, cursor, &stack, openCount); found {
+		if o, c, found := scanLinkedTagRegion(r.Text, r.Offset, cursor, &tags); found {
 			return o, c, true
 		}
 	}
@@ -78,7 +97,7 @@ func findLinkedTagPair(content string, cursor int) (openName, closeName [2]int, 
 	return [2]int{}, [2]int{}, false
 }
 
-func scanLinkedTagRegion(text string, base, cursor int, stack *[]linkedTagOpen, openCount map[string]int) (openName, closeName [2]int, ok bool) {
+func scanLinkedTagRegion(text string, base, cursor int, tags *linkedTags) (openName, closeName [2]int, ok bool) {
 	for i := 0; i < len(text); {
 		lt := strings.IndexByte(text[i:], '<')
 		if lt < 0 {
@@ -132,8 +151,7 @@ func scanLinkedTagRegion(text string, base, cursor int, stack *[]linkedTagOpen, 
 		if !isClose {
 			selfClosed := tagEnd > nameEnd && text[tagEnd-1] == '/'
 			if !selfClosed && !isLinkedVoidTag(lower) {
-				*stack = append(*stack, linkedTagOpen{lowerName: lower, nameStart: absStart, nameEnd: absEnd})
-				openCount[lower]++
+				tags.push(linkedTagOpen{lowerName: lower, nameStart: absStart, nameEnd: absEnd})
 			}
 
 			i = tagEnd + 1
@@ -141,7 +159,7 @@ func scanLinkedTagRegion(text string, base, cursor int, stack *[]linkedTagOpen, 
 			continue
 		}
 
-		if opener, matched := popLinkedOpen(stack, openCount, lower); matched {
+		if opener, matched := tags.pop(lower); matched {
 			onOpen := cursor >= opener.nameStart && cursor <= opener.nameEnd
 			onClose := cursor >= absStart && cursor <= absEnd
 
@@ -176,26 +194,60 @@ func skipMarkupComment(text string, tagStart int) (int, bool) {
 	return 0, false
 }
 
-func popLinkedOpen(stack *[]linkedTagOpen, openCount map[string]int, lower string) (linkedTagOpen, bool) {
-	if openCount[lower] <= 0 {
+// pop closes the innermost open tag of a name, and every tag left open in it.
+// ok is false when there is none, or it cannot be told.
+//
+// HTML opened in one branch of a <cfif> and closed after it, or closed in both,
+// has no one partner: `<cfif x><div class="a"><cfelse><div></cfif> … </div>`.
+// Paired by count, the </div> went with a <div> further out, and typing in one
+// renamed the wrong tag. Every tag of that name then open is unsure.
+func (l *linkedTags) pop(lower string) (opener linkedTagOpen, ok bool) {
+	at := l.at[lower]
+	if len(at) == 0 {
 		return linkedTagOpen{}, false
 	}
 
-	s := *stack
+	i := at[len(at)-1]
+	isCF := strings.HasPrefix(lower, "cf")
 
-	for j, opener := range slices.Backward(s) {
-		if opener.lowerName == lower {
-			for k := j; k < len(s); k++ {
-				openCount[s[k].lowerName]--
-			}
+	if !isCF && len(l.blocks) > 0 && l.blocks[len(l.blocks)-1] > i {
+		l.unsure[lower] = len(at)
 
-			*stack = s[:j]
+		return linkedTagOpen{}, false
+	}
 
-			return opener, true
+	opener = l.open[i]
+	sure := len(at) > l.unsure[lower]
+
+	for k := len(l.open) - 1; k >= i; k-- {
+		name := l.open[k].lowerName
+		left := len(l.at[name]) - 1
+		l.at[name] = l.at[name][:left]
+		l.unsure[name] = min(l.unsure[name], left)
+
+		if isCF && !strings.HasPrefix(name, "cf") {
+			l.unsure[name] = left
+		}
+
+		if isCFMLBlock(name) {
+			l.blocks = l.blocks[:len(l.blocks)-1]
 		}
 	}
 
-	return linkedTagOpen{}, false
+	l.open = l.open[:i]
+
+	return opener, sure
+}
+
+// isCFMLBlock reports whether a tag of this name is a branch or a loop, which
+// always has a closing tag; <cfinvoke> and others may have none.
+func isCFMLBlock(lower string) bool {
+	switch lower {
+	case "cfif", "cfloop", "cfswitch", "cfcase", "cfdefaultcase":
+		return true
+	default:
+		return false
+	}
 }
 
 func isTagNameStartByte(c byte) bool {

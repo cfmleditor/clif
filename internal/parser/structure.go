@@ -245,6 +245,11 @@ func (st *structScan) token(tok Token, line int) {
 		class = classify(tok.Value)
 	}
 
+	if st.carry.blocks > 0 && st.leavesChain(tok) {
+		st.pending, st.carry = st.carry, structChain{}
+		st.flushChain()
+	}
+
 	if st.pending.blocks > 0 {
 		if class&wordChain != 0 {
 			st.carry, st.pending = st.pending, structChain{}
@@ -450,6 +455,17 @@ func classify(word string) wordClass {
 // governs, as `var x` and `else if` are.
 func startsAttributes(first, second wordClass) bool {
 	return first&(wordLeading|wordOperator|wordCase) == 0 && second&wordOperator == 0
+}
+
+// leavesChain reports whether tok shows that the branch a chain was carried to
+// has no block: `else x();`, or `else if (y) x();`. Kept, the chain went on to
+// the next block at its depth, which may be in another function.
+func (st *structScan) leavesChain(tok Token) bool {
+	if st.prevClass&wordElse != 0 {
+		return tok.Kind != TokLBrace && (tok.Kind != TokIdent || !identEq(tok.Value, "if"))
+	}
+
+	return len(st.stack) <= st.carry.depth && (tok.Kind == TokSemicolon || tok.Kind == TokRBrace)
 }
 
 // flushChain reports a pending chain that had more than one block — the
