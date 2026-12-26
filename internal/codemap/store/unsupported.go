@@ -37,6 +37,9 @@ func (*Store) Save(*codemap.Map) error { return errUnsupported }
 // NewCache returns a cache that never hits.
 func (*Store) NewCache() *Cache { return &Cache{} }
 
+// SetMeta always fails.
+func (*Store) SetMeta(string, string) error { return errUnsupported }
+
 // PruneCache always fails.
 func (*Store) PruneCache(string) error { return errUnsupported }
 

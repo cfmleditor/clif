@@ -300,6 +300,7 @@ func cmdMCP(args []string) {
 
 	if f.watch {
 		watcher = newMCPMapWatcher(mcpRoot(&f, db), f.db)
+		watcher.confined = f.root != ""
 
 		watcher.Start(sigCtx)
 		defer watcher.Stop()

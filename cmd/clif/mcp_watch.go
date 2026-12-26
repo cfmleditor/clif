@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/cfmleditor/clif/internal/config"
+	"github.com/cfmleditor/clif/internal/confine"
+	"github.com/cfmleditor/clif/internal/daemon"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
 
@@ -27,6 +29,7 @@ type fileStamp struct {
 type mcpMapWatcher struct {
 	root         string
 	dbPath       string
+	confined     bool // --root was given, so nothing outside it is read by a path
 	pollInterval time.Duration
 	debounce     time.Duration
 	build        func() error // rebuild, unless a test replaces it
@@ -63,7 +66,15 @@ func newMCPMapWatcher(root, dbPath string) *mcpMapWatcher {
 // watch loop. Call Stop to shut it down cleanly.
 func (w *mcpMapWatcher) Start(parent context.Context) {
 	w.mu.Lock()
-	w.stamps = snapshotCFMLStamps(w.root)
+	w.stamps = w.snapshot()
+
+	// Files changed while nothing watched. A map from before this was recorded
+	// cannot tell, and waits for a change as it did.
+	if made := savedRecipe(w.dbPath); made.Sources != "" && made.Sources != stampsHash(w.stamps) {
+		w.pending[w.root] = struct{}{}
+		w.dirtySince = time.Now()
+	}
+
 	ctx, cancel := context.WithCancel(parent)
 	w.cancel = cancel
 	w.done = make(chan struct{})
@@ -106,7 +117,7 @@ func (w *mcpMapWatcher) loop(ctx context.Context) {
 
 func (w *mcpMapWatcher) tick(ctx context.Context) {
 	now := time.Now()
-	current := snapshotCFMLStamps(w.root)
+	current := w.snapshot()
 
 	w.mu.Lock()
 
@@ -206,12 +217,19 @@ func (w *mcpMapWatcher) buildRecovered(ctx context.Context) (panicked bool, err 
 }
 
 func (w *mcpMapWatcher) rebuildCtx(ctx context.Context) error {
+	made := savedRecipe(w.dbPath)
 	flags := graphFlags{
-		db:       w.dbPath,
-		quiet:    true,
-		noVacuum: true,
-		level:    "function",
-		paths:    []string{w.root},
+		db:          w.dbPath,
+		quiet:       true,
+		noVacuum:    true,
+		level:       "function",
+		paths:       w.paths(&made),
+		entryGlobs:  made.Entry,
+		utilGlobs:   made.Utility,
+		unresolved:  made.Unresolved,
+		builtins:    made.Builtins,
+		noInferArgs: made.NoInferArgs,
+		oneConfig:   made.OneConfig,
 	}
 
 	_, err := buildGraphCtx(ctx, &flags)
@@ -253,17 +271,74 @@ func (w *mcpMapWatcher) status() map[string]any {
 	return out
 }
 
-func snapshotCFMLStamps(root string) map[string]fileStamp {
+// paths are what the map was built over: the root too, unless --root gave
+// another, and then only when they are all under that one.
+func (w *mcpMapWatcher) paths(made *mapRecipe) []string {
+	roots := confine.Roots(w.root)
+
+	for _, p := range made.Paths {
+		if _, err := os.Stat(p); err != nil {
+			return []string{w.root}
+		}
+
+		if _, err := confine.Check(p, roots); w.confined && err != nil {
+			return []string{w.root}
+		}
+	}
+
+	if len(made.Paths) == 0 {
+		return []string{w.root}
+	}
+
+	return slices.Clone(made.Paths)
+}
+
+// snapshot is the state of every file a rebuild would read: those in the
+// config's workspacePaths, wherever they are, or under the map's own paths.
+func (w *mcpMapWatcher) snapshot() map[string]fileStamp {
+	made := savedRecipe(w.dbPath)
+	paths := w.paths(&made)
+
+	root, err := absoluteGraphRoot(paths)
+	if err != nil {
+		root = w.root
+	}
+
+	if cfg, _ := daemon.FindConfig(root); cfg != nil {
+		if folders := cfg.WorkspaceFolders(); len(folders) > 0 {
+			paths = folders
+		}
+	}
+
+	return snapshotCFMLStamps(watchedConfig(root), paths...)
+}
+
+// watchedConfig is the config a map rooted at root is built by, the nearest
+// above it, whether or not it parses; "" for none.
+func watchedConfig(root string) string {
+	for dir := root; ; {
+		if found := config.CandidatesIn(dir); len(found) > 0 {
+			return found[0]
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+
+		dir = parent
+	}
+}
+
+func snapshotCFMLStamps(cfgPath string, roots ...string) map[string]fileStamp {
 	out := make(map[string]fileStamp)
 
-	cfpath.WalkCFML(vfs.OS{}, []string{root}, func(path string, info os.FileInfo) {
+	cfpath.WalkCFML(vfs.OS{}, roots, func(path string, info os.FileInfo) {
 		out[path] = fileStamp{size: info.Size(), modTime: info.ModTime()}
 	})
 
-	for _, cfgPath := range config.CandidatesIn(root) {
-		if info, err := os.Stat(cfgPath); err == nil {
-			out[cfgPath] = fileStamp{size: info.Size(), modTime: info.ModTime()}
-		}
+	if info, err := os.Stat(cfgPath); err == nil {
+		out[cfgPath] = fileStamp{size: info.Size(), modTime: info.ModTime()}
 	}
 
 	return out
