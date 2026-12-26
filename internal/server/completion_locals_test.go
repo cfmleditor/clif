@@ -29,6 +29,8 @@ func completionLabelsAt(t *testing.T, docURI uri.URI, src string) []string {
 		t.Fatal(err)
 	}
 
+	srv.rebuildFileCompletionCache(docURI) // which opening does in the background
+
 	result, err := srv.handleCompletion(context.Background(), makeCall(t, protocol.MethodTextDocumentCompletion, protocol.CompletionParams{
 		TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
 		Position: protocol.Position{

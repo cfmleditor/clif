@@ -87,19 +87,30 @@ func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, bas
 		comps = tr.target.Component
 	}
 
-	if strings.HasPrefix(comps, "$") {
+	if strings.HasPrefix(comps, "$") && !strings.HasPrefix(comps, parser.MockPrefix) {
 		return nil
 	}
 
 	var files []string
 
 	for comp := range strings.SplitSeq(comps, "|") {
+		comp = strings.TrimPrefix(comp, parser.MockPrefix)
 		if comp == "" {
 			continue
 		}
 
 		if file := r.ComponentPath(comp, baseDir); file != "" && !slices.Contains(files, file) {
 			files = append(files, file)
+		}
+	}
+
+	// A component that is not there: a componentResolver may name another
+	// for the variable, as for a call on it (checkMethodOn).
+	if len(files) == 0 && comps != "" && call.Variable != "" && len(call.Chain) == 0 {
+		if comp, _ := parser.ResolveFromCallFull(call.Variable, r.Resolvers); comp != "" {
+			if file := r.ComponentPath(comp, baseDir); file != "" {
+				files = append(files, file)
+			}
 		}
 	}
 

@@ -315,12 +315,13 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 		varsItems = append(varsItems, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
 	}
 
-	s.compCache.PutFunc(docURI, "__variables__", varsItems)
-
 	thisItems := make([]protocol.CompletionItem, 0, len(pr.Funcs))
 	for _, v := range pr.ThisVars() {
 		thisItems = append(thisItems, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindProperty, SortText: optStr(SortLocalVariables + v)})
 	}
+
+	// The variables scope holds the functions too, private ones included.
+	methods := make([]protocol.CompletionItem, 0, len(pr.Funcs))
 
 	for j := range pr.Funcs {
 		f := &pr.Funcs[j]
@@ -344,7 +345,7 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 		}
 
 		detail.WriteString(")")
-		thisItems = append(thisItems, protocol.CompletionItem{
+		methods = append(methods, protocol.CompletionItem{
 			Label:  f.Name,
 			Kind:   protocol.CompletionItemKindMethod,
 			Detail: optStr(detail.String()),
@@ -353,7 +354,8 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 		})
 	}
 
-	s.compCache.PutFunc(docURI, "__this__", thisItems)
+	s.compCache.PutFunc(docURI, "__variables__", appendNewItems(varsItems, methods))
+	s.compCache.PutFunc(docURI, "__this__", append(thisItems, methods...))
 	s.log.Debug("completion: file globals rebuilt",
 		cflog.String("uri", string(docURI)),
 		cflog.Int("globals", len(globals)),

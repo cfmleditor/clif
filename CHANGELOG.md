@@ -14,6 +14,10 @@
 
 ### Fixed
 
+- **Completion offers a component's methods while their name is being typed.** They were offered only right after the dot: asked for at `svc.sa`, completion listed the file's names and every built-in function.
+- **Completion offers the methods of an array's or struct's element**, `users[ i ].` and `application[ key ].`, and of a TestBox mock.
+- **Completion finds a variable's methods on a line that is not finished.** After `expect( user.`, or `#user.getRole().`, the bracket or `#` still open hid what the variable holds.
+- **After `variables.`, completion offers the component's functions**, private and inherited ones included, and not only its variables.
 - **Completion works in script after a `<`.** Once a script file held a comparison such as `i <= total` or `a < b`, the rest of it, up to the next `>`, was taken for a tag: completion offered nothing, or attribute values, and not the function's variables. Typing `<` or `>` in script no longer lists tags.
 - **Completion leaves out the variables of other callbacks.** A function was offered every name declared in it, those that only a callback elsewhere in it has included; and `logBox` and `logbox` as two.
 - **Calling a variable that holds a function no longer leads to a function elsewhere.** For `callback( 1 )` on an argument, or `logIt( x )` on a local closure, go to definition opened, and hover and signature help described, any function of that name in the workspace. Go to definition now goes to the variable.
