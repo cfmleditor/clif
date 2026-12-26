@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/cfmleditor/clif/internal/codemap/mcp"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
@@ -168,11 +170,12 @@ func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
 			}
 		}
 
-		supertypes = append(supertypes, hierarchyNode{
-			Name:    curExtends,
-			File:    parentPath,
-			Extends: parentExtends,
-		})
+		node := hierarchyNode{Name: curExtends, File: parentPath, Extends: parentExtends}
+		if frameworkapi.IsStub(parentPath) {
+			node.File = "" // clif's bundled copy: no file to open
+		}
+
+		supertypes = append(supertypes, node)
 
 		curDir = filepath.Dir(parentPath)
 		curExtends = parentExtends
@@ -762,7 +765,7 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 		return nil, err
 	}
 
-	defs := env.resolver.Index.Lookup(query)
+	defs := definitionsOnDisk(env.resolver, query)
 	components := componentsNamed(env.resolver, root, query)
 
 	// A component's name, and no function's: its file is the answer.
@@ -811,11 +814,34 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 		"references":  refsRes,
 	}
 
+	if len(defs) > len(defResults) {
+		out["definitionsTotal"] = len(defs)
+	}
+
 	if len(components) > 0 {
 		out["components"] = components[:min(len(components), 10)]
 	}
 
+	if len(components) > 10 {
+		out["componentsTotal"] = len(components)
+	}
+
 	return out, nil
+}
+
+// definitionsOnDisk is every function of a name, in file order: the index
+// holds them in the order a parallel scan finished, and a framework's bundled
+// API is in no file an assistant could open.
+func definitionsOnDisk(r *resolve.Resolver, name string) []*parser.FunctionDef {
+	defs := slices.DeleteFunc(r.Index.Lookup(name), func(d *parser.FunctionDef) bool {
+		return frameworkapi.IsStubURI(string(d.URI))
+	})
+
+	slices.SortFunc(defs, func(a, b *parser.FunctionDef) int {
+		return cmp.Or(strings.Compare(string(a.URI), string(b.URI)), cmp.Compare(a.Line, b.Line))
+	})
+
+	return defs
 }
 
 // componentsNamed is the workspace's components a query names: the one a
@@ -825,7 +851,7 @@ func componentsNamed(r *resolve.Resolver, root, query string) []string {
 	query = strings.TrimSpace(query)
 
 	if strings.Contains(query, ".") {
-		if file := r.ComponentPath(query, root); file != "" {
+		if file := r.ComponentPath(query, root); file != "" && !frameworkapi.IsStub(file) {
 			return []string{file}
 		}
 
