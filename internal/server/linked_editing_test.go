@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -96,7 +97,7 @@ func TestLinkedEditingRangeLinearOnMismatchedTags(t *testing.T) {
 	content := b.String()
 
 	start := time.Now()
-	_, _, found := findLinkedTagPair(content, 2)
+	_, _, found := findLinkedTagPair(parser.ClassifyRegions(content), 2)
 	dur := time.Since(start)
 
 	if found {

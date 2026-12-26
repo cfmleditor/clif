@@ -198,31 +198,16 @@ func OpenHashExpr(text string, from, at int) (open, end int, ok bool) {
 		}
 
 		open = i + next
-		if strings.HasPrefix(text[open:], "##") {
-			i = open + 2
 
-			continue
-		}
-
-		// href="#" is a value of its own.
-		if open > 0 && open+1 < len(text) && isQuoteByte(text[open+1]) && text[open-1] == text[open+1] {
-			i = open + 1
-
-			continue
-		}
-
-		end = TextHashExprEnd(text, open)
-		if end < 0 {
-			break
-		}
-
-		whole, inside := bracketsAt(text[open+1:end], at-open-1)
+		end, ok = WholeHashExpr(text, open)
 
 		switch {
-		case !whole:
+		case !ok:
 			// A stray: the next '#' may open an expression itself.
 			i = open + 1
 		case end >= at:
+			_, inside := bracketsAt(text[open+1:end], at-open-1)
+
 			return open, end, inside
 		default:
 			i = end + 1
@@ -230,6 +215,32 @@ func OpenHashExpr(text string, from, at int) (open, end int, ok bool) {
 	}
 
 	return 0, 0, false
+}
+
+// WholeHashExpr is the offset of the '#' closing the `#expr#` that opens at
+// text[open], when what lies between them reads as one expression: its brackets
+// close what they open, and there is no comment or tag outside its strings. A
+// `##`, a hash of the text, is one with nothing in it.
+func WholeHashExpr(text string, open int) (end int, ok bool) {
+	if strings.HasPrefix(text[open:], "##") {
+		return open + 1, true
+	}
+
+	// href="#" is a value of its own.
+	if open > 0 && open+1 < len(text) && isQuoteByte(text[open+1]) && text[open-1] == text[open+1] {
+		return 0, false
+	}
+
+	text = text[:min(len(text), open+hashAwareWindow)]
+
+	end = TextHashExprEnd(text, open)
+	if end < 0 {
+		return 0, false
+	}
+
+	whole, _ := bracketsAt(text[open+1:end], 0)
+
+	return end, whole
 }
 
 // bracketsAt reports whether expr reads as one expression, its brackets closing
@@ -258,6 +269,11 @@ func bracketsAt(expr string, at int) (whole, inside bool) {
 		switch expr[i] {
 		case '<':
 			if i+1 < len(expr) && (expr[i+1] == '/' || lex.IsWordStart(expr[i+1])) {
+				return false, false
+			}
+		case ';':
+			// A colour's or an entity's: `color:#fff;`, `&#160;`.
+			if depth == 0 {
 				return false, false
 			}
 		case '(', '[', '{':

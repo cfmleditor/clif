@@ -84,7 +84,7 @@ func TestLinkedEditingLeavesTagsItCannotPair(t *testing.T) {
 		{`<|div><cfinvoke component="x" method="y"></div>`, true},
 	} {
 		at := strings.IndexByte(c.src, '|')
-		if _, _, got := findLinkedTagPair(strings.Replace(c.src, "|", "", 1), at); got != c.want {
+		if _, _, got := findLinkedTagPair(parser.ClassifyRegions(strings.Replace(c.src, "|", "", 1)), at); got != c.want {
 			t.Errorf("%s: paired %v, want %v", c.src, got, c.want)
 		}
 	}

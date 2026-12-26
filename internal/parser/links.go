@@ -134,7 +134,24 @@ func fileRegions(content string, regions []Region) []Region {
 // isLink reports whether a path of kind names a file a document links: a
 // literal path, not computed (#...#) and not a URL, and not a listing.
 func isLink(kind fileRefKind, path string) bool {
-	return kind != refListing && strings.TrimSpace(path) != "" && !strings.Contains(path, "#") && !strings.Contains(path, "://")
+	if kind == refListing || strings.TrimSpace(path) == "" || strings.Contains(path, "#") || strings.Contains(path, "://") {
+		return false
+	}
+
+	return kind != refHref && kind != refAction || !hasURLScheme(path)
+}
+
+// hasURLScheme reports whether path is a URL with a scheme (javascript:void(0),
+// mailto:a@b.c) or a host's (//cdn.example.com/a.js), and so no file's path.
+func hasURLScheme(path string) bool {
+	path = strings.TrimSpace(path)
+	if strings.HasPrefix(path, "//") {
+		return true
+	}
+
+	end := strings.IndexAny(path, ":/?")
+
+	return end > 0 && path[end] == ':'
 }
 
 // ExtractLinks is the file path references in content (cfinclude, cfmodule,

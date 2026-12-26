@@ -48,7 +48,7 @@ func (s *Server) parameterInlayHints(docURI uri.URI, content string, want protoc
 
 	var hints []protocol.InlayHint
 
-	for _, r := range parser.ClassifyRegions(content) {
+	for _, r := range regionsOf(s.parseResultOf(docURI), content) {
 		endLine := lines.LineOf(min(r.Offset+len(r.Text), len(content)))
 		if endLine < int(want.Start.Line) || r.StartLine > int(want.End.Line) {
 			continue
@@ -86,25 +86,14 @@ func (s *Server) appendTagExprHints(hints []protocol.InlayHint, calls *docCalls,
 			break
 		}
 
-		// Skip CFML and HTML comments.
-		if strings.HasPrefix(text[tagStart:], "<!---") {
-			if end := strings.Index(text[tagStart+5:], "--->"); end >= 0 {
-				i = tagStart + 5 + end + 4
-
-				continue
+		if next, skipped := skipMarkupComment(text, tagStart); skipped {
+			if next < 0 {
+				break
 			}
 
-			break
-		}
+			i = next
 
-		if strings.HasPrefix(text[tagStart:], "<!--") {
-			if end := strings.Index(text[tagStart+4:], "-->"); end >= 0 {
-				i = tagStart + 4 + end + 3
-
-				continue
-			}
-
-			break
+			continue
 		}
 
 		exprStart, ok := expressionTagBodyStart(text, tagStart)
@@ -472,11 +461,17 @@ func (s *Server) resolveCallParams(calls *docCalls, at int, qualifier, name stri
 	}
 
 	def, inFile, total := s.index.LookupPreferred(name, docURI)
-	if def != nil && (inFile || total == 1) {
-		return userFuncParams(def)
+	if def == nil || !inFile && total != 1 {
+		return nil
 	}
 
-	return nil
+	// A variable that holds a function, not one of its name elsewhere.
+	callLine, callChar := parser.PositionAt(calls.content, at)
+	if _, ok := s.calledVariable(calls.content, callLine, callChar, docURI); ok {
+		return nil
+	}
+
+	return userFuncParams(def)
 }
 
 func userFuncParams(def *parser.FunctionDef) []paramHintSpec {

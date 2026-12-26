@@ -157,16 +157,7 @@ func computeSemanticTokens(content, file string, pr *parser.ParseResult, want *p
 
 	lines := parser.NewLineTable(content)
 
-	// Not pr.Regions: an edit inside a function leaves them split from the
-	// text before it, and the tokens would be the old text's.
-	var regions []parser.Region
-	if pr != nil {
-		regions = pr.RegionsOf(content)
-	}
-
-	if len(regions) == 0 {
-		regions = parser.ClassifyRegions(content)
-	}
+	regions := regionsOf(pr, content)
 
 	enc := semTokenEncoder{
 		content: content,
@@ -197,6 +188,22 @@ func computeSemanticTokens(content, file string, pr *parser.ParseResult, want *p
 	}
 
 	return enc.data
+}
+
+// regionsOf is content split into its script and its markup, as the parse pr of
+// it, which knows a template by its name, splits it: on its own, a page without
+// a CF tag reads as script.
+//
+// Not pr.Regions: an edit inside a function leaves them split from the text
+// before it, and the answer would be the old text's.
+func regionsOf(pr *parser.ParseResult, content string) []parser.Region {
+	if pr != nil {
+		if regions := pr.RegionsOf(content); len(regions) > 0 {
+			return regions
+		}
+	}
+
+	return parser.ClassifyRegions(content)
 }
 
 func buildSemFuncScopes(pr *parser.ParseResult) []semFuncScope {
@@ -535,13 +542,55 @@ func (e *semTokenEncoder) classifyScriptIdent(
 	// Parameter of the enclosing function (declaration or reference).
 	line := e.lineOf(byteStart)
 
-	if e.isParamAtLine(line, val) {
+	if e.isParamAtLine(line, val) && (inFuncParams || !e.labels(prev, next, baseOffset)) {
 		var mods uint32
 		if inFuncParams {
 			mods = semModDeclaration
 		}
 
 		e.emit(byteStart, len(val), semTokParameter, mods)
+	}
+}
+
+// labels reports whether the name between prev and next is a label and not a variable: the key of
+// a struct, `{ id: id }`, or the name an argument is passed by, `save( id = id )`.
+func (e *semTokenEncoder) labels(prev, next parser.Token, baseOffset int) bool {
+	switch prev.Kind {
+	case parser.TokLParen, parser.TokComma, parser.TokLBrace:
+	default:
+		return false
+	}
+
+	at := baseOffset + next.Offset
+
+	switch next.Kind {
+	case parser.TokColon:
+		return true
+	case parser.TokEquals:
+		// Not `id == 1`, nor `id => id`; and `for ( id = 1` sets the variable.
+		if at+1 < len(e.content) && (e.content[at+1] == '=' || e.content[at+1] == '>') {
+			return false
+		}
+
+		if prev.Kind != parser.TokLParen {
+			return true
+		}
+
+		before := strings.TrimRight(e.content[:baseOffset+prev.Offset], " \t\r\n")
+		word := len(before)
+
+		for word > 0 && isSemIdentByte(before[word-1]) {
+			word--
+		}
+
+		switch strings.ToLower(before[word:]) {
+		case "", "for", "if", "while", "switch", "return":
+			return false
+		default:
+			return true
+		}
+	default:
+		return false
 	}
 }
 
@@ -557,24 +606,14 @@ func (e *semTokenEncoder) scanTagRegion(text string, baseOffset int) {
 
 		tagStart := i + lt
 
-		if strings.HasPrefix(text[tagStart:], "<!---") {
-			if end := strings.Index(text[tagStart+5:], "--->"); end >= 0 {
-				i = tagStart + 5 + end + 4
-
-				continue
+		if next, skipped := skipMarkupComment(text, tagStart); skipped {
+			if next < 0 {
+				break
 			}
 
-			break
-		}
+			i = next
 
-		if strings.HasPrefix(text[tagStart:], "<!--") {
-			if end := strings.Index(text[tagStart+4:], "-->"); end >= 0 {
-				i = tagStart + 4 + end + 3
-
-				continue
-			}
-
-			break
+			continue
 		}
 
 		if exprStart, ok := expressionTagBodyStart(text, tagStart); ok {

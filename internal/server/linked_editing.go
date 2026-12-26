@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 )
@@ -34,7 +35,7 @@ func (s *Server) handleLinkedEditingRange(_ context.Context, rawParams []byte) (
 
 	cursor := lineStart + byteCol(content, int(params.Position.Line), params.Position.Character)
 
-	openSpan, closeSpan, found := findLinkedTagPair(content, cursor)
+	openSpan, closeSpan, found := findLinkedTagPair(regionsOf(s.parseResultOf(params.TextDocument.URI), content), cursor)
 	if !found {
 		return nil, nil
 	}
@@ -79,12 +80,12 @@ func (l *linkedTags) push(tag linkedTagOpen) {
 }
 
 // findLinkedTagPair performs a single-pass O(N) tag match over tag regions in
-// content and returns the byte spans [start, end] of the opening and closing
+// the page's regions and returns the byte spans [start, end] of the opening and closing
 // tag names if cursor lies on either name.
-func findLinkedTagPair(content string, cursor int) (openName, closeName [2]int, ok bool) {
+func findLinkedTagPair(regions []parser.Region, cursor int) (openName, closeName [2]int, ok bool) {
 	tags := linkedTags{at: map[string][]int{}, unsure: map[string]int{}}
 
-	for _, r := range parser.ClassifyRegions(content) {
+	for _, r := range regions {
 		if r.Kind != parser.RegionTag {
 			continue
 		}
@@ -98,16 +99,78 @@ func findLinkedTagPair(content string, cursor int) (openName, closeName [2]int, 
 }
 
 func scanLinkedTagRegion(text string, base, cursor int, tags *linkedTags) (openName, closeName [2]int, ok bool) {
-	for i := 0; i < len(text); {
-		lt := strings.IndexByte(text[i:], '<')
-		if lt < 0 {
-			break
+	walkPageTags(text, nil, func(t *pageTag) bool {
+		if !t.closing {
+			if !t.selfClosed && !isLinkedVoidTag(t.name) {
+				tags.push(linkedTagOpen{lowerName: t.name, nameStart: base + t.nameStart, nameEnd: base + t.nameEnd})
+			}
+
+			return true
 		}
 
-		tagStart := i + lt
-		if next, skipped := skipMarkupComment(text, tagStart); skipped {
+		opener, matched := tags.pop(t.name)
+		if !matched {
+			return true
+		}
+
+		nameStart, nameEnd := base+t.nameStart, base+t.nameEnd
+		onOpen := cursor >= opener.nameStart && cursor <= opener.nameEnd
+		onClose := cursor >= nameStart && cursor <= nameEnd
+
+		if !onOpen && !onClose {
+			return true
+		}
+
+		openName, closeName, ok = [2]int{opener.nameStart, opener.nameEnd}, [2]int{nameStart, nameEnd}, true
+
+		return false
+	})
+
+	return openName, closeName, ok
+}
+
+// pageTag is one tag of a page's markup, by offsets into it.
+type pageTag struct {
+	name                string // lowercased
+	start, end          int    // from its '<' to past its '>'
+	nameStart, nameEnd  int
+	closing, selfClosed bool
+}
+
+// walkPageTags calls visit with each tag of text, a page's markup, where the tag
+// ends, until visit answers false, and comment (unless nil) with the extent of
+// each comment. A CF tag can stand among an HTML tag's attributes,
+// `<li <cfif first>class="first"</cfif>>`: it is a tag of its own, and visited
+// before the one around it. A '<' in a string of a #...# opens no tag.
+func walkPageTags(text string, comment func(start, end int), visit func(t *pageTag) bool) {
+	var attrs openMarkupTag
+
+	for i := 0; i < len(text); {
+		if attrs.reading {
+			i = attrs.scan(text, i)
+			if !attrs.reading {
+				if !visit(&attrs.tag) {
+					return
+				}
+
+				continue
+			}
+		} else {
+			i = nextTagOutsideHashes(text, i)
+		}
+
+		if i >= len(text) {
+			return
+		}
+
+		start := i
+		if next, skipped := skipMarkupComment(text, start); skipped {
 			if next < 0 {
-				break
+				return
+			}
+
+			if comment != nil {
+				comment(start, next)
 			}
 
 			i = next
@@ -115,69 +178,111 @@ func scanLinkedTagRegion(text string, base, cursor int, tags *linkedTags) (openN
 			continue
 		}
 
-		if tagStart+1 >= len(text) || text[tagStart+1] == '!' || text[tagStart+1] == '?' {
-			i = tagStart + 1
+		t := pageTag{start: start, nameStart: start + 1, closing: strings.HasPrefix(text[start:], "</")}
+		if t.closing {
+			t.nameStart++
+		}
+
+		if t.nameStart >= len(text) || !isTagNameStartByte(text[t.nameStart]) {
+			i = start + 1
 
 			continue
 		}
 
-		isClose := text[tagStart+1] == '/'
-		nameStart := tagStart + 1
-
-		if isClose {
-			nameStart++
+		t.nameEnd = t.nameStart + 1
+		for t.nameEnd < len(text) && isTagNamePartByte(text[t.nameEnd]) {
+			t.nameEnd++
 		}
 
-		if nameStart >= len(text) || !isTagNameStartByte(text[nameStart]) {
-			i = tagStart + 1
+		t.name = strings.ToLower(text[t.nameStart:t.nameEnd])
+
+		if !t.closing && !strings.HasPrefix(t.name, "cf") {
+			attrs = openMarkupTag{tag: t, reading: true}
+			i = t.nameEnd
 
 			continue
 		}
 
-		nameEnd := nameStart + 1
-		for nameEnd < len(text) && isTagNamePartByte(text[nameEnd]) {
-			nameEnd++
+		gt := findExprTagClose(text, t.nameEnd)
+		if gt < 0 {
+			return
 		}
 
-		tagEnd := findExprTagClose(text, nameEnd)
-		if tagEnd < 0 {
-			break
+		t.end = gt + 1
+		t.selfClosed = text[gt-1] == '/'
+		i = t.end
+
+		if !visit(&t) {
+			return
 		}
-
-		lower := strings.ToLower(text[nameStart:nameEnd])
-		absStart := base + nameStart
-		absEnd := base + nameEnd
-
-		if !isClose {
-			selfClosed := tagEnd > nameEnd && text[tagEnd-1] == '/'
-			if !selfClosed && !isLinkedVoidTag(lower) {
-				tags.push(linkedTagOpen{lowerName: lower, nameStart: absStart, nameEnd: absEnd})
-			}
-
-			i = tagEnd + 1
-
-			continue
-		}
-
-		if opener, matched := tags.pop(lower); matched {
-			onOpen := cursor >= opener.nameStart && cursor <= opener.nameEnd
-			onClose := cursor >= absStart && cursor <= absEnd
-
-			if onOpen || onClose {
-				return [2]int{opener.nameStart, opener.nameEnd}, [2]int{absStart, absEnd}, true
-			}
-		}
-
-		i = tagEnd + 1
 	}
-
-	return [2]int{}, [2]int{}, false
 }
 
-func skipMarkupComment(text string, tagStart int) (int, bool) {
+// openMarkupTag is an HTML start tag whose attributes are being read.
+type openMarkupTag struct {
+	tag     pageTag
+	quote   byte // the one a value is open in, 0 outside them
+	reading bool
+}
+
+// scan reads on from i to past the tag's '>', when reading becomes false, or to
+// the '<' of a CF tag or CFML comment in it.
+func (t *openMarkupTag) scan(text string, i int) int {
+	for ; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == '<' && (lex.HasPrefixFold(text[i:], "<cf") || lex.HasPrefixFold(text[i:], "</cf") || strings.HasPrefix(text[i:], "<!---")):
+			return i
+		case c == '#':
+			if end, ok := parser.WholeHashExpr(text, i); ok {
+				i = end
+			}
+		case t.quote != 0:
+			if c == t.quote {
+				t.quote = 0
+			}
+		case lex.IsQuote(c):
+			t.quote = c
+		case c == '>':
+			t.reading, t.tag.selfClosed, t.tag.end = false, text[i-1] == '/', i+1
+
+			return i + 1
+		}
+	}
+
+	return i
+}
+
+// nextTagOutsideHashes is the next '<' of text from i that is not in a string
+// of a #...#: `#field( prepend = "<div>" )#` opens no tag. It is len(text) when
+// there is none.
+func nextTagOutsideHashes(text string, i int) int {
+	for {
+		next := strings.IndexByte(text[i:], '<')
+		if next < 0 {
+			return len(text)
+		}
+
+		hash := strings.IndexByte(text[i:i+next], '#')
+		if hash < 0 {
+			return i + next
+		}
+
+		i += hash
+
+		if end, ok := parser.WholeHashExpr(text, i); ok {
+			i = end
+		}
+
+		i++
+	}
+}
+
+// skipMarkupComment is where the comment opening at tagStart ends, -1 when it
+// does not; skipped is false when none opens there. CFML comments nest.
+func skipMarkupComment(text string, tagStart int) (next int, skipped bool) {
 	if strings.HasPrefix(text[tagStart:], "<!---") {
-		if end := strings.Index(text[tagStart+5:], "--->"); end >= 0 {
-			return tagStart + 5 + end + 4, true
+		if end, closed := parser.CFMLCommentEnd(text, tagStart); closed {
+			return end, true
 		}
 
 		return -1, true

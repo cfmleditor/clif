@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- **Editing a tag's name renames its partner in many more places, and the right one.** A CF tag among another tag's attributes, `<li <cfif first>class="first"</cfif>>`, HTML written in a string, `#field( before="<div>" )#`, and a comment inside a comment all threw the pairing off, and a page without a CF tag had none at all. "Expand selection" had the same faults, and stopped at a `#…#` written over several lines.
+- **Signature help for `new Env( … )` shows that component's constructor.** It showed a function called `env` in the same file.
+- **Links open files only.** `javascript:void(0)`, `mailto:` and `//host/…` were underlined as files, `href="./"` opened a folder, and `href="list.cfm?page=2"` opened nothing.
+- **Semantic colouring no longer takes a label for an argument**: the first `id` of `save( id = id )` and of `{ id: id }`. Code in a comment that holds another comment is no longer coloured or given argument-name hints.
+- **Argument-name hints are not taken from an unrelated function** when the call is on a variable that holds a function, `next( request )`.
 - **"Remove duplicate attribute" removes the whole attribute.** It took only the name, and left `="a"` behind in the tag.
 - **"Suppress … with ignore comment" no longer puts the comment inside a call.** For a call in the page written over several lines, `#html.label(` … `)#`, it went among the arguments, where it is not CFML. It now goes above the line the call starts on, and a suppression there covers all of the call.
 - **An argument's default keeps the quotes of its expression.** `default="#{ name: "" }#"` was shown, and written by "Implement interface methods", as `{ name: " }`.
