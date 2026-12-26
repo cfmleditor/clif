@@ -783,7 +783,11 @@ func (s *Server) argumentCompletion(content string, docURI uri.URI, line, char i
 		def = s.resolveUserFunc(qualifier, funcName, docURI, conv.Uint32(line))
 	}
 	// Try unqualified
-	if def == nil {
+	switch {
+	case def != nil:
+	case qualifier != "":
+		def = s.functionByName(funcName, true, docURI)
+	default:
 		// Prefer current file, else the first match. This runs on every
 		// keystroke inside an argument list, so it must not copy the name's
 		// bucket to read one entry out of it.

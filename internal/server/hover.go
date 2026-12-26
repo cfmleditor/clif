@@ -47,15 +47,41 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		return userFuncHover(def), nil
 	}
 
+	// Builtin tag
+	if e, ok := docs.LookupTag(word); ok {
+		return &protocol.Hover{
+			Contents: &protocol.MarkupContent{
+				Kind:  protocol.MarkupKindMarkdown,
+				Value: fmt.Sprintf("```cfml\n<%s>\n```\n\n%s", e.Name, e.Doc()),
+			},
+		}, nil
+	}
+
+	call := isCallAt(content, line, char)
+
 	// User-defined function via qualifier (e.g. service.getMethod)
-	if qualifier := parser.QualifierBeforeWord(content, line, char); qualifier != "" {
+	qualifier := parser.QualifierBeforeWord(content, line, char)
+	if qualifier != "" {
 		if def := s.resolveUserFunc(qualifier, word, docURI, conv.Uint32(line)); def != nil {
 			return userFuncHover(def), nil
 		}
 
-		if !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
+		if !call || !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
 			return nil, nil
 		}
+	}
+
+	// A word that is not called is a variable, a key, or a word of a comment, a
+	// string or the page's text, whatever function elsewhere has its name. This
+	// file's own functions are named without a call: `arrayMap( rows, save )`,
+	// `method="save"`.
+	if !call {
+		def := s.index.FunctionInFile(docURI, word)
+		if def == nil || len(s.resolveVariableDef(content, line, char, word, docURI)) > 0 {
+			return nil, nil
+		}
+
+		return userFuncHover(def), nil
 	}
 
 	// Builtin function
@@ -71,32 +97,26 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		}, nil
 	}
 
-	// Builtin tag
-	if e, ok := docs.LookupTag(word); ok {
-		return &protocol.Hover{
-			Contents: &protocol.MarkupContent{
-				Kind:  protocol.MarkupKindMarkdown,
-				Value: fmt.Sprintf("```cfml\n<%s>\n```\n\n%s", e.Name, e.Doc()),
-			},
-		}, nil
-	}
-
-	// User-defined function in current file or index (unqualified)
-	match, inFile, total := s.index.LookupPreferred(word, docURI)
-	if total > 0 {
-		// Only show if in current file or (global resolution enabled + exactly one match)
-		var def *parser.FunctionDef
-
-		if inFile || (s.GlobalFunctionResolution && total == 1) {
-			def = match
-		}
-
-		if def != nil {
-			return userFuncHover(def), nil
-		}
+	if def := s.functionByName(word, qualifier != "", docURI); def != nil {
+		return userFuncHover(def), nil
 	}
 
 	return nil, nil
+}
+
+// functionByName is the function a call names where nothing says which one is
+// called: this file's own, or, with global resolution on, the only one of its
+// name in the workspace. A call on a receiver is not one of this file's own
+// functions, unless no other file has one of its name. Of several, any answer
+// would be a guess.
+func (s *Server) functionByName(name string, onReceiver bool, docURI uri.URI) *parser.FunctionDef {
+	def, inFile, total := s.index.LookupPreferred(name, docURI)
+
+	if inFile && !onReceiver || total == 1 && s.GlobalFunctionResolution {
+		return def
+	}
+
+	return nil
 }
 
 func userFuncHover(def *parser.FunctionDef) *protocol.Hover {

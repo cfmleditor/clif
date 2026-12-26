@@ -152,7 +152,82 @@ func (d *docCalls) funcAt(at int) *parser.FunctionDef {
 		}
 	}
 
-	return d.s.targetFunc(call, found.pr, filepath.Dir(d.file))
+	dir := filepath.Dir(d.file)
+
+	def := d.s.targetFunc(call, found.pr, dir)
+	if def == nil && d.onCallbackParameter(call.Variable, at) {
+		def = d.s.targetFunc(call, d.s.callsParse(d.docURI, d.file, content), dir)
+	}
+
+	return def
+}
+
+// onCallbackParameter reports whether variable, or what it begins with, may be
+// a parameter of a callback written in the function around byte at:
+// `items.each( function( item ){ item.save(); } )`. What such a parameter holds
+// is read from the call the callback is passed to, and the document's own parse,
+// which records no calls, does not know it.
+func (d *docCalls) onCallbackParameter(variable string, at int) bool {
+	name := strings.ToLower(variable)
+	name = strings.TrimPrefix(name, "arguments.")
+	name, _, _ = strings.Cut(name, ".")
+
+	if name == "" || !lex.IsWordIdent(name) {
+		return false
+	}
+
+	pr := d.s.parseResultOf(d.docURI)
+	if pr == nil || pr.Content != d.content {
+		return false
+	}
+
+	scope := pr.FuncScopeAt(d.lines.LineOf(at))
+	if scope.Start < 0 {
+		return false
+	}
+
+	from, to := d.lines.Span(scope.Start, scope.End, len(d.content))
+
+	return namesCallbackParameter(d.content[from:min(to, at)], name)
+}
+
+// namesCallbackParameter reports whether name, in lower case, stands in the
+// parameters of an anonymous function in text: `function( name )`,
+// `( name ) =>` or `name =>`.
+func namesCallbackParameter(text, name string) bool {
+	for from := 0; ; {
+		i := lex.IndexFold(text[from:], name)
+		if i < 0 {
+			return false
+		}
+
+		start, end := from+i, from+i+len(name)
+		from = end
+
+		if start > 0 && lex.IsIdent(text[start-1]) || end < len(text) && lex.IsIdent(text[end]) {
+			continue
+		}
+
+		// The parameters end at the first parenthesis after the name.
+		rest := text[end:]
+		if closing := strings.IndexAny(rest, "()"); closing >= 0 && rest[closing] == ')' && !strings.HasPrefix(strings.TrimLeft(rest, " \t\r\n"), "=>") {
+			rest = rest[closing+1:]
+		}
+
+		if strings.HasPrefix(strings.TrimLeft(rest, " \t\r\n"), "=>") {
+			return true
+		}
+
+		open := strings.LastIndexAny(text[:start], "()")
+		if open < 0 || text[open] != '(' {
+			continue
+		}
+
+		before := strings.TrimRight(text[:open], " \t\r\n")
+		if n := len(before) - len("function"); n >= 0 && strings.EqualFold(before[n:], "function") && (n == 0 || !lex.IsIdent(before[n-1])) {
+			return true
+		}
+	}
 }
 
 // receiverBefore is the files of the components the expression before the dot
@@ -203,7 +278,12 @@ func (d *docCalls) receiverBefore(dot int) []string {
 
 	call.StartByte, call.EndByte = conv.Uint32(dot+1), conv.Uint32(dot+1)
 
-	return d.s.getResolver().ReceiverOf(&call, found.pr, filepath.Dir(d.file))
+	files := d.s.getResolver().ReceiverOf(&call, found.pr, filepath.Dir(d.file))
+	if len(files) == 0 && d.onCallbackParameter(call.Variable, dot) {
+		files = d.s.getResolver().ReceiverOf(&call, d.s.callsParse(d.docURI, d.file, d.content), filepath.Dir(d.file))
+	}
+
+	return files
 }
 
 // constructedBefore is the file of the component made by the `new X()` or
