@@ -14,8 +14,11 @@
 
 ### Fixed
 
+- **Renaming a method renames it where it is passed as a value.** `arrayMap( rows, save )` and `arrayEach( rows, svc.save )` kept the old name, and nothing said so.
+- **A function passed as a value counts as used**, and so does one called by a key, `svc[ "save" ]()`: "find references", the usage counts, the call hierarchy and `clif refs` left them out. A variable or a struct's key of the same name is not counted.
+- **A method called on a value in parentheses is no longer reported as an undefined function.** `( new Mailer() ).send()` was read as a call of the page's own `send()`. It is followed to `Mailer`.
 - **A method called by name counts as used.** "Find references", the usage counts, the call hierarchy and `clif refs` left out `<cfinvoke component="A" method="save">` and `invoke( a, "save" )`, so a method called only that way looked unused.
-- **"Find references", the usage counts above functions and `clif refs` read fewer files.** A file was parsed when it held the function's name anywhere: inside a longer word, in a comment, or as a declaration of its own. It is parsed when its text may hold a call. The counts take about a tenth less time; a search for a short name in a project with very large files took 0.4 s and 220 MB instead of 1.1 s and 760 MB.
+- **"Find references", the usage counts above functions and `clif refs` read fewer files.** A file was parsed when it held the function's name anywhere: inside a longer word, in a comment, or as a declaration of its own. It is parsed when its text may hold a call. A search for a short name in a project with very large files took 0.5 s and 300 MB instead of 1.0 s and 760 MB.
 - **Formatting keeps text together with the expressions beside it in every tag.** In the body of a `<cfloop>`, `<cftry>`, `<cftransaction>` or custom tag, `#base#/#slug#` was split over two lines, without indentation, so a URL, a CSV row or JSON written there gained a space. `<cfif>` and `<cfoutput>` did not do this.
 - **An expression by itself on several lines keeps its lines.** The arguments of a long `#render( … )#` in an element or a `<cfif>` were filled like prose.
 - **With `selfCloseTags` off, a tag after `<br>` or `<input>` goes on its own line.** In a CF tag it was joined to it, and a second format moved it again.

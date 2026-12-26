@@ -22,10 +22,10 @@ type matcher struct {
 	names    []string
 	pr       *parser.ParseResult
 
-	// calls are the calls of names: the parse's, and those by name, whose
-	// places byName holds.
-	calls  []parser.CallSite
-	byName map[uint32]bool
+	// calls are the calls of names: the parse's, and the other uses, whose
+	// places and kinds other holds.
+	calls []parser.CallSite
+	other map[uint32]useKind
 
 	// named holds the calls of the file typed by the configured resolvers
 	// alone, by where they stand. It is parsed when a call first needs it.
@@ -40,13 +40,18 @@ type matcher struct {
 	lastResolved, lastMatch               bool
 }
 
-func newMatcher(r *resolve.Resolver, file, content string, names []string) *matcher {
+// newMatcher reads file for the uses of names. other is whether its text allows
+// uses that are no call (mayUse).
+func newMatcher(r *resolve.Resolver, file, content string, names []string, other bool) *matcher {
 	spec := resolve.BatchSpec()
 	spec.FindCalls = names
 
 	m := &matcher{resolver: r, file: file, content: content, names: names, pr: r.ParseFile(file, content, spec)}
 	m.calls = m.pr.Calls
-	m.addCallsByName()
+
+	if other {
+		m.addOtherUses()
+	}
 
 	return m
 }
@@ -71,11 +76,25 @@ func (m *matcher) match(call *parser.CallSite, opts *Options) (resolved, ok bool
 		}
 	}
 
+	// A word passed on is most often data: it counts only when it is followed.
+	if m.kind(call) == useAsValue {
+		return resolved, ok && resolved
+	}
+
 	if !ok && m.mayBe(call, opts) {
 		return false, true
 	}
 
 	return resolved, ok
+}
+
+// kind is how call uses the function it names.
+func (m *matcher) kind(call *parser.CallSite) useKind {
+	if !call.HasSpan {
+		return useCall
+	}
+
+	return m.other[call.StartByte]
 }
 
 func (m *matcher) follow(call *parser.CallSite, opts *Options) (resolved, ok bool) {

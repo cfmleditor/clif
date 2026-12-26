@@ -6,17 +6,20 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 )
 
-// mayCall reports whether content may hold a call of name (lowercased): the
-// name as a whole word, followed by what can follow it in one, `(`, the quote
-// that ends a name given as a string (<cfinvoke method="save">,
-// invoke(o, "save")) or a comment, and not declared there. A file without
-// one is not parsed for the name's calls, which most files that only mention
-// it are otherwise.
-func mayCall(content, name string) bool {
-	for from := 0; from < len(content); {
+// mayUse reports what the text of content allows of name (lowercased): that it
+// is called there (call), and that it is used without a call (other: named in
+// an attribute or a string, or passed on as a value). A file that allows
+// neither is not parsed for the name's uses, which most files that only
+// mention it are otherwise.
+//
+// The name stands as a whole word, followed by what can follow it in one: `(`,
+// or a comment before that; the quote that ends a name given as a string; or
+// the end of an argument or of a statement.
+func mayUse(content, name string) (call, other bool) {
+	for from := 0; from < len(content) && (!call || !other); {
 		i := lex.IndexFold(content[from:], name)
 		if i < 0 {
-			return false
+			break
 		}
 
 		start := from + i
@@ -28,20 +31,36 @@ func mayCall(content, name string) bool {
 		}
 
 		before := content[:start]
-		if isMethodAttr(before) || callFollows(content, end) && !isDeclared(before) {
-			return true
+		if isMethodAttr(before) {
+			other = true
+
+			continue
+		}
+
+		next := lex.SkipSpace(content, end)
+		if next == len(content) {
+			break
+		}
+
+		switch content[next] {
+		case '(', '/', '<':
+			call = call || !isDeclared(before)
+		case '"', '\'':
+			other = other || !isDeclared(before)
+		case ')', ',', ';', ']', '}', '>':
+			other = other || mayStandAsValue(before)
 		}
 	}
 
-	return false
+	return call, other
 }
 
-// callFollows reports whether what is at end, past any whitespace, can follow
-// a called name.
-func callFollows(content string, end int) bool {
-	i := lex.SkipSpace(content, end)
+// mayStandAsValue reports whether a word after before can be a whole argument,
+// or what is assigned or returned.
+func mayStandAsValue(before string) bool {
+	trimmed := trimSpaceRight(before)
 
-	return i < len(content) && strings.IndexByte("(\"'/<", content[i]) >= 0
+	return trimmed != "" && strings.IndexByte(".(,=:[", trimmed[len(trimmed)-1]) >= 0 || endsInWord(trimmed, "return")
 }
 
 // isMethodAttr reports whether before ends in `method=`: <cfinvoke method=save>

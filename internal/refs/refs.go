@@ -53,7 +53,7 @@ type Entry struct {
 	Shared bool `json:"-"`
 
 	// ByName is set on a call that names the function in a string or an
-	// attribute: <cfinvoke method="save">, invoke( o, "save" ).
+	// attribute: <cfinvoke method="save">, invoke( o, "save" ), o[ "save" ]().
 	ByName bool `json:"-"`
 }
 
@@ -258,19 +258,13 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 		return nil
 	}
 
-	var matched []string
-
-	for _, t := range targets {
-		if mayCall(content, t) {
-			matched = append(matched, t)
-		}
-	}
+	matched, other := usedNames(content, targets)
 
 	if len(matched) == 0 {
 		return nil
 	}
 
-	m := newMatcher(r, f, content, matched)
+	m := newMatcher(r, f, content, matched, other)
 	if len(m.calls) == 0 {
 		return nil
 	}
@@ -290,6 +284,21 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 	}
 
 	return out
+}
+
+// usedNames are those of names (lowercased) that content may use, and whether
+// it may use one without calling it.
+func usedNames(content string, names []string) (used []string, other bool) {
+	for _, name := range names {
+		called, otherwise := mayUse(content, name)
+		if called || otherwise {
+			used = append(used, name)
+		}
+
+		other = other || otherwise
+	}
+
+	return used, other
 }
 
 func findInFiles(fsys vfs.FS, files []string, opts *Options) []Entry {
@@ -374,12 +383,13 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 		return entries
 	}
 
-	if !mayCall(content, funcTarget) {
+	matched, other := usedNames(content, []string{funcTarget})
+	if len(matched) == 0 {
 		return entries
 	}
 
 	// Function call matching (from parsed call sites — includes all scopes)
-	m := newMatcher(opts.Resolver, f, content, []string{opts.FuncName})
+	m := newMatcher(opts.Resolver, f, content, []string{opts.FuncName}, other)
 
 	for j := range m.calls {
 		call := &m.calls[j]
@@ -500,7 +510,7 @@ func (o *Options) componentCalls(component, funcName, dir string) bool {
 // entry is callEntry for a call of m's file.
 func (m *matcher) entry(call *parser.CallSite, resolved bool, opts *Options) Entry {
 	e := callEntry(call, m.pr, m.file, resolved, opts)
-	e.ByName = m.byName[call.StartByte] && call.HasSpan
+	e.ByName = m.kind(call) == useByName
 
 	return e
 }

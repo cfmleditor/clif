@@ -9,18 +9,18 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
-// Calls that name their method in an attribute or a string: <cfinvoke
-// component="A" method="save"> and invoke( o, "save" ). The parse records
-// neither as a call, so a method used only this way was counted as not used.
-// One whose method is computed (`method="get#x#"`) names no function to find.
+// Uses of a function the parse records no call for, so that one used only this
+// way was counted as not used:
+//
+//   - by name: <cfinvoke component="A" method="save">, invoke( o, "save" ) and
+//     o[ "save" ](). A computed name (`method="get#x#"`) names no function;
+//   - as a value: arrayMap( rows, save ), arrayEach( rows, o.save ). Such a word
+//     is mostly a variable or a key, so it counts only when it is followed to
+//     the function (matcher.match).
 
-// addCallsByName adds the calls by name of the names searched for to calls, in
-// the order they stand.
-func (m *matcher) addCallsByName() {
-	if lex.IndexFold(m.content, "invoke") < 0 {
-		return
-	}
-
+// addOtherUses adds the uses of the names searched for that are no call to
+// calls, in the order they stand.
+func (m *matcher) addOtherUses() {
 	b := byName{m: m, lines: parser.NewLineTable(m.content)}
 
 	for _, r := range parser.ClassifyRegions(m.content) {
@@ -45,9 +45,9 @@ func (m *matcher) addCallsByName() {
 		return
 	}
 
-	m.byName = make(map[uint32]bool, len(b.calls))
+	m.other = make(map[uint32]useKind, len(b.calls))
 	for i := range b.calls {
-		m.byName[b.calls[i].StartByte] = true
+		m.other[b.calls[i].StartByte] = b.kinds[i]
 	}
 
 	m.calls = append(slices.Clone(m.calls), b.calls...)
@@ -60,11 +60,117 @@ type byName struct {
 	m     *matcher
 	lines parser.LineTable
 	calls []parser.CallSite
+	kinds []useKind
+
+	// vars is whether the file gives each name a value, by the name lowercased.
+	vars map[string]bool
 }
+
+// isVariable reports whether the file gives name a value anywhere: a word of
+// that name passed on is then the variable, not the function.
+func (b *byName) isVariable(name string) bool {
+	name = strings.ToLower(name)
+
+	is, known := b.vars[name]
+	if known {
+		return is
+	}
+
+	all := b.m.pr.AllVars()
+	is = slices.ContainsFunc(all, func(v parser.VarDef) bool { return strings.EqualFold(v.Name, name) }) || isAssigned(b.m.content, name)
+
+	if b.vars == nil {
+		b.vars = map[string]bool{}
+	}
+
+	b.vars[name] = is
+
+	return is
+}
+
+// isAssigned reports whether content gives name a value as the parse's
+// variables do not show: `variables.name =`, a loop's `name in`, an attribute
+// that names it (`item="local.name"`), a closure's parameter.
+func isAssigned(content, name string) bool {
+	for from := 0; ; {
+		i := lex.IndexFold(content[from:], name)
+		if i < 0 {
+			return false
+		}
+
+		start := from + i
+		end := start + len(name)
+		from = start + 1
+
+		if start > 0 && lex.IsIdent(content[start-1]) || end < len(content) && lex.IsIdent(content[end]) {
+			continue
+		}
+
+		if next := lex.SkipSpace(content, end); next < len(content) {
+			rest := content[next:]
+
+			switch {
+			case rest[0] == '=' && !strings.HasPrefix(rest, "=="),
+				next > end && lex.HasPrefixFold(rest, "in ") || strings.HasPrefix(rest, "=>"),
+				next == end && (rest[0] == '"' || rest[0] == '\'') && attributeNames(content[:start]):
+				return true
+			}
+		}
+
+		if isParameter(content, start) {
+			return true
+		}
+	}
+}
+
+// attributeNames reports whether before ends in `attr="`, or `attr="local.`,
+// of an attribute that names a variable: any but a <cffunction>'s name and the
+// method of a <cfinvoke>.
+func attributeNames(before string) bool {
+	open := before[:dottedStart(before)]
+
+	value := strings.TrimRight(open, "\"'")
+	if value == open || !strings.HasSuffix(trimSpaceRight(value), "=") || isMethodAttr(trimSpaceRight(value)) {
+		return false
+	}
+
+	return !lex.HasPrefixFold(before[max(strings.LastIndexByte(before, '<'), 0):], "<cffunction")
+}
+
+// isParameter reports whether the word at start is in the parameter list of a
+// function or a closure: the `(` before it follows `function` or a function's
+// name, or its `)` is followed by `=>`.
+func isParameter(content string, start int) bool {
+	open := strings.LastIndexAny(content[max(start-maxParameters, 0):start], "();{}")
+	if open < 0 || content[max(start-maxParameters, 0)+open] != '(' {
+		return false
+	}
+
+	before := trimSpaceRight(content[:max(start-maxParameters, 0)+open])
+	if endsInWord(before, "function") || endsInWord(trimSpaceRight(before[:dottedStart(before)]), "function") {
+		return true
+	}
+
+	shut := strings.IndexAny(content[start:], "();{}")
+
+	return shut >= 0 && content[start+shut] == ')' && strings.HasPrefix(content[lex.SkipSpace(content, start+shut+1):], "=>")
+}
+
+// maxParameters bounds how far back isParameter looks for the list's `(`.
+const maxParameters = 2048
+
+// useKind is how a use that is no call names the function.
+type useKind uint8
+
+const (
+	useCall useKind = iota
+	useByName
+	useAsValue
+)
 
 // add records a call of name, which stands at the offset at, on target: a
 // component's path or, with isPath false, an expression. "" is the page itself.
-func (b *byName) add(name, target string, isPath bool, at int) {
+func (b *byName) add(kind useKind, name, target string, isPath bool, at int) {
 	if !slices.ContainsFunc(b.m.names, func(n string) bool { return strings.EqualFold(n, name) }) {
 		return
 	}
@@ -84,6 +190,7 @@ func (b *byName) add(name, target string, isPath bool, at int) {
 	call.Resolved = target != ""
 
 	b.calls = append(b.calls, call)
+	b.kinds = append(b.kinds, kind)
 }
 
 // tag reads a <cfinvoke>, which starts at the offset start.
@@ -113,7 +220,7 @@ func (b *byName) tag(tag *parser.CFTag, start int) {
 
 		at := from + i
 		if isMethodAttr(strings.TrimRight(text[:at], "\"' \t\r\n")) {
-			b.add(name, target, isPath, start+at)
+			b.add(useByName, name, target, isPath, start+at)
 
 			return
 		}
@@ -122,28 +229,107 @@ func (b *byName) tag(tag *parser.CFTag, start int) {
 	}
 }
 
-// code reads the invoke( o, "name" ) calls of script, or of a tag's
-// expressions. base is where text stands in the file.
+// code reads the uses in script, or in a tag's expressions. base is where text
+// stands in the file.
 func (b *byName) code(text string, base int) {
-	if lex.IndexFold(text, "invoke") < 0 {
+	if !slices.ContainsFunc(b.m.names, func(n string) bool { return lex.IndexFold(text, n) >= 0 }) {
 		return
 	}
 
 	sc := parser.NewSourceScanner(text)
 
-	var prev parser.Token
+	// The last tokens read, the newest last.
+	var win [3]parser.Token
 
 	for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; {
 		next := sc.NextSkipComments()
+		prev := win[2]
 
-		if t.Kind == parser.TokIdent && strings.EqualFold(t.Value, "invoke") && prev.Kind != parser.TokDot && next.Kind == parser.TokLParen {
-			prev, t = b.invoke(sc, text, base)
+		switch {
+		case t.Kind == parser.TokIdent && next.Kind == parser.TokLParen:
+			if strings.EqualFold(t.Value, "invoke") && prev.Kind != parser.TokDot {
+				win[1] = next
+				win[2], t = b.invoke(sc, text, base)
 
-			continue
+				continue
+			}
+		case t.Kind == parser.TokIdent && b.passed(prev, next, text):
+			b.value(t, prev, text, base)
+		case t.Kind == parser.TokRBracket && next.Kind == parser.TokLParen && win[1].Kind == parser.TokLBracket:
+			if name, ok := literal(prev); ok {
+				b.add(useByName, name, receiverBefore(text, win[1].Offset), false, base+prev.Offset+1)
+			}
 		}
 
-		prev, t = t, next
+		win[0], win[1], win[2], t = win[1], win[2], t, next
 	}
+}
+
+// passed reports whether a word between prev and next stands as a whole value:
+// an argument, or what is assigned or returned.
+func (b *byName) passed(prev, next parser.Token, text string) bool {
+	switch next.Kind {
+	case parser.TokRParen, parser.TokComma, parser.TokSemicolon, parser.TokRBracket, parser.TokRBrace:
+	default:
+		// The `>` that ends a <cfset>.
+		if next.Kind != parser.TokGT || next.Offset != len(text)-1 {
+			return false
+		}
+	}
+
+	switch prev.Kind {
+	case parser.TokDot, parser.TokLParen, parser.TokComma, parser.TokEquals, parser.TokColon, parser.TokLBracket:
+		return true
+	case parser.TokIdent:
+		return strings.EqualFold(prev.Value, "return")
+	default:
+		return false
+	}
+}
+
+// value records the word t as a function passed on. A bare one that the file
+// also gives a value is that variable.
+func (b *byName) value(t, prev parser.Token, text string, base int) {
+	target := ""
+
+	if prev.Kind == parser.TokDot {
+		if target = receiverBefore(text, prev.Offset); target == "" {
+			return
+		}
+	}
+
+	if strings.EqualFold(target, "this") || strings.EqualFold(target, "variables") {
+		target = ""
+	}
+
+	if target == "" && b.isVariable(t.Value) {
+		return
+	}
+
+	b.add(useAsValue, t.Value, target, false, base+t.Offset)
+}
+
+// dottedStart is where the dotted name that ends s starts, or len(s).
+func dottedStart(s string) int {
+	from := len(s)
+	for from > 0 && (lex.IsIdent(s[from-1]) || s[from-1] == '.') {
+		from--
+	}
+
+	return from
+}
+
+// receiverBefore is the dotted name that ends at end, or "" when what stands
+// there is anything else.
+func receiverBefore(text string, end int) string {
+	from := dottedStart(text[:end])
+
+	name := text[from:end]
+	if name == "" || name[0] == '.' || name[0] >= '0' && name[0] <= '9' || from > 0 && (text[from-1] == ')' || text[from-1] == ']' || text[from-1] == '?') {
+		return ""
+	}
+
+	return name
 }
 
 // invoke reads the arguments of an invoke( as far as the method, and returns
@@ -180,7 +366,7 @@ func (b *byName) invoke(sc *parser.Scanner, text string, base int) (prev, t pars
 					isPath = false
 				}
 
-				b.add(name, target, isPath, base+method.Offset+1)
+				b.add(useByName, name, target, isPath, base+method.Offset+1)
 			}
 
 			return t, method

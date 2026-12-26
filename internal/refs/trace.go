@@ -166,19 +166,13 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 		return nil
 	}
 
-	var matched []string
-
-	for _, name := range uniqueNames {
-		if mayCall(content, name) {
-			matched = append(matched, name)
-		}
-	}
+	matched, other := usedNames(content, uniqueNames)
 
 	if len(matched) == 0 {
 		return nil
 	}
 
-	m := newMatcher(baseOpts.Resolver, f, content, matched)
+	m := newMatcher(baseOpts.Resolver, f, content, matched, other)
 
 	var out []Entry
 
