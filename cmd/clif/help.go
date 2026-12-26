@@ -134,7 +134,7 @@ Print the transitive dependency graph of the given files, as JSON.
 const refsUsage = `usage: clif refs [--mermaid] <component-or-function> <dir> [...]
 
 Find references to a component (a dot-path) or a function (a bare name) in
-the given directories, as JSON.
+the given directories, as JSON. Lines in it count from 0.
 
   --mermaid   print a Mermaid diagram instead
 

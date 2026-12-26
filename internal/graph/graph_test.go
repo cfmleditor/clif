@@ -218,3 +218,29 @@ func TestMermaidEmitsParseableIDs(t *testing.T) {
 		t.Errorf("expected 4 identifiers across 2 edges, checked %d\n%s", ids, out)
 	}
 }
+
+// Two folders' files of one name were drawn as one box, joining what has
+// nothing to do with each other, and so were a-b and a_b.
+func TestEveryNodeIsItsOwn(t *testing.T) {
+	g := &Graph{Edges: []Edge{
+		{From: "Application.cfc", FromFile: "shop/a-b/Application.cfc", To: "Svc.cfc", ToFile: "shop/Svc.cfc"},
+		{From: "Application.cfc", FromFile: "shop/a_b/Application.cfc", To: "Svc.cfc", ToFile: "shop/Svc.cfc"},
+		{From: "Application.cfc", FromFile: "shop/Application.cfc", To: "end"},
+	}}
+
+	out := g.Mermaid()
+
+	for _, want := range []string{
+		`Application_cfc_in_a_b_["Application.cfc in a#45;b/"] --> Svc_cfc["Svc.cfc"]`,
+		`Application_cfc_in_a_b__2["Application.cfc in a_b/"] --> Svc_cfc["Svc.cfc"]`,
+		`["Application.cfc in ./"] --> end_["end"]`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %s in:\n%s", want, out)
+		}
+	}
+
+	if dot := g.DOT(); strings.Count(dot, `"Application.cfc in `) != 3 {
+		t.Errorf("want three Application.cfc nodes in:\n%s", dot)
+	}
+}

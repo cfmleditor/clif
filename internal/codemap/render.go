@@ -65,13 +65,23 @@ func (m *Map) Graph() *graph.Graph {
 		}
 
 		g.Edges = append(g.Edges, graph.Edge{
-			From:   label(idx, e.From),
-			To:     label(idx, e.To),
-			Dashed: e.Dynamic,
+			From:     label(idx, e.From),
+			To:       label(idx, e.To),
+			Dashed:   e.Dynamic,
+			FromFile: fileOf(idx, e.From),
+			ToFile:   fileOf(idx, e.To),
 		})
 	}
 
 	return g
+}
+
+func fileOf(idx map[string]*Node, id string) string {
+	if n, ok := idx[id]; ok {
+		return n.File
+	}
+
+	return ""
 }
 
 func label(idx map[string]*Node, id string) string {
@@ -225,11 +235,14 @@ func colorFor(kind EdgeKind) string {
 // cap should be collapsed to package level first, where it fits and says something.
 func (m *Map) WriteMermaid(w io.Writer, maxEdges int) error {
 	g := m.Graph()
-	if maxEdges > 0 && len(g.Edges) > maxEdges {
+	note := ""
+
+	if n := len(g.Edges); maxEdges > 0 && n > maxEdges {
 		g.Edges = g.Edges[:maxEdges]
+		note = fmt.Sprintf("%%%% the first %d of %d connections\n", maxEdges, n)
 	}
 
-	_, err := io.WriteString(w, g.Mermaid()+"\n")
+	_, err := io.WriteString(w, g.Mermaid()+"\n"+note)
 
 	return err
 }

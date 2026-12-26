@@ -171,7 +171,11 @@ and the memoising walk (`deps.CallLoader`) are shared, and both parse with `reso
 a call by the configured resolvers and not by what the called function declares it returns. The editor
 used the scan's parse and drew `$any` for `getService("UserService")` where the command line drew the
 component, while a comment in `deps.go` said they matched
-(`TestExportDepsDrawsTheComponentTheResolverNames`). Bean maps load through `Resolver.LoadBeans`, which the
+(`TestExportDepsDrawsTheComponentTheResolverNames`). A call is followed by `Resolver.ResolveCallTarget`
+(`Document.Target`), over that parse; the receiver's ref is only the fallback for a call it cannot follow
+(`TestDepsFollowsACallAsTheReportDoes`). A bare call inside one component is left out on purpose: with them
+ColdBox's graph was six times the size. A node is its label *and* its file (`graph.Edge.FromFile`/`ToFile`),
+since every folder has an `Application.cfc` (`TestEveryNodeIsItsOwn`). Bean maps load through `Resolver.LoadBeans`, which the
 server's lazy load had written out again; the server's assumed-framework decision is `assumedConfig`,
 `config.Assumed` read through the discovery filesystem. Two of the three private resolvers in `resolve` and
 `server` (the discovery ones) are minimal on purpose, with a private index; the third, the caller-context

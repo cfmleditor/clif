@@ -1,10 +1,13 @@
 package deps
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"go.lsp.dev/uri"
 )
 
@@ -35,6 +38,9 @@ type Document struct {
 
 	Index    Index
 	Resolver Resolver
+
+	// Target follows a call of a parsed file (resolve.Resolver.ResolveCallTarget).
+	Target func(call *parser.CallSite, pr *parser.ParseResult, baseDir string) (resolve.CallTarget, string)
 }
 
 // maxDocumentDepth bounds how far a document's graph follows its dependencies.
@@ -54,6 +60,27 @@ func BuildDocument(d *Document) Result {
 		refs = d.IndexRefs()
 	}
 
+	parse := memoised(d.Parse)
+
+	var target func(uri.URI, *parser.CallSite) resolve.CallTarget
+
+	if d.Target != nil {
+		target = func(fileURI uri.URI, call *parser.CallSite) resolve.CallTarget {
+			pr := d.PR
+			if string(fileURI) != string(fileuri.To(fileuri.From(d.URI))) {
+				pr = parse(fileURI)
+			}
+
+			if pr == nil {
+				return resolve.CallTarget{}
+			}
+
+			found, _ := d.Target(call, pr, filepath.Dir(fileuri.Path(fileURI)))
+
+			return found
+		}
+	}
+
 	return Build(&Options{
 		DocURI:    d.URI,
 		FuncName:  d.FuncName,
@@ -61,7 +88,8 @@ func BuildDocument(d *Document) Result {
 		Refs:      refs,
 		Index:     d.Index,
 		Resolver:  d.Resolver,
-		LoadCalls: CallLoader(d.Parse),
+		LoadCalls: CallLoader(parse),
+		Target:    target,
 		MaxDepth:  maxDocumentDepth,
 	})
 }
@@ -86,21 +114,28 @@ func DocumentCalls(pr *parser.ParseResult, funcName string) []parser.CallSite {
 	return calls
 }
 
-// CallLoader is the Options.LoadCalls hook over a parse: it parses a target file
-// on demand so the traversal can continue past the first hop, memoised per file
-// since one traversal asks about several functions in the same component and the
-// parse is the expensive part. It is short-lived by design — one per graph, so
-// it never becomes a second cache to invalidate.
-func CallLoader(parse func(fileURI uri.URI) *parser.ParseResult) func(fileURI uri.URI, funcName string) ([]parser.CallSite, []parser.ComponentRef) {
+// memoised parses each file once: one traversal asks about several functions in
+// the same component and the parse is the expensive part. It is short-lived by
+// design — one per graph, so it never becomes a second cache to invalidate.
+func memoised(parse func(fileURI uri.URI) *parser.ParseResult) func(fileURI uri.URI) *parser.ParseResult {
 	parsed := make(map[uri.URI]*parser.ParseResult)
 
-	return func(fileURI uri.URI, funcName string) ([]parser.CallSite, []parser.ComponentRef) {
+	return func(fileURI uri.URI) *parser.ParseResult {
 		pr, ok := parsed[fileURI]
 		if !ok {
 			pr = parse(fileURI)
 			parsed[fileURI] = pr
 		}
 
+		return pr
+	}
+}
+
+// CallLoader is the Options.LoadCalls hook over a parse: it parses a target file
+// on demand so the traversal can continue past the first hop.
+func CallLoader(parse func(fileURI uri.URI) *parser.ParseResult) func(fileURI uri.URI, funcName string) ([]parser.CallSite, []parser.ComponentRef) {
+	return func(fileURI uri.URI, funcName string) ([]parser.CallSite, []parser.ComponentRef) {
+		pr := parse(fileURI)
 		if pr == nil {
 			return nil, nil
 		}

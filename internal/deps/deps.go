@@ -9,6 +9,7 @@ import (
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"go.lsp.dev/uri"
 )
 
@@ -43,6 +44,10 @@ type Options struct {
 	//
 	// Leaving it nil keeps the previous behaviour: one hop, then stop.
 	LoadCalls func(fileURI uri.URI, funcName string) ([]parser.CallSite, []parser.ComponentRef)
+
+	// Target follows a call made in a file as the unresolved report does. Nil,
+	// or a call it cannot follow, leaves the call to its receiver's ref.
+	Target func(fileURI uri.URI, call *parser.CallSite) resolve.CallTarget
 
 	MaxDepth int
 }
@@ -93,6 +98,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 	// another directory came back unresolved and were drawn as dashed edges.
 	type node struct {
 		label   string
+		file    string
 		calls   []parser.CallSite
 		refs    []parser.ComponentRef
 		baseDir string
@@ -110,7 +116,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 		startRefs = derefRefs(opts.Index.RefsForFile(uri.URI(opts.DocURI)))
 	}
 
-	queue := []node{{label: startLabel, calls: opts.Calls, refs: startRefs, baseDir: baseDir}}
+	queue := []node{{label: startLabel, file: fileuri.From(opts.DocURI), calls: opts.Calls, refs: startRefs, baseDir: baseDir}}
 
 	for depth := 0; depth < maxDepth && len(queue) > 0; depth++ {
 		var next []node
@@ -125,43 +131,33 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 					continue
 				}
 
-				resolved := ""
-				toLabel := call.FuncName
-
-				component := call.Component
-				if component == "" && call.Variable != "" {
-					component = componentForReceiver(call.Variable, current.refs)
+				callee, isDependency := followCall(opts, call, current.file, current.refs)
+				if !isDependency {
+					continue
 				}
 
-				if component != "" {
-					resolved = opts.Resolver.ComponentPath(component, current.baseDir)
-					toLabel = component + "." + call.FuncName
-
-					if resolved != "" {
-						toLabel = filepath.Base(resolved) + "::" + call.FuncName
-					}
-				} else if call.Variable != "" {
-					toLabel = call.Variable + "." + call.FuncName
-				}
+				toLabel, resolved := callee.label, callee.file
 
 				// The node the edge points at and the node any onward edge
 				// starts from have to be the same string, or the rendered graph
 				// is a set of disconnected pairs instead of a path — the target
 				// carried a " (line N)" suffix that the queued child's label
 				// did not.
-				target := fmt.Sprintf("%s (line %d)", toLabel, call.Line)
+				target := fmt.Sprintf("%s (line %d)", toLabel, call.Line+1)
 
 				edges = append(edges, graph.Edge{
-					From:   current.label,
-					To:     target,
-					Dashed: resolved == "",
+					From:     current.label,
+					To:       target,
+					Dashed:   resolved == "",
+					FromFile: current.file,
+					ToFile:   resolved,
 				})
 
 				if resolved == "" {
 					continue
 				}
 
-				targetKey := resolved + "::" + call.FuncName
+				targetKey := resolved + "::" + callee.function
 				if seen[targetKey] {
 					continue
 				}
@@ -171,7 +167,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 				// Get calls for the target function from the index
 				targetURI := fileuri.To(resolved)
 
-				targetCalls, targetRefs := getFuncCalls(opts, targetURI, call.FuncName)
+				targetCalls, targetRefs := getFuncCalls(opts, targetURI, callee.function)
 				if len(targetCalls) == 0 {
 					continue
 				}
@@ -182,6 +178,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 
 				next = append(next, node{
 					label:   target,
+					file:    resolved,
 					calls:   targetCalls,
 					refs:    targetRefs,
 					baseDir: filepath.Dir(resolved),
@@ -193,6 +190,62 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 	}
 
 	return edges
+}
+
+// callee is what a call depends on: the function, and the file it is in when
+// that is known.
+type callee struct {
+	label, file, function string
+}
+
+// followCall finds what a call made in file depends on, and reports false for
+// one that is no dependency, a method of a built-in value.
+func followCall(opts *Options, call *parser.CallSite, file string, refs []parser.ComponentRef) (callee, bool) {
+	if opts.Target != nil {
+		target := opts.Target(fileuri.To(file), call)
+
+		switch {
+		case target.Kind.Definite():
+			found := fileuri.Path(target.URI)
+
+			return callee{label: filepath.Base(found) + "::" + target.FuncName, file: found, function: target.FuncName}, true
+		case target.Kind == resolve.TargetBuiltin, target.Kind == resolve.TargetMember:
+			return callee{}, false
+		}
+
+		// The receiver is what another call returned, not the ref it began with.
+		if n := len(call.Chain); n > 0 {
+			hop := parser.CallHopName(call.Chain[n-1])
+			if strings.HasPrefix(hop, "$") {
+				return callee{label: call.FuncName}, true
+			}
+
+			return callee{label: hop + "()." + call.FuncName}, true
+		}
+	}
+
+	component := call.Component
+	if component == "" {
+		component = componentForReceiver(call.Variable, refs)
+	}
+
+	// $any and its like are clif's own, not a component's name.
+	if strings.HasPrefix(component, "$") {
+		component = ""
+	}
+
+	switch {
+	case component != "":
+		if found := opts.Resolver.ComponentPath(component, filepath.Dir(file)); found != "" {
+			return callee{label: filepath.Base(found) + "::" + call.FuncName, file: found, function: call.FuncName}, true
+		}
+
+		return callee{label: component + "." + call.FuncName}, true
+	case call.Variable != "":
+		return callee{label: call.Variable + "." + call.FuncName}, true
+	default: // on what another call returned
+		return callee{label: call.FuncName}, true
+	}
 }
 
 // componentForReceiver resolves a call's receiver to a component using the refs
@@ -235,13 +288,14 @@ func buildFromRefs(opts *Options, startLabel, baseDir string, maxDepth int, seen
 	// baseDir travels with each node, for the reason given in buildFromCalls.
 	type node struct {
 		label   string
+		file    string
 		refs    []parser.ComponentRef
 		baseDir string
 	}
 
 	var edges []graph.Edge
 
-	queue := []node{{label: startLabel, refs: opts.Refs, baseDir: baseDir}}
+	queue := []node{{label: startLabel, file: fileuri.From(opts.DocURI), refs: opts.Refs, baseDir: baseDir}}
 
 	for depth := 0; depth < maxDepth && len(queue) > 0; depth++ {
 		var next []node
@@ -250,7 +304,7 @@ func buildFromRefs(opts *Options, startLabel, baseDir string, maxDepth int, seen
 			for i := range current.refs {
 				ref := &current.refs[i]
 
-				if ref.Component == "" {
+				if ref.Component == "" || strings.HasPrefix(ref.Component, "$") {
 					continue
 				}
 
@@ -262,11 +316,13 @@ func buildFromRefs(opts *Options, startLabel, baseDir string, maxDepth int, seen
 				}
 
 				// Same node-identity requirement as in buildFromCalls.
-				target := fmt.Sprintf("%s (line %d)", toLabel, ref.Line)
+				target := fmt.Sprintf("%s (line %d)", toLabel, ref.Line+1)
 
 				edges = append(edges, graph.Edge{
-					From: current.label,
-					To:   target,
+					From:     current.label,
+					To:       target,
+					FromFile: current.file,
+					ToFile:   resolved,
 				})
 
 				if resolved == "" {
@@ -282,6 +338,7 @@ func buildFromRefs(opts *Options, startLabel, baseDir string, maxDepth int, seen
 
 				next = append(next, node{
 					label:   target,
+					file:    resolved,
 					refs:    derefRefs(opts.Index.RefsForFile(uri.URI(targetURI))),
 					baseDir: filepath.Dir(resolved),
 				})

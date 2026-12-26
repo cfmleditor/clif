@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/graph"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 
 	"github.com/cfmleditor/clif/internal/refs"
@@ -108,26 +109,22 @@ func requirePaths(paths []string) {
 }
 
 func printMermaidRefs(target string, entries []refs.Entry) {
-	fmt.Println("graph LR")
-
-	targetNode := strings.ReplaceAll(target, ".", "_")
-	fmt.Printf("    %s[%s]\n", targetNode, target)
+	g := graph.Graph{Direction: "LR"}
 
 	for i := range entries {
 		ref := &entries[i]
 
-		nodeID := fmt.Sprintf("ref%d", i)
-
-		label := filepath.Base(ref.File)
+		from := fmt.Sprintf("%s:%d", filepath.ToSlash(ref.File), ref.Line+1)
 		if ref.Function != "" {
-			label += "::" + ref.Function
+			from += "::" + ref.Function
 		}
 
-		style := "-->"
-		if !ref.Resolved {
-			style = "-.->"
-		}
-
-		fmt.Printf("    %s[%s] %s %s\n", nodeID, label, style, targetNode)
+		g.Edges = append(g.Edges, graph.Edge{From: from, To: target, Dashed: !ref.Resolved})
 	}
+
+	if len(entries) == 0 {
+		fmt.Println("%% nothing refers to " + target)
+	}
+
+	fmt.Println(g.Mermaid())
 }

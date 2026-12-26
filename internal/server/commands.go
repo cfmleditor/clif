@@ -590,6 +590,7 @@ func (s *Server) cmdExportDeps(ctx context.Context, args []protocol.LSPAny) (any
 		},
 		Index:    s.index,
 		Resolver: s.getResolver(),
+		Target:   s.getResolver().ResolveCallTarget,
 	})
 
 	filePath := cfpath.FromURI(docURI)
