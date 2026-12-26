@@ -20,7 +20,10 @@ import (
 type DiscoveryDependencies struct {
 	mu    sync.RWMutex
 	files map[string]bool
-	dirs  map[string]bool
+	// dirs is what each directory held, by pathKey, every time it was listed: a
+	// name one listing had and another had not is left out. Nil for a directory
+	// that could not be listed.
+	dirs map[string]map[string]bool
 }
 
 func (d *DiscoveryDependencies) add(file string) {
@@ -38,6 +41,29 @@ func (d *DiscoveryDependencies) add(file string) {
 	d.files[pathKey(file)] = true
 }
 
+// list records what dir held; entries is nil when it could not be read.
+func (d *DiscoveryDependencies) list(dir string, entries map[string]bool) {
+	if d == nil {
+		return
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.dirs == nil {
+		d.dirs = map[string]map[string]bool{}
+	}
+
+	dir = pathKey(dir)
+	if before, listed := d.dirs[dir]; listed {
+		maps.DeleteFunc(entries, func(name string, _ bool) bool { return !before[name] })
+	}
+
+	d.dirs[dir] = entries
+}
+
+// contains reports whether file was read or probed, or is in a directory that
+// was listed, or below one, and was not there then.
 func (d *DiscoveryDependencies) contains(file string) bool {
 	if d == nil {
 		return false
@@ -46,17 +72,37 @@ func (d *DiscoveryDependencies) contains(file string) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
-	if d.files[pathKey(file)] {
-		return true
-	}
+	key := pathKey(file)
 
+	return d.files[key] || !d.listedLocked(key) && d.belowLocked(key)
+}
+
+// belowLocked reports whether a directory above key was listed. The caller
+// holds d.mu.
+func (d *DiscoveryDependencies) belowLocked(key string) bool {
 	for dir := range d.dirs {
-		if confine.Within(pathKey(file), []string{dir}) {
+		if confine.Within(key, []string{dir}) {
 			return true
 		}
 	}
 
 	return false
+}
+
+func (d *DiscoveryDependencies) listedLocked(key string) bool {
+	return d.dirs[filepath.Dir(key)][filepath.Base(key)]
+}
+
+// listed reports whether file was in its directory each time that was listed.
+func (d *DiscoveryDependencies) listed(file string) bool {
+	if d == nil {
+		return false
+	}
+
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	return d.listedLocked(pathKey(file))
 }
 
 // reads reports whether file was read or probed as a file. A directory listing
@@ -92,17 +138,49 @@ func (f discoveryFS) ReadFileString(path string) (string, error) {
 }
 
 func (f discoveryFS) ReadDir(path string) ([]fs.DirEntry, error) {
-	if d := f.dependencies; d != nil {
-		d.mu.Lock()
-		if d.dirs == nil {
-			d.dirs = map[string]bool{}
-		}
-
-		d.dirs[pathKey(path)] = true
-		d.mu.Unlock()
+	entries, err := f.FS.ReadDir(path)
+	if f.dependencies == nil {
+		return entries, err
 	}
 
-	return f.FS.ReadDir(path)
+	var names map[string]bool
+
+	if err == nil {
+		names = make(map[string]bool, len(entries))
+		for _, e := range entries {
+			names[strings.ToLower(e.Name())] = true
+		}
+	}
+
+	f.dependencies.list(path, names)
+
+	return entries, err
+}
+
+func (f discoveryFS) Walk(root string, fn filepath.WalkFunc) error {
+	if f.dependencies == nil {
+		return f.FS.Walk(root, fn)
+	}
+
+	// A root that is not there is listed too, as one that could not be.
+	held := map[string]map[string]bool{root: nil}
+	err := f.FS.Walk(root, func(path string, info fs.FileInfo, err error) error {
+		if err == nil && info.IsDir() {
+			held[path] = map[string]bool{}
+		}
+
+		if in := held[filepath.Dir(path)]; in != nil && path != root {
+			in[strings.ToLower(filepath.Base(path))] = true
+		}
+
+		return fn(path, info, err)
+	})
+
+	for dir, names := range held {
+		f.dependencies.list(dir, names)
+	}
+
+	return err
 }
 
 func (f discoveryFS) Stat(path string) (fs.FileInfo, error) {
@@ -121,12 +199,22 @@ func TrackDiscoveryFS(sourceFS vfs.FS, d *DiscoveryDependencies) vfs.FS {
 	return discoveryFS{sourceFS, d}
 }
 
-// DiscoveryAffected reports source dependencies and files inside managed roots.
+// DiscoveryAffected reports whether a change to a source file can change what
+// discovery found: one it read or probed, or one added to or removed from a
+// directory it listed or a bean root. Editing a file it only listed changes
+// nothing, and a project such as Masa has every directory listed, where each
+// save, and each page opened, discovered the whole project again.
 func (r *Resolver) DiscoveryAffected(file string) bool {
 	r.configurationOnce.Do(r.recordConfigurationSources)
 
 	if r.Discovery.contains(file) {
 		return true
+	}
+
+	if r.Discovery.listed(file) {
+		_, err := r.fs().Stat(file)
+
+		return err != nil
 	}
 
 	return confine.Within(file, slices.Collect(maps.Values(r.managedBeanPaths())))

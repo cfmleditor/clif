@@ -187,12 +187,15 @@ func (p *diPolicy) transient(file string) bool {
 func (p *diPolicy) indexBeans(r *Resolver) {
 	p.beans = map[string][]string{}
 
+	// Listed as discovery's, so a bean added under a root is noticed.
+	tracked := TrackDiscoveryFS(r.fs(), r.Discovery)
+
 	queue := slices.Clone(p.roots)
 	for dirs := 0; len(queue) > 0 && dirs < maxAppWalkDirs; dirs++ {
 		dir := queue[0]
 		queue = queue[1:]
 
-		entries, err := r.fs().ReadDir(dir)
+		entries, err := tracked.ReadDir(dir)
 		if err != nil {
 			continue
 		}

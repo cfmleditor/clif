@@ -191,6 +191,15 @@ func (s *Server) invalidateSourceFileOnSave(file string) {
 	}
 }
 
+// knownSource reports whether file was there when the workspace was read, or
+// has been reported since. The index holds no template, only components.
+func (s *Server) knownSource(file string) bool {
+	s.resolverMu.Lock()
+	defer s.resolverMu.Unlock()
+
+	return s.inferArgsKnown[file]
+}
+
 func (s *Server) recordCallerFile(file string) {
 	if !cfpath.IsCFMLFile(file) {
 		return

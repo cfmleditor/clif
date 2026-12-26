@@ -8,6 +8,7 @@
 
 ### Performance
 
+- **Opening and saving files in a Masa or Mura project is several times faster.** Every save, and every page opened, looked through the whole project again for its components. That is now done only when a file it depends on changes, or one is added or removed, and before the first file is opened: opening a page took about 125 ms and takes 8 to 20.
 - **"Format Selection" no longer needs gigabytes of memory for a large file.** Finding the changed lines kept a table for every one of them: one selected line of a 10,000-line component took 3.8 GB, enough for the system to end the server. It now takes under 1 MB, and a quarter of the time.
 - **Looking at an unchanged file again is as quick as the first time.** Once a large file had been read a second time, in the editor or over MCP, every lookup in it compared the whole text: a repeat scan of a 12,000-line component took three to four times as long as the first.
 - **Many `isInstanceOf` checks in one function no longer stall a scan.** Every call read the code after each earlier check again: 400 checks took five seconds, and 2,000 over forty. They now take a fifth of a second.
