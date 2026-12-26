@@ -50,10 +50,10 @@ func classifyWord(toks []Token, i int, st *bracketState) wordKind {
 
 		switch next := toks[i+1]; {
 		case next.Kind == TokEquals && !equalsPair(toks, i+1) && f != nil &&
-			(f.kind == rnCall || f.kind == rnStruct || f.kind == rnParams):
-			// `f( x = 1 )` and `{ x = 1 }` name an argument and a key.
+			(f.kind == rnCall || f.kind == rnStruct || f.kind == rnList || f.kind == rnParams):
+			// `f( x = 1 )`, `{ x = 1 }` and `[ x = 1 ]` name an argument and a key.
 			return wordOther
-		case next.Kind == TokColon && f != nil && f.ternary == 0 && (f.kind == rnStruct || f.kind == rnCall):
+		case next.Kind == TokColon && f != nil && f.ternary == 0 && (f.kind == rnStruct || f.kind == rnList || f.kind == rnCall):
 			return wordOther
 		}
 	}
@@ -92,6 +92,8 @@ func (w *renameWalk) declaration(toks []Token, i int, st *bracketState) {
 		return
 	}
 
+	last = declaredWord(toks, i, last)
+
 	// What stands before the name is the declaration's type.
 	for j := i + 1; j < last; j++ {
 		st.types[j] = true
@@ -109,6 +111,22 @@ func (w *renameWalk) declaration(toks []Token, i int, st *bracketState) {
 
 		w.declared = true
 	}
+}
+
+// declaredWord is the token of the variable that the `var` at toks[at] declares,
+// where the last word after it is toks[last]: `var result.data = 1` sets a key
+// of result, and `var local.x = 1` is x.
+func declaredWord(toks []Token, at, last int) int {
+	first := last
+	for first-2 > at && toks[first-1].Kind == TokDot {
+		first -= 2
+	}
+
+	if first < last && strings.EqualFold(toks[first].Value, "local") {
+		return first + 2
+	}
+
+	return first
 }
 
 // forInBinding recognizes `for ( item in expr )` without `var`: it marks

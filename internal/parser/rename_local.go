@@ -386,7 +386,7 @@ func scopeDeclaresOutsideCatch(body string, base int, cb catchBinding, name stri
 				last = j
 			}
 
-			if last >= 0 && strings.EqualFold(toks[last].Value, name) {
+			if last >= 0 && strings.EqualFold(toks[declaredWord(toks, i, last)].Value, name) {
 				return true
 			}
 		}

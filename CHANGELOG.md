@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **Renaming a variable renames it in every place, and only there.** `var result.data = 1` kept the old name, as it was read as declaring `data`. The label in `throw( message = message )` and the key in `[ name = name ]` were renamed along with the variable. A variable set by `{ x, y } = value` is refused, since its name is also the key that is read.
 - **Renaming a method renames it where it is passed as a value.** `arrayMap( rows, save )` and `arrayEach( rows, svc.save )` kept the old name, and nothing said so.
 - **A function passed as a value counts as used**, and so does one called by a key, `svc[ "save" ]()`: "find references", the usage counts, the call hierarchy and `clif refs` left them out. A variable or a struct's key of the same name is not counted.
 - **A method called on a value in parentheses is no longer reported as an undefined function.** `( new Mailer() ).send()` was read as a call of the page's own `send()`. It is followed to `Mailer`.
