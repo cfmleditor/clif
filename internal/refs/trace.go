@@ -9,7 +9,6 @@ import (
 
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/graph"
-	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -170,7 +169,7 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 	var matched []string
 
 	for _, name := range uniqueNames {
-		if lex.IndexFold(content, name) >= 0 {
+		if mayCall(content, name) {
 			matched = append(matched, name)
 		}
 	}
@@ -180,12 +179,11 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 	}
 
 	m := newMatcher(baseOpts.Resolver, f, content, matched)
-	pr := m.pr
 
 	var out []Entry
 
-	for j := range pr.Calls {
-		call := &pr.Calls[j]
+	for j := range m.calls {
+		call := &m.calls[j]
 		for _, fr := range byName[strings.ToLower(call.FuncName)] {
 			hopOpts := *baseOpts
 			hopOpts.FuncName = fr.name
@@ -196,7 +194,7 @@ func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[
 				continue
 			}
 
-			e := callEntry(call, pr, f, resolved, &hopOpts)
+			e := m.entry(call, resolved, &hopOpts)
 			e.Depth = fr.depth
 			e.Via = fr.name
 			e.ViaFile = fr.file

@@ -51,6 +51,10 @@ type Entry struct {
 	// Shared is set on a call that is as well a call of another component's
 	// function: its receiver is given either. Renaming it breaks the other.
 	Shared bool `json:"-"`
+
+	// ByName is set on a call that names the function in a string or an
+	// attribute: <cfinvoke method="save">, invoke( o, "save" ).
+	ByName bool `json:"-"`
 }
 
 // Options configures what to search for.
@@ -257,7 +261,7 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 	var matched []string
 
 	for _, t := range targets {
-		if lex.IndexFold(content, t) >= 0 {
+		if mayCall(content, t) {
 			matched = append(matched, t)
 		}
 	}
@@ -267,21 +271,21 @@ func findManyInFile(fsys vfs.FS, f string, targets []string, sourceFile string, 
 	}
 
 	m := newMatcher(r, f, content, matched)
-	if len(m.pr.Calls) == 0 {
+	if len(m.calls) == 0 {
 		return nil
 	}
 
 	out := make(map[string][]Entry)
 
-	for j := range m.pr.Calls {
-		call := &m.pr.Calls[j]
+	for j := range m.calls {
+		call := &m.calls[j]
 		key := strings.ToLower(call.FuncName)
 
 		// Per function: the related files are those of the name called.
 		opts := &Options{SourceFile: sourceFile, AlsoSources: also[key], Resolver: r}
 
 		if resolved, ok := m.match(call, opts); ok {
-			out[key] = append(out[key], callEntry(call, m.pr, f, resolved, opts))
+			out[key] = append(out[key], m.entry(call, resolved, opts))
 		}
 	}
 
@@ -370,14 +374,18 @@ func findInFile(fsys vfs.FS, f string, opts *Options) []Entry {
 		return entries
 	}
 
+	if !mayCall(content, funcTarget) {
+		return entries
+	}
+
 	// Function call matching (from parsed call sites — includes all scopes)
 	m := newMatcher(opts.Resolver, f, content, []string{opts.FuncName})
 
-	for j := range m.pr.Calls {
-		call := &m.pr.Calls[j]
+	for j := range m.calls {
+		call := &m.calls[j]
 
 		if resolved, ok := m.match(call, opts); ok {
-			e := callEntry(call, m.pr, f, resolved, opts)
+			e := m.entry(call, resolved, opts)
 			e.Shared = m.shared(call, opts)
 			entries = append(entries, e)
 		}
@@ -487,6 +495,14 @@ func (o *Options) componentCalls(component, funcName, dir string) bool {
 	}
 
 	return false
+}
+
+// entry is callEntry for a call of m's file.
+func (m *matcher) entry(call *parser.CallSite, resolved bool, opts *Options) Entry {
+	e := callEntry(call, m.pr, m.file, resolved, opts)
+	e.ByName = m.byName[call.StartByte] && call.HasSpan
+
+	return e
 }
 
 // callEntry is the report entry for a matched call.

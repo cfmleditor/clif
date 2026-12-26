@@ -22,6 +22,11 @@ type matcher struct {
 	names    []string
 	pr       *parser.ParseResult
 
+	// calls are the calls of names: the parse's, and those by name, whose
+	// places byName holds.
+	calls  []parser.CallSite
+	byName map[uint32]bool
+
 	// named holds the calls of the file typed by the configured resolvers
 	// alone, by where they stand. It is parsed when a call first needs it.
 	named     map[uint32]*parser.CallSite
@@ -39,7 +44,11 @@ func newMatcher(r *resolve.Resolver, file, content string, names []string) *matc
 	spec := resolve.BatchSpec()
 	spec.FindCalls = names
 
-	return &matcher{resolver: r, file: file, content: content, names: names, pr: r.ParseFile(file, content, spec)}
+	m := &matcher{resolver: r, file: file, content: content, names: names, pr: r.ParseFile(file, content, spec)}
+	m.calls = m.pr.Calls
+	m.addCallsByName()
+
+	return m
 }
 
 // match reports whether call is a reference to the function opts searches for
