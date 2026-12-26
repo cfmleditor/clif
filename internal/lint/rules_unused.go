@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -31,6 +32,9 @@ type localDecl struct {
 }
 
 type unusedFuncAnalysis struct {
+	// queriesQueries is set in a function that runs a query of queries.
+	queriesQueries bool
+
 	funcName    string
 	params      []localDecl
 	locals      []localDecl
@@ -115,37 +119,47 @@ func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) 
 		return a
 	}
 
-	// 2. Collect tag attributes that reference or bind local/arg names.
-	scanTagsForUnused(body, sp.Body, a)
+	code := codeOf(sp, body, sp.Body)
 
-	// 3. Scan script regions (or <cfset>/<cfif>/<cfelseif>/<cfreturn> in tag functions).
-	if sp.Params >= 0 {
-		scanScriptForUnused(body, sp.Body, a)
-	} else {
-		for _, r := range regionsAt(body, sp.Body) {
+	if a.queriesQueries = queriesQueries(body); a.queriesQueries {
+		useQueriedInTags(body, code.tags, a)
+
+		for _, r := range code.regions {
 			if r.Kind == parser.RegionScript {
-				scanScriptForUnused(r.Text, r.Offset, a)
-			} else {
-				forEachMarkupPart(r.Text, func(part string, _ int) {
-					scanHashInterpolationsForUnused(part, a)
-				})
+				from := r.Offset - sp.Body
+				for _, q := range parser.ScriptQueries(body[from : from+len(r.Text)]) {
+					useQueried(body[from+q.Start:from+q.End], a)
+				}
 			}
 		}
+	}
 
-		for _, tag := range parser.CFTags(body, "cfset", "cfif", "cfelseif", "cfreturn") {
-			if tag.Close {
-				continue
-			}
+	// 2. Collect tag attributes that reference or bind local/arg names.
+	scanTagsForUnused(code.tags, sp.Body, a)
 
-			txt := tag.Text()
-			if len(txt) <= len(tag.Name)+2 {
-				continue
-			}
-
-			innerStart := len(tag.Name) + 1
-			inner := txt[innerStart : len(txt)-1]
-			scanScriptForUnused(inner, sp.Body+tag.Start+innerStart, a)
+	// 3. Scan the script, the markup and the expression tags.
+	for _, r := range code.regions {
+		if r.Kind == parser.RegionScript {
+			scanScriptForUnused(r.Text, r.Offset, a)
+		} else {
+			forEachMarkupPart(r.Text, func(part string, _ int) {
+				scanHashInterpolationsForUnused(part, a)
+			})
 		}
+	}
+
+	for _, tag := range parser.CFTags(code.tags, "cfset", "cfif", "cfelseif", "cfreturn") {
+		if tag.Close {
+			continue
+		}
+
+		txt := tag.Text()
+		if len(txt) <= len(tag.Name)+2 {
+			continue
+		}
+
+		innerStart := len(tag.Name) + 1
+		scanScriptForUnused(txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, a)
 	}
 
 	return a
@@ -253,6 +267,52 @@ func scanTagsForUnused(body string, baseOffset int, a *unusedFuncAnalysis) {
 	}
 }
 
+// useQueriedInTags is useQueried for the SQL of each <cfquery> in tags, body
+// with what holds no tag blanked.
+func useQueriedInTags(body, tags string, a *unusedFuncAnalysis) {
+	from := -1
+
+	for _, tag := range parser.CFTags(tags, "cfquery") {
+		if !tag.Close {
+			from = tag.End
+		} else if from >= 0 {
+			useQueried(body[from:tag.Start], a)
+
+			from = -1
+		}
+	}
+}
+
+// useQueried marks as used the names sql reads from, after a FROM or a JOIN: in
+// a query of queries they are variables (`select a from rows, other`).
+func useQueried(sql string, a *unusedFuncAnalysis) {
+	tables := false
+
+	for i := 0; i < len(sql); {
+		if !lex.IsWord(sql[i]) {
+			i++
+
+			continue
+		}
+
+		start := i
+		for i < len(sql) && lex.IsWord(sql[i]) {
+			i++
+		}
+
+		switch low := strings.ToLower(sql[start:i]); low {
+		case "from", "join":
+			tables = true
+		case "select", "where", "on", "group", "order", "having", "union":
+			tables = false
+		default:
+			if tables {
+				a.used[low] = true
+			}
+		}
+	}
+}
+
 func scanScriptForUnused(text string, baseOffset int, a *unusedFuncAnalysis) {
 	toks := a.tokens.of(text)
 
@@ -267,6 +327,10 @@ func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnaly
 
 		// Scan `#...#` interpolations inside string literals.
 		if tok.Kind == parser.TokString {
+			if a.queriesQueries {
+				useQueried(tok.Value, a)
+			}
+
 			scanHashInterpolationsForUnused(unquoteCFMLString(tok.Value), a)
 
 			continue

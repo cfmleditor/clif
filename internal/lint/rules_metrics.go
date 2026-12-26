@@ -189,7 +189,7 @@ func checkFunctionTooComplex(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		c := computeFunctionComplexity(body, sp.Params >= 0)
+		c := computeFunctionComplexity(codeOf(sp, body, 0))
 		if c > maxComplexity {
 			out = append(out, issueInFunc(fc, sp.Start, fmt.Sprintf("Function %s is too complex (%d). Consider breaking it down.", sp.Name, c), "", sp.Name))
 		}
@@ -198,7 +198,7 @@ func checkFunctionTooComplex(fc *FileContext) []report.Issue {
 	return out
 }
 
-func computeFunctionComplexity(body string, isScript bool) int {
+func computeFunctionComplexity(code bodyCode) int {
 	complexity := 1
 
 	countScript := func(text string) {
@@ -225,19 +225,13 @@ func computeFunctionComplexity(body string, isScript bool) int {
 		}
 	}
 
-	if isScript {
-		countScript(body)
-
-		return complexity
-	}
-
-	for _, r := range regionsAt(body, 0) {
+	for _, r := range code.regions {
 		if r.Kind == parser.RegionScript {
 			countScript(r.Text)
 		}
 	}
 
-	for _, tag := range parser.CFTags(body, "cfif", "cfelseif", "cfcase", "cfloop", "cfcatch") {
+	for _, tag := range parser.CFTags(code.tags, "cfif", "cfelseif", "cfcase", "cfloop", "cfcatch") {
 		if !tag.Close {
 			complexity++
 		}
@@ -280,28 +274,26 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 		}
 
 		counts := map[string]int{}
-		if sp.Params >= 0 {
-			out = append(out, scanLiteralsText(fc, body, sp.Body, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
-		} else {
-			for _, r := range regionsAt(body, sp.Body) {
-				if r.Kind == parser.RegionScript {
-					out = append(out, scanLiteralsText(fc, r.Text, r.Offset, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
-				}
+		code := codeOf(sp, body, sp.Body)
+
+		for _, r := range code.regions {
+			if r.Kind == parser.RegionScript {
+				out = append(out, scanLiteralsText(fc, r.Text, r.Offset, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
+			}
+		}
+
+		for _, tag := range parser.CFTags(code.tags, "cfset", "cfif", "cfelseif", "cfreturn") {
+			if tag.Close {
+				continue
 			}
 
-			for _, tag := range parser.CFTags(body, "cfset", "cfif", "cfelseif", "cfreturn") {
-				if tag.Close {
-					continue
-				}
-
-				txt := tag.Text()
-				if len(txt) <= len(tag.Name)+2 {
-					continue
-				}
-
-				innerStart := len(tag.Name) + 1
-				out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
+			txt := tag.Text()
+			if len(txt) <= len(tag.Name)+2 {
+				continue
 			}
+
+			innerStart := len(tag.Name) + 1
+			out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
 		}
 	}
 
@@ -480,28 +472,26 @@ func checkStructArrayNotation(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		if sp.Params >= 0 {
-			out = append(out, scanStructDotAssign(fc, body, sp.Body, sp.Name, nil)...)
-		} else {
-			for _, r := range regionsAt(body, sp.Body) {
-				if r.Kind == parser.RegionScript {
-					out = append(out, scanStructDotAssign(fc, r.Text, r.Offset, sp.Name, nil)...)
-				}
+		code := codeOf(sp, body, sp.Body)
+
+		for _, r := range code.regions {
+			if r.Kind == parser.RegionScript {
+				out = append(out, scanStructDotAssign(fc, r.Text, r.Offset, sp.Name, nil)...)
+			}
+		}
+
+		for _, tag := range parser.CFTags(code.tags, "cfset") {
+			if tag.Close {
+				continue
 			}
 
-			for _, tag := range parser.CFTags(body, "cfset") {
-				if tag.Close {
-					continue
-				}
-
-				txt := tag.Text()
-				if len(txt) <= len(tag.Name)+2 {
-					continue
-				}
-
-				innerStart := len(tag.Name) + 1
-				out = append(out, scanStructDotAssign(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, sp.Name, nil)...)
+			txt := tag.Text()
+			if len(txt) <= len(tag.Name)+2 {
+				continue
 			}
+
+			innerStart := len(tag.Name) + 1
+			out = append(out, scanStructDotAssign(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, sp.Name, nil)...)
 		}
 	}
 

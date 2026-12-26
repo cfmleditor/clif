@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- **A variable that only a query of queries reads is no longer reported as unused.** `UNUSED_LOCAL_VARIABLE` and `UNUSED_METHOD_ARGUMENT` read the `FROM` and `JOIN` of a query with `dbtype="query"`, in a `<cfquery>`, a `query { … }` or a string of SQL.
+- **Lint reads a script function's tag islands (tags between ```` ``` ```` lines) as tags.** The rules about variables, literals and complexity took their text, HTML and SQL for script: `IMPLICIT_SCOPE` reported each word of a query, a variable read in a `<cfif>` counted as unused, and one set without `var` was missed.
+- **The SQL rules read a script `query { … }`.** An unescaped `#variable#` in one is now reported (`CFQUERYPARAM_REQ`), as are `SELECT *`, comments and semicolons. Such a query is also recognised after a comment and with `params=[ { … } ]`, by lint and by the parser.
 - **Folding covers what it should.** An `else` without braces was folded on to the next block, often in the next function, and VS Code drops folds that overlap. A component or tag that begins on a comment's last line (`---><cfcomponent>`) could not be folded either.
 - **Editing a tag's name no longer renames the wrong closing tag.** Where a `<div>` is opened in a `<cfif>` branch and closed after it, linked editing paired the tag around it with the wrong `</div>`. Tags that cannot be paired for certain are left alone.
 - **"Add `var` declaration" goes before the variable the finding names**, not before the first name on the line, which could be an argument. "Suppress … with ignore comment" keeps a file's CRLF line endings.

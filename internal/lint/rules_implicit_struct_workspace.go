@@ -155,7 +155,7 @@ func collectTemplateInitVars(fc *FileContext) map[string]bool {
 	text := fc.Text()
 	collectTagInitVars(text, out)
 
-	pieces := tagFuncPieces(text)
+	pieces := codePieces(bodyCode{regions: regionsAt(text, 0), tags: text})
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript && !strings.Contains(r.Text, "<cf") {

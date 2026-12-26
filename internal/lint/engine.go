@@ -167,6 +167,7 @@ type FileContext struct {
 
 	regionsOnce sync.Once
 	regions     []parser.Region
+	queries     []parser.ScriptQuery // see scriptQueries
 
 	parseOnce sync.Once
 	parsed    *parser.ParseResult
