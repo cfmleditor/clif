@@ -427,6 +427,10 @@ func serveUntil(ctx context.Context, serve func() error) error {
 // wireMCPDaemon wraps live MCP hooks to query the running daemon's shared
 // index first, falling back to the local workspace hooks only when the daemon
 // transport itself fails (never on normal tool or path-confinement errors).
+//
+// explore is the other way round: the session knows functions by name but no
+// component or reference, so it is asked only for what no file on disk has, a
+// function not saved yet or a name like the one asked for.
 func wireMCPDaemon(srv *mcp.Server, dc *mcpDaemonClient) {
 	if srv.Explain != nil {
 		fallback := srv.Explain
@@ -453,16 +457,38 @@ func wireMCPDaemon(srv *mcp.Server, dc *mcpDaemonClient) {
 	}
 
 	if srv.LiveExplore != nil {
-		fallback := srv.LiveExplore
+		onDisk := srv.LiveExplore
 		srv.LiveExplore = func(query string, includeSource bool) (any, error) {
-			out, err := dc.LiveExplore(query, includeSource)
-			if err == nil || !dc.isTransportFailure(err) {
+			out, err := onDisk(query, includeSource)
+			if err == nil && !foundNothing(out) {
+				return out, nil
+			}
+
+			live, derr := dc.LiveExplore(query, includeSource)
+			if derr != nil || foundNothing(live) {
 				return out, err
 			}
 
-			return fallback(query, includeSource)
+			return live, nil
 		}
 	}
+}
+
+// foundNothing reports whether an explore answer names no file, component,
+// function or call.
+func foundNothing(answer any) bool {
+	m, ok := answer.(map[string]any)
+	if !ok || m["outline"] != nil || m["components"] != nil || m["similar"] != nil {
+		return false
+	}
+
+	if refs, ok := m["references"].(map[string]any); ok && refs["total"] != 0 {
+		return false
+	}
+
+	defs, _ := m["definitions"].([]map[string]any)
+
+	return len(defs) == 0
 }
 
 func mcpConfigSummary(root string) (any, error) {

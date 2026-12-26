@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- **MCP `explore` finds components with `--daemon` too.** Connected to a running editor session it found no component by name or dotted path, left out references, and could list similar names in place of the function asked for. It now answers from the files either way, and asks the session only for what they do not have.
+- **MCP `explore` and `get_type_hierarchy` name only files that exist.** They could give a path inside clif's bundled framework and Java definitions, which cannot be opened. `explore` also lists definitions in file order and says how many there are when it shows only some.
 - **`clif mcp --watch` rebuilds the map as it was built.** The first edit rebuilt it with default options, so a map made with `--entry` or `--utility` lost its marks, one made with `--builtins` or `--unresolved` lost edges, and one of several folders kept only the first. It also misses no change now: it watches `workspacePaths` folders outside the root, and catches up when it starts on files changed since the map was built. Rebuild an older map once with `clif graph --db` for this.
 - **A `.clif.json` with a comment or a trailing comma says so.** The error was the JSON parser's own, "looking for beginning of object key string".
 - **The README and `clif mcp --help` describe what clif does now.** They named `clif cflint`, its old report file and a CFLint process that lint no longer starts by default, and the README left out eight of the MCP server's tools. The pre-commit hook has a new id, `clif-lint`; `clif-cflint` still works.

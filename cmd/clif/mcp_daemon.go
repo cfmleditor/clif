@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/jsonrpc2"
 	"go.lsp.dev/protocol"
@@ -236,37 +236,16 @@ func (c *mcpDaemonClient) isTransportFailure(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
 
+// LiveExplore answers with the functions the running session has that match
+// query: the ones of that name, and as "similar" the names like it.
 func (c *mcpDaemonClient) LiveExplore(query string, includeSource bool) (any, error) {
-	// Handle file-path queries directly (matching mcpLiveExplore).
 	candidate := query
 	if !filepath.IsAbs(candidate) {
 		candidate = filepath.Join(c.root, filepath.FromSlash(candidate))
 	}
 
-	// Before anything asks whether it exists, as mcpLiveExplore does.
 	if err := withinRoot(query, candidate, confine.Roots(c.root)); err != nil {
 		return nil, err
-	}
-
-	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		outline, oerr := mcpOutline(c.root, candidate)
-		if oerr != nil {
-			return nil, oerr
-		}
-
-		out := map[string]any{
-			"query":   query,
-			"mode":    "daemon-file",
-			"outline": outline,
-		}
-
-		if includeSource {
-			if src, serr := mcpReadSnippet(c.root, candidate, 0, 100); serr == nil {
-				out["source"] = src
-			}
-		}
-
-		return out, nil
 	}
 
 	syms, err := c.WorkspaceSymbols(query)
@@ -275,13 +254,20 @@ func (c *mcpDaemonClient) LiveExplore(query string, includeSource bool) (any, er
 	}
 
 	defs := make([]map[string]any, 0, min(len(syms), 5))
+	similar := make([]map[string]any, 0, min(len(syms), 5))
 
 	for i := range syms {
-		if len(defs) >= 5 {
-			break
+		sym := &syms[i]
+
+		list := &similar
+		if strings.EqualFold(sym.Name, query) {
+			list = &defs
 		}
 
-		sym := &syms[i]
+		if len(*list) >= 5 || frameworkapi.IsStubURI(string(sym.Location.URI)) {
+			continue
+		}
+
 		defPath := cfpath.FromURI(string(sym.Location.URI))
 		line := int(sym.Location.Range.Start.Line) + 1
 
@@ -291,19 +277,24 @@ func (c *mcpDaemonClient) LiveExplore(query string, includeSource bool) (any, er
 			"line": line,
 		}
 
-		if includeSource {
+		if includeSource && list == &defs {
 			if src, serr := mcpReadSnippet(c.root, defPath, line, 60); serr == nil {
 				entry["source"] = src
 			}
 		}
 
-		defs = append(defs, entry)
+		*list = append(*list, entry)
 	}
 
-	return map[string]any{
+	out := map[string]any{
 		"query":       query,
 		"mode":        "daemon-symbol",
 		"definitions": defs,
-		"total":       len(syms),
-	}, nil
+	}
+
+	if len(similar) > 0 {
+		out["similar"] = similar
+	}
+
+	return out, nil
 }

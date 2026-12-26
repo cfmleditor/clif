@@ -402,3 +402,33 @@ func TestMCPLookupDocsRefusesAnUnknownKind(t *testing.T) {
 		t.Error("an unknown kind answered as though nothing matched")
 	}
 }
+
+// clif's bundled framework API is indexed under a path no file has.
+func TestMCPNamesNoBundledFile(t *testing.T) {
+	root := t.TempDir()
+
+	writeTestFile(t, filepath.Join(root, ".clif.json"), `{"workspaceName": "w", "frameworks": ["testbox"]}`)
+	writeTestFile(t, filepath.Join(root, "tests", "Spec.cfc"), "component extends=\"testbox.system.BaseSpec\" {\n\tfunction run() { expect( 1 ).toBe( 1 ); }\n}\n")
+
+	ws := newMCPWorkspace(root)
+
+	for _, query := range []string{"expect", "testbox.system.BaseSpec"} {
+		res, err := mcpLiveExplore(ws, root, query, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if m := mustMap(t, res); strings.Contains(fmt.Sprint(m["definitions"], m["components"], m["outline"]), "__cfmleditor") {
+			t.Errorf("explore %s names a file that is not there: %v", query, m)
+		}
+	}
+
+	res, err := mcpTypeHierarchy(ws, root, filepath.Join(root, "tests", "Spec.cfc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := fmt.Sprint(mustMap(t, res)["supertypes"]); !strings.Contains(got, "BaseSpec") || strings.Contains(got, "__cfmleditor") {
+		t.Errorf("supertypes = %s, want BaseSpec and no made-up file", got)
+	}
+}

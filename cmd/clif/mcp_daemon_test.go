@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/codemap/mcp"
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/index"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -103,14 +105,27 @@ func TestMCPDaemonClientSharesLiveIndex(t *testing.T) {
 		t.Errorf("expected source snippet containing calculateTotal, got %q", src)
 	}
 
-	// LiveExplore by file path should return mode=daemon-file + outline + source.
-	fileRes, err := client.LiveExplore("OrderService.cfc", true)
-	if err != nil {
-		t.Fatalf("LiveExplore(file): %v", err)
-	}
+	// The session is asked only for what the files do not say.
+	srv := &mcp.Server{LiveExplore: func(query string, source bool) (any, error) {
+		return mcpLiveExplore(newMCPWorkspace(root), root, query, source)
+	}}
+	wireMCPDaemon(srv, client)
 
-	if fm := mustMap(t, fileRes); fm["mode"] != "daemon-file" {
-		t.Errorf("file mode = %v, want daemon-file", fm["mode"])
+	for query, want := range map[string][2]string{
+		"OrderService":     {"live-file", "OrderService.cfc"},
+		"OrderService.cfc": {"live-file", "OrderService.cfc"},
+		"calculateTotal":   {"live-symbol", "calculateTotal"},
+		"calculateTo":      {"daemon-symbol", "similar"},
+		"noSuchName":       {"live-symbol", "noSuchName"},
+	} {
+		res, err := srv.LiveExplore(query, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if m := mustMap(t, res); m["mode"] != want[0] || !strings.Contains(fmt.Sprint(m), want[1]) {
+			t.Errorf("explore %s = %v, want %v", query, m, want)
+		}
 	}
 
 	cancel()
