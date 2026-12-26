@@ -14,6 +14,9 @@
 
 ### Fixed
 
+- **Formatting keeps text together with the expressions beside it in every tag.** In the body of a `<cfloop>`, `<cftry>`, `<cftransaction>` or custom tag, `#base#/#slug#` was split over two lines, without indentation, so a URL, a CSV row or JSON written there gained a space. `<cfif>` and `<cfoutput>` did not do this.
+- **An expression by itself on several lines keeps its lines.** The arguments of a long `#render( … )#` in an element or a `<cfif>` were filled like prose.
+- **With `selfCloseTags` off, a tag after `<br>` or `<input>` goes on its own line.** In a CF tag it was joined to it, and a second format moved it again.
 - **Formatting leaves a template of plain text alone.** A robots.txt, settings, JSON or CSS kept in a `.cfm` had its lines joined into paragraphs, and strings broken over lines, with the default settings. A template in which no line begins with a tag is now returned as it is.
 - **With `queryFormat`, nothing is joined to a `--` comment in a query.** The column or condition on the next line became part of the comment, changing the query. A comment between a column and its value is kept, `queryCommaPosition: "after"` no longer moves or loses the commas after a `<cfqueryparam>` or in a `<cfif>`, and formatting a query twice gives the same result.
 - **Formatting keeps a script tag and its body together.** A `;` could be written between `cfloop( … )` and a `{` on the next line, most often with a comment between them, ending the loop before its body. A body after `cfloop( … ) // comment` keeps its indentation.

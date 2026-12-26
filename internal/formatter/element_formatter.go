@@ -118,6 +118,28 @@ func (f *Formatter) formatElement(n *sitter.Node) {
 	}
 }
 
+// withVoidContent is nodes with the content of each void element put after it.
+// Inside a CF tag the grammar gives an unclosed <br> what comes after it as
+// content; a void element has none.
+func (f *Formatter) withVoidContent(nodes []*sitter.Node) []*sitter.Node {
+	out := make([]*sitter.Node, 0, len(nodes))
+
+	for _, n := range nodes {
+		if start := n.Child(0); n.Kind() == "element" && n.ChildCount() > 1 && start.Kind() == "start_tag" && f.isVoidElement(start) {
+			rest := make([]*sitter.Node, 0, n.ChildCount()-1)
+			for i := uint(1); i < n.ChildCount(); i++ {
+				rest = append(rest, n.Child(i))
+			}
+
+			out = append(append(out, start), f.withVoidContent(rest)...)
+		} else {
+			out = append(out, n)
+		}
+	}
+
+	return out
+}
+
 // isTightElement reports whether an element's content is written flush against
 // both of its tags in the source — no whitespace after the start tag's ">" and
 // none before the end tag's "<", as in <div class="x">Sorry</div>. Such an
@@ -247,13 +269,42 @@ func (f *Formatter) formatInlineRun(nodes []*sitter.Node) {
 		return
 	}
 
+	// An expression by itself on several lines is laid out as one. As text its
+	// arguments were filled like prose.
+	if hash := f.loneExpression(nodes); hash != nil && strings.Contains(trimmed, "\n") {
+		f.writeIndent()
+		f.formatHashExpression(hash)
+		f.nl()
+
+		return
+	}
+
 	f.writeText(trimmed)
+}
+
+// loneExpression is the #...# that is all there is in nodes, or nil.
+func (f *Formatter) loneExpression(nodes []*sitter.Node) *sitter.Node {
+	var hash *sitter.Node
+
+	for _, n := range nodes {
+		switch {
+		case trimSpace(f.text(n)) == "":
+		case hash != nil || n.Kind() != "hash_expression":
+			return nil
+		default:
+			hash = n
+		}
+	}
+
+	return hash
 }
 
 // formatBodyRuns processes body nodes by grouping consecutive inline nodes
 // (html_text, hash_expression) that should stay together, emitting each
 // group on one line while delegating block-level nodes to formatNode.
 func (f *Formatter) formatBodyRuns(nodes []*sitter.Node) {
+	nodes = f.withVoidContent(nodes)
+
 	for i := 0; i < len(nodes); {
 		c := nodes[i]
 		if f.isInlineNode(c) {
