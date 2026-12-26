@@ -208,7 +208,8 @@ func (s *Server) funcScopeAt(docURI uri.URI, line int) (parser.FuncScope, *parse
 	return scope, pr
 }
 
-// localVarItems is the variables the function around line declares. They are
+// localVarItems is the variables the function around line declares, but those
+// of its callbacks that line is not in. They are
 // read from the parse, which follows every edit and reads one function again:
 // kept in the cache instead, and put there a while after an edit in the
 // function, they were missing until it had been edited.
@@ -220,10 +221,19 @@ func (s *Server) localVarItems(docURI uri.URI, line int) []protocol.CompletionIt
 		return nil
 	}
 
-	vars := pr.FuncVars(scope.Start, scope.End)
+	vars := pr.VisibleFuncVars(scope, line)
 	items := make([]protocol.CompletionItem, 0, len(vars))
+	seen := make(map[string]bool, len(vars))
 
 	for _, v := range vars {
+		// CFML's names have no case: `logBox` and `logbox` are one.
+		low := strings.ToLower(v)
+		if seen[low] {
+			continue
+		}
+
+		seen[low] = true
+
 		items = append(items, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
 	}
 

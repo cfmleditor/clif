@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- **Completion works in script after a `<`.** Once a script file held a comparison such as `i <= total` or `a < b`, the rest of it, up to the next `>`, was taken for a tag: completion offered nothing, or attribute values, and not the function's variables. Typing `<` or `>` in script no longer lists tags.
+- **Completion leaves out the variables of other callbacks.** A function was offered every name declared in it, those that only a callback elsewhere in it has included; and `logBox` and `logbox` as two.
 - **Calling a variable that holds a function no longer leads to a function elsewhere.** For `callback( 1 )` on an argument, or `logIt( x )` on a local closure, go to definition opened, and hover and signature help described, any function of that name in the workspace. Go to definition now goes to the variable.
 - **A variable passed as `component=handler` or `contentType=kind` is a variable.** It was read as a component's path: "find references" found nothing, and go to definition could open a component of that name.
 - **A callback with an attribute before its body is read.** What `function( row ) localmode=true { … }` declares was left out.

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // TextBeforeCursor returns all content from the start of the document up to the cursor position.
@@ -42,12 +44,31 @@ func PositionAt(content string, offset int) (line, char int) {
 	return line, offset - lastNL - 1
 }
 
+// lastTagOpen is the last `<` of text that may open a tag, or -1: one that a
+// name follows, or nothing yet. That of `a < b`, `a <= b` and `a <5` compares.
+func lastTagOpen(text string) int {
+	for end := len(text); end > 0; {
+		i := strings.LastIndexByte(text[:end], '<')
+		if i < 0 {
+			return -1
+		}
+
+		if i+1 == len(text) || lex.IsASCIILetter(text[i+1]) || text[i+1] == '_' || text[i+1] == '/' || text[i+1] == '!' {
+			return i
+		}
+
+		end = i
+	}
+
+	return -1
+}
+
 // FindCurrentAttr returns the attribute name the cursor is currently inside
 // (i.e., after name="...|...) within an open tag.
 func FindCurrentAttr(content string, line, char int) string {
 	textBefore := TextBeforeCursor(content, line, char)
 
-	lastOpen := strings.LastIndex(textBefore, "<")
+	lastOpen := lastTagOpen(textBefore)
 	if lastOpen == -1 {
 		return ""
 	}
@@ -82,7 +103,7 @@ func FindCurrentAttr(content string, line, char int) string {
 func IsTypingTagName(content string, line, char int) bool {
 	textBefore := TextBeforeCursor(content, line, char)
 
-	lastOpen := strings.LastIndex(textBefore, "<")
+	lastOpen := lastTagOpen(textBefore)
 	if lastOpen == -1 {
 		return false
 	}
@@ -299,7 +320,7 @@ func IsInsideHashExpr(content string, line, char int) bool {
 func IsInsideAttrValue(content string, line, char int) bool {
 	textBefore := TextBeforeCursor(content, line, char)
 
-	lastOpen := strings.LastIndex(textBefore, "<")
+	lastOpen := lastTagOpen(textBefore)
 	if lastOpen == -1 {
 		return false
 	}
@@ -329,7 +350,7 @@ func IsInsideAttrValue(content string, line, char int) bool {
 func FindEnclosingTag(content string, line, char int) string {
 	textBefore := TextBeforeCursor(content, line, char)
 
-	lastOpen := strings.LastIndex(textBefore, "<")
+	lastOpen := lastTagOpen(textBefore)
 	if lastOpen == -1 {
 		return ""
 	}
