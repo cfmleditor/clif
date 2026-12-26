@@ -14,7 +14,8 @@ const (
 	rnBlock                       // { of a statement block
 	rnStruct                      // { of a struct literal: `{ x = 1 }` names a key
 	rnFunc                        // { of a nested function's body
-	rnIndex                       // [
+	rnIndex                       // [ of an index
+	rnList                        // [ of an array, or of an ordered struct: `[ x = 1 ]` names a key
 )
 
 type rnFrame struct {
@@ -133,14 +134,20 @@ func (b *bracketState) open(toks []Token, i int, hash bool) {
 			kind, b.pendFunc = rnParams, false
 		case i > 0 && (prev.Kind == TokRParen || prev.Kind == TokRBracket):
 			kind = rnCall
-		case i > 0 && prev.Kind == TokIdent && !notCalls[strings.ToLower(prev.Value)]:
+		case i > 0 && prev.Kind == TokIdent && (!notCalls[strings.ToLower(prev.Value)] || strings.EqualFold(prev.Value, "throw")):
+			// `throw( message = message )` names its arguments as a call does.
 			kind = rnCall
 		default:
 		}
 
 		b.stack = append(b.stack, rnFrame{kind: kind})
 	case TokLBracket:
-		b.stack = append(b.stack, rnFrame{kind: rnIndex})
+		kind := rnList
+		if i > 0 && (prev.Kind == TokRParen || prev.Kind == TokRBracket || prev.Kind == TokIdent && !hardReserved[strings.ToLower(prev.Value)]) {
+			kind = rnIndex
+		}
+
+		b.stack = append(b.stack, rnFrame{kind: kind})
 	case TokLBrace:
 		kind := rnBlock
 
@@ -170,7 +177,7 @@ func (b *bracketState) shut(kind TokenKind) {
 	switch {
 	case kind == TokRParen && (f.kind == rnGroup || f.kind == rnCall || f.kind == rnParams):
 		b.pendBrace = b.pendBrace || f.kind == rnParams
-	case kind == TokRBracket && f.kind == rnIndex:
+	case kind == TokRBracket && (f.kind == rnIndex || f.kind == rnList):
 	case kind == TokRBrace && (f.kind == rnBlock || f.kind == rnStruct || f.kind == rnFunc):
 		if f.kind == rnFunc {
 			b.fnDepth--
@@ -340,7 +347,7 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 	// `{ x }` is the shorthand of `{ x: x }`: the key is the name, which a
 	// rename would change.
 	if strings.EqualFold(t.Value, w.name) && (prev.Kind == TokLBrace || prev.Kind == TokComma) && (next.Kind == TokRBrace || next.Kind == TokComma) {
-		if f := st.top(); f != nil && f.kind == rnStruct {
+		if f := st.top(); f != nil && f.kind == rnStruct || destructures(toks, i) {
 			w.fail("'" + w.name + "' stands alone in a struct, where it is the key as well")
 
 			return
@@ -378,6 +385,22 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 	if strings.EqualFold(t.Value, w.name) {
 		w.occurrence(toks, i, st, base)
 	}
+}
+
+// destructures reports whether the name toks[i] is one of `{ x, y } = value`,
+// which reads the key of that name.
+func destructures(toks []Token, i int) bool {
+	for i++; i+1 < len(toks); i++ {
+		switch toks[i].Kind {
+		case TokIdent, TokComma, TokColon:
+		case TokRBrace:
+			return toks[i+1].Kind == TokEquals && !equalsPair(toks, i+1)
+		default:
+			return false
+		}
+	}
+
+	return false
 }
 
 // nestedParameter reads the word toks[i] of a parameter list of a function
