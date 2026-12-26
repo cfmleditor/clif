@@ -152,11 +152,27 @@ func (p *tagParser) setAssign(inner string, line int) {
 		rest := strings.TrimSpace(inner[4:])
 
 		name := extractIdent(rest)
+		ofKey := strings.HasPrefix(strings.TrimLeft(rest[len(name):], " \t"), ".")
+
+		if _, scoped := ScopeForPrefix(name); scoped && ofKey {
+			// `var local.x = …` declares x.
+			p.setAssign(rest, line)
+
+			return
+		}
+
 		if name != "" {
 			p.vars = append(p.vars, VarDef{Name: name, Scope: ScopeLocal, Line: conv.Uint32(line)})
 
 			if p.inFunc.in {
 				p.markVarLocal(name)
+			}
+
+			// `var out.body = …` sets a key of out, whose value is not out's.
+			if ofKey {
+				p.setAssign(rest, line)
+
+				return
 			}
 
 			p.checkSetRHS(rest, name, line)

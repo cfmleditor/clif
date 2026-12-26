@@ -589,6 +589,12 @@ func (p *scriptParser) parseVarDecl(tok Token) {
 	}
 
 	peek := p.sc.PeekSkipComments()
+	if peek.Kind == TokDot {
+		p.parseVarOfKey(nameTok)
+
+		return
+	}
+
 	if peek.Kind != TokEquals {
 		p.declareLoopVar(nameTok, peek)
 

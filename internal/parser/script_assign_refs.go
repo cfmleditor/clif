@@ -7,6 +7,29 @@ import (
 	"github.com/cfmleditor/clif/internal/fileuri"
 )
 
+// parseVarOfKey handles `var out.body = expr`, from the name after the var: it
+// declares out, whose key it sets as `out.body = expr` does. `var local.x`
+// declares x.
+func (p *scriptParser) parseVarOfKey(nameTok Token) {
+	if scope, ok := ScopeForPrefix(nameTok.Value); ok {
+		if p.inFunc.in {
+			p.parseBodyScopedVar(nameTok, scope)
+		} else {
+			p.parseScopedVar(nameTok, scope)
+		}
+
+		return
+	}
+
+	p.declareVar(nameTok, ScopeLocal)
+
+	if p.inFunc.in {
+		p.checkAssignRef(nameTok)
+	} else {
+		p.parseDottedStatement(nameTok)
+	}
+}
+
 // parseBodyVarDecl handles: var name = expr, var { a, b } = expr, and
 // var [ a, b ] = expr inside a function body.
 func (p *scriptParser) parseBodyVarDecl(varTok Token) {
@@ -22,6 +45,12 @@ func (p *scriptParser) parseBodyVarDecl(varTok Token) {
 	}
 
 	peek := p.sc.PeekSkipComments()
+	if peek.Kind == TokDot {
+		p.parseVarOfKey(nameTok)
+
+		return
+	}
+
 	if peek.Kind != TokEquals {
 		p.declareLoopVar(nameTok, peek)
 
