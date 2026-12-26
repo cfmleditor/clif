@@ -205,6 +205,7 @@ var frameworkPresets = map[string]frameworkPreset{
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},
 				{Path: "views/${1}/${2}/${3}.cfm"},
+				{Path: "views/${1+:slash}.cfm"},
 			},
 		},
 	},
@@ -332,6 +333,11 @@ var frameworkPresets = map[string]frameworkPreset{
 			},
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},
+				// A partial, looked for from the view it is named in.
+				{Path: "${1}/_${2}.cfm"},
+				{Path: "views/${1}/_${2}.cfm"},
+				{Path: "${1}/${2}/_${3}.cfm"},
+				{Path: "views/${1}/${2}/_${3}.cfm"},
 			},
 		},
 	},
@@ -446,6 +452,7 @@ var frameworkPresets = map[string]frameworkPreset{
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},
 				{Path: "subsystems/${1}/views/${2}/${3}.cfm"},
+				{Path: "views/${1+:slash}.cfm"},
 			},
 		},
 	},
@@ -537,6 +544,7 @@ func FrameworkRoutes(frameworks []string) route.Config {
 		appendUnique(&out.Suffixes, rc.Suffixes)
 		out.Controllers = append(out.Controllers, rc.Controllers...)
 		out.Views = append(out.Views, rc.Views...)
+		out.PerApplication = true
 	}
 
 	return out

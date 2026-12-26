@@ -82,43 +82,33 @@ func cmdRoutes(args []string) {
 	)
 
 	for i := 0; i < len(args); i++ {
+		value := func() string {
+			if i+1 >= len(args) {
+				fatalf("%s needs a value\n\n%s", args[i], routesUsage)
+			}
+
+			i++
+
+			return args[i]
+		}
+
 		switch a := args[i]; a {
 		case "--unresolved":
 			onlyUnresolved = true
 		case "--json":
 			format = "json"
 		case "--format":
-			if i+1 >= len(args) {
-				fatalf("--format needs a value\n\n%s", routesUsage)
-			}
-
-			i++
-			format = args[i]
+			format = value()
 		case "--out":
-			if i+1 >= len(args) {
-				fatalf("--out needs a value\n\n%s", routesUsage)
-			}
-
-			i++
-			outPath = args[i]
+			outPath = value()
 		case "--match":
-			if i+1 >= len(args) {
-				fatalf("--match needs a value\n\n%s", routesUsage)
-			}
-
-			i++
-			matchQuery = args[i]
+			matchQuery = value()
 		case "--quiet":
 			quiet = true
 		case "--limit":
-			if i+1 >= len(args) {
-				fatalf("--limit needs a value\n\n%s", routesUsage)
-			}
-
-			i++
-
-			if _, err := fmt.Sscanf(args[i], "%d", &limit); err != nil {
-				fatalf("bad --limit %q\n", args[i])
+			n := value()
+			if _, err := fmt.Sscanf(n, "%d", &limit); err != nil {
+				fatalf("bad --limit %q\n", n)
 			}
 		case "-h", "--help":
 			fmt.Fprint(os.Stderr, routesUsage)
@@ -337,7 +327,7 @@ func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (res
 			File: rel, Line: ref.Line + 1,
 		}
 
-		ts := resolver.Resolve(ref.Value)
+		ts := resolver.ResolveFrom(filepath.Join(root, filepath.FromSlash(rel)), &ref)
 
 		for i := range ts {
 			t := &ts[i]

@@ -208,7 +208,7 @@ func TestMCPResolveRouteUnconfigured(t *testing.T) {
 	root := t.TempDir()
 	ws := newMCPWorkspace(root)
 
-	res, err := mcpResolveRoute(ws, root, "admin.users.edit")
+	res, err := mcpResolveRoute(ws, root, "admin.users.edit", "")
 	if err != nil {
 		t.Fatalf("mcpResolveRoute error: %v", err)
 	}

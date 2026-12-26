@@ -189,11 +189,20 @@ func (c *mcpDaemonClient) ExplainCall(file string, line int, match string) (stri
 	return msg, nil
 }
 
-func (c *mcpDaemonClient) ResolveRoute(routeStr string) (any, error) {
+func (c *mcpDaemonClient) ResolveRoute(routeStr, file string) (any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	raw, err := c.executeCommand(ctx, "clif.resolveRoute", strings.TrimSpace(routeStr))
+	if file != "" {
+		abs, err := absPaths(c.root, []string{file})
+		if err != nil {
+			return nil, err
+		}
+
+		file = abs[0]
+	}
+
+	raw, err := c.executeCommand(ctx, "clif.resolveRoute", strings.TrimSpace(routeStr), file)
 	if err != nil {
 		return nil, err
 	}

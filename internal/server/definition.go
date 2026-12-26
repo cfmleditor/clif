@@ -55,7 +55,7 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 	// "acmeweb.admin.auditloggrid.read" yields one segment, which then
 	// resolves as an unrelated component path or not at all. The whole attribute
 	// value is the thing being pointed at.
-	if v, ok := s.routeStage(content, line, char, dt); ok {
+	if v, ok := s.routeStage(cfpath.FromURI(string(params.TextDocument.URI)), content, line, char, dt); ok {
 		outcome = "route"
 
 		return v, nil
@@ -143,7 +143,7 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 // target of the route the cursor is inside, one location or several. ok is
 // false when the cursor is on no route or the route resolves to nothing, and
 // the ordinary lookup goes on.
-func (s *Server) routeStage(content string, line, char int, dt *defTimer) (v any, ok bool) {
+func (s *Server) routeStage(file, content string, line, char int, dt *defTimer) (v any, ok bool) {
 	r := s.routeResolver()
 
 	dt.mark("routeResolver")
@@ -156,7 +156,7 @@ func (s *Server) routeStage(content string, line, char int, dt *defTimer) (v any
 	dt.mark("routeScan")
 
 	if isRoute {
-		if locs := s.routeDefinitions(ref); len(locs) > 0 {
+		if locs := s.routeDefinitions(file, ref); len(locs) > 0 {
 			dt.mark("routeResolve")
 
 			s.log.Debug("definition: route resolved",

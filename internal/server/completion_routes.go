@@ -36,16 +36,6 @@ type routeCompCtx struct {
 	quoteStart int    // byte column on cursor line where string content starts, or -1
 }
 
-// routeViewFunctions are framework route calls whose primary string argument is
-// a view template path rather than a handler.action event.
-var routeViewFunctions = map[string]bool{
-	"setview":        true,
-	"view":           true,
-	"renderview":     true,
-	"renderpartial":  true,
-	"includepartial": true,
-}
-
 // routeActionFunctions are framework route calls whose primary string argument
 // is a handler.action / controller.action event (or named route).
 var routeActionFunctions = map[string]bool{
@@ -190,7 +180,7 @@ func classifyRouteCallArg(lowerFn, lowerArg string, argIdx int, siblingCtrl stri
 			return routeCompNone
 		}
 
-		if routeViewFunctions[lowerFn] {
+		if routepkg.NamesView(lowerFn) {
 			return routeCompView
 		}
 

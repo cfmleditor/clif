@@ -76,6 +76,10 @@ type Config struct {
 
 	// Views are tried in order, after the controllers.
 	Views []ViewRule `json:"views,omitempty"`
+
+	// PerApplication marks a framework preset's rules, which hold in each
+	// application of a workspace (see [Resolver.ResolveFrom]).
+	PerApplication bool `json:"-"`
 }
 
 // ControllerRule maps a route onto a component and a method.
@@ -341,6 +345,34 @@ func group(s string, m []int, i int) string {
 	return s[m[i]:m[i+1]]
 }
 
+// reads reports whether the templates of a rule use every segment of a route.
+// A preset's rule must: "handlers.${1}" with the action "${2}" says nothing
+// about a.b.c. A project's own rule may leave the rest out on purpose.
+func (c *Config) reads(segs []string, templates ...string) bool {
+	if !c.PerApplication {
+		return true
+	}
+
+	last := 0
+
+	for _, tmpl := range templates {
+		for _, m := range tmplRefs(tmpl) {
+			ref, err := parseRef(tmpl[m[2]:m[3]], group(tmpl, m, 4), group(tmpl, m, 6))
+			if err != nil {
+				return false
+			}
+
+			if ref.to == 0 {
+				return true
+			}
+
+			last = max(last, ref.to)
+		}
+	}
+
+	return last >= len(segs)
+}
+
 func parseRef(first, span, mode string) (segRef, error) {
 	from, err := strconv.Atoi(first)
 	if err != nil || from < 1 {
@@ -416,8 +448,12 @@ func (r segRef) apply(segs []string) (string, bool) {
 // else: a route written data-view="UI.Web.General" names the same thing as
 // data-view="ui.web.general", and treating them as different would make
 // resolution depend on how a page happened to be typed.
-func Split(route string) []string {
-	route = strings.TrimSpace(strings.ToLower(route))
+func Split(route string) []string { return splitAsWritten(strings.ToLower(route)) }
+
+// splitAsWritten is Split in the route's own case, for the name of a file or a
+// method it asks for: a server may tell Index.cfm from index.cfm.
+func splitAsWritten(route string) []string {
+	route = strings.TrimSpace(route)
 	if route == "" {
 		return nil
 	}

@@ -189,7 +189,7 @@ var cfcLifecycle = map[string]bool{
 // to what a file's graph holds (the parse, the resolver, addRefs, addCalls):
 // a cached FileGraph is keyed on the source and its environment, so without
 // it a --db cache serves the edges the previous build drew.
-const builderVersion = 1
+const builderVersion = 2
 
 // Build makes a whole-project map.
 //
@@ -796,7 +796,7 @@ func (res *FileGraph) addRoutes(cfg *FileConfig, rel, root, content string) {
 
 		res.Stats.Routes++
 
-		targets := cfg.Routes.Resolve(ref.Value)
+		targets := cfg.Routes.ResolveFrom(filepath.Join(root, filepath.FromSlash(rel)), &ref)
 		if len(targets) == 0 {
 			res.Stats.RoutesUnresolved++
 

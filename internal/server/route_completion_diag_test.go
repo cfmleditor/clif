@@ -234,7 +234,7 @@ func TestRouteDiagnosticsAndQuickFixes(t *testing.T) {
 `
 	s.setDocument(docURI, src)
 
-	diags := s.routeDiagnosticsFor(src)
+	diags := s.routeDiagnosticsFor("", src)
 	if len(diags) != 2 {
 		t.Fatalf("expected 2 route diagnostics (users/lst and users.shw), got %d: %+v", len(diags), diags)
 	}
@@ -286,7 +286,7 @@ func TestRouteDiagnosticsAndQuickFixes(t *testing.T) {
 
 	// Feature switch off produces 0 diagnostics.
 	sOff, _ := setupColdBoxRouteServer(t, false)
-	if got := sOff.routeDiagnosticsFor(src); len(got) != 0 {
+	if got := sOff.routeDiagnosticsFor("", src); len(got) != 0 {
 		t.Errorf("expected 0 diagnostics with routeDiagnostics=false, got %+v", got)
 	}
 }

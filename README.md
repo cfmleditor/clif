@@ -665,6 +665,13 @@ from go-to-definition, and a document link on each resolvable route.
 }
 ```
 
+**The `coldbox`, `fw1` and `wheels` presets bring these rules with them**
+(see [Frameworks](#frameworks)), when there is no `routes` block. The workspace may
+hold several applications, or modules with their own handlers and views: a route is
+looked for in the folders above the file it is written in, the nearest first, and
+then in the workspace's root. The rules of a `routes` block are always relative to
+the root.
+
 **Four syntaxes, because routes are not written one way.** A URL parameter's value
 sits inside the enclosing `href`'s quotes, so it runs to the next delimiter rather
 than to a quote; a function argument often carries a query string or fragment after
@@ -2130,7 +2137,7 @@ when they are sent with no arguments. Lines and characters count from 0.
 | `clif.explainCall` † | document, line, text | Shows how each call on the line resolved, or why it did not. The text, if given, picks calls that contain it. |
 | `clif.findRefs` | function, document, `true` to write a report | Finds the callers of the function the document declares, following wrappers. |
 | `clif.exportDeps` † | document, function | Writes the document's dependency graph as `deps-<name>.md` and `.dot`. |
-| `clif.resolveRoute` | route | Answers which files a framework route leads to. |
+| `clif.resolveRoute` | route, file (optional) | Answers which files a framework route leads to, as written in that file. |
 | `clif.scanWorkspace` | report file | Looks for parse errors in every file and writes them to a report, `clif-parse-errors.md` unless named. |
 | `clif.exportUnresolved` | | Writes the unresolved calls report. See [Generated reports](#generated-reports). |
 | `clif.exportLint` | | Writes the lint report. `clif.exportCFLint` is its old name. |
