@@ -49,6 +49,10 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		if def := s.resolveUserFunc(call.Qualifier, call.Name, docURI, params.Position.Line); def != nil {
 			return userSignatureHelp(def, &call), nil
 		}
+
+		if !s.GlobalFunctionResolution || isComponentThis(call.Qualifier, docURI) {
+			return nil, nil
+		}
 	}
 
 	if e, ok := docs.LookupFunction(call.Name); ok {
@@ -63,6 +67,16 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		}
 
 		return signatureHelp(buildBuiltinSignature(e), idx), nil
+	}
+
+	// On a receiver that is not known, any of several functions of the name
+	// would be a guess.
+	if call.Qualifier != "" {
+		if def := s.functionByName(call.Name, true, docURI); def != nil {
+			return userSignatureHelp(def, &call), nil
+		}
+
+		return nil, nil
 	}
 
 	// Prefer the current file, then the first match, without copying the

@@ -90,6 +90,11 @@ func (s *Server) handleCodeAction(_ context.Context, rawParams []byte) (any, err
 
 	// If on a function name with a qualifier, offer component-level actions
 	if qualifier := parser.QualifierBeforeWord(content, line, char); qualifier != "" {
+		target := word
+		if !strings.HasPrefix(qualifier, "~") {
+			target = qualifier + "." + word
+		}
+
 		actions = append(actions, protocol.CodeAction{
 			Title: "Find all references to " + word,
 
@@ -99,10 +104,10 @@ func (s *Server) handleCodeAction(_ context.Context, rawParams []byte) (any, err
 				Arguments: lspAnyArgs(word, docURI),
 			},
 		}, protocol.CodeAction{
-			Title: "Export dependency graph for " + qualifier + "." + word,
+			Title: "Export dependency graph for " + target,
 
 			Command: protocol.Command{
-				Title:     "Export dependency graph for " + qualifier + "." + word,
+				Title:     "Export dependency graph for " + target,
 				Command:   "clif.exportDeps",
 				Arguments: lspAnyArgs(docURI, word),
 			},

@@ -57,29 +57,59 @@ func calleeBefore(lineText string, end int) (funcName, qualifier string) {
 		return name, ""
 	}
 
-	// If qualifier is empty, check for call expression before the dot
-	if qual == "" && start > 0 && lineText[start-1] == ')' {
-		parenDepth := 0
+	if qual == "" {
+		return funcN, receiverText(strings.TrimRight(lineText[:start], " \t\r\n?"))
+	}
 
-		for j := start - 1; j >= 0; j-- {
-			switch lineText[j] {
-			case ')':
-				parenDepth++
-			case '(':
-				parenDepth--
-				if parenDepth == 0 {
-					fnStart := j - 1
-					for fnStart >= 0 && isIdentPart(lineText[fnStart]) {
-						fnStart--
-					}
+	return funcN, qual
+}
 
-					return funcN, lineText[fnStart+1 : start]
-				}
+// receiverText is the call or the dotted name that ends text, which a dot
+// follows, on the same line or a later one, or "~" when it is neither.
+func receiverText(text string) string {
+	end := len(text)
+	if end == 0 {
+		return "~"
+	}
+
+	start := end
+	call := text[end-1] == ')'
+
+	if call {
+		start = matchingParenBack(text, end-1)
+		if start < 0 {
+			return "~"
+		}
+	}
+
+	for start > 0 && (isIdentPart(text[start-1]) || !call && text[start-1] == '.') {
+		start--
+	}
+
+	if start == end {
+		return "~"
+	}
+
+	return text[start:end]
+}
+
+// matchingParenBack is where the parenthesis closed at text[at] opens, or -1.
+func matchingParenBack(text string, at int) int {
+	depth := 0
+
+	for i := at; i >= 0; i-- {
+		switch text[i] {
+		case ')':
+			depth++
+		case '(':
+			depth--
+			if depth == 0 {
+				return i
 			}
 		}
 	}
 
-	return funcN, qual
+	return -1
 }
 
 // LineTextAt returns the text of the given 0-based line.
@@ -134,7 +164,8 @@ func WordAtPosition(content string, line, char int) string {
 }
 
 // QualifierBeforeWord returns the identifier before the dot preceding the word at cursor.
-// Returns "~" prefix for createObject/new patterns, "~?" for call expressions.
+// Returns "~" prefix for createObject/new patterns, "~?" for call expressions, and
+// a bare "~" for a receiver that cannot be read, such as one on the line before.
 func QualifierBeforeWord(content string, line, char int) string {
 	lineText := LineTextAt(content, line)
 	if lineText == "" {
@@ -151,6 +182,10 @@ func QualifierBeforeWord(content string, line, char int) string {
 	}
 
 	dotPos := start - 1
+	if dotPos > 0 && lineText[dotPos-1] == '?' {
+		dotPos-- // `user?.getName()`
+	}
+
 	if dotPos > 0 && lineText[dotPos-1] == ')' {
 		return callResultQualifier(lineText, dotPos)
 	}
@@ -168,7 +203,9 @@ func QualifierBeforeWord(content string, line, char int) string {
 
 	s++
 	if s == end {
-		return ""
+		// A call chained on the line before, `.save()`, or on a string: there
+		// is a receiver, which this line does not name.
+		return "~"
 	}
 
 	qualifier := lineText[s:end]

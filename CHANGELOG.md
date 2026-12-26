@@ -14,6 +14,10 @@
 
 ### Fixed
 
+- **Hovering over a word that is not a call no longer describes an unrelated function.** A variable called `left`, a key such as `url.root` and any word of a comment, a string or the page's text showed the function of that name, from anywhere in the workspace or built in. Tags, calls and the file's own functions are described as before.
+- **A call written on a line of its own, `.save()`, or after `?.` is not taken for the file's own function.** Hover, go to definition and signature help led to a `save()` in the same file.
+- **Signature help and argument names are not taken from an arbitrary function.** For a call on something unknown, `item.append( … )`, they showed the nearest function called `append`. They now answer, as hover does, only when there is one of that name.
+- **Hover, go to definition, signature help and completion know what a callback's argument holds.** `items.each( function( item ){ item.save(); } )` was followed by the unresolved report but not in the editor.
 - **Renaming a variable renames it in every place, and only there.** `var result.data = 1` kept the old name, as it was read as declaring `data`. The label in `throw( message = message )` and the key in `[ name = name ]` were renamed along with the variable. A variable set by `{ x, y } = value` is refused, since its name is also the key that is read.
 - **Renaming a method renames it where it is passed as a value.** `arrayMap( rows, save )` and `arrayEach( rows, svc.save )` kept the old name, and nothing said so.
 - **A function passed as a value counts as used**, and so does one called by a key, `svc[ "save" ]()`: "find references", the usage counts, the call hierarchy and `clif refs` left them out. A variable or a struct's key of the same name is not counted.
