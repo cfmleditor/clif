@@ -127,23 +127,44 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Its cache holds the build cache too, which the steps below keep.
+          cache: false
 
       - name: Locate the Go build cache
         id: go-build-cache
-        run: echo "path=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "path=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Go build artifacts for this job
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Saving takes longer here than the tests do: about ten minutes, twice
+      # with setup-go's copy, which cancelled a run whose tests had passed. So
+      # only a push to main saves, and a pull request reads what main saved.
+      - name: Restore Go build artifacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.go-build-cache.outputs.path }}
-          key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
-          restore-keys: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-
+          path: |
+            ${{ steps.go-build-cache.outputs.path }}
+            ${{ steps.go-build-cache.outputs.modules }}
+          key: go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-
 
       - name: Build
         run: go build ./...
 
       - name: Test
         run: go test -short ./...
+
+      - name: Save Go build artifacts
+        if: github.event_name == 'push'
+        # A slow save is not a failed test.
+        continue-on-error: true
+        timeout-minutes: 12
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-build-cache.outputs.path }}
+            ${{ steps.go-build-cache.outputs.modules }}
+          key: go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
 
   race:
     name: Race detector
