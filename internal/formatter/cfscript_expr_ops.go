@@ -166,8 +166,8 @@ func (f *Formatter) exprCall(n *sitter.Node) string {
 	argsStr := f.exprArgs(args)
 	result := fnStr + argsStr
 	// If the full call exceeds line width and args are inline, split args.
-	if !strings.Contains(argsStr, "\n") && len(result) > f.opts.LineWidth && args != nil && args.NamedChildCount() > 0 {
-		argsStr = f.brokenCallArgs(args)
+	if !strings.Contains(argsStr, "\n") && len(result) > f.opts.LineWidth && args != nil && args.NamedChildCount() > 0 && !mixedArgSeparators(args) {
+		argsStr = f.splitArgs(args)
 	}
 
 	if chainBroken {
@@ -175,60 +175,6 @@ func (f *Formatter) exprCall(n *sitter.Node) string {
 	}
 
 	return fnStr + argsStr
-}
-
-// brokenCallArgs writes a call's arguments one per line, for a call too long
-// to fit, with commas where CommaPosition puts them and none after a comment.
-func (f *Formatter) brokenCallArgs(args *sitter.Node) string {
-	f.level++
-
-	count := args.NamedChildCount()
-	parts := make([]string, 0, count)
-	isComment := make([]bool, 0, count)
-
-	for i := range count {
-		c := args.NamedChild(i)
-		parts = append(parts, f.expr(c))
-		isComment = append(isComment, c.Kind() == "cf_comment")
-	}
-
-	indent := f.opts.indent(f.level)
-	f.level--
-	outerIndent := f.opts.indent(f.level)
-
-	var sb strings.Builder
-
-	sb.WriteString("(\n")
-
-	leading := f.opts.CommaPosition == "before"
-
-	for i, p := range parts {
-		sb.WriteString(indent)
-
-		switch {
-		case isComment[i]:
-			sb.WriteString(p)
-		case leading:
-			if anyArgument(isComment[:i]) {
-				sb.WriteString(", ")
-			}
-
-			sb.WriteString(p)
-		default:
-			sb.WriteString(p)
-
-			if anyArgument(isComment[i+1:]) {
-				sb.WriteString(",")
-			}
-		}
-
-		sb.WriteString("\n")
-	}
-
-	sb.WriteString(outerIndent)
-	sb.WriteByte(')')
-
-	return sb.String()
 }
 
 // anyArgument reports whether any entry is an argument rather than a comment.

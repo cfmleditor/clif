@@ -1,6 +1,7 @@
 package formatter
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 
@@ -336,6 +337,8 @@ func (f *Formatter) scriptVarDecl(n *sitter.Node) {
 		}
 	}
 
+	start := f.out.Len()
+
 	f.iLine(fmt.Sprintf("%s %s;", keyword, strings.Join(decls, ", ")))
 	f.scriptWrite("\n")
 
@@ -344,10 +347,7 @@ func (f *Formatter) scriptVarDecl(n *sitter.Node) {
 	// the declaration — a second pass parses it as a statement-level comment
 	// and renders it on its own line — so trailing it here would make the
 	// formatter's output differ from its own output on that output.
-	for _, c := range comments {
-		f.iLine(c)
-		f.scriptWrite("\n")
-	}
+	f.scriptComments(comments, start)
 }
 
 // statementComments splits a statement's named children into the one that is
@@ -379,7 +379,14 @@ func (f *Formatter) statementComments(n *sitter.Node) (*sitter.Node, []string) {
 // scriptComments writes each comment on a line of its own after the statement,
 // as scriptVarDecl does and for the same reason: once the semicolon is written
 // the comment is statement-level, and a second pass renders it on its own line.
-func (f *Formatter) scriptComments(comments []string) {
+//
+// start is where the statement began in the output. After one of several lines
+// comes a blank line, as scriptChildren writes on that second pass.
+func (f *Formatter) scriptComments(comments []string, start int) {
+	if len(comments) > 0 && bytes.Contains(trimSpaceBytes(f.out.Bytes()[start:]), []byte{'\n'}) {
+		f.scriptWrite("\n")
+	}
+
 	for _, c := range comments {
 		f.iLine(c)
 		f.scriptWrite("\n")
@@ -388,19 +395,23 @@ func (f *Formatter) scriptComments(comments []string) {
 
 func (f *Formatter) scriptExprStmt(n *sitter.Node) {
 	// The named child is the expression; anonymous child is ";"
+	start := f.out.Len()
+
 	inner, comments := f.statementComments(n)
 	if inner == nil {
-		f.scriptComments(comments)
+		f.scriptComments(comments, start)
 
 		return
 	}
 
 	f.iLine(f.expr(inner) + ";")
 	f.scriptWrite("\n")
-	f.scriptComments(comments)
+	f.scriptComments(comments, start)
 }
 
 func (f *Formatter) scriptReturn(n *sitter.Node) {
+	start := f.out.Len()
+
 	val, comments := f.statementComments(n)
 	if val == nil {
 		f.iLine("return;")
@@ -409,7 +420,7 @@ func (f *Formatter) scriptReturn(n *sitter.Node) {
 	}
 
 	f.scriptWrite("\n")
-	f.scriptComments(comments)
+	f.scriptComments(comments, start)
 }
 
 func (f *Formatter) scriptThrow(n *sitter.Node) {

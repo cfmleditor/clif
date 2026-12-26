@@ -462,10 +462,11 @@ func (f *Formatter) scriptChildren(n *sitter.Node, leadEmitted bool) {
 	prevWasMultiLine := false
 	prevWasNamed := leadEmitted
 	prevEndRow := int(n.StartPosition().Row)
+	done := uint(0) // the end of a body already written with its tag
 
 	for i := range n.ChildCount() {
 		c := n.Child(i)
-		if !c.IsNamed() {
+		if !c.IsNamed() || c.StartByte() < done {
 			continue
 		}
 		// Insert blank line after a block/multi-line statement, before a block, or when the source had one.
@@ -477,7 +478,8 @@ func (f *Formatter) scriptChildren(n *sitter.Node, leadEmitted bool) {
 		}
 
 		outBefore := f.out.Len()
-		f.formatScriptNode(c)
+		end := f.scriptStatement(c)
+		done = end.EndByte()
 
 		prevWasBlock = isScriptBlockStmt(c)
 		// Judge "was multi-line" from what was actually emitted, not from the
@@ -495,7 +497,7 @@ func (f *Formatter) scriptChildren(n *sitter.Node, leadEmitted bool) {
 		}
 
 		prevWasNamed = true
-		prevEndRow = int(c.EndPosition().Row)
+		prevEndRow = int(end.EndPosition().Row)
 	}
 }
 

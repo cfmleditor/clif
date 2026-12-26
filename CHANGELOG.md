@@ -13,6 +13,10 @@
 
 ### Fixed
 
+- **Formatting leaves a template of plain text alone.** A robots.txt, settings, JSON or CSS kept in a `.cfm` had its lines joined into paragraphs, and strings broken over lines, with the default settings. A template in which no line begins with a tag is now returned as it is.
+- **With `queryFormat`, nothing is joined to a `--` comment in a query.** The column or condition on the next line became part of the comment, changing the query. A comment between a column and its value is kept, `queryCommaPosition: "after"` no longer moves or loses the commas after a `<cfqueryparam>` or in a `<cfif>`, and formatting a query twice gives the same result.
+- **Formatting keeps a script tag and its body together.** A `;` could be written between `cfloop( … )` and a `{` on the next line, most often with a comment between them, ending the loop before its body. A body after `cfloop( … ) // comment` keeps its indentation.
+- **Splitting a long call adds no commas.** Arguments separated by spaces (`cflog( file = "a" text = "b" )`) gained commas when the call was split for `lineWidth`, so the file was refused; a trailing comma was lost the same way.
 - **A variable that only a query of queries reads is no longer reported as unused.** `UNUSED_LOCAL_VARIABLE` and `UNUSED_METHOD_ARGUMENT` read the `FROM` and `JOIN` of a query with `dbtype="query"`, in a `<cfquery>`, a `query { … }` or a string of SQL.
 - **Lint reads a script function's tag islands (tags between ```` ``` ```` lines) as tags.** The rules about variables, literals and complexity took their text, HTML and SQL for script: `IMPLICIT_SCOPE` reported each word of a query, a variable read in a `<cfif>` counted as unused, and one set without `var` was missed.
 - **The SQL rules read a script `query { … }`.** An unescaped `#variable#` in one is now reported (`CFQUERYPARAM_REQ`), as are `SELECT *`, comments and semicolons. Such a query is also recognised after a comment and with `params=[ { … } ]`, by lint and by the parser.

@@ -228,7 +228,12 @@ type Formatter struct {
 	lineLen          int   // approximate current line length
 	lastTagMultiLine bool  // last emitted tag had expanded (multi-line) attributes
 	parseErr         error // first sub-parse error encountered
-	pendingComma     bool  // deferred trailing comma to emit after next query item
+	// sqlComment is set while the last thing written is a `--` comment, which
+	// nothing may follow on its line (see write).
+	sqlComment bool
+	// queryFlat keeps nested parentheses in a query on the line being tried
+	// (see writeParenIfFits).
+	queryFlat bool
 	// pendingBlockComments holds comments found between a construct's header
 	// and its body, to be emitted just inside that body once it opens.
 	pendingBlockComments []*sitter.Node
@@ -407,6 +412,10 @@ func Format(src []byte, tree *sitter.Tree, opts *Options) (out []byte, err error
 		}
 	}()
 
+	if plainText(src, tree.RootNode()) {
+		return src, nil
+	}
+
 	f := New(opts)
 
 	if opts.SelfCloseTags && opts.ParseCFML != nil {
@@ -460,6 +469,23 @@ func Format(src []byte, tree *sitter.Tree, opts *Options) (out []byte, err error
 	}
 
 	return out, nil
+}
+
+// plainText reports whether src is no markup: neither script nor a template in
+// which some line begins with a tag. A robots.txt, settings, JSON or CSS kept
+// in a .cfm is one, and folding its lines into a paragraph breaks it.
+func plainText(src []byte, root *sitter.Node) bool {
+	if first := root.NamedChild(0); first == nil || first.Kind() == "component_file" {
+		return false
+	}
+
+	for line := range bytes.Lines(bytes.TrimPrefix(src, utf8BOM)) {
+		if bytes.HasPrefix(bytes.TrimLeft(line, " \t\r"), []byte("<")) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // cfmlScopes are the built-in CFML scope names.
@@ -570,6 +596,17 @@ func (f *Formatter) text(n *sitter.Node) string {
 // ─── output helpers ──────────────────────────────────────────────────────────
 
 func (f *Formatter) write(s string) {
+	if f.sqlComment {
+		if s = strings.TrimLeft(s, " \t"); s != "" {
+			f.sqlComment = false
+
+			if s[0] != '\n' {
+				f.write("\n")
+				f.writeIndent()
+			}
+		}
+	}
+
 	if s == "" {
 		return
 	}
@@ -634,7 +671,7 @@ func (f *Formatter) dropWhitespaceOnlyLine() bool {
 // appendTrailingComma inserts a comma before the trailing newline(s) in the
 // output buffer. Used in trailing-comma mode when a source comma appears at
 // the start of a new line — it gets moved to the end of the previous line.
-// Returns true if the comma was successfully appended.
+// It reports whether there was one.
 func (f *Formatter) appendTrailingComma() bool {
 	b := f.out.Bytes()
 	// Walk backwards past trailing whitespace/newlines to find the last content line
@@ -661,16 +698,6 @@ func (f *Formatter) appendTrailingComma() bool {
 
 	return true
 }
-
-// flushPendingComma appends a deferred trailing comma after the last emitted
-// content. Called after an item has been fully emitted.
-// func (f *Formatter) flushPendingComma() {
-// 	if !f.pendingComma {
-// 		return
-// 	}
-// 	f.pendingComma = false
-// 	f.appendTrailingComma()
-// }
 
 func (f *Formatter) indented() string {
 	return f.opts.indent(f.level)
@@ -967,9 +994,9 @@ type formatterState struct {
 	lastNL           bool
 	lineLen          int
 	lastTagMultiLine bool
-	pendingComma     bool
 	parseErr         error
 	pendingComments  []*sitter.Node
+	sqlComment       bool
 }
 
 func (f *Formatter) saveState() formatterState {
@@ -980,8 +1007,8 @@ func (f *Formatter) saveState() formatterState {
 		lastNL:           f.lastNL,
 		lineLen:          f.lineLen,
 		lastTagMultiLine: f.lastTagMultiLine,
-		pendingComma:     f.pendingComma,
 		parseErr:         f.parseErr,
+		sqlComment:       f.sqlComment,
 		pendingComments:  slices.Clone(f.pendingBlockComments),
 	}
 }
@@ -993,8 +1020,8 @@ func (f *Formatter) restoreState(s *formatterState) {
 	f.lastNL = s.lastNL
 	f.lineLen = s.lineLen
 	f.lastTagMultiLine = s.lastTagMultiLine
-	f.pendingComma = s.pendingComma
 	f.parseErr = s.parseErr
+	f.sqlComment = s.sqlComment
 	f.pendingBlockComments = s.pendingComments
 }
 
@@ -1448,17 +1475,21 @@ func (f *Formatter) formatCFScript(n *sitter.Node) {
 
 func (f *Formatter) formatScriptChildren(n *sitter.Node) {
 	prevEndRow := int(n.StartPosition().Row)
+	done := uint(0) // see scriptStatement
 
 	for i := range n.ChildCount() {
 		c := n.Child(i)
+		if c.StartByte() < done {
+			continue
+		}
 
 		startRow := int(c.StartPosition().Row)
 		if startRow-prevEndRow > 1 {
 			f.write("\n")
 		}
 
-		prevEndRow = int(c.EndPosition().Row)
-		f.formatScriptNode(c)
+		end := f.scriptStatement(c)
+		prevEndRow, done = int(end.EndPosition().Row), end.EndByte()
 	}
 }
 

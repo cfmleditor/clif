@@ -224,6 +224,19 @@ func (f *Formatter) exprArgs(args *sitter.Node) string {
 	return inline
 }
 
+// splitArgs is brokenArgs for a list whose entries and separators have not been
+// looked at.
+func (f *Formatter) splitArgs(args *sitter.Node) string {
+	isComment := make([]bool, 0, args.NamedChildCount())
+	for i := range args.NamedChildCount() {
+		isComment = append(isComment, isCommentKind(args.NamedChild(i).Kind()))
+	}
+
+	useCommas := !tagStyleArgs(args)
+
+	return f.brokenArgs(args, isComment, useCommas, useCommas && hasTrailingComma(args))
+}
+
 // brokenArgs writes an argument list one argument per line, re-formatting
 // each at the deeper level so nested splits indent correctly.
 func (f *Formatter) brokenArgs(args *sitter.Node, isComment []bool, useCommas, trailing bool) string {

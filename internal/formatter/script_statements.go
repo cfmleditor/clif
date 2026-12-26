@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -183,13 +184,15 @@ func (f *Formatter) scriptSwitch(n *sitter.Node) {
 
 				f.level++
 
+				done := uint(0) // see scriptStatement
+
 				for j := range clause.NamedChildCount() {
 					child := clause.NamedChild(j)
-					if val2 != nil && child.StartByte() == val2.StartByte() && child.EndByte() == val2.EndByte() {
+					if val2 != nil && child.StartByte() == val2.StartByte() && child.EndByte() == val2.EndByte() || child.StartByte() < done {
 						continue
 					}
 
-					f.formatScriptNode(child)
+					done = f.scriptStatement(child).EndByte()
 				}
 			case "switch_default":
 				f.level--
@@ -197,8 +200,12 @@ func (f *Formatter) scriptSwitch(n *sitter.Node) {
 				f.scriptWrite("\n")
 
 				f.level++
+				done := uint(0)
+
 				for j := range clause.NamedChildCount() {
-					f.formatScriptNode(clause.NamedChild(j))
+					if child := clause.NamedChild(j); child.StartByte() >= done {
+						done = f.scriptStatement(child).EndByte()
+					}
 				}
 			default:
 				f.formatScriptNode(clause)
@@ -454,22 +461,106 @@ func (f *Formatter) scriptTagStatement(n *sitter.Node) {
 		return
 	}
 
-	for i := range n.NamedChildCount() {
-		if c := n.NamedChild(i); c.StartByte() < body.StartByte() && f.isLineCommentNode(c) {
-			f.scriptRaw(n)
-
-			return
-		}
-	}
-
-	f.iLine(trimSpace(string(f.src[n.StartByte():body.StartByte()])))
-	f.scriptBlock(body)
+	f.scriptTagWithBody(n.StartByte(), body)
 
 	if tail := trimSpace(string(f.src[body.EndByte():n.EndByte()])); tail != "" {
 		f.scriptWrite(tail)
 	}
 
 	f.scriptWrite("\n")
+}
+
+// scriptTagWithBody renders a tag written in script, from start to the end of
+// its body: what is before the body as written, and the body as any block. A
+// `//` comment that ends the header leaves the brace a line of its own.
+func (f *Formatter) scriptTagWithBody(start uint, body *sitter.Node) {
+	header := trimSpace(string(f.src[start:body.StartByte()]))
+	f.iLine(header)
+
+	if !f.lineCommentEndsAt(start+uint(len(header)), body) {
+		f.scriptBlock(body)
+
+		return
+	}
+
+	f.scriptWrite("\n")
+	f.writeIndent()
+	f.scriptBlockWith(body, "")
+}
+
+// lineCommentEndsAt reports whether what ends at end, before body, is a `//`
+// comment.
+func (f *Formatter) lineCommentEndsAt(end uint, body *sitter.Node) bool {
+	parent := body.Parent()
+	if parent == nil || end == 0 {
+		return false
+	}
+
+	last := parent.DescendantForByteRange(end-1, end)
+
+	return last != nil && f.isLineCommentNode(last)
+}
+
+// scriptStatement renders the statement n in a list of them and returns the
+// node it ends with: n, or the body the grammar took for a statement after it
+// (see detachedBody), which the caller is to pass over.
+func (f *Formatter) scriptStatement(n *sitter.Node) *sitter.Node {
+	body := f.detachedBody(n)
+	if body == nil {
+		f.formatScriptNode(n)
+
+		return n
+	}
+
+	f.scriptTagWithBody(n.StartByte(), body)
+
+	end := body
+	if semi := body.NextSibling(); semi != nil && f.text(semi) == ";" {
+		f.scriptWrite(";")
+
+		end = semi
+	}
+
+	f.scriptWrite("\n")
+
+	return end
+}
+
+// detachedBody is the block that is the body of n, a tag called in script
+// (`cfloop( query = q )`) or a `component( … )`, or nil. The grammar gives
+// these their body, but not always one whose `{` is on the next line: with
+// attributes that no comma separates, or in a file with much else that can be
+// read more than one way, it reads a call and then a block, and the `;` written
+// after the call cut the two apart.
+func (f *Formatter) detachedBody(n *sitter.Node) *sitter.Node {
+	if n.Kind() != "expression_statement" || n.ChildCount() == 0 || n.Child(n.ChildCount()-1).Kind() == ";" {
+		return nil
+	}
+
+	call := n.NamedChild(0)
+	if call == nil || call.Kind() != "call_expression" {
+		return nil
+	}
+
+	callee := call.ChildByFieldName("function")
+	if callee == nil || callee.Kind() != "identifier" {
+		return nil
+	}
+
+	if name := f.text(callee); !lex.HasPrefixFold(name, "cf") && !strings.EqualFold(name, "component") {
+		return nil
+	}
+
+	next := n.NextNamedSibling()
+	for next != nil && isCommentKind(next.Kind()) {
+		next = next.NextNamedSibling()
+	}
+
+	if next == nil || next.Kind() != "statement_block" {
+		return nil
+	}
+
+	return next
 }
 
 // scriptPassthru re-emits a node's text re-indented (last-resort fallback).
