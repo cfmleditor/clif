@@ -189,8 +189,9 @@ func ComponentsNamed(r *resolve.Resolver, name string) []string {
 //
 // also names, by lowercased function name, the further files whose calls count
 // as references to that function ([Options.AlsoSources]); nil for none. done
-// stops the search as [Options.Done] does.
-func FindCallsMany(done <-chan struct{}, fsys vfs.FS, roots []string, funcNames []string, sourceFile string, also map[string][]string, r *resolve.Resolver) map[string][]Entry {
+// stops the search as [Options.Done] does. skip is asked once for each file,
+// in turn, and leaves out those it reports; nil for none.
+func FindCallsMany(done <-chan struct{}, fsys vfs.FS, roots []string, funcNames []string, sourceFile string, also map[string][]string, skip func(file string) bool, r *resolve.Resolver) map[string][]Entry {
 	if len(funcNames) == 0 {
 		return nil
 	}
@@ -220,6 +221,10 @@ func FindCallsMany(done <-chan struct{}, fsys vfs.FS, roots []string, funcNames 
 	files := cfpath.CollectCFML(fsys, roots)
 	if sourceFile != "" && !slices.ContainsFunc(files, func(f string) bool { return cfpath.SamePath(f, sourceFile) }) {
 		files = append(files, sourceFile)
+	}
+
+	if skip != nil {
+		files = slices.DeleteFunc(files, skip)
 	}
 
 	results := make(map[string][]Entry, len(targets))

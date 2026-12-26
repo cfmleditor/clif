@@ -127,3 +127,72 @@ func TestCodeLensDisabledWithoutReferencesFlag(t *testing.T) {
 		t.Errorf("lenses = %+v, want empty when references disabled", lenses)
 	}
 }
+
+// An edit inside a function reads the open files again and no other: the
+// editor asks for the counts after every pause in typing.
+func TestCodeLensKeepsTheCountsOfClosedFiles(t *testing.T) {
+	root := t.TempDir()
+	service := filepath.Join(root, "Service.cfc")
+	caller := filepath.Join(root, "Caller.cfc")
+	source := "component {\n\tfunction alpha() {}\n\tfunction run() {\n\t\talpha();\n\t}\n}\n"
+
+	writeCFC(t, service, source)
+	writeCFC(t, caller, "component {\n\tfunction go() {\n\t\tnew Service().alpha();\n\t}\n}\n")
+
+	srv := newTestServer()
+	srv.References = true
+	srv.WorkspaceFolders = []string{root}
+	srv.indexWorkspace()
+
+	counter := &countingReadFS{FS: srv.FS}
+	srv.FS = counter
+	docURI := uri.File(service)
+
+	change := func(text string) {
+		t.Helper()
+
+		_, err := srv.handleDidChange(t.Context(), makeCall(t, protocol.MethodTextDocumentDidChange, map[string]any{
+			"textDocument":   map[string]any{"uri": docURI, "version": 2},
+			"contentChanges": []any{map[string]any{"text": text}},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := func(title string) {
+		t.Helper()
+
+		got, err := srv.handleCodeLens(t.Context(), makeCall(t, protocol.MethodTextDocumentCodeLens, protocol.CodeLensParams{
+			TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if lenses, _ := got.([]protocol.CodeLens); len(lenses) == 0 || lenses[0].Command.Title != title {
+			t.Errorf("got %+v, want %s", got, title)
+		}
+	}
+
+	_, err := srv.handleDidOpen(t.Context(), makeCall(t, protocol.MethodTextDocumentDidOpen, protocol.DidOpenTextDocumentParams{
+		TextDocument: protocol.TextDocumentItem{URI: docURI, Version: 1, Text: source},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want("2 usages")
+
+	counter.reads.Store(0)
+	change(strings.Replace(source, "\t\talpha();", "\t\talpha();\n\t\talpha();", 1))
+	want("3 usages")
+
+	if reads := counter.reads.Load(); reads != 0 {
+		t.Errorf("an edit inside a function read %d closed files", reads)
+	}
+
+	writeCFC(t, caller, "component {}")
+	srv.applyWatchedFileChanges([]protocol.FileEvent{fileEvent(caller, protocol.FileChangeTypeChanged)})
+	want("2 usages")
+}
