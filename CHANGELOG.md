@@ -13,6 +13,10 @@
 
 ### Fixed
 
+- **`clif lint --changed-lines` reports on files marked `-diff` in `.gitattributes`.** Git gave no lines for them, so every finding was dropped and the commit passed. A `textconv` driver no longer shifts the lines either.
+- **`clif hook install` names the hooks it stops.** Git runs hooks from one directory, so pointing it at `.githooks` silently ended those in `.git/hooks`, Git LFS's upload among them.
+- **`clif hook install --force` leaves a hook git will run.** Replacing a file that wasn't executable kept it so, git ignored it, and `clif hook check` said ok; that now fails.
+- **A submodule whose name ends in `.cfm` or `.cfc` isn't linted as a file** by `--staged` and `--changed`.
 - **One file that can't be read no longer stops `clif lint`.** A link to nothing, or a file this user may not open, ended the run (and `clif check`'s lint) without a single finding. The rest are now linted, the file is named and the exit status is still 2; a known-issues report is still not written from part of the files.
 - **`clif scan` fails when it couldn't read a file.** It said so on stderr, then "No parse errors found" and exited 0, even when that was the only file it was given.
 - **`clif format` fails when its output can't be written.** `clif format a.cfc > b.cfc` on a full disk left part of a file and exited 0.
