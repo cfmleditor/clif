@@ -223,7 +223,7 @@ func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Di
 
 	insertByte, ok := missingVarInsertOffset(lineText)
 
-	if !ok {
+	if !ok || !namesVariable(d, lineText[insertByte:]) {
 		return nil
 	}
 
@@ -247,6 +247,20 @@ func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Di
 			Edit:        s.documentEdit(docURI, []protocol.TextEdit{{Range: insRange, NewText: "local."}}),
 		},
 	}
+}
+
+// namesVariable reports whether text begins with the variable d is about, going
+// by its message ("Variable x is not declared …"). The first name on the line
+// may be another: `a = 1; b = 2;`, or `name = "q"` in a call that writes q.
+func namesVariable(d *protocol.Diagnostic, text string) bool {
+	rest, ok := strings.CutPrefix(diagCodeString(d.Message), "Variable ")
+	if !ok {
+		return true
+	}
+
+	name, _, _ := strings.Cut(rest, " ")
+
+	return lex.HasPrefixFold(text, name) && (len(text) == len(name) || !isSemIdentByte(text[len(name)]))
 }
 
 // missingVarInsertOffset finds the byte offset of the assigned variable name
@@ -333,7 +347,7 @@ func (s *Server) fixSuppressLint(docURI uri.URI, lines *lineLookup, d *protocol.
 		return protocol.CodeAction{}, false
 	}
 
-	rawLine, rawPrev, _, ok := lines.get(lineIdx)
+	rawLine, rawPrev, isLast, ok := lines.get(lineIdx)
 	if !ok {
 		return protocol.CodeAction{}, false
 	}
@@ -362,7 +376,9 @@ func (s *Server) fixSuppressLint(docURI uri.URI, lines *lineLookup, d *protocol.
 		if end, ok := existingTagIgnoreEnd(prevLine, script); ok && lineIdx > 0 {
 			edit = insert(line-1, prevLine, end, ","+code)
 		} else {
-			edit = insertIgnoreAbove(line, lineText, code, script)
+			// The last line has no ending of its own to go by.
+			crlf := strings.HasSuffix(rawLine, "\r") || isLast && strings.HasSuffix(rawPrev, "\r")
+			edit = insertIgnoreAbove(line, lineText, code, script, crlf)
 		}
 	}
 
@@ -374,7 +390,7 @@ func (s *Server) fixSuppressLint(docURI uri.URI, lines *lineLookup, d *protocol.
 	}, true
 }
 
-func insertIgnoreAbove(line uint32, lineText, code string, script bool) protocol.TextEdit {
+func insertIgnoreAbove(line uint32, lineText, code string, script, crlf bool) protocol.TextEdit {
 	indentLen := 0
 	for indentLen < len(lineText) && (lineText[indentLen] == ' ' || lineText[indentLen] == '\t') {
 		indentLen++
@@ -385,6 +401,10 @@ func insertIgnoreAbove(line uint32, lineText, code string, script bool) protocol
 	comment := "<!--- @CFLintIgnore " + code + " --->\n"
 	if script {
 		comment = "// @CFLintIgnore " + code + "\n"
+	}
+
+	if crlf {
+		comment = strings.TrimSuffix(comment, "\n") + "\r\n"
 	}
 
 	return protocol.TextEdit{Range: protocol.Range{Start: pos, End: pos}, NewText: lineText[:indentLen] + comment}

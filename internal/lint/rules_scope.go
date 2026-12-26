@@ -565,11 +565,11 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 				}
 			}
 		case parser.TokLBrace:
-			tagStmtName = ""
+			kind := classifyScriptLBrace(toks, i, pendingClosureBrace, blocks.kinds)
 
-			kind := classifyScriptLBrace(prev, pendingClosureBrace)
-			if kind == braceStruct && prev.Kind == parser.TokColon && isCaseLabelColon(toks, i-1, blocks.kinds) {
-				kind = braceBlock
+			// A struct is an attribute's value (`cache={…}`), not the tag's body.
+			if kind != braceStruct {
+				tagStmtName = ""
 			}
 
 			if kind == braceClosure {
@@ -633,7 +633,8 @@ func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, pre
 	// `application action="update" ...;`.
 	if len(parens) == parenBase && *tagStmtName == "" && prev.Kind != parser.TokDot &&
 		next.Kind == parser.TokIdent && tokAt(toks, idx+2).Kind == parser.TokEquals {
-		if low := strings.ToLower(cur.Value); opensScriptTagStmt(low, prev) {
+		// The tag may be spelled whole: `cfinvoke component="x" method="y";`.
+		if low := strings.TrimPrefix(strings.ToLower(cur.Value), "cf"); opensScriptTagStmt(low, prev) {
 			*tagStmtName = "cf" + low
 
 			return true
@@ -681,7 +682,9 @@ func isCaseLabelColon(toks []parser.Token, colon int, braceKinds []braceKind) bo
 	return first.Kind == parser.TokIdent && (strings.EqualFold(first.Value, "case") || strings.EqualFold(first.Value, "default"))
 }
 
-func classifyScriptLBrace(prev parser.Token, pendingClosureBrace bool) braceKind {
+func classifyScriptLBrace(toks []parser.Token, idx int, pendingClosureBrace bool, braceKinds []braceKind) braceKind {
+	prev := tokAt(toks, idx-1)
+
 	if pendingClosureBrace {
 		return braceClosure
 	}
@@ -690,6 +693,10 @@ func classifyScriptLBrace(prev parser.Token, pendingClosureBrace bool) braceKind
 		prev.Kind == parser.TokComma || prev.Kind == parser.TokLBracket ||
 		prev.Kind == parser.TokColon || prev.Kind == parser.TokQuestion ||
 		(prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "return")) {
+		if prev.Kind == parser.TokColon && isCaseLabelColon(toks, idx-1, braceKinds) {
+			return braceBlock
+		}
+
 		return braceStruct
 	}
 
@@ -727,6 +734,20 @@ func classifyScriptLParen(toks []parser.Token, lpIdx int, prev2, prev parser.Tok
 	return f
 }
 
+// namesIslandTag reports whether cur, low in lower case, is the name in
+// `<cfxml` or `</cfxml>`: script may hold tags between two lines of three
+// backticks.
+func namesIslandTag(prev2, prev, cur parser.Token, low string) bool {
+	name, ok := strings.CutPrefix(low, "cf")
+	if !ok || prev.Offset+1 != cur.Offset {
+		return false
+	}
+
+	opens := prev.Kind == parser.TokLT || prev.Kind == parser.TokSlash && prev2.Kind == parser.TokLT
+
+	return opens && isScriptTagStatement(name)
+}
+
 func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, inStructLit, inClosure bool, topParen parenFrame, tagStmtName string, a *funcScopeAnalysis) {
 	if recordScopedMemberIdent(toks, idx, baseOffset, prev2, prev, cur, a) {
 		return
@@ -748,6 +769,10 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 	}
 
 	low := strings.ToLower(cur.Value)
+	if namesIslandTag(prev2, prev, cur, low) {
+		return
+	}
+
 	if reservedName(low) || cfmlTypeNames[low] && !namesVariable(toks, idx, topParen.isFor) {
 		return
 	}
@@ -804,8 +829,9 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 		return
 	}
 
-	// Struct literal key `{ a = 1 }`.
-	if inStructLit && next.Kind == parser.TokEquals {
+	// Struct literal key `{ a = 1 }`, or an ordered struct's `[ a = 1, b = 2 ]`.
+	inOrdered := prev.Kind == parser.TokLBracket || prev.Kind == parser.TokComma && !topParen.isFor
+	if (inStructLit || inOrdered) && next.Kind == parser.TokEquals {
 		return
 	}
 

@@ -92,6 +92,16 @@ func opensDeclaration(t, prev Token) bool {
 		switch prev.Kind {
 		case TokDot, TokEquals, TokLParen, TokComma, TokColon, TokLT:
 			return false
+		case TokIdent:
+			// `new component { … }` is a value, and in a template with functions
+			// `public component function` a return type.
+			for _, word := range []string{"new", "public", "private", "package", "remote", "static"} {
+				if identEq(prev.Value, word) {
+					return false
+				}
+			}
+
+			return true
 		default:
 			return true
 		}
@@ -117,7 +127,7 @@ func ComponentOutline(content string) (ComponentHeader, bool) {
 	sc := NewScriptScanner(content)
 	inDeclaration := false
 	isTag := false
-	depth := 0
+	depth, parens := 0, 0
 	inTag := false
 
 	var (
@@ -143,8 +153,17 @@ func ComponentOutline(content string) (ComponentHeader, bool) {
 			header.End = tagComponentEnd(content, t.Offset)
 
 			return header, true
+		case t.Kind == TokLParen:
+			parens++
+		case t.Kind == TokRParen:
+			parens = max(parens-1, 0)
 		case t.Kind == TokLBrace:
 			depth++
+
+			// A block is in no call; a default value (`struct b = {}`) is.
+			if prev.Kind != TokEquals {
+				parens = 0
+			}
 		case t.Kind == TokRBrace:
 			depth = max(depth-1, 0)
 		case inDeclaration && !isTag:
@@ -167,7 +186,8 @@ func ComponentOutline(content string) (ComponentHeader, bool) {
 				}
 			}
 		case t.Kind == TokIdent && !inDeclaration && depth == 0:
-			if inTag {
+			// A function's argument may be called component, or be one.
+			if inTag || parens > 0 {
 				break
 			}
 

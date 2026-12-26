@@ -124,7 +124,19 @@ func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, 
 		})
 	}
 
-	children = append(children, methods...)
+	// A file may hold further components, after the first, whose functions are
+	// not the first one's.
+	var others []protocol.DocumentSymbol
+
+	bodyEnd := offsetRange(content, lines, header.End, header.End).End
+
+	for i := range methods {
+		if after := methods[i].Range.Start; after.Line > bodyEnd.Line || after.Line == bodyEnd.Line && after.Character >= bodyEnd.Character {
+			others = append(others, methods[i])
+		} else {
+			children = append(children, methods[i])
+		}
+	}
 
 	kind := protocol.SymbolKindClass
 	if header.IsInterface {
@@ -141,6 +153,7 @@ func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, 
 		SelectionRange: selRange,
 		Children:       children,
 	}}
+	roots = append(roots, others...)
 
 	if extras := frameworkDocumentSymbols(docURI, pr, lines, frameworks); len(extras) > 0 {
 		roots = attachFrameworkSymbols(roots, extras)
