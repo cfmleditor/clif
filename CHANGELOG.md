@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- **"Remove duplicate attribute" removes the whole attribute.** It took only the name, and left `="a"` behind in the tag.
+- **"Suppress … with ignore comment" no longer puts the comment inside a call.** For a call in the page written over several lines, `#html.label(` … `)#`, it went among the arguments, where it is not CFML. It now goes above the line the call starts on, and a suppression there covers all of the call.
+- **An argument's default keeps the quotes of its expression.** `default="#{ name: "" }#"` was shown, and written by "Implement interface methods", as `{ name: " }`.
+- **`abstract function save()` no longer shows `abstract` as what the function returns.**
 - **Switching branches no longer leaves old answers behind.** When a switch added, moved or deleted beans, files it did not touch kept the types they were indexed with: 197 of 12,686 answers in a MasaCMS project. The workspace is now indexed again, in the background, when what clif finds by convention changes. A bundled framework file is also dropped once the project has its own.
 - **Completion offers argument names in every call.** They were missing once a call ran over several lines, in most calls in a page's text and attributes, and where the call's bracket is not closed yet; signature help now answers there too. After `name = `, where a value goes, they are no longer offered.
 - **Completion offers variables assigned without `var` or a scope**, such as `total = 1` in a function and `<cfquery name="people">` in a page, and those another function of the component sets.
