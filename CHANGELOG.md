@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- **A method called by name counts as used.** "Find references", the usage counts, the call hierarchy and `clif refs` left out `<cfinvoke component="A" method="save">` and `invoke( a, "save" )`, so a method called only that way looked unused.
+- **"Find references", the usage counts above functions and `clif refs` read fewer files.** A file was parsed when it held the function's name anywhere: inside a longer word, in a comment, or as a declaration of its own. It is parsed when its text may hold a call. The counts take about a tenth less time; a search for a short name in a project with very large files took 0.4 s and 220 MB instead of 1.1 s and 760 MB.
 - **Formatting keeps text together with the expressions beside it in every tag.** In the body of a `<cfloop>`, `<cftry>`, `<cftransaction>` or custom tag, `#base#/#slug#` was split over two lines, without indentation, so a URL, a CSV row or JSON written there gained a space. `<cfif>` and `<cfoutput>` did not do this.
 - **An expression by itself on several lines keeps its lines.** The arguments of a long `#render( … )#` in an element or a `<cfif>` were filled like prose.
 - **With `selfCloseTags` off, a tag after `<br>` or `<input>` goes on its own line.** In a CF tag it was joined to it, and a second format moved it again.

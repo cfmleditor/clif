@@ -296,6 +296,10 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 
 	for i := range entries {
 		e := &entries[i]
+		if e.ByName {
+			continue // renameNamedCalls edits it, or refuses
+		}
+
 		if !e.Resolved {
 			if e.Reason == "" {
 				e.Reason = "what it is called on is only known when it runs"
