@@ -18,6 +18,22 @@ import (
 // and keeping every newline, so no line or offset moves. What a `#...#` holds is
 // kept, since it is CFML and a call in it is a call.
 
+// ScriptRegions is the code of src, a script or a function's body in one: the
+// script with its tag islands, SQL and Java blanked, offsets kept, and after it
+// each tag island as a tag region.
+func ScriptRegions(src string) []Region {
+	regions := splitTagIslands([]Region{{Kind: RegionScript, Text: src}})
+	regions[0].Text = blankNonScript(regions[0].Text)
+
+	return regions
+}
+
+// ScriptCode is a script region's text with its SQL and Java blanked, all but
+// the #...# expressions in the SQL, offsets kept.
+func ScriptCode(src string) string {
+	return blankNonScript(src)
+}
+
 // blankNonScript is src with its SQL islands and Java blocks blanked, and src
 // itself, unchanged and without a copy, when it holds neither.
 func blankNonScript(src string) string {
@@ -72,56 +88,129 @@ func (l *lazyBytes) get() []byte {
 func blankIslands(b *lazyBytes, src string) bool {
 	changed := false
 
-	for open := strings.Index(src, "```"); open >= 0; {
-		from := open + 3
-
-		end := strings.Index(src[from:], "```")
-		if end < 0 {
-			break
-		}
-
-		end += from
-
-		if opensScriptQuery(src, open) {
-			blankKeepingExpressions(b, src, from, end)
+	for _, is := range scriptIslands(src) {
+		if is.query != "" {
+			blankKeepingExpressions(b, src, is.from, is.end)
 
 			changed = true
-		} else if blankQueryBodies(b, src, from, end) {
+		} else if blankQueryBodies(b, src, is.from, is.end) {
 			changed = true
 		}
-
-		next := strings.Index(src[end+3:], "```")
-		if next < 0 {
-			break
-		}
-
-		open = end + 3 + next
 	}
 
 	return changed
 }
 
-// opensScriptQuery reports whether the island opening at offset open is the body
-// of a script-syntax `query … {`: a '{' stands before it, and the statement that
-// brace opens begins with the word query.
-func opensScriptQuery(src string, open int) bool {
-	i := open
-	for i > 0 && isWhitespace(src[i-1]) {
-		i--
+// ScriptQuery is the SQL of a script-syntax query, `query name="q" { ```…``` }`.
+type ScriptQuery struct {
+	Head       string // `query name="q"`
+	Start, End int    // of the SQL, between the backticks
+}
+
+// ScriptQueries are the script-syntax queries in src, a script.
+func ScriptQueries(src string) []ScriptQuery {
+	var out []ScriptQuery
+
+	for _, is := range scriptIslands(src) {
+		if is.query != "" {
+			out = append(out, ScriptQuery{Head: is.query, Start: is.from, End: is.end})
+		}
 	}
 
-	if i == 0 || src[i-1] != '{' {
-		return false
+	return out
+}
+
+// scriptIsland is a ```…``` in a script: from and end bound what is between the
+// backticks, and query is the statement it is the body of when that is a
+// query's (`query name="q"`), whose island is SQL. Any other holds tags.
+type scriptIsland struct {
+	from, end int
+	query     string
+}
+
+// islandBracket is an open bracket around the code scriptIslands reads.
+type islandBracket struct {
+	query int // where the query statement being read in it starts, or -1
+	head  int // where the query statement whose body it opens starts, or -1
+	at    int
+}
+
+// scriptIslands are src's islands: each ``` the script scanner meets as code,
+// not in a string or a comment, to the next ```. A query statement is followed
+// by bracket, since its attributes may hold some: `query params=[ { value: 1 }
+// ] {`.
+func scriptIslands(src string) []scriptIsland {
+	if !strings.Contains(src, "```") {
+		return nil
 	}
 
-	start := i - 1
-	for start > 0 && src[start-1] != ';' && src[start-1] != '{' && src[start-1] != '}' {
-		start--
+	var (
+		out          []scriptIsland
+		before, prev Token
+		base         = 0
+		sc           = NewScriptScanner(src)
+		open         = []islandBracket{{query: -1, head: -1}}
+	)
+
+	for tok := sc.NextSkipComments(); tok.Kind != TokEOF; tok = sc.NextSkipComments() {
+		tok.Offset += base
+		top := &open[len(open)-1]
+
+		switch tok.Kind {
+		case TokSemicolon:
+			top.query = -1
+		case TokEquals:
+			if prev.Kind == TokIdent && before.Kind == TokIdent && identEq(before.Value, "query") {
+				top.query = before.Offset
+			}
+		case TokLParen, TokLBracket:
+			open = append(open, islandBracket{query: -1, head: -1})
+		case TokLBrace:
+			head := -1
+
+			switch {
+			case prev.Kind == TokIdent && identEq(prev.Value, "query"):
+				head = prev.Offset
+			case prev.Kind != TokEquals && prev.Kind != TokColon:
+				head = top.query
+			}
+
+			open = append(open, islandBracket{query: -1, head: head, at: tok.Offset})
+		case TokRParen, TokRBracket, TokRBrace:
+			if len(open) == 1 {
+				break
+			}
+
+			open = open[:len(open)-1]
+			if top.head >= 0 {
+				open[len(open)-1].query = -1
+			}
+		default:
+			if tok.Value != "`" || !strings.HasPrefix(src[tok.Offset:], "```") {
+				break
+			}
+
+			is := scriptIsland{from: tok.Offset + 3}
+
+			length := strings.Index(src[is.from:], "```")
+			if length < 0 {
+				return out
+			}
+
+			is.end = is.from + length
+			if prev.Kind == TokLBrace && top.head >= 0 {
+				is.query = strings.TrimSpace(src[top.head:top.at])
+			}
+
+			out = append(out, is)
+			base = is.end + 3
+			sc = NewScriptScanner(src[base:])
+		}
+
+		before, prev = prev, tok
 	}
 
-	head := strings.TrimLeft(src[start:i-1], " \t\r\n")
-
-	return len(head) >= 5 && strings.EqualFold(head[:5], "query") && (len(head) == 5 || !lex.IsWord(head[5]))
+	return out
 }
 
 // blankQueryBodies blanks the text between each <cfquery …> and </cfquery> in
@@ -358,41 +447,11 @@ func splitTagIslands(regions []Region) []Region {
 func tagIslands(src string) [][2]int {
 	var out [][2]int
 
-	for pos := 0; pos < len(src); {
-		open := scriptBackticks(src, pos)
-		if open < 0 {
-			break
+	for _, is := range scriptIslands(src) {
+		if is.query == "" {
+			out = append(out, [2]int{is.from, is.end})
 		}
-
-		from := open + 3
-
-		end := strings.Index(src[from:], "```")
-		if end < 0 {
-			break
-		}
-
-		end += from
-
-		if !opensScriptQuery(src, open) {
-			out = append(out, [2]int{from, end})
-		}
-
-		pos = end + 3
 	}
 
 	return out
-}
-
-// scriptBackticks is the offset of the first ``` at or after pos that the
-// script scanner reads as code, or -1.
-func scriptBackticks(src string, pos int) int {
-	sc := NewScriptScanner(src[pos:])
-
-	for tok := sc.NextSkipComments(); tok.Kind != TokEOF; tok = sc.NextSkipComments() {
-		if at := pos + tok.Offset; tok.Value == "`" && strings.HasPrefix(src[at:], "```") {
-			return at
-		}
-	}
-
-	return -1
 }

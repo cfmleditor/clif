@@ -4,10 +4,12 @@
 package lint
 
 import (
+	"bytes"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -48,18 +50,107 @@ func regionsAt(text string, base int) []parser.Region {
 	regions := parser.ClassifyRegions(text)
 	for i := range regions {
 		regions[i].Offset += base
+
+		if regions[i].Kind == parser.RegionScript {
+			regions[i].Text = parser.ScriptCode(regions[i].Text)
+		}
 	}
 
 	return regions
 }
 
-// Regions returns the classified tag/script regions of the file.
+// bodyCode is the code in a function's body.
+type bodyCode struct {
+	regions []parser.Region // offsets counted from the base codeOf was given
+	// tags is the body as a scanner for tags reads it: a tag function's whole,
+	// and only the tag islands of a script one, the rest blanked.
+	tags string
+}
+
+// codeOf is the code in body, the body of sp, which starts at base. A script
+// function's is script but for its tag islands and SQL (```…```), whose words
+// are no variables.
+func codeOf(sp *parser.FunctionSpan, body string, base int) bodyCode {
+	if sp.Params < 0 {
+		return bodyCode{regions: regionsAt(body, base), tags: body}
+	}
+
+	if !strings.Contains(body, "```") {
+		return bodyCode{regions: []parser.Region{{Kind: parser.RegionScript, Text: body, Offset: base}}}
+	}
+
+	code := bodyCode{regions: parser.ScriptRegions(body)}
+
+	if len(code.regions) > 1 {
+		tags := bytes.Repeat([]byte{' '}, len(body))
+		for _, r := range code.regions[1:] {
+			copy(tags[r.Offset:], r.Text)
+		}
+
+		code.tags = string(tags)
+	}
+
+	for i := range code.regions {
+		code.regions[i].Offset += base
+	}
+
+	return code
+}
+
+// Regions returns the classified tag/script regions of the file, the SQL of a
+// script `query { … }` blanked.
 func (fc *FileContext) Regions() []parser.Region {
-	fc.regionsOnce.Do(func() {
-		fc.regions = classifyRegions(fc.Path, fc.Text())
-	})
+	fc.splitRegions()
 
 	return fc.regions
+}
+
+// scriptQueries are the file's script `query { … }` statements, their offsets
+// counted from its start.
+func (fc *FileContext) scriptQueries() []parser.ScriptQuery {
+	fc.splitRegions()
+
+	return fc.queries
+}
+
+// queriesQueries reports whether text, the attributes of a query or code that
+// runs one, asks for a query of queries: `dbtype="query"`, `{ dbtype: "query" }`,
+// `setDBType( "query" )`.
+func queriesQueries(text string) bool {
+	for pos := 0; ; {
+		at := parser.IndexFold(text[pos:], "dbtype")
+		if at < 0 {
+			return false
+		}
+
+		pos += at + len("dbtype")
+
+		value := strings.TrimLeft(text[pos:], " \t\r\n=:(\"'")
+		if lex.HasPrefixFold(value, "query") && (len(value) == len("query") || !lex.IsWord(value[len("query")])) {
+			return true
+		}
+	}
+}
+
+func (fc *FileContext) splitRegions() {
+	fc.regionsOnce.Do(func() {
+		fc.regions = classifyRegions(fc.Path, fc.Text())
+
+		for i := range fc.regions {
+			r := &fc.regions[i]
+			if r.Kind != parser.RegionScript {
+				continue
+			}
+
+			for _, q := range parser.ScriptQueries(r.Text) {
+				q.Start += r.Offset
+				q.End += r.Offset
+				fc.queries = append(fc.queries, q)
+			}
+
+			r.Text = parser.ScriptCode(r.Text)
+		}
+	})
 }
 
 // IsScript reports whether the file is CFScript as a whole: one script region

@@ -688,6 +688,12 @@ func checkSQLSelectStar(fc *FileContext) []report.Issue {
 		}
 	}
 
+	for _, q := range fc.scriptQueries() {
+		if off := findSQLSelectStar(src[q.Start:q.End]); off >= 0 {
+			out = append(out, fc.IssueAt(q.Start+off, "Avoid using SELECT * in queries.", "*"))
+		}
+	}
+
 	// Script form: string literals inside queryExecute("SELECT * ...")
 	for _, r := range fc.Regions() {
 		if r.Kind != parser.RegionScript || parser.IndexFold(r.Text, "queryExecute") < 0 {
@@ -796,15 +802,11 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 
 		fnReported := maps.Clone(topReported)
 
-		if sp.Params >= 0 {
-			out = append(out, scanGlobalVarScript(fc, body, sp.Body, fnReported)...)
-		} else {
-			// In source order, so the first reference is the one reported,
-			// as CFLint reports it: an @CFLintIgnore above that first line
-			// then silences the function's finding.
-			for _, pc := range globalVarTagPieces(body) {
-				out = append(out, scanGlobalVarScript(fc, pc.text, sp.Body+pc.at, fnReported)...)
-			}
+		// In source order, so the first reference is the one reported, as
+		// CFLint reports it: an @CFLintIgnore above that first line then
+		// silences the function's finding.
+		for _, pc := range globalVarPieces(codeOf(sp, body, 0).regions) {
+			out = append(out, scanGlobalVarScript(fc, pc.text, sp.Body+pc.at, fnReported)...)
 		}
 	}
 
@@ -892,19 +894,19 @@ func (x *spanIndex) nameAt(off int) string {
 	return ""
 }
 
-// globalVarTagPieces returns, in source order, the expressions a tag
-// function's body evaluates: its <cfscript> blocks, the insides of <cfset>,
+// globalVarPieces returns, in source order, the expressions the code in a
+// function's body evaluates: its script, the insides of <cfset>,
 // <cfif>, <cfelseif> and <cfreturn>, each `#expr#` in another CF tag's
 // attributes but <cfargument>'s (`<cfqueryparam value="#REQUEST.user.id#">`),
 // and each `#expr#` in a <cfoutput> block's text. Only the first two were read, so a function
 // whose first global reference sat in an attribute was reported at a later
 // line, below the @CFLintIgnore meant for it, or not at all.
-func globalVarTagPieces(body string) []codePiece {
+func globalVarPieces(regions []parser.Region) []codePiece {
 	var pieces []codePiece
 
 	exprTags := map[string]bool{"cfset": true, "cfif": true, "cfelseif": true, "cfreturn": true}
 
-	for _, r := range regionsAt(body, 0) {
+	for _, r := range regions {
 		if r.Kind == parser.RegionScript {
 			pieces = append(pieces, codePiece{r.Text, r.Offset})
 

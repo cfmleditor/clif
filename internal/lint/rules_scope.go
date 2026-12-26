@@ -212,78 +212,57 @@ func analyzeFunctionScope(tokens *tokenCache, content string, span *parser.Funct
 		return a
 	}
 
+	code := codeOf(span, body, span.Body)
+
 	// 1. Collect parameter names (script params or <cfargument>).
 	if span.Params >= 0 {
 		if pText := span.ParamsText(content); pText != "" {
 			collectScriptParamNames(pText, a.params)
 		}
 	} else {
-		for _, tag := range parser.CFTags(body, "cfargument", "cfcatch") {
-			if tag.Close {
-				continue
-			}
+		collectNamedTags(code.tags, "cfargument", a.params)
+	}
 
-			name, ok := tag.Attr("name")
-			if !ok || name == "" {
-				continue
-			}
+	collectNamedTags(code.tags, "cfcatch", a.catchVars)
 
-			low := strings.ToLower(strings.TrimSpace(name))
-			if strings.EqualFold(tag.Name, "cfcatch") {
-				a.catchVars[low] = true
-			} else {
-				a.params[low] = true
-			}
+	// 2. Collect tag output attributes inside the function body.
+	for _, tag := range parser.CFTags(code.tags, outputBindingTagNames...) {
+		if tag.Close {
+			continue
 		}
 
-		// 2. Collect tag output attributes inside the function body.
-		for _, tag := range parser.CFTags(body, outputBindingTagNames...) {
-			if tag.Close {
-				continue
-			}
-
-			attrs := scriptTagOutputAttrs[strings.ToLower(tag.Name)]
-			for attr := range attrs {
-				val, ok := tag.Attr(attr)
-				if !ok {
-					continue
-				}
-
+		for attr := range scriptTagOutputAttrs[strings.ToLower(tag.Name)] {
+			if val, ok := tag.Attr(attr); ok {
 				recordOutputVarName(val, span.Body+tag.Start, a)
 			}
 		}
-
-		collectCustomTagReturnVars(body, span.Body, func(val string, off int) {
-			recordOutputVarName(val, off, a)
-		})
 	}
 
-	// 3. Scan script regions inside the function body (or <cfset> tags in tag functions).
-	if span.Params >= 0 {
-		scanScriptBodyScope(body, span.Body, a)
-	} else {
-		for _, r := range regionsAt(body, span.Body) {
-			if r.Kind == parser.RegionScript {
-				scanScriptBodyScope(r.Text, r.Offset, a)
-			}
+	collectCustomTagReturnVars(code.tags, span.Body, func(val string, off int) {
+		recordOutputVarName(val, off, a)
+	})
+
+	// 3. Scan the script and the <cfset> tags inside the function body.
+	for _, r := range code.regions {
+		if r.Kind == parser.RegionScript {
+			scanScriptBodyScope(r.Text, r.Offset, a)
+		}
+	}
+
+	// Include cfif/cfelseif/cfreturn so CFTags advances past their quoted
+	// string literals (e.g. regexes containing `"<cfset..."`).
+	for _, tag := range parser.CFTags(code.tags, "cfset", "cfif", "cfelseif", "cfreturn") {
+		if tag.Close || tag.Name != "cfset" {
+			continue
 		}
 
-		// Include cfif/cfelseif/cfreturn so CFTags advances past their quoted
-		// string literals (e.g. regexes containing `"<cfset..."`).
-		for _, tag := range parser.CFTags(body, "cfset", "cfif", "cfelseif", "cfreturn") {
-			if tag.Close || tag.Name != "cfset" {
-				continue
-			}
-
-			txt := tag.Text()
-			if len(txt) <= len(tag.Name)+2 {
-				continue
-			}
-
-			innerStart := len(tag.Name) + 1
-			inner := txt[innerStart : len(txt)-1]
-			scanScriptBodyScope(inner, span.Body+tag.Start+innerStart, a)
+		txt := tag.Text()
+		if len(txt) <= len(tag.Name)+2 {
+			continue
 		}
+
+		innerStart := len(tag.Name) + 1
+		scanScriptBodyScope(txt[innerStart:len(txt)-1], span.Body+tag.Start+innerStart, a)
 	}
 
 	slices.SortStableFunc(a.bareWrites, func(x, y identUse) int { return cmp.Compare(x.offset, y.offset) })
@@ -292,6 +271,15 @@ func analyzeFunctionScope(tokens *tokenCache, content string, span *parser.Funct
 	slices.SortStableFunc(a.localOrVarReads, func(x, y identUse) int { return cmp.Compare(x.offset, y.offset) })
 
 	return a
+}
+
+// collectNamedTags adds to dst, in lower case, the name of each tag in text.
+func collectNamedTags(text, tagName string, dst map[string]bool) {
+	for _, tag := range parser.CFTags(text, tagName) {
+		if name, ok := tag.Attr("name"); ok && !tag.Close && strings.TrimSpace(name) != "" {
+			dst[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+	}
 }
 
 func recordOutputVarName(raw string, offset int, a *funcScopeAnalysis) {

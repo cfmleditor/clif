@@ -149,7 +149,9 @@ func (m *queryParamMatcher) exempt(expr string, off int) bool {
 
 func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 	src := fc.Text()
-	if parser.IndexFold(src, "<cfquery") < 0 {
+	queries := fc.scriptQueries()
+
+	if len(queries) == 0 && parser.IndexFold(src, "<cfquery") < 0 {
 		return nil
 	}
 
@@ -160,6 +162,12 @@ func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 
 	openEnd := -1
 	prefixes := importedTagPrefixes(fc, src)
+
+	for _, q := range queries {
+		if !queriesQueries(q.Head) {
+			out = append(out, scanQueryBodyHashes(fc, src[q.Start:q.End], q.Start, lines, &matcher, prefixes)...)
+		}
+	}
 
 	for _, tag := range fc.Tags("cfquery") {
 		if !tag.Close {

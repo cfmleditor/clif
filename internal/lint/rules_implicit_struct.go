@@ -53,62 +53,53 @@ func checkImplicitStructCreation(fc *FileContext) []report.Issue {
 			initialized[k] = true
 		}
 
+		code := codeOf(sp, body, 0)
+
 		// Parameters & <cfargument>/<cfcatch> are initialized.
 		if sp.Params >= 0 {
 			if pText := sp.ParamsText(src); pText != "" {
 				collectScriptParamNames(pText, initialized)
 			}
 		} else {
-			for _, tag := range parser.CFTags(body, "cfargument", "cfcatch") {
-				if tag.Close {
-					continue
-				}
-
-				if name, ok := tag.Attr("name"); ok && strings.TrimSpace(name) != "" {
-					initialized[strings.ToLower(strings.TrimSpace(name))] = true
-				}
-			}
-
-			collectTagInitVars(body, initialized)
+			collectNamedTags(code.tags, "cfargument", initialized)
 		}
+
+		collectNamedTags(code.tags, "cfcatch", initialized)
+		collectTagInitVars(code.tags, initialized)
 
 		reported := map[string]bool{}
 
-		if sp.Params >= 0 {
-			out = append(out, scanImplicitStructScript(fc, body, sp.Body, sp.Name, initialized, reported)...)
-		} else {
-			// The <cfscript> blocks and the <cfset> tags, in the order they are
-			// written, so a `<cfset var x = ArrayNew(1)>` initializes x for a
-			// script block after it. Scanning every script block before any
-			// cfset reported `x[i] = ...` in the block as an implicit struct.
-			for _, pc := range tagFuncPieces(body) {
-				out = append(out, scanImplicitStructScript(fc, pc.text, sp.Body+pc.at, sp.Name, initialized, reported)...)
-			}
+		// The script and the <cfset> tags, in the order they are written, so a
+		// `<cfset var x = ArrayNew(1)>` initializes x for a script block after
+		// it. Scanning every script block before any cfset reported `x[i] =
+		// ...` in the block as an implicit struct.
+		for _, pc := range codePieces(code) {
+			out = append(out, scanImplicitStructScript(fc, pc.text, sp.Body+pc.at, sp.Name, initialized, reported)...)
 		}
 	}
 
 	return out
 }
 
-// codePiece is a stretch of script inside a tag function's body: a
-// <cfscript> block, or the inside of a <cfset>; at is its offset in the body.
+// codePiece is a stretch of script inside a function's body: a script region,
+// or the inside of a <cfset>; at is its offset in the body.
 type codePiece struct {
 	text string
 	at   int
 }
 
-// tagFuncPieces returns a tag function body's script blocks and <cfset>
-// contents in source order.
-func tagFuncPieces(body string) []codePiece {
+// codePieces returns the script and the <cfset> contents of a function's body,
+// in source order.
+func codePieces(code bodyCode) []codePiece {
 	var pieces []codePiece
 
-	for _, r := range regionsAt(body, 0) {
+	for _, r := range code.regions {
 		if r.Kind == parser.RegionScript {
 			pieces = append(pieces, codePiece{r.Text, r.Offset})
 		}
 	}
 
-	for _, tag := range parser.CFTags(body, "cfset", "cfif", "cfelseif", "cfreturn") {
+	for _, tag := range parser.CFTags(code.tags, "cfset", "cfif", "cfelseif", "cfreturn") {
 		if tag.Close || !strings.EqualFold(tag.Name, "cfset") {
 			continue
 		}
@@ -199,13 +190,7 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 			continue
 		}
 
-		var pieces []codePiece
-		if sp.Params >= 0 {
-			pieces = []codePiece{{body, 0}}
-		} else {
-			pieces = tagFuncPieces(body)
-		}
-
+		pieces := codePieces(codeOf(sp, body, 0))
 		copiesArgs := false
 
 		for _, pc := range pieces {
@@ -223,11 +208,7 @@ func collectComponentInitVars(fc *FileContext) map[string]bool {
 				collectScriptParamNames(pText, vars)
 			}
 		} else {
-			for _, tag := range parser.CFTags(body, "cfargument") {
-				if name, ok := tag.Attr("name"); ok && !tag.Close && strings.TrimSpace(name) != "" {
-					vars[strings.ToLower(strings.TrimSpace(name))] = true
-				}
-			}
+			collectNamedTags(body, "cfargument", vars)
 		}
 	}
 
