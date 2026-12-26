@@ -43,50 +43,23 @@ func (f *Formatter) formatCFTag(n *sitter.Node) {
 		}
 	}
 
-	prevCFTagKind := ""
-	prevCFTagWasComment := false
+	body := make([]*sitter.Node, 0, n.ChildCount())
 
 	for i := range n.ChildCount() {
 		c := n.Child(i)
 		switch c.Kind() {
 		case "cf_start_tag", "cf_end_tag", "implicit_cf_end_tag":
-			// Start and end tags are emitted around this loop. An unclosed tag
+			// Start and end tags are written around the body. An unclosed tag
 			// yields implicit_cf_end_tag, a synthetic marker whose text is the
 			// trailing whitespace; emitting it added a stray blank line that
 			// disappeared once the closing tag existed, making the output
 			// differ between the first and second format.
 		default:
-			tagKind := f.nodeTagKind(c)
-			if tagKind != "" && prevCFTagKind != "" && !prevCFTagWasComment && !f.nodeIsComment(c) &&
-				(tagKind != prevCFTagKind || f.isBlockTagKind(c) || f.lastTagMultiLine) {
-				f.write("\n")
-			}
-
-			// <cfcatch>/<cffinally> line up with their enclosing <cftry>
-			// rather than sitting inside its body, matching the conventional
-			// CFML style (and how <cfelse> is emitted inside <cfif>).
-			dedent := name == "cftry" && f.level > 0 && f.isCFTryBranch(c)
-			if dedent {
-				f.level--
-			}
-
-			f.formatNode(c)
-
-			if dedent {
-				f.level++
-			}
-
-			if f.isWhitespaceNode(c) {
-				continue
-			}
-
-			if tagKind != "" && !f.nodeIsComment(c) {
-				prevCFTagKind = tagKind
-			}
-
-			prevCFTagWasComment = f.nodeIsComment(c)
+			body = append(body, c)
 		}
 	}
+
+	f.formatNodesIn(body, name == "cftry")
 
 	if isBlock {
 		f.level--

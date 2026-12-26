@@ -954,6 +954,11 @@ func (f *Formatter) formatNode(n *sitter.Node) {
 	case "erroneous_end_tag":
 		f.formatOrphanEndTag(n)
 
+	case "start_tag":
+		// Of a void element: see withVoidContent.
+		f.nl()
+		f.writeText(trimSpace(f.text(n)))
+
 	case "html_text", "text":
 		f.formatText(n)
 
@@ -1121,6 +1126,14 @@ func (f *Formatter) formatChildren(n *sitter.Node) {
 // tags (a different kind of tag, a block tag, or after a multi-line one) unless a
 // comment sits between them.
 func (f *Formatter) formatNodes(nodes []*sitter.Node) {
+	f.formatNodesIn(nodes, false)
+}
+
+// formatNodesIn is formatNodes, also for the body of a <cftry>: <cfcatch> and
+// <cffinally> line up with it rather than sitting inside its body, matching the
+// conventional CFML style (and how <cfelse> is emitted inside <cfif>).
+func (f *Formatter) formatNodesIn(nodes []*sitter.Node, inTry bool) {
+	nodes = f.withVoidContent(nodes)
 	prevTagKind := ""
 	prevWasComment := false
 
@@ -1158,7 +1171,16 @@ func (f *Formatter) formatNodes(nodes []*sitter.Node) {
 			f.write("\n")
 		}
 
+		dedent := inTry && f.level > 0 && f.isCFTryBranch(c)
+		if dedent {
+			f.level--
+		}
+
 		f.formatNode(c)
+
+		if dedent {
+			f.level++
+		}
 
 		if f.isWhitespaceNode(c) {
 			continue
