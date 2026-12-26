@@ -8,8 +8,6 @@
 // result belong to the lines the user selected.
 package textdiff
 
-import "slices"
-
 // Hunk replaces A[AStart:AEnd] with B[BStart:BEnd]. Both ranges are half-open,
 // and either may be empty: an empty A range is an insertion before AStart, an
 // empty B range a deletion.
@@ -26,135 +24,146 @@ type Hunk struct {
 // text, since a reindented line is still that line — normalises before calling
 // and keeps the raw text alongside.
 func Hunks(a, b []string) []Hunk {
-	// Trimming the common ends first is not just an optimisation. The Myers
-	// walk below is O((N+M)·D) in the edit distance, and formatting typically
-	// leaves the head and tail of a document alone, so this is what keeps D
-	// proportional to the edited region rather than to the file.
-	lo := 0
-	for lo < len(a) && lo < len(b) && a[lo] == b[lo] {
-		lo++
-	}
+	d := differ{a: a, b: b}
+	d.diff(0, len(a), 0, len(b))
 
-	hiA, hiB := len(a), len(b)
-	for hiA > lo && hiB > lo && a[hiA-1] == b[hiB-1] {
-		hiA--
-		hiB--
-	}
-
-	// Nothing left on either side: the sequences were identical.
-	remA, remB := hiA-lo, hiB-lo
-	if remA == 0 && remB == 0 {
-		return nil
-	}
-
-	hunks := myers(a[lo:hiA], b[lo:hiB])
-	for i := range hunks {
-		hunks[i].AStart += lo
-		hunks[i].AEnd += lo
-		hunks[i].BStart += lo
-		hunks[i].BEnd += lo
-	}
-
-	return hunks
+	return d.hunks
 }
 
-// myers runs Myers' greedy shortest-edit-script algorithm, recording one
-// frontier per edit distance so the path can be walked back afterwards.
-func myers(a, b []string) []Hunk {
-	n, m := len(a), len(b)
-	if n == 0 && m == 0 {
-		return nil
+// differ is Myers' greedy shortest-edit-script algorithm in its linear-space
+// form: a search from both ends finds a point the path passes through, and each
+// side of it is a smaller problem. The plain form keeps the frontier of every
+// edit distance to walk the path back, and formatting changes thousands of
+// lines of a large file: a 10,000-line component took 3.8GB.
+type differ struct {
+	a, b  []string
+	hunks []Hunk
+	// fwd and bwd are the frontiers of the two searches, by diagonal. Every
+	// search writes what it reads first, so they are shared.
+	fwd, bwd []int
+}
+
+// diff adds the hunks that turn a[aLo:aHi] into b[bLo:bHi].
+func (d *differ) diff(aLo, aHi, bLo, bHi int) {
+	// Formatting typically leaves the head and tail of a document alone, so
+	// this keeps the search to the region that was edited.
+	for aLo < aHi && bLo < bHi && d.a[aLo] == d.b[bLo] {
+		aLo++
+		bLo++
 	}
 
-	maxD := n + m
-	offset := maxD
-	v := make([]int, 2*maxD+1)
-	trace := make([][]int, 0, maxD+1)
+	for aHi > aLo && bHi > bLo && d.a[aHi-1] == d.b[bHi-1] {
+		aHi--
+		bHi--
+	}
 
-	for d := 0; d <= maxD; d++ {
-		trace = append(trace, append([]int(nil), v...))
+	switch {
+	case aLo == aHi && bLo == bHi:
+	case aLo == aHi || bLo == bHi:
+		d.add(Hunk{AStart: aLo, AEnd: aHi, BStart: bLo, BEnd: bHi})
+	default:
+		x, y := d.middle(d.a[aLo:aHi], d.b[bLo:bHi])
+		if x+y == 0 || x+y == aHi-aLo+bHi-bLo {
+			// Not expected, and splitting there would never end.
+			d.add(Hunk{AStart: aLo, AEnd: aHi, BStart: bLo, BEnd: bHi})
 
-		for k := -d; k <= d; k += 2 {
-			var x int
-			if k == -d || (k != d && v[offset+k-1] < v[offset+k+1]) {
-				x = v[offset+k+1] // down: an insertion from b
-			} else {
-				x = v[offset+k-1] + 1 // right: a deletion from a
-			}
+			return
+		}
 
-			y := x - k
+		d.diff(aLo, aLo+x, bLo, bLo+y)
+		d.diff(aLo+x, aHi, bLo+y, bHi)
+	}
+}
+
+// add appends h, joined to the hunk before it if they touch.
+func (d *differ) add(h Hunk) {
+	if len(d.hunks) > 0 {
+		last := &d.hunks[len(d.hunks)-1]
+		if last.AEnd == h.AStart && last.BEnd == h.BStart {
+			last.AEnd, last.BEnd = h.AEnd, h.BEnd
+
+			return
+		}
+	}
+
+	d.hunks = append(d.hunks, h)
+}
+
+// middle returns a point on a shortest path from a to b, which are neither
+// empty nor alike at either end. Two edits at least separate them, so the point
+// is neither the start nor the end and both sides of it are smaller.
+func (d *differ) middle(a, b []string) (x, y int) {
+	n, m := len(a), len(b)
+	delta := n - m
+	offset := (n+m+1)/2 + 1
+
+	if need := 2*offset + 1; len(d.fwd) < need {
+		d.fwd, d.bwd = make([]int, need), make([]int, need)
+	}
+
+	// The backward search counts from the end: bwd[k] is how much of a is
+	// consumed on the diagonal k away from the last one.
+	fwd, bwd := d.fwd, d.bwd
+	fwd[offset+1], bwd[offset+1] = 0, 0
+
+	for dist := range offset {
+		// Diagonals that do not cross the grid are left out.
+		lo, hi := -dist+2*max(0, dist-m), dist-2*max(0, dist-n)
+
+		for k := lo; k <= hi; k += 2 {
+			x = furthest(fwd, offset, k, dist, n, m)
+
+			y = x - k
 			for x < n && y < m && a[x] == b[y] {
 				x++
 				y++
 			}
 
-			v[offset+k] = x
+			fwd[offset+k] = x
 
-			if x >= n && y >= m {
-				return backtrack(trace, n, m, offset)
+			// The searches meet here when the distance is odd. The backward
+			// one has done one step fewer.
+			back, was := delta-k, dist-1
+			if delta%2 != 0 && back >= -min(was, m) && back <= min(was, n) && x+bwd[offset+back] >= n {
+				return x, y
+			}
+		}
+
+		for k := lo; k <= hi; k += 2 {
+			x = furthest(bwd, offset, k, dist, n, m)
+
+			y = x - k
+			for x < n && y < m && a[n-1-x] == b[m-1-y] {
+				x++
+				y++
+			}
+
+			bwd[offset+k] = x
+
+			ahead := delta - k
+			if delta%2 == 0 && ahead >= lo && ahead <= hi && x+fwd[offset+ahead] >= n {
+				return n - x, m - y
 			}
 		}
 	}
 
-	// Unreachable: a path always exists within n+m edits.
-	return []Hunk{{AStart: 0, AEnd: n, BStart: 0, BEnd: m}}
+	// Unreachable: the searches meet within half of n+m edits.
+	return n, 0
 }
 
-// backtrack walks the recorded frontiers from the end back to the origin,
-// collecting the single-line deletions and insertions, then coalesces runs of
-// them that touch into one replacement each.
-func backtrack(trace [][]int, n, m, offset int) []Hunk {
-	type step struct{ aStart, aEnd, bStart, bEnd int }
+// furthest is where a search at the given distance arrives on diagonal k, one
+// edit on from the better of its two neighbours, and inside the n by m grid.
+func furthest(frontier []int, offset, k, dist, n, m int) int {
+	var x int
 
-	var steps []step
-
-	x, y := n, m
-
-	for d := len(trace) - 1; d > 0; d-- {
-		v := trace[d]
-		k := x - y
-
-		var prevK int
-		if k == -d || (k != d && v[offset+k-1] < v[offset+k+1]) {
-			prevK = k + 1
-		} else {
-			prevK = k - 1
-		}
-
-		prevX := v[offset+prevK]
-		prevY := prevX - prevK
-
-		// The diagonal run before this edit is unchanged lines; skip it.
-		for x > prevX && y > prevY {
-			x--
-			y--
-		}
-
-		if x > prevX {
-			steps = append(steps, step{aStart: x - 1, aEnd: x, bStart: y, bEnd: y})
-		} else {
-			steps = append(steps, step{aStart: x, aEnd: x, bStart: y - 1, bEnd: y})
-		}
-
-		x, y = prevX, prevY
+	switch {
+	case k == -dist || k == -m:
+		x = frontier[offset+k+1] // an insertion from b
+	case k == dist || k == n || frontier[offset+k-1] >= frontier[offset+k+1]:
+		x = frontier[offset+k-1] + 1 // a deletion from a
+	default:
+		x = frontier[offset+k+1]
 	}
 
-	// steps came out end-first; walk them forwards, merging any that meet.
-	var hunks []Hunk
-
-	for _, s := range slices.Backward(steps) {
-		if len(hunks) > 0 {
-			last := &hunks[len(hunks)-1]
-			if last.AEnd == s.aStart && last.BEnd == s.bStart {
-				last.AEnd = s.aEnd
-				last.BEnd = s.bEnd
-
-				continue
-			}
-		}
-
-		hunks = append(hunks, Hunk{AStart: s.aStart, AEnd: s.aEnd, BStart: s.bStart, BEnd: s.bEnd})
-	}
-
-	return hunks
+	return min(x, n, m+k)
 }

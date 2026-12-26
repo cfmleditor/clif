@@ -453,6 +453,12 @@ func Format(src []byte, tree *sitter.Tree, opts *Options) (out []byte, err error
 		return nil, f.parseErr
 	}
 
+	// Text, and a closing tag with nothing open, end without one of their own:
+	// a footer template ending in </html> lost its last line break.
+	if f.out.Len() > 0 && !f.lastNL {
+		f.write("\n")
+	}
+
 	out = f.out.Bytes()
 
 	// A leading UTF-8 BOM sits outside every CST node, so the walk never
@@ -945,6 +951,9 @@ func (f *Formatter) formatNode(n *sitter.Node) {
 	case "element":
 		f.formatElement(n)
 
+	case "erroneous_end_tag":
+		f.formatOrphanEndTag(n)
+
 	case "html_text", "text":
 		f.formatText(n)
 
@@ -982,6 +991,27 @@ func (f *Formatter) formatNode(n *sitter.Node) {
 		} else {
 			f.formatChildren(n)
 		}
+	}
+}
+
+// formatOrphanEndTag writes a closing tag with nothing open, as the footer of a
+// page has for what its header opened. It is on a line of its own where it was,
+// and ends its line where a block does, which begins the end of the block on
+// another: left to that, a second format added the blank line before it.
+func (f *Formatter) formatOrphanEndTag(n *sitter.Node) {
+	before := bytes.TrimRight(f.src[:n.StartByte()], " \t\r")
+	if len(before) == 0 || before[len(before)-1] == '\n' {
+		f.nl()
+	}
+
+	f.writeIndent()
+	f.formatChildren(n)
+
+	after := f.src[n.EndByte():]
+	after = bytes.TrimLeft(after[:min(len(after), 200)], " \t\r")
+
+	if len(after) == 0 || after[0] == '\n' || bytes.HasPrefix(after, []byte("</")) || lex.HasPrefixFold(string(after), "<cfelse") {
+		f.nl()
 	}
 }
 

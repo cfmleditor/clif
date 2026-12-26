@@ -8,6 +8,7 @@
 
 ### Performance
 
+- **"Format Selection" no longer needs gigabytes of memory for a large file.** Finding the changed lines kept a table for every one of them: one selected line of a 10,000-line component took 3.8 GB, enough for the system to end the server. It now takes under 1 MB, and a quarter of the time.
 - **Looking at an unchanged file again is as quick as the first time.** Once a large file had been read a second time, in the editor or over MCP, every lookup in it compared the whole text: a repeat scan of a 12,000-line component took three to four times as long as the first.
 - **Many `isInstanceOf` checks in one function no longer stall a scan.** Every call read the code after each earlier check again: 400 checks took five seconds, and 2,000 over forty. They now take a fifth of a second.
 
@@ -16,6 +17,7 @@
 - **Formatting leaves a template of plain text alone.** A robots.txt, settings, JSON or CSS kept in a `.cfm` had its lines joined into paragraphs, and strings broken over lines, with the default settings. A template in which no line begins with a tag is now returned as it is.
 - **With `queryFormat`, nothing is joined to a `--` comment in a query.** The column or condition on the next line became part of the comment, changing the query. A comment between a column and its value is kept, `queryCommaPosition: "after"` no longer moves or loses the commas after a `<cfqueryparam>` or in a `<cfif>`, and formatting a query twice gives the same result.
 - **Formatting keeps a script tag and its body together.** A `;` could be written between `cfloop( … )` and a `{` on the next line, most often with a comment between them, ending the loop before its body. A body after `cfloop( … ) // comment` keeps its indentation.
+- **Formatting keeps the lines of a footer's closing tags.** Closing tags whose opening ones are in another template were joined into one line (`</div></body></html>`), without the final line break.
 - **Splitting a long call adds no commas.** Arguments separated by spaces (`cflog( file = "a" text = "b" )`) gained commas when the call was split for `lineWidth`, so the file was refused; a trailing comma was lost the same way.
 - **A variable that only a query of queries reads is no longer reported as unused.** `UNUSED_LOCAL_VARIABLE` and `UNUSED_METHOD_ARGUMENT` read the `FROM` and `JOIN` of a query with `dbtype="query"`, in a `<cfquery>`, a `query { … }` or a string of SQL.
 - **Lint reads a script function's tag islands (tags between ```` ``` ```` lines) as tags.** The rules about variables, literals and complexity took their text, HTML and SQL for script: `IMPLICIT_SCOPE` reported each word of a query, a variable read in a `<cfif>` counted as unused, and one set without `var` was missed.
