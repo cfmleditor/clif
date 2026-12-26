@@ -419,23 +419,7 @@ func hashSegments(inner string) [][2]int {
 			continue
 		}
 
-		// The expression ends at the next hash outside a string of its own:
-		// `#f( '#x#' )#` holds a string, which has hashes too.
-		end, quote := -1, byte(0)
-
-		for k := open + 1; k < len(inner) && end < 0; k++ {
-			switch c := inner[k]; {
-			case quote != 0:
-				if c == quote {
-					quote = 0
-				}
-			case c == '"' || c == '\'':
-				quote = c
-			case c == '#':
-				end = k
-			}
-		}
-
+		end := hashEnd(inner, open)
 		if end < 0 {
 			return out
 		}
@@ -445,6 +429,28 @@ func hashSegments(inner string) [][2]int {
 	}
 
 	return out
+}
+
+// hashEnd is the hash that ends the expression that begins at the hash s[open],
+// or -1: the next one outside a string of its own, since `#f( '#x#' )#` holds a
+// string, which has hashes too.
+func hashEnd(s string, open int) int {
+	quote := byte(0)
+
+	for k := open + 1; k < len(s); k++ {
+		switch c := s[k]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#':
+			return k
+		}
+	}
+
+	return -1
 }
 
 // labelsAnAttribute reports whether the word toks[i], which an `=` follows, is

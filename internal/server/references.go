@@ -91,11 +91,13 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 // markup text, or another object's member) so handleReferences falls through to
 // function references.
 func (s *Server) variableReferences(word, content string, docURI uri.URI, line, char int, includeDecl bool) ([]protocol.Location, bool) {
-	if isCallAt(content, line, char) {
+	qualifier := parser.QualifierBeforeWord(content, line, char)
+
+	// A call is of a function, unless it is of a variable that holds one, which
+	// FindVariableOccurrences counts among the variable's uses.
+	if qualifier != "" && !strings.EqualFold(qualifier, "local") && isCallAt(content, line, char) {
 		return nil, false
 	}
-
-	qualifier := parser.QualifierBeforeWord(content, line, char)
 
 	scope, scoped := parser.Scope(0), false
 	if qualifier != "" {
@@ -105,13 +107,6 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 		}
 	}
 
-	vars := s.documentVars(docURI, content)
-	decl, ok := resolveVariableBinding(vars, word, line, scoped, scope)
-
-	if !ok {
-		return nil, false
-	}
-
 	lines := parser.NewLineTable(content)
 
 	lineStart, ok := lines.Start(line)
@@ -119,48 +114,22 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 		return nil, false
 	}
 
-	at := lineStart + char
-	spans := s.functionSpansOfDoc(docURI, content)
-
-	var (
-		funcSpan    *parser.FunctionSpan
-		shadowSpans []parser.FunctionSpan
-	)
-
-	if decl.Scope == parser.ScopeLocal || decl.Scope == parser.ScopeArguments {
-		funcSpan = enclosingFuncSpan(spans, at)
-		if funcSpan == nil && decl.FuncStart >= 0 {
-			return nil, false
-		}
-
-		if funcSpan == nil {
-			// Script-page top-level `var`: skip all function bodies.
-			shadowSpans = spans
-		}
-	} else {
-		shadowSpans = functionsShadowingVar(vars, spans, lines, word)
+	q := varQuery{
+		word: word, content: content, lines: lines, line: line, at: lineStart + char,
+		vars: s.documentVars(docURI, content), spans: s.functionSpansOfDoc(docURI, content),
 	}
 
-	occs := parser.FindVariableOccurrences(content, word, decl.Scope, funcSpan, spans, shadowSpans)
-	if len(occs) == 0 {
+	occs, declIdx := q.occurrences(scoped, scope)
+	if occs == nil && !scoped {
+		// An argument's own declaration, where a local of the function has the
+		// argument's name and is what a bare use of it means.
+		occs, declIdx = q.occurrences(true, parser.ScopeArguments)
+	}
+
+	if occs == nil {
 		return nil, false
 	}
 
-	cursorOnOcc := false
-
-	for _, o := range occs {
-		if at >= o.Start && at <= o.End {
-			cursorOnOcc = true
-
-			break
-		}
-	}
-
-	if !cursorOnOcc {
-		return nil, false
-	}
-
-	declIdx := declarationOccIndex(occs, decl, lines)
 	pos := rangePositioner(content, lines)
 	locs := make([]protocol.Location, 0, len(occs))
 
@@ -176,6 +145,82 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 	}
 
 	return locs, true
+}
+
+// varQuery is a variable's name in a document, and where the cursor is on it.
+type varQuery struct {
+	word, content string
+	lines         parser.LineTable
+	line, at      int
+	vars          []parser.VarDef
+	spans         []parser.FunctionSpan
+}
+
+// occurrences is every use of the variable the cursor is on, of the scope given
+// when scoped, and which of them declares it, or nil when the cursor is on
+// none.
+func (q *varQuery) occurrences(scoped bool, scope parser.Scope) ([]parser.VarOccurrence, int) {
+	// A callback's own parameter or variable, before one of the function around
+	// it with the same name.
+	if closure, argument, ok := closureDeclaring(q.content, q.spans, q.at, q.word); ok {
+		own := parser.ScopeLocal
+		if argument {
+			own = parser.ScopeArguments
+		}
+
+		if !scoped || scope == own {
+			return q.underCursor(parser.FindVariableOccurrences(q.content, q.word, own, &closure, q.spans, nil)), 0
+		}
+	}
+
+	decl, ok := resolveVariableBinding(q.vars, q.word, q.line, scoped, scope)
+	if !ok {
+		return nil, -1
+	}
+
+	var (
+		funcSpan    *parser.FunctionSpan
+		shadowSpans []parser.FunctionSpan
+	)
+
+	if decl.Scope == parser.ScopeLocal || decl.Scope == parser.ScopeArguments {
+		funcSpan = enclosingFuncSpan(q.spans, q.at)
+		if funcSpan == nil && decl.FuncStart >= 0 {
+			return nil, -1
+		}
+
+		if funcSpan == nil {
+			// Script-page top-level `var`: skip all function bodies.
+			shadowSpans = q.spans
+		}
+	} else {
+		shadowSpans = functionsShadowingVar(q.vars, q.spans, q.lines, q.word)
+	}
+
+	occs := q.underCursor(parser.FindVariableOccurrences(q.content, q.word, decl.Scope, funcSpan, q.spans, shadowSpans))
+
+	return occs, declarationOccIndex(occs, decl, q.lines)
+}
+
+// underCursor is occs, or nil when the cursor is on none of them.
+func (q *varQuery) underCursor(occs []parser.VarOccurrence) []parser.VarOccurrence {
+	for _, o := range occs {
+		if q.at >= o.Start && q.at <= o.End {
+			return occs
+		}
+	}
+
+	return nil
+}
+
+// closureDeclaring is parser.ClosureDeclaring for the function around at.
+func closureDeclaring(content string, spans []parser.FunctionSpan, at int, name string) (span parser.FunctionSpan, argument, ok bool) {
+	owner := enclosingFuncSpan(spans, at)
+	if owner == nil {
+		return parser.FunctionSpan{}, false, false
+	}
+
+	return parser.ClosureDeclaring(content, owner, at, name)
 }
 
 func resolveVariableBinding(vars []parser.VarDef, word string, line int, scoped bool, scope parser.Scope) (parser.VarDef, bool) {

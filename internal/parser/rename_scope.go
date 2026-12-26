@@ -110,16 +110,25 @@ func closuresAround(content string, owner *FunctionSpan, at int) []renameScope {
 		}
 	}
 
-	// An arrow function with a braced body, `( a, b ) => { ... }` or
-	// `a => { ... }`, is a scope of its own too.
+	// An arrow function, `( a, b ) => { ... }` or `a => a.id`, is a scope of its
+	// own too.
 	for i := 1; i+2 < len(toks); i++ {
-		if toks[i].Kind != TokEquals || toks[i+1].Kind != TokGT || toks[i+1].Offset != toks[i].Offset+1 || toks[i+2].Kind != TokLBrace {
+		if !isArrow(toks, i) {
 			continue
 		}
 
-		end := matching(toks, i+2, TokLBrace, TokRBrace)
-		if end < 0 {
-			continue
+		// The body, without the braces around it when there are any.
+		bodyAt, bodyEnd := toks[i+1].Offset+1, len(body)
+
+		if toks[i+2].Kind == TokLBrace {
+			end := matching(toks, i+2, TokLBrace, TokRBrace)
+			if end < 0 {
+				continue
+			}
+
+			bodyAt, bodyEnd = toks[i+2].Offset+1, toks[end].Offset
+		} else if end := arrowBodyEnd(toks, i); end < len(toks) {
+			bodyEnd = toks[end].Offset
 		}
 
 		var from, to int // the parameters, inside their parentheses when there are any
@@ -140,7 +149,7 @@ func closuresAround(content string, owner *FunctionSpan, at int) []renameScope {
 
 		scope := renameScope{
 			paramsAt: owner.Body + from, paramsEnd: owner.Body + to,
-			body: owner.Body + toks[i+2].Offset + 1, bodyEnd: owner.Body + toks[end].Offset,
+			body: owner.Body + bodyAt, bodyEnd: owner.Body + bodyEnd,
 		}
 		scope.params = content[scope.paramsAt:scope.paramsEnd]
 

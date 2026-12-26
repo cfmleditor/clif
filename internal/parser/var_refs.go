@@ -3,6 +3,8 @@ package parser
 import (
 	"slices"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // VarOccurrence is a byte range [Start, End) in a document naming a variable.
@@ -62,6 +64,9 @@ type varRefFinder struct {
 	shadowSpans []FunctionSpan
 	outputSpans [][2]int
 	occs        []VarOccurrence
+	// called is set when the variable is given a function, so that a call of
+	// its name is a use of it.
+	called bool
 }
 
 func (f *varRefFinder) walkFunction(fn *FunctionSpan) {
@@ -169,6 +174,10 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 	toks := scriptTokens(text)
 	st := bracketState{types: map[int]bool{}, expr: expr}
 
+	if !expr && f.scope == ScopeLocal && !f.called {
+		f.called = holdsFunction(toks, f.name)
+	}
+
 	// Collect closures/arrows that shadow f.name via their own params or var decls.
 	var shadowedClosures [][2]int
 
@@ -195,17 +204,21 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 				top.inDefault = false
 			}
 		case TokEquals:
-			if i+1 < len(toks) && toks[i+1].Kind == TokGT && toks[i+1].Offset == t.Offset+1 {
+			if isArrow(toks, i) {
+				from, end := i+1, arrowBodyEnd(toks, i)
+
 				if i+2 < len(toks) && toks[i+2].Kind == TokLBrace {
-					end := matching(toks, i+2, TokLBrace, TokRBrace)
-					if end < 0 {
+					from = i + 2
+
+					if end = matching(toks, i+2, TokLBrace, TokRBrace); end < 0 {
 						end = len(toks)
 					}
 
-					st.arrows = append(st.arrows, [2]int{i + 2, end})
-					if arrowShadowsName(toks, i, end, f.name) {
-						shadowedClosures = append(shadowedClosures, [2]int{i + 2, end})
-					}
+					st.arrows = append(st.arrows, [2]int{from, end})
+				}
+
+				if arrowShadowsName(toks, i, end, f.name) {
+					shadowedClosures = append(shadowedClosures, [2]int{from, end})
 				}
 			}
 
@@ -281,8 +294,8 @@ func (f *varRefFinder) walkScriptWord(toks []Token, i int, st *bracketState, bas
 		return
 	}
 
-	// Skip function calls `name(` unless preceded by `var` (unlikely) or `.` (handled above).
-	if next.Kind == TokLParen && !declaresOrCreates(prev) {
+	// A call `name(` is a function's, unless the variable holds one.
+	if next.Kind == TokLParen && !f.called && !declaresOrCreates(prev) {
 		return
 	}
 
@@ -322,6 +335,10 @@ func markVarTypes(toks []Token, i int, st *bracketState) {
 		}
 
 		last = j
+	}
+
+	if last >= 0 {
+		last = declaredWord(toks, i, last)
 	}
 
 	for j := i + 1; j < last; j++ {
@@ -410,32 +427,167 @@ func arrowShadowsName(toks []Token, arrowIdx, bodyEnd int, name string) bool {
 	return bodyDeclaresVar(toks, arrowIdx+3, bodyEnd, name)
 }
 
+// bodyDeclaresVar reports whether toks[from:to], a function's body, declares
+// name for itself, with `var` or as `local.name = …`. What a function inside it
+// declares is that function's own.
 func bodyDeclaresVar(toks []Token, from, to int, name string) bool {
 	for j := from; j+1 < to; j++ {
-		if toks[j].Kind == TokIdent && strings.EqualFold(toks[j].Value, "var") {
-			if j > 0 && toks[j-1].Kind == TokDot {
-				continue
+		if end := functionBodyEnd(toks, j); end > j {
+			j = end
+
+			continue
+		}
+
+		if toks[j].Kind != TokIdent || j > 0 && toks[j-1].Kind == TokDot {
+			continue
+		}
+
+		switch strings.ToLower(toks[j].Value) {
+		case "var":
+			if at := varNameAt(toks, j, to); at >= 0 && strings.EqualFold(toks[at].Value, name) {
+				return true
+			}
+		case "local":
+			if j+3 < to && toks[j+1].Kind == TokDot && strings.EqualFold(toks[j+2].Value, name) && toks[j+3].Kind == TokEquals && !equalsPair(toks, j+3) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// varNameAt is the token of the name the `var` at toks[at] declares, or -1.
+func varNameAt(toks []Token, at, to int) int {
+	last := -1
+
+	for k := at + 1; k < to; k++ {
+		if toks[k].Kind == TokDot {
+			continue
+		}
+
+		if toks[k].Kind != TokIdent || strings.EqualFold(toks[k].Value, "in") || last >= 0 && toks[k].Line != toks[last].Line {
+			break
+		}
+
+		last = k
+	}
+
+	if last < 0 {
+		return -1
+	}
+
+	return declaredWord(toks, at, last)
+}
+
+// functionBodyEnd is the token of the brace that ends the body of the function
+// that begins at toks[i], with `function` or with the `=>` of an arrow whose
+// body is in braces, or -1 when none does.
+func functionBodyEnd(toks []Token, i int) int {
+	open := -1
+
+	switch {
+	case toks[i].Kind == TokIdent && strings.EqualFold(toks[i].Value, "function") && (i == 0 || toks[i-1].Kind != TokDot):
+		params := i + 1
+		if params < len(toks) && toks[params].Kind == TokIdent {
+			params++
+		}
+
+		if params >= len(toks) || toks[params].Kind != TokLParen {
+			return -1
+		}
+
+		if shut := matching(toks, params, TokLParen, TokRParen); shut >= 0 {
+			open = shut + 1
+		}
+	case isArrow(toks, i):
+		open = i + 2
+	}
+
+	if open < 0 || open >= len(toks) || toks[open].Kind != TokLBrace {
+		return -1
+	}
+
+	return matching(toks, open, TokLBrace, TokRBrace)
+}
+
+// isArrow reports whether toks[i] is the `=` of an arrow function's `=>`.
+func isArrow(toks []Token, i int) bool {
+	return toks[i].Kind == TokEquals && i+1 < len(toks) && toks[i+1].Kind == TokGT && toks[i+1].Offset == toks[i].Offset+1
+}
+
+// arrowBodyEnd is the token after the body of the arrow function whose `=>`
+// begins at toks[i], a body that is an expression without braces: it ends at a
+// comma, a semicolon or a bracket that closes what the arrow stands in.
+func arrowBodyEnd(toks []Token, i int) int {
+	depth := 0
+
+	for j := i + 2; j < len(toks); j++ {
+		switch toks[j].Kind {
+		case TokLParen, TokLBracket, TokLBrace:
+			depth++
+		case TokRParen, TokRBracket, TokRBrace:
+			if depth == 0 {
+				return j
 			}
 
-			last := -1
-
-			for k := j + 1; k < to; k++ {
-				if toks[k].Kind == TokDot {
-					continue
-				}
-
-				if toks[k].Kind != TokIdent || strings.EqualFold(toks[k].Value, "in") {
-					break
-				}
-
-				if last >= 0 && toks[k].Line != toks[last].Line {
-					break
-				}
-
-				last = k
+			depth--
+		case TokComma, TokSemicolon:
+			if depth == 0 {
+				return j
 			}
+		default:
+		}
+	}
 
-			if last >= 0 && strings.EqualFold(toks[last].Value, name) {
+	return len(toks)
+}
+
+// ClosureDeclaring is the innermost callback written in owner, a script
+// function, that holds the byte offset at and declares name for itself:
+// as a parameter, for which argument is true, or as a variable. ok is false
+// when none does, and the name is owner's.
+func ClosureDeclaring(content string, owner *FunctionSpan, at int, name string) (span FunctionSpan, argument, ok bool) {
+	if owner.Kind == FunctionTag || owner.Body < 0 || at < owner.Body || at > owner.BodyEnd {
+		return FunctionSpan{}, false, false
+	}
+
+	for _, sc := range closuresAround(content, owner, at) {
+		toks := scriptTokens(content[sc.body:sc.bodyEnd])
+
+		argument = slices.Contains(paramNames(sc.params), strings.ToLower(name))
+		if !argument && !bodyDeclaresVar(toks, 0, len(toks), name) {
+			continue
+		}
+
+		return FunctionSpan{
+			Kind: owner.Kind, Start: sc.paramsAt, End: sc.bodyEnd,
+			Params: sc.paramsAt, ParamsEnd: sc.paramsEnd, Body: sc.body, BodyEnd: sc.bodyEnd,
+		}, argument, true
+	}
+
+	return FunctionSpan{}, false, false
+}
+
+// holdsFunction reports whether name is given a function in toks,
+// `name = function(` or `name = ( a ) =>`, so that a call of it is a use of the
+// variable.
+func holdsFunction(toks []Token, name string) bool {
+	for i := 0; i+2 < len(toks); i++ {
+		if toks[i].Kind != TokIdent || !strings.EqualFold(toks[i].Value, name) || toks[i+1].Kind != TokEquals || equalsPair(toks, i+1) {
+			continue
+		}
+
+		value := i + 2
+
+		if toks[value].Kind == TokIdent {
+			if strings.EqualFold(toks[value].Value, "function") || value+1 < len(toks) && isArrow(toks, value+1) {
+				return true
+			}
+		}
+
+		if toks[value].Kind == TokLParen {
+			if shut := matching(toks, value, TokLParen, TokRParen); shut >= 0 && shut+1 < len(toks) && isArrow(toks, shut+1) {
 				return true
 			}
 		}
@@ -448,16 +600,13 @@ func (f *varRefFinder) walkTagRegion(text string, base int) {
 	ends := newTagEnds(text)
 
 	for pos := 0; pos < len(text); {
-		rel := strings.IndexByte(text[pos:], '<')
-		if rel < 0 {
-			f.walkOutputText(text[pos:], base+pos)
-
-			break
-		}
-
-		tagStart := pos + rel
+		tagStart := f.nextTag(text, pos, base)
 		if tagStart > pos {
 			f.walkOutputText(text[pos:tagStart], base+pos)
+		}
+
+		if tagStart >= len(text) {
+			break
 		}
 
 		if strings.HasPrefix(text[tagStart:], "<!---") {
@@ -468,15 +617,105 @@ func (f *varRefFinder) walkTagRegion(text string, base int) {
 
 		endRel := ends.at(tagStart)
 		if endRel < 0 {
-			break
+			pos = tagStart + 1
+
+			continue
 		}
 
 		tagEnd := tagStart + endRel + 1
-		tag := text[tagStart:tagEnd]
-		f.walkTag(tag, base+tagStart)
+
+		// The CFML tags inside a tag of the markup, `<li <cfif open>class="x"</cfif>>`,
+		// are read as tags of their own.
+		if !lex.HasPrefixFold(text[tagStart+1:], "cf") {
+			if inner := nestedTag(text[tagStart+1 : tagEnd]); inner >= 0 {
+				tagEnd = tagStart + 1 + inner
+				f.walkOutputText(text[tagStart:tagEnd], base+tagStart)
+				pos = tagEnd
+
+				continue
+			}
+		}
+
+		f.walkTag(text[tagStart:tagEnd], base+tagStart)
 
 		pos = tagEnd
 	}
+}
+
+// nextTag is where the next tag of text starts, from pos, or len(text). A `<`
+// that no name follows is not one (`a < b` in a query), nor is one inside an
+// expression the output evaluates, `#replace( x, "<br>", "" )#`.
+func (f *varRefFinder) nextTag(text string, pos, base int) int {
+	for i := pos; i < len(text); {
+		rel := strings.IndexAny(text[i:], "<#")
+		if rel < 0 {
+			return len(text)
+		}
+
+		i += rel
+
+		if text[i] == '<' {
+			if opensTag(text[i+1:]) {
+				return i
+			}
+
+			i++
+
+			continue
+		}
+
+		if !f.inOutput(base + i) {
+			i++
+
+			continue
+		}
+
+		if i+1 < len(text) && text[i+1] == '#' {
+			i += 2
+
+			continue
+		}
+
+		end := hashEnd(text, i)
+		if end < 0 {
+			i++
+
+			continue
+		}
+
+		i = end + 1
+	}
+
+	return len(text)
+}
+
+// opensTag reports whether rest, what follows a `<`, makes it a tag's or a CFML
+// comment's: a name does, and `<![CDATA[` and an HTML comment are text, whose
+// expressions the output evaluates.
+func opensTag(rest string) bool {
+	if strings.HasPrefix(rest, "!---") {
+		return true
+	}
+
+	rest = strings.TrimPrefix(rest, "/")
+
+	return rest != "" && lex.IsIdent(rest[0])
+}
+
+// nestedTag is where the first CFML tag inside s, a tag of the markup, starts,
+// or -1.
+func nestedTag(s string) int {
+	open, shut := lex.IndexFold(s, "<cf"), lex.IndexFold(s, "</cf")
+	comment := strings.Index(s, "<!---")
+	first := -1
+
+	for _, at := range [...]int{open, shut, comment} {
+		if at >= 0 && (first < 0 || at < first) {
+			first = at
+		}
+	}
+
+	return first
 }
 
 func (f *varRefFinder) walkOutputText(text string, base int) {
@@ -558,44 +797,37 @@ func (f *varRefFinder) walkTagAttrs(tagLower, tag string, base int) {
 	}
 }
 
+// isVarBindingAttr reports whether an attribute names a variable, one the tag
+// sets or, as `query` does in a loop, one it reads.
 func isVarBindingAttr(tagLower, attrLower string, scope Scope) bool {
 	switch tagLower {
 	case "cfargument":
 		return attrLower == "name" && scope == ScopeArguments
-	case "cfparam", "cfquery", "cfobject", "cfstoredproc", "cfhttp", "cffile", "cfdirectory", "cfsearch":
-		return attrLower == "name" || attrLower == "result" || attrLower == "variable"
-	case "cfsavecontent", "cfxml", "cfexecute":
-		return attrLower == "variable"
+	case "cfparam", "cfpdf", "cfregistry":
+		return attrLower == "name" || attrLower == "variable"
+	case "cfoutput", "cfmail", "cfchartseries", "cfgrid", "cftable":
+		return attrLower == "query"
 	case "cfloop":
-		return attrLower == "index" || attrLower == "item"
-	case "cfinvoke":
-		return attrLower == "returnvariable"
+		return attrLower == "query" || attrLower == "key" || attrLower == "value" || attrLower == "index" || attrLower == "item"
+	case "cfspreadsheet":
+		return attrLower == "query" || attrLower == "name"
+	case "cfexecute":
+		return attrLower == "variable" || attrLower == "errorvariable"
 	default:
-		return false
+		return slices.Contains(collectionOutputAttributes(tagLower), attrLower)
 	}
 }
 
+// matchAttrBinding matches the variable an attribute names: `rs`, `local.rs`,
+// or `result` in `result.body`.
 func (f *varRefFinder) matchAttrBinding(val string, valStart int) {
-	trimmed := strings.TrimSpace(val)
-	if trimmed == "" || strings.ContainsRune(trimmed, '#') {
-		return
-	}
-
-	lead := strings.Index(val, trimmed)
-	if dot := strings.IndexByte(trimmed, '.'); dot >= 0 {
-		prefix := trimmed[:dot]
-		rest := trimmed[dot+1:]
-
-		if strings.IndexByte(rest, '.') < 0 && f.matchesPrefix(prefix) && strings.EqualFold(rest, f.name) {
-			start := valStart + lead + dot + 1
-			f.occs = append(f.occs, VarOccurrence{Start: start, End: start + len(rest)})
+	for i := range len(val) {
+		if c := val[i]; !lex.IsIdent(c) && c != '.' && c != '[' && c != ']' && c != ' ' && c != '\t' {
+			return
 		}
-
-		return
 	}
 
-	if f.acceptsBare() && !f.isShadowedBare(valStart+lead) && strings.EqualFold(trimmed, f.name) {
-		start := valStart + lead
-		f.occs = append(f.occs, VarOccurrence{Start: start, End: start + len(trimmed)})
+	if trimmed := strings.TrimSpace(val); !strings.ContainsAny(trimmed, " \t") {
+		f.walkScript(val, valStart, true)
 	}
 }

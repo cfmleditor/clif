@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- **"Find references" on a variable finds every use, and only that variable's.** It left out `<cfloop query="rs">` and `<cfoutput query="rs">`, a CF tag written inside an HTML tag (`<li <cfif open>…`), what follows a bare `<` in a query, an expression that holds markup, and calls of a variable that holds a function. A callback's own parameter or variable was not found, or was mixed up with one of the same name around it. An argument that shares its name with a local gave no answer from its declaration.
+- **`var out.body = 1` declares `out`.** In script it declared a variable called `body`, so go to definition on `out` found nothing and completion offered `body`. `<cfset var local.x = 1>` declared one called `local`.
 - **Hovering over a word that is not a call no longer describes an unrelated function.** A variable called `left`, a key such as `url.root` and any word of a comment, a string or the page's text showed the function of that name, from anywhere in the workspace or built in. Tags, calls and the file's own functions are described as before.
 - **A call written on a line of its own, `.save()`, or after `?.` is not taken for the file's own function.** Hover, go to definition and signature help led to a `save()` in the same file.
 - **Signature help and argument names are not taken from an arbitrary function.** For a call on something unknown, `item.append( … )`, they showed the nearest function called `append`. They now answer, as hover does, only when there is one of that name.
