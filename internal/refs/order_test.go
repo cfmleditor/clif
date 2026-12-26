@@ -45,7 +45,7 @@ func TestReferencesAreListedInOneOrder(t *testing.T) {
 
 	for name, entries := range map[string][]Entry{
 		"Find":          Find(vfs.OS{}, []string{dir}, &Options{FuncName: "targetXyz", Resolver: r}),
-		"FindCallsMany": FindCallsMany(nil, vfs.OS{}, []string{dir}, []string{"targetXyz"}, "", nil, r)["targetxyz"],
+		"FindCallsMany": FindCallsMany(nil, vfs.OS{}, []string{dir}, []string{"targetXyz"}, "", nil, nil, r)["targetxyz"],
 		"Trace":         Trace(vfs.OS{}, []string{dir}, &Options{FuncName: "targetXyz", Resolver: r}),
 	} {
 		if len(entries) != 240 {

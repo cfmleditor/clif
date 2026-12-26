@@ -920,6 +920,7 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 	s.mu.Lock()
 	delete(s.lifecycleCache, docURI)
 	delete(s.inheritedCache, docURI)
+	delete(s.usageCache, docURI)
 	delete(s.docVersions, docURI)
 	s.mu.Unlock()
 
@@ -984,6 +985,7 @@ func (s *Server) restoreFromDisk(docURI uri.URI, text string, edited bool) {
 		s.applyIndexResult(docURI, s.parseContentForIndex(docURI, content), stamp)
 	}
 
+	s.restoredFiles.Add(1)
 	s.dropFileCaches(docURI)
 }
 

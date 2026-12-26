@@ -214,6 +214,8 @@ type Server struct {
 	clientDocChanges bool                            // the client takes versioned document edits
 	lifecycleCache   map[uri.URI]lifecycleCached     // the lifecycle actions of an Application.cfc, by text
 	inheritedCache   map[uri.URI]inheritedCached     // cached inherited completion items per open document, by index generation
+	usageCache       map[uri.URI]usageCount          // how often each open document's functions are called in the closed files; see usageCounts
+	restoredFiles    atomic.Uint64                   // moves when restoreFromDisk has indexed a file
 	closed           atomic.Bool                     // set once Close begins so background indexing/linter init exits early
 	diagSendMu       sync.Mutex                      // orders a diagnostics store with its publish/enqueue
 	diagSender       diagSender                      // coalescing async push sender for active sessions

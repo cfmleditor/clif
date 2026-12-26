@@ -105,7 +105,7 @@ func (s *Server) handleCallHierarchyIncomingCalls(ctx context.Context, rawParams
 	// parses the text), so the editor may go on, and cancel, meanwhile.
 	releaseReadLoop(ctx)
 
-	byName := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRoots(), []string{name}, sourceFile, also, s.getResolver())
+	byName := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRoots(), []string{name}, sourceFile, also, nil, s.getResolver())
 	entries := byName[strings.ToLower(name)]
 
 	if len(entries) == 0 {
