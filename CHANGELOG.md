@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- **`clif mcp --watch` rebuilds the map as it was built.** The first edit rebuilt it with default options, so a map made with `--entry` or `--utility` lost its marks, one made with `--builtins` or `--unresolved` lost edges, and one of several folders kept only the first. It also misses no change now: it watches `workspacePaths` folders outside the root, and catches up when it starts on files changed since the map was built. Rebuild an older map once with `clif graph --db` for this.
 - **A `.clif.json` with a comment or a trailing comma says so.** The error was the JSON parser's own, "looking for beginning of object key string".
 - **The README and `clif mcp --help` describe what clif does now.** They named `clif cflint`, its old report file and a CFLint process that lint no longer starts by default, and the README left out eight of the MCP server's tools. The pre-commit hook has a new id, `clif-lint`; `clif-cflint` still works.
 - **`clif lint --changed-lines` reports on files marked `-diff` in `.gitattributes`.** Git gave no lines for them, so every finding was dropped and the commit passed. A `textconv` driver no longer shifts the lines either.

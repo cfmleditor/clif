@@ -59,7 +59,7 @@ func TestMCPMapWatcherBacksOffOnPersistentError(t *testing.T) {
 	w := newMCPMapWatcher(dir, filepath.Join(dir, "map.db"))
 	w.pollInterval = 200 * time.Millisecond
 	w.debounce = 0
-	w.stamps = snapshotCFMLStamps(dir)
+	w.stamps = w.snapshot()
 
 	calls := 0
 	w.build = func() error {

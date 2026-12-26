@@ -10,7 +10,7 @@ import (
 // the build waits for another change before it runs again.
 func TestAPanickingMapRebuildIsRecovered(t *testing.T) {
 	w := newMCPMapWatcher(t.TempDir(), "unused.db")
-	w.stamps = snapshotCFMLStamps(w.root)
+	w.stamps = w.snapshot()
 
 	builds := 0
 	w.build = func() error {

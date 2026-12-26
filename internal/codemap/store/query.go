@@ -718,3 +718,13 @@ func (s *Store) Meta(key string) (string, error) {
 
 	return v, nil
 }
+
+// SetMeta records value under key beside the map, replacing what was there.
+// Save writes the keys "root", "level" and "stats" itself.
+func (s *Store) SetMeta(key, value string) error {
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)`, key, value); err != nil {
+		return fmt.Errorf("writing meta %q: %w", key, err)
+	}
+
+	return nil
+}

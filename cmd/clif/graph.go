@@ -286,7 +286,7 @@ func openGraphStore(f *graphFlags) (*store.Store, *store.Cache, error) {
 // before any view narrows it: a database holding a filtered map would answer
 // every later question about a subset of the codebase while looking like it
 // held all of it.
-func finishGraph(f *graphFlags, m *codemap.Map, db *store.Store, cache *store.Cache) error {
+func finishGraph(f *graphFlags, m *codemap.Map, db *store.Store, cache *store.Cache, made *mapRecipe) error {
 	if cache != nil {
 		if err := cache.Flush(); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not write the file cache: %v\n", err)
@@ -302,6 +302,10 @@ func finishGraph(f *graphFlags, m *codemap.Map, db *store.Store, cache *store.Ca
 	}
 
 	if err := db.Save(m); err != nil {
+		return err
+	}
+
+	if err := made.save(db); err != nil {
 		return err
 	}
 
@@ -350,6 +354,12 @@ func buildGraphCtx(ctx context.Context, f *graphFlags) (*codemap.Map, error) {
 	}
 
 	scanRoots, fallback, shared, settings := routeWorkspace(fsys, root, f)
+
+	// Before the config's globs are added, and before any file is read.
+	made := recipeOf(f)
+	if f.db != "" {
+		made.Sources = stampsHash(snapshotCFMLStamps(watchedConfig(root), scanRoots...))
+	}
 
 	// Config supplies the entry and utility globs; the command line adds to them
 	// rather than replacing them, so a one-off question needs no config change and
@@ -433,7 +443,7 @@ func buildGraphCtx(ctx context.Context, f *graphFlags) (*codemap.Map, error) {
 		return nil, ctx.Err()
 	}
 
-	if err := finishGraph(f, m, db, cache); err != nil {
+	if err := finishGraph(f, m, db, cache, &made); err != nil {
 		return nil, err
 	}
 
