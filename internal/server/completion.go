@@ -137,9 +137,15 @@ type completionContext struct {
 
 	triggeredByTag, triggeredByClose, triggeredByDot bool
 	closing, typingTag, inHashExpr, inAttrValue      bool
+
+	// comparing is a `<` or `>` just typed in script, `a >` or `() =>`, which
+	// asks for nothing: a list opened there would take the Enter after it.
+	comparing bool
 }
 
-func completionContextAt(params *protocol.CompletionParams, content string, hasDoc bool) completionContext {
+// inScript says the cursor is in script and in no string (ParseResult.InScriptCode):
+// a `<` there compares, however much what follows it looks like a tag.
+func completionContextAt(params *protocol.CompletionParams, content string, hasDoc, inScript bool) completionContext {
 	var c completionContext
 
 	line := int(params.Position.Line)
@@ -149,7 +155,9 @@ func completionContextAt(params *protocol.CompletionParams, content string, hasD
 	// edits that start at the cursor.
 	if hasDoc {
 		c.char = byteCol(content, line, params.Position.Character)
-		c.tagName = parser.FindEnclosingTag(content, line, c.char)
+		if !inScript {
+			c.tagName = parser.FindEnclosingTag(content, line, c.char)
+		}
 	}
 
 	if params.Context.TriggerCharacter != nil {
@@ -158,23 +166,36 @@ func completionContextAt(params *protocol.CompletionParams, content string, hasD
 
 	byChar := params.Context.TriggerKind == protocol.CompletionTriggerKindTriggerCharacter
 
-	c.triggeredByTag = (byChar && c.triggerChar == "<") ||
-		(hasDoc && strings.HasSuffix(parser.TextBeforeCursor(content, line, c.char), "<"))
-	c.triggeredByClose = byChar && c.triggerChar == ">"
+	c.comparing = inScript && byChar && (c.triggerChar == "<" || c.triggerChar == ">")
+	c.triggeredByTag = !inScript && ((byChar && c.triggerChar == "<") ||
+		(hasDoc && strings.HasSuffix(parser.TextBeforeCursor(content, line, c.char), "<")))
+	c.triggeredByClose = !inScript && byChar && c.triggerChar == ">"
 	c.triggeredByDot = (byChar && c.triggerChar == ".") ||
 		(hasDoc && (parser.WordBeforeDot(content, line, c.char) != "" || afterCallDot(content, line, c.char)))
 
-	if hasDoc {
+	if hasDoc && !inScript {
 		c.closing = parser.IsClosingTagContext(content, line, c.char)
 		if !c.closing && c.tagName == "" {
 			c.typingTag = parser.IsTypingTagName(content, line, c.char)
 		}
 
-		c.inHashExpr = parser.IsInsideHashExpr(content, line, c.char)
 		c.inAttrValue = parser.IsInsideAttrValue(content, line, c.char)
 	}
 
+	if hasDoc {
+		c.inHashExpr = parser.IsInsideHashExpr(content, line, c.char)
+	}
+
 	return c
+}
+
+// inScriptCode reports whether pos is in script and in no string, by the
+// document's parse. The caller holds the document's lock.
+func (s *Server) inScriptCode(docURI uri.URI, content string, pos protocol.Position) bool {
+	pr := s.parseResultOf(docURI)
+	line := int(pos.Line)
+
+	return pr != nil && pr.InScriptCode(content, line, byteCol(content, line, pos.Character))
 }
 
 func (s *Server) handleCompletion(_ context.Context, rawParams []byte) (any, error) {
@@ -190,7 +211,8 @@ func (s *Server) handleCompletion(_ context.Context, rawParams []byte) (any, err
 	content, hasDoc := s.getDocument(params.TextDocument.URI)
 
 	t0 := time.Now()
-	cc := completionContextAt(&params, content, hasDoc)
+	inScript := hasDoc && s.inScriptCode(params.TextDocument.URI, content, params.Position)
+	cc := completionContextAt(&params, content, hasDoc, inScript)
 	contextDur := time.Since(t0)
 
 	triggerKind := triggerKindName(params.Context.TriggerKind, cc.triggerChar)
@@ -273,6 +295,8 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		items = s.routeCompletionItems(params.Position, content, strCtx.route)
 	case strCtx.setting.mode != settingCompNone:
 		items = s.settingCompletionItems(params.Position, content, strCtx.setting)
+	case cc.comparing:
+		return nil, false
 	case cc.inHashExpr:
 		if cols := s.hashExprDotItems(params, cc, content, hasDoc); len(cols) > 0 {
 			items = cols

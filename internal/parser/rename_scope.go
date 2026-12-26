@@ -65,9 +65,22 @@ func planScope(content string, spans []FunctionSpan, sc renameScope, at int) (*L
 // closuresAround are the anonymous functions written in owner's body whose
 // parameters or body hold at, innermost first.
 func closuresAround(content string, owner *FunctionSpan, at int) []renameScope {
+	found := slices.DeleteFunc(closuresIn(content, owner.Body, owner.BodyEnd), func(sc renameScope) bool {
+		return at < sc.paramsAt || at > sc.bodyEnd
+	})
+
+	// Innermost first: the smallest holds the others' left over.
+	slices.SortFunc(found, func(a, b renameScope) int { return (a.bodyEnd - a.paramsAt) - (b.bodyEnd - b.paramsAt) })
+
+	return found
+}
+
+// closuresIn are the anonymous functions written in content[from:to], script,
+// that are closed there.
+func closuresIn(content string, from, to int) []renameScope {
 	var found []renameScope
 
-	body := content[owner.Body:owner.BodyEnd]
+	body := content[from:to]
 	toks := scriptTokens(body)
 
 	for i, t := range toks {
@@ -100,14 +113,12 @@ func closuresAround(content string, owner *FunctionSpan, at int) []renameScope {
 		}
 
 		scope := renameScope{
-			paramsAt: owner.Body + toks[i+1].Offset + 1, paramsEnd: owner.Body + toks[rparen].Offset,
-			body: owner.Body + toks[open].Offset + 1, bodyEnd: owner.Body + toks[end].Offset,
+			paramsAt: from + toks[i+1].Offset + 1, paramsEnd: from + toks[rparen].Offset,
+			body: from + toks[open].Offset + 1, bodyEnd: from + toks[end].Offset,
 		}
 		scope.params = content[scope.paramsAt:scope.paramsEnd]
 
-		if at >= scope.paramsAt && at <= scope.bodyEnd {
-			found = append(found, scope)
-		}
+		found = append(found, scope)
 	}
 
 	// An arrow function, `( a, b ) => { ... }` or `a => a.id`, is a scope of its
@@ -131,35 +142,30 @@ func closuresAround(content string, owner *FunctionSpan, at int) []renameScope {
 			bodyEnd = toks[end].Offset
 		}
 
-		var from, to int // the parameters, inside their parentheses when there are any
+		var lo, hi int // the parameters, inside their parentheses when there are any
 
 		switch toks[i-1].Kind {
 		case TokRParen:
-			lo := matchingBack(toks, i-1, TokLParen, TokRParen)
-			if lo < 0 {
+			open := matchingBack(toks, i-1, TokLParen, TokRParen)
+			if open < 0 {
 				continue
 			}
 
-			from, to = toks[lo].Offset+1, toks[i-1].Offset
+			lo, hi = toks[open].Offset+1, toks[i-1].Offset
 		case TokIdent:
-			from, to = toks[i-1].Offset, toks[i-1].Offset+len(toks[i-1].Value)
+			lo, hi = toks[i-1].Offset, toks[i-1].Offset+len(toks[i-1].Value)
 		default:
 			continue
 		}
 
 		scope := renameScope{
-			paramsAt: owner.Body + from, paramsEnd: owner.Body + to,
-			body: owner.Body + bodyAt, bodyEnd: owner.Body + bodyEnd,
+			paramsAt: from + lo, paramsEnd: from + hi,
+			body: from + bodyAt, bodyEnd: from + bodyEnd,
 		}
 		scope.params = content[scope.paramsAt:scope.paramsEnd]
 
-		if at >= scope.paramsAt && at <= scope.bodyEnd {
-			found = append(found, scope)
-		}
+		found = append(found, scope)
 	}
-
-	// Innermost first: the smallest holds the others' left over.
-	slices.SortFunc(found, func(a, b renameScope) int { return (a.bodyEnd - a.paramsAt) - (b.bodyEnd - b.paramsAt) })
 
 	return found
 }

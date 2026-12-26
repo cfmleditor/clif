@@ -200,3 +200,55 @@ func signatureArgumentName(text string) string {
 
 	return name.Value
 }
+
+// InScriptCode reports whether the byte column char of line is in script and
+// inside no string of it. It is false when content is not the parse's Content.
+func (pr *ParseResult) InScriptCode(content string, line, char int) bool {
+	if pr.Content != content {
+		return false
+	}
+
+	regions := pr.scriptRegions()
+	cursor := pr.offsetAt(line, char)
+
+	at := slices.IndexFunc(regions, func(r Region) bool {
+		return r.Kind == RegionScript && r.Offset <= cursor && cursor <= r.Offset+len(r.Text)
+	})
+	if at < 0 || slices.ContainsFunc(regions, func(r Region) bool {
+		return r.Island && r.Offset <= cursor && cursor <= r.Offset+len(r.Text)
+	}) {
+		return false
+	}
+
+	region := &regions[at]
+	start := region.Offset
+
+	if scope := pr.FuncScopeAt(line); scope.Start >= 0 {
+		from, _ := pr.lineStartsTable().Span(scope.Start, scope.End, len(content))
+		start = min(max(start, from), cursor)
+	}
+
+	scanner := NewScriptScanner(region.Text[start-region.Offset:])
+
+	for {
+		tok := scanner.NextSkipComments()
+		if tok.Kind == TokEOF || start+tok.Offset >= cursor {
+			return true
+		}
+
+		if tok.Kind == TokString && cursor < start+tok.Offset+len(tok.Value) {
+			return false
+		}
+	}
+}
+
+// scriptRegions is walkRegions' regions, which an edit inside a function
+// keeps, under its lock.
+func (pr *ParseResult) scriptRegions() []Region {
+	pr.bodies.mu.Lock()
+	defer pr.bodies.mu.Unlock()
+
+	regions, _ := pr.walkRegions()
+
+	return regions
+}
