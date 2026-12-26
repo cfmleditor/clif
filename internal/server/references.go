@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -61,7 +62,7 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 		start = time.Now()
 	)
 
-	if comp := parser.ComponentPathAtCursor(content, line, char); comp != "" {
+	if comp := s.componentPathAt(content, line, char, params.TextDocument.URI); comp != "" {
 		locs := s.componentReferences(ctx, comp, filepath.Dir(cfpath.FromURI(string(params.TextDocument.URI))))
 		s.log.Debug("references: component", cflog.String("component", comp), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
@@ -85,6 +86,22 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 	return locs, nil
 }
 
+// componentPathAt is parser.ComponentPathAtCursor, unless the cursor is on a
+// variable: `add( component=handler )` and `f( contentType=kind )` read as the
+// attributes a component is named in.
+func (s *Server) componentPathAt(content string, line, char int, docURI uri.URI) string {
+	comp := parser.ComponentPathAtCursor(content, line, char)
+	if comp == "" || strings.Contains(comp, ".") {
+		return comp
+	}
+
+	if _, variable := s.variableReferences(comp, content, docURI, line, char, true); variable {
+		return ""
+	}
+
+	return comp
+}
+
 // variableReferences finds every occurrence of the scoped variable binding
 // under the cursor within docURI. It returns ok=false when the cursor is not on
 // a declared variable (e.g. a function call, function declaration, comment,
@@ -95,7 +112,7 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 
 	// A call is of a function, unless it is of a variable that holds one, which
 	// FindVariableOccurrences counts among the variable's uses.
-	if qualifier != "" && !strings.EqualFold(qualifier, "local") && isCallAt(content, line, char) {
+	if qualifier != "" && !strings.EqualFold(qualifier, "local") && !strings.EqualFold(qualifier, "arguments") && isCallAt(content, line, char) {
 		return nil, false
 	}
 
@@ -109,14 +126,9 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 
 	lines := parser.NewLineTable(content)
 
-	lineStart, ok := lines.Start(line)
+	q, ok := s.newVarQuery(word, content, docURI, lines, line, char)
 	if !ok {
 		return nil, false
-	}
-
-	q := varQuery{
-		word: word, content: content, lines: lines, line: line, at: lineStart + char,
-		vars: s.documentVars(docURI, content), spans: s.functionSpansOfDoc(docURI, content),
 	}
 
 	occs, declIdx := q.occurrences(scoped, scope)
@@ -154,6 +166,58 @@ type varQuery struct {
 	line, at      int
 	vars          []parser.VarDef
 	spans         []parser.FunctionSpan
+	// function is set when a function has the name, one of the file's or a
+	// built-in, which is what a call of the name is of rather than an argument.
+	function bool
+}
+
+func (s *Server) newVarQuery(word, content string, docURI uri.URI, lines parser.LineTable, line, char int) (*varQuery, bool) {
+	lineStart, ok := lines.Start(line)
+	if !ok {
+		return nil, false
+	}
+
+	_, function := docs.LookupFunction(word)
+
+	return &varQuery{
+		word: word, content: content, lines: lines, line: line, at: lineStart + char,
+		vars: s.documentVars(docURI, content), spans: s.functionSpansOfDoc(docURI, content),
+		function: function || s.index.FunctionInFile(docURI, word) != nil,
+	}, true
+}
+
+// calledVariable is where the variable called at line and char is declared, a
+// local or an argument that holds a function, `callback( item )`. ok is false
+// when the word there is not called, or is not such a variable.
+func (s *Server) calledVariable(content string, line, char int, docURI uri.URI) (parser.VarOccurrence, bool) {
+	word := parser.WordAtPosition(content, line, char)
+	if word == "" || !isCallAt(content, line, char) {
+		return parser.VarOccurrence{}, false
+	}
+
+	// CFML calls its built-in whatever a variable of the name holds.
+	if _, builtin := docs.LookupFunction(word); builtin {
+		return parser.VarOccurrence{}, false
+	}
+
+	qualifier := parser.QualifierBeforeWord(content, line, char)
+
+	scope, scoped := parser.ScopeForPrefix(qualifier)
+	if qualifier != "" && (!scoped || scope != parser.ScopeLocal && scope != parser.ScopeArguments) {
+		return parser.VarOccurrence{}, false
+	}
+
+	q, ok := s.newVarQuery(word, content, docURI, parser.NewLineTable(content), line, char)
+	if !ok {
+		return parser.VarOccurrence{}, false
+	}
+
+	occs, declIdx := q.occurrences(scoped, scope)
+	if occs == nil {
+		return parser.VarOccurrence{}, false
+	}
+
+	return occs[max(declIdx, 0)], true
 }
 
 // occurrences is every use of the variable the cursor is on, of the scope given
@@ -169,7 +233,7 @@ func (q *varQuery) occurrences(scoped bool, scope parser.Scope) ([]parser.VarOcc
 		}
 
 		if !scoped || scope == own {
-			return q.underCursor(parser.FindVariableOccurrences(q.content, q.word, own, &closure, q.spans, nil)), 0
+			return q.underCursor(parser.FindVariableOccurrences(q.content, q.word, own, &closure, q.spans, nil, argument && !q.function)), 0
 		}
 	}
 
@@ -197,7 +261,7 @@ func (q *varQuery) occurrences(scoped bool, scope parser.Scope) ([]parser.VarOcc
 		shadowSpans = functionsShadowingVar(q.vars, q.spans, q.lines, q.word)
 	}
 
-	occs := q.underCursor(parser.FindVariableOccurrences(q.content, q.word, decl.Scope, funcSpan, q.spans, shadowSpans))
+	occs := q.underCursor(parser.FindVariableOccurrences(q.content, q.word, decl.Scope, funcSpan, q.spans, shadowSpans, decl.Scope == parser.ScopeArguments && !q.function))
 
 	return occs, declarationOccIndex(occs, decl, q.lines)
 }

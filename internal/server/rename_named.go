@@ -214,9 +214,9 @@ func (s *Server) propertyOccurrences(docURI uri.URI, content, name string) []par
 	spans := s.functionSpansOfDoc(docURI, content)
 	shadows := functionsShadowingVar(s.documentVars(docURI, content), spans, parser.NewLineTable(content), name)
 
-	occs := parser.FindVariableOccurrences(content, name, parser.ScopeVariables, nil, spans, shadows)
+	occs := parser.FindVariableOccurrences(content, name, parser.ScopeVariables, nil, spans, shadows, false)
 
-	return append(occs, parser.FindVariableOccurrences(content, name, parser.ScopeThis, nil, spans, shadows)...)
+	return append(occs, parser.FindVariableOccurrences(content, name, parser.ScopeThis, nil, spans, shadows, false)...)
 }
 
 // propertyRenameBlocker refuses to rename a property used where the rename does

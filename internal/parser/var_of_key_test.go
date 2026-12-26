@@ -38,3 +38,18 @@ func TestVarOfAKeyDeclaresTheVariable(t *testing.T) {
 		}
 	}
 }
+
+// A callback's attributes stand between its parameters and its body, which is
+// read as any other callback's.
+func TestACallbackWithAttributesIsRead(t *testing.T) {
+	t.Parallel()
+
+	var got []string
+	for _, v := range ParseVars("component {\nfunction f() {\nrows.each( function( row ) localmode=true output=\"no\" {\nvar n = 1;\n} );\n}\n}") {
+		got = append(got, v.Name)
+	}
+
+	if want := []string{"row", "n"}; !slices.Equal(got, want) {
+		t.Errorf("declares %q, want %q", got, want)
+	}
+}

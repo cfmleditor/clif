@@ -47,6 +47,11 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		return userFuncHover(def), nil
 	}
 
+	// A variable that holds a function, not one of its name elsewhere.
+	if _, ok := s.calledVariable(content, line, char, docURI); ok {
+		return nil, nil
+	}
+
 	// Builtin tag
 	if e, ok := docs.LookupTag(word); ok {
 		return &protocol.Hover{

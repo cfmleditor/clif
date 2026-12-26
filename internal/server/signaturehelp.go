@@ -43,6 +43,12 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		return userSignatureHelp(def, &call), nil
 	}
 
+	// A variable that holds a function, not one of its name elsewhere.
+	callLine, callChar := parser.PositionAt(content, call.NameStart)
+	if _, ok := s.calledVariable(content, callLine, callChar, docURI); ok {
+		return nil, nil
+	}
+
 	// Try resolving via qualifier (e.g. service.method or getService("x").method):
 	// a method may have a built-in function's name.
 	if call.Qualifier != "" {
