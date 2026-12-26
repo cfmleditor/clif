@@ -495,7 +495,7 @@ func (p *scriptParser) parse() {
 			// Check for returnType function pattern (e.g. "string function getName()")
 			peek := p.sc.PeekSkipComments()
 			switch {
-			case peek.Kind == TokIdent && identEq(peek.Value, "function") && !p.endsExpression(tok):
+			case peek.Kind == TokIdent && identEq(peek.Value, "function") && !isFunctionModifier(tok.Value) && !p.endsExpression(tok):
 				p.sc.NextSkipComments()
 				p.parseFunction(tok, "", tok.Value)
 			case peek.Kind == TokIdent && isFunctionModifier(tok.Value) && startsDeclaration(p.sc):

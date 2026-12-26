@@ -90,10 +90,16 @@ func (p *suppressPlacer) region(offset int) *parser.Region {
 	return found
 }
 
-// aboveMarkup is a comment above the line, or above the tag the line is inside:
-// a comment among a tag's attributes, or in the struct a <cfset> holds, does not
-// compile. That tag must begin its line, for the comment to cover it.
+// aboveMarkup is a comment above the line, or above the tag or the #...# the
+// line is inside: a comment among a tag's attributes, in the struct a <cfset>
+// holds or among the arguments of a call in the page does not compile. That tag
+// must begin its line, for the comment to cover it.
 func (p *suppressPlacer) aboveMarkup(line, code int, r *parser.Region) (int, suppressHow) {
+	if open, _, ok := parser.OpenHashExpr(r.Text, 0, code-r.Offset); ok {
+		line = p.lines.LineOf(r.Offset + open)
+		code, _ = p.lines.Start(line)
+	}
+
 	for _, tag := range parser.CFTags(r.Text) {
 		start, end := r.Offset+tag.Start, r.Offset+tag.End
 		if start >= code {

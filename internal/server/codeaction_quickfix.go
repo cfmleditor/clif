@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
@@ -96,7 +97,7 @@ func (s *Server) quickFixActions(docURI uri.URI, content string, diags []protoco
 			}
 
 		case "duplicate-attribute":
-			if act, ok := s.fixDuplicateAttribute(docURI, &lines, d); ok {
+			if act, ok := s.fixDuplicateAttribute(docURI, content, d); ok {
 				out = append(out, act)
 			}
 
@@ -187,22 +188,35 @@ func argumentTagAt(line string, at int) (parser.CFTag, bool) {
 	return parser.CFTag{}, false
 }
 
-func (s *Server) fixDuplicateAttribute(docURI uri.URI, lines *lineLookup, d *protocol.Diagnostic) (protocol.CodeAction, bool) {
-	if d.Range.Start.Line != d.Range.End.Line {
-		return protocol.CodeAction{}, false
-	}
+// fixDuplicateAttribute removes an attribute a tag gives again, the diagnostic
+// being on its name, with the value written after it.
+func (s *Server) fixDuplicateAttribute(docURI uri.URI, content string, d *protocol.Diagnostic) (protocol.CodeAction, bool) {
+	lines := parser.NewLineTable(content)
 
-	lineText, _, _, ok := lines.get(int(d.Range.Start.Line))
+	line := int(d.Range.Start.Line)
+
+	lineStart, ok := lines.Start(line)
 	if !ok {
 		return protocol.CodeAction{}, false
 	}
 
-	delRange := d.Range
-	startByte := byteCol(lineText, 0, delRange.Start.Character)
+	text, _ := lines.Line(content, line)
+	name := lineStart + byteCol(text, 0, d.Range.Start.Character)
 
-	if startByte > 0 && startByte <= len(lineText) && lineText[startByte-1] == ' ' {
-		delRange.Start.Character--
+	tags := parser.CFTags(content)
+
+	i := slices.IndexFunc(tags, func(t parser.CFTag) bool { return t.Start <= name && name < t.End })
+	if i < 0 {
+		return protocol.CodeAction{}, false
 	}
+
+	start, end, ok := tags[i].DuplicateAttrAt(name)
+	if !ok {
+		return protocol.CodeAction{}, false
+	}
+
+	at := rangePositioner(content, lines)
+	delRange := protocol.Range{Start: at(start), End: at(end)}
 
 	preferred := true
 

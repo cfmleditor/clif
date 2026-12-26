@@ -152,10 +152,35 @@ func (s *LineSuppressions) addNextNonBlank(lines []string, startIdx int, codes [
 		s.addLine(next+1, codes)
 		targetTag, fileWide, endLine = s.extendOverTarget(lines, next, trimmed, codes)
 
-		return targetTag, fileWide, max(next+1, endLine)
+		return targetTag, fileWide, max(next+1, endLine, s.extendOverHash(lines, next, codes))
 	}
 
 	return "", false, 0
+}
+
+// extendOverHash extends a suppression above a line that opens a #...# written
+// over several lines to all of it: a comment cannot stand among the arguments
+// of the call it holds. It answers with the 1-based line the expression ends
+// on, or 0.
+func (s *LineSuppressions) extendOverHash(lines []string, startIdx int, codes []string) int {
+	if !strings.Contains(lines[startIdx], "#") {
+		return 0
+	}
+
+	from := s.lineStart(lines, startIdx)
+	at := from + len(lines[startIdx])
+
+	_, end, ok := parser.OpenHashExpr(s.src, from, at)
+	if !ok {
+		return 0
+	}
+
+	last := startIdx + strings.Count(s.src[from:end], "\n")
+	for l := startIdx + 1; l <= last; l++ {
+		s.addLine(l+1, codes)
+	}
+
+	return last + 1
 }
 
 // extendOverTarget extends a suppression placed directly above a multi-line

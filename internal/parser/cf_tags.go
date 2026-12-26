@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -37,6 +38,44 @@ func (t *CFTag) Attr(name string) (string, bool) {
 	}
 
 	return t.text[start:end], true
+}
+
+// DuplicateAttrAt is the extent in the page of the attribute whose name holds
+// offset at, its quoted value and the blanks before it included, when the tag
+// has given that attribute already.
+func (t *CFTag) DuplicateAttrAt(at int) (start, end int, ok bool) {
+	at -= t.Start
+
+	var seen []string
+
+	scan := newAttrScanner(t.text, cfAttrs)
+
+	for {
+		a, more := scan.next()
+		if !more || a.nameStart > at {
+			return 0, 0, false
+		}
+
+		name := strings.ToLower(t.text[a.nameStart:a.nameEnd])
+		if at >= a.nameEnd {
+			seen = append(seen, name)
+
+			continue
+		}
+
+		if !slices.Contains(seen, name) {
+			return 0, 0, false
+		}
+
+		start, end = a.nameStart, a.valEnd
+		if q := t.text[a.valStart-1]; isQuoteByte(q) && end < len(t.text) && t.text[end] == q {
+			end++
+		}
+
+		start = len(strings.TrimRight(t.text[:start], " \t\r\n"))
+
+		return t.Start + start, t.Start + end, true
+	}
 }
 
 // Attrs is every attribute the tag gives a value, by lowercased name; a name

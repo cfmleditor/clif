@@ -181,3 +181,96 @@ func splitsString(expr string) bool {
 
 	return quote != 0 && opened
 }
+
+// OpenHashExpr is the `#expr#` of text that is still open at offset at, looking
+// from offset from: one written over several lines, with at the start or end of
+// one of them. Text is full of a '#' that opens nothing (a colour, an id in a
+// selector), so an expression counts only when at stands inside its brackets
+// or before the next call of its chain, outside its strings, and those
+// brackets close before it does.
+func OpenHashExpr(text string, from, at int) (open, end int, ok bool) {
+	text = text[:min(len(text), at+hashAwareWindow)]
+
+	for i := from; i < at; {
+		next := strings.IndexByte(text[i:at], '#')
+		if next < 0 {
+			break
+		}
+
+		open = i + next
+		if strings.HasPrefix(text[open:], "##") {
+			i = open + 2
+
+			continue
+		}
+
+		// href="#" is a value of its own.
+		if open > 0 && open+1 < len(text) && isQuoteByte(text[open+1]) && text[open-1] == text[open+1] {
+			i = open + 1
+
+			continue
+		}
+
+		end = TextHashExprEnd(text, open)
+		if end < 0 {
+			break
+		}
+
+		whole, inside := bracketsAt(text[open+1:end], at-open-1)
+
+		switch {
+		case !whole:
+			// A stray: the next '#' may open an expression itself.
+			i = open + 1
+		case end >= at:
+			return open, end, inside
+		default:
+			i = end + 1
+		}
+	}
+
+	return 0, 0, false
+}
+
+// bracketsAt reports whether expr reads as one expression, its brackets closing
+// what they open and no comment or tag in it, and whether offset at of it
+// lies outside its strings, inside those brackets or before a '.' or an '&' that
+// goes on with it.
+func bracketsAt(expr string, at int) (whole, inside bool) {
+	if crossesMarkup(expr) {
+		return false, false
+	}
+
+	depth := 0
+
+	for i := 0; i < len(expr); {
+		if i == at {
+			next := strings.TrimLeft(expr[i:], " \t\r\n")
+			inside = depth > 0 || next != "" && (next[0] == '.' || next[0] == '&')
+		}
+
+		if next := SkipOpaque(expr, i); next > i {
+			i = next
+
+			continue
+		}
+
+		switch expr[i] {
+		case '<':
+			if i+1 < len(expr) && (expr[i+1] == '/' || lex.IsWordStart(expr[i+1])) {
+				return false, false
+			}
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+			if depth < 0 {
+				return false, false
+			}
+		}
+
+		i++
+	}
+
+	return depth == 0, inside
+}

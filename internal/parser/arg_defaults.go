@@ -79,7 +79,7 @@ func withoutComments(src string) string {
 // script argument would write. A value that is one #expression# is that
 // expression; one with interpolation inside is a string with it; a number for
 // a numeric argument and true or false for a boolean one are themselves; and
-// anything else is a string, with its quotes doubled.
+// anything else is a string, with the quotes of its text doubled.
 func tagDefaultExpression(value, typ string) string {
 	if inner, ok := strings.CutPrefix(value, "#"); ok {
 		if inner, ok = strings.CutSuffix(inner, "#"); ok && inner != "" && !strings.Contains(inner, "#") {
@@ -99,18 +99,54 @@ func tagDefaultExpression(value, typ string) string {
 	default:
 	}
 
-	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+	return `"` + replaceOutsideHashes(value, `"`, `""`) + `"`
 }
 
 // unescapeAttr is the value of the attribute whose text stands at tag[start:end]
 // with its quote doubled inside read as one (`"a ""q"" b"` is `a "q" b`), which
-// is how CFML spells a quote in a value quoted with it.
+// is how CFML spells a quote in a value quoted with it. Inside #...# the quotes
+// are the expression's own, so there `""` is an empty string and stays one.
 func unescapeAttr(tag string, start, end int) string {
 	value := tag[start:end]
-	if start > 0 && (tag[start-1] == '"' || tag[start-1] == '\'') {
-		quote := tag[start-1 : start]
-		value = strings.ReplaceAll(value, quote+quote, quote)
+	if start == 0 || (tag[start-1] != '"' && tag[start-1] != '\'') {
+		return value
 	}
 
-	return value
+	quote := tag[start-1 : start]
+
+	return replaceOutsideHashes(value, quote+quote, quote)
+}
+
+// replaceOutsideHashes is value with old replaced by with in its text, and each
+// #...# in it left as it is.
+func replaceOutsideHashes(value, old, with string) string {
+	if !strings.Contains(value, old) {
+		return value
+	}
+
+	var b strings.Builder
+
+	for value != "" {
+		text, expr := value, ""
+
+		if open := strings.IndexByte(value, '#'); open >= 0 {
+			// One that nothing closes is a hash of the text, and so is a `##`.
+			end := open
+
+			if strings.HasPrefix(value[open:], "##") {
+				end = open + 1
+			} else if closing, _ := HashExprEnd(value, open); closing >= 0 {
+				end = closing
+			}
+
+			text, expr = value[:open], value[open:end+1]
+		}
+
+		b.WriteString(strings.ReplaceAll(text, old, with))
+		b.WriteString(expr)
+
+		value = value[len(text)+len(expr):]
+	}
+
+	return b.String()
 }
