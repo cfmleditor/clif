@@ -396,6 +396,8 @@ func TestCrossFileRenameReachesEveryCallOrRefuses(t *testing.T) {
 		{"cfinvoke on an expression", "<cfcomponent>\n<cfinvoke component=\"#x#\" method=\"foo\">\n</cfcomponent>", "", "Use.cfc:2"},
 		{"invoke by name", "component {\nfunction f(){\ninvoke( new Svc(), \"foo\" );\n}\n}", "", "by name at Use.cfc:3"},
 		{"a key by name", "component {\nfunction f( s ){\ns[ \"foo\" ]( 1 );\n}\n}", "", "by name at Use.cfc:3"},
+		{"passed as a value", "component {\nfunction f(){\nvar s = new Svc();\narrayEach( [], s.foo );\nvar o = { foo : 1 };\nx = o.foo;\n}\n}", "component {\nfunction f(){\nvar s = new Svc();\narrayEach( [], s.bar );\nvar o = { foo : 1 };\nx = o.foo;\n}\n}", ""},
+		{"on a constructed component", "component {\nfunction f(){\n( new Svc() ).foo();\n}\n}", "component {\nfunction f(){\n( new Svc() ).bar();\n}\n}", ""},
 		{"the word elsewhere", "component {\nfunction f(){\nx = { \"foo\" : 1 };\ny = x[ \"foo\" ];\nz = list( \"a\", \"foo\" );\n}\n}", "component {\nfunction f(){\nx = { \"foo\" : 1 };\ny = x[ \"foo\" ];\nz = list( \"a\", \"foo\" );\n}\n}", ""},
 	} {
 		got, err := renameWorkspace(t, [][2]string{{"Svc.cfc", renameSvc}, {"Use.cfc", tc.src}, {"Other.cfc", "component {\nfunction foo(){}\nSvc function svc(){ return new Svc(); }\n}"}}, 11)
@@ -416,6 +418,20 @@ func TestCrossFileRenameReachesEveryCallOrRefuses(t *testing.T) {
 
 	if _, err := renameWorkspace(t, [][2]string{{"Svc.cfc", "component {\n\tfunction foo(){}\n\tfunction own(){\n\t\treturn arrayMap( [], this.foo );\n\t}\n}"}}, 11); err == nil || !strings.Contains(err.Error(), "Svc.cfc:4") {
 		t.Errorf("a method passed as a value: err = %v, want a refusal", err)
+	}
+}
+
+// A component's own function passed on by its bare name kept the old one.
+func TestCrossFileRenameOfAFunctionPassedOn(t *testing.T) {
+	const src = "component {\n\tfunction foo(){}\n\tfunction own( rows ){\n\t\treturn arrayMap( rows, foo );\n\t}\n}"
+
+	got, err := renameWorkspace(t, [][2]string{{"Svc.cfc", src}}, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := strings.ReplaceAll(src, "foo", "bar"); got["Svc.cfc"] != want {
+		t.Errorf("got %q\nwant %q", got["Svc.cfc"], want)
 	}
 }
 

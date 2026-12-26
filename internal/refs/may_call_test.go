@@ -13,7 +13,7 @@ import (
 
 // A search parses only the files whose text may hold a call of the name, and
 // leaves out none that does.
-func TestMayCall(t *testing.T) {
+func TestMayUse(t *testing.T) {
 	for src, want := range map[string]bool{
 		"save()":                          true,
 		"x = o.SAVE ( 1 )":                true,
@@ -32,10 +32,14 @@ func TestMayCall(t *testing.T) {
 		"<cffunction access=\"public\" name = \"save\">":                false,
 		"autosave(); saved(); resave = 1;":                              false,
 		"save = 1; // save the page":                                    false,
+		"x = o.save;":                                                   true,
+		"map( a, save )":                                                true,
+		"return save;":                                                  true,
+		"var save; save++":                                              false,
 		"":                                                              false,
 	} {
-		if got := mayCall(src, "save"); got != want {
-			t.Errorf("mayCall(%q) = %v, want %v", src, got, want)
+		if call, other := mayUse(src, "save"); (call || other) != want {
+			t.Errorf("mayUse(%q) = %v %v, want %v", src, call, other, want)
 		}
 	}
 }

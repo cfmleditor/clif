@@ -106,6 +106,12 @@ func (p *scriptParser) asCFScript() *scriptParser {
 // expression the componentResolvers are offered for it, so a `return` can be
 // typed as an assignment's right-hand side is; it is "" otherwise.
 func (p *scriptParser) recordBareCallAndChain(tok Token) (alone string) {
+	if dot := p.memberDot(tok); dot >= 0 {
+		p.recordGroupMember(tok, dot)
+
+		return ""
+	}
+
 	caller := ""
 	if p.inFunc.in && len(p.funcs) > 0 {
 		caller = p.currentFunc().Name
