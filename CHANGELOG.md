@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- **Completion offers argument names in every call.** They were missing once a call ran over several lines, in most calls in a page's text and attributes, and where the call's bracket is not closed yet; signature help now answers there too. After `name = `, where a value goes, they are no longer offered.
+- **Completion offers variables assigned without `var` or a scope**, such as `total = 1` in a function and `<cfquery name="people">` in a page, and those another function of the component sets.
 - **Completion offers a component's methods while their name is being typed.** They were offered only right after the dot: asked for at `svc.sa`, completion listed the file's names and every built-in function.
 - **Completion offers the methods of an array's or struct's element**, `users[ i ].` and `application[ key ].`, and of a TestBox mock.
 - **Completion finds a variable's methods on a line that is not finished.** After `expect( user.`, or `#user.getRole().`, the bracket or `#` still open hid what the variable holds.

@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/resolve"
+	"go.lsp.dev/uri"
 )
 
 // receiverWhenFinished is what the expression before byte dot holds, by a parse
@@ -69,20 +71,65 @@ func (d *docCalls) inScript(line, char int) bool {
 
 // receiverIn is what the call written at byte at of content is made on.
 func (d *docCalls) receiverIn(content string, line, at int) []string {
-	r := d.s.getResolver()
-	pr := r.ParseFile(d.file, content, resolve.ParseSpec{Calls: true})
+	call, pr := d.callIn(content, line, at)
+	if call == nil {
+		return nil
+	}
+
+	return d.s.getResolver().ReceiverOf(call, pr, filepath.Dir(d.file))
+}
+
+// callIn is the call whose name starts at byte at of content, and the parse of
+// content it is from.
+func (d *docCalls) callIn(content string, line, at int) (*parser.CallSite, *parser.ParseResult) {
+	pr := d.s.getResolver().ParseFile(d.file, content, resolve.ParseSpec{Calls: true})
 	calls := pr.Calls
 
 	if scope := pr.FuncScopeAt(line); scope.Start >= 0 {
 		calls = pr.FuncCalls(scope.Start, scope.End)
 	}
 
-	call := newScopeCalls(pr, calls).calls[at]
-	if call == nil {
+	return newScopeCalls(pr, calls).calls[at], pr
+}
+
+// calledAround is the function of the call around the cursor on line, which
+// may not be closed yet: `svc.save( ` hides what follows it, and with it what
+// svc holds, from the parse, so it is read with the call closed there.
+//
+// The caller holds the document's lock.
+func (s *Server) calledAround(docURI uri.URI, content string, call *parser.SignatureCall, line int) *parser.FunctionDef {
+	d, at := s.callsOf(docURI, content), call.NameStart
+	if def := d.funcAt(at); def != nil {
+		return def
+	}
+
+	end := len(content)
+	if next, ok := d.lines.Start(line + 1); ok && next > 0 {
+		end = next - 1
+	}
+
+	nameLine := d.lines.LineOf(max(at, 0))
+
+	start, ok := d.lines.Start(nameLine)
+	if !ok || d.file == "" || at < start || end < at+len(call.Name) || closersOf(content[at:end], true) == "" {
 		return nil
 	}
 
-	return r.ReceiverOf(call, pr, filepath.Dir(d.file))
+	written := content[:at+len(call.Name)] + "()"
+
+	// The brackets open around it may be closed on a later line.
+	for _, closers := range slices.Compact([]string{"", closersOf(content[start:at], d.inScript(nameLine, at-start))}) {
+		found, pr := d.callIn(written+closers+content[end:], nameLine, at)
+		if found == nil {
+			continue
+		}
+
+		if def := s.targetFunc(found, pr, filepath.Dir(d.file)); def != nil {
+			return def
+		}
+	}
+
+	return nil
 }
 
 // closersOf is what closes the brackets, strings, `#` and tags that line, of

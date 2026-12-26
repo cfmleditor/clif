@@ -84,6 +84,7 @@ func (s *Server) completionFromCache(docURI uri.URI, line int) []protocol.Comple
 	fileItems := s.compCache.GetFile(docURI)
 
 	funcItems := s.funcNameItems(docURI, line)
+	funcItems = append(funcItems, s.writtenItems(docURI, line, fileItems)...)
 	inherited := s.inheritedFuncItemsCached(docURI)
 
 	if len(fileItems) == 0 && len(funcItems) == 0 && len(inherited) == 0 {
@@ -178,6 +179,25 @@ func (s *Server) funcNameItems(docURI uri.URI, line int) []protocol.CompletionIt
 	return appendNewItems(args, s.localVarItems(docURI, line))
 }
 
+// writtenItems is the names the function around line writes with no scope and
+// no declaration, but those of have.
+func (s *Server) writtenItems(docURI uri.URI, line int, have []protocol.CompletionItem) []protocol.CompletionItem {
+	scope, pr := s.funcScopeAt(docURI, line)
+	if scope.Start < 0 {
+		return nil
+	}
+
+	var items []protocol.CompletionItem
+
+	for _, v := range pr.UndeclaredFuncVars(scope) {
+		if !slices.ContainsFunc(have, func(it protocol.CompletionItem) bool { return strings.EqualFold(it.Label, v) }) {
+			items = append(items, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
+		}
+	}
+
+	return items
+}
+
 // localScopeItems is what follows `local.` on line: the function's variables
 // without its arguments, which are not in that scope.
 func (s *Server) localScopeItems(docURI uri.URI, line int) []protocol.CompletionItem {
@@ -270,16 +290,15 @@ func (s *Server) rebuildFileCompletionCache(docURI uri.URI) {
 
 // rebuildFileCompletionCacheFromPR rebuilds file-level completion from an existing ParseResult.
 //
-// The caller must hold the document's lock: pr.VariablesVars and pr.ThisVars
-// memoise in place. It is not taken here because rebuildFileCompletionCache
+// The caller must hold the document's lock: what pr.WrittenVars reads
+// memoises in place. It is not taken here because rebuildFileCompletionCache
 // already holds it by the time it calls this, and lockDoc hands out plain
 // sync.Mutexes — taking it twice on one goroutine deadlocks rather than
 // nesting.
 func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.ParseResult) {
 	start := time.Now()
 
-	globals := pr.VariablesVars()
-	thisVarNames := pr.ThisVars()
+	globals, thisVarNames := pr.WrittenVars()
 	items := make([]protocol.CompletionItem, 0, len(globals)+len(thisVarNames)+len(pr.Funcs))
 	varPrefix := s.scopePrefix("variables")
 	thisPrefix := s.scopePrefix("this")
@@ -310,13 +329,13 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 
 	s.compCache.PutFile(docURI, items)
 
-	varsItems := make([]protocol.CompletionItem, 0, len(pr.VariablesVars()))
-	for _, v := range pr.VariablesVars() {
+	varsItems := make([]protocol.CompletionItem, 0, len(globals))
+	for _, v := range globals {
 		varsItems = append(varsItems, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
 	}
 
 	thisItems := make([]protocol.CompletionItem, 0, len(pr.Funcs))
-	for _, v := range pr.ThisVars() {
+	for _, v := range thisVarNames {
 		thisItems = append(thisItems, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindProperty, SortText: optStr(SortLocalVariables + v)})
 	}
 

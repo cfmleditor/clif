@@ -316,6 +316,16 @@ func IsInsideHashExpr(content string, line, char int) bool {
 	return strings.Count(textBefore[boundary:], "#")%2 == 1
 }
 
+// IsInsideTagHash reports whether the cursor is in a `#...#` of the tag around
+// it, begun on its line or an earlier one.
+func IsInsideTagHash(content string, line, char int) bool {
+	before := TextBeforeCursor(content, line, char)
+
+	open := lastTagOpen(before)
+
+	return open >= 0 && strings.Count(before[open:], "#")%2 == 1
+}
+
 // IsInsideAttrValue returns true if the cursor is inside a quoted attribute value.
 func IsInsideAttrValue(content string, line, char int) bool {
 	textBefore := TextBeforeCursor(content, line, char)
