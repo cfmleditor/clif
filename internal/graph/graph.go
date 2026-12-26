@@ -2,7 +2,12 @@
 package graph
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -11,6 +16,12 @@ type Edge struct {
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Dashed bool   `json:"dashed,omitempty"`
+
+	// FromFile and ToFile are the files the two ends stand for, when they stand
+	// for one: with the label, a node's identity. Two folders' Application.cfc
+	// carry one label and are two nodes.
+	FromFile string `json:"-"`
+	ToFile   string `json:"-"`
 }
 
 // Graph represents a directed graph with labelled nodes and edges.
@@ -30,8 +41,9 @@ func (g *Graph) Mermaid() string {
 
 	lines = append(lines, "graph "+dir)
 	seen := make(map[string]bool)
+	ids := nodeIDs{of: make(map[string]string), used: make(map[string]bool)}
 
-	for _, e := range g.Edges {
+	for _, e := range g.shown() {
 		key := e.From + "|" + e.To
 		if seen[key] {
 			continue
@@ -44,7 +56,7 @@ func (g *Graph) Mermaid() string {
 			arrow = "-.->"
 		}
 
-		lines = append(lines, fmt.Sprintf("    %s[\"%s\"] %s %s[\"%s\"]", nodeID(e.From), escapeMermaid(e.From), arrow, nodeID(e.To), escapeMermaid(e.To)))
+		lines = append(lines, fmt.Sprintf("    %s[\"%s\"] %s %s[\"%s\"]", ids.id(e.From), escapeMermaid(e.From), arrow, ids.id(e.To), escapeMermaid(e.To)))
 	}
 
 	return strings.Join(lines, "\n")
@@ -62,7 +74,7 @@ func (g *Graph) DOT() string {
 	lines = append(lines, "digraph {", fmt.Sprintf("    rankdir=%s;", dir))
 	seen := make(map[string]bool)
 
-	for _, e := range g.Edges {
+	for _, e := range g.shown() {
 		key := e.From + "|" + e.To
 		if seen[key] {
 			continue
@@ -81,6 +93,103 @@ func (g *Graph) DOT() string {
 	lines = append(lines, "}")
 
 	return strings.Join(lines, "\n")
+}
+
+// shown is the edges with every label a reader can tell from the others: one
+// that stands for several files says which folder each is in.
+func (g *Graph) shown() []Edge {
+	files := make(map[string]map[string]bool)
+
+	add := func(label, file string) {
+		if file == "" {
+			return
+		}
+
+		if files[label] == nil {
+			files[label] = make(map[string]bool, 1)
+		}
+
+		files[label][filepath.ToSlash(file)] = true
+	}
+
+	for i := range g.Edges {
+		add(g.Edges[i].From, g.Edges[i].FromFile)
+		add(g.Edges[i].To, g.Edges[i].ToFile)
+	}
+
+	above := make(map[string]string)
+
+	for label, of := range files {
+		if len(of) > 1 {
+			above[label] = commonFolder(slices.Collect(maps.Keys(of)))
+		}
+	}
+
+	name := func(label, file string) string {
+		top, ambiguous := above[label]
+		if !ambiguous || file == "" {
+			return label
+		}
+
+		return label + " in " + cmp.Or(strings.TrimPrefix(folderOf(filepath.ToSlash(file)), top), "./")
+	}
+
+	out := slices.Clone(g.Edges)
+	for i := range out {
+		out[i].From = name(out[i].From, out[i].FromFile)
+		out[i].To = name(out[i].To, out[i].ToFile)
+	}
+
+	return out
+}
+
+// folderOf is a slash path up to and including its last slash.
+func folderOf(file string) string {
+	return file[:strings.LastIndexByte(file, '/')+1]
+}
+
+// commonFolder is the longest folder every file is in.
+func commonFolder(files []string) string {
+	top := folderOf(files[0])
+
+	for _, f := range files[1:] {
+		for !strings.HasPrefix(f, top) {
+			top = folderOf(strings.TrimSuffix(top, "/"))
+		}
+	}
+
+	return top
+}
+
+// nodeIDs hands out one Mermaid identifier per label.
+type nodeIDs struct {
+	of   map[string]string
+	used map[string]bool
+}
+
+// id is label's identifier: [nodeID] maps a-b and a_b alike, so a second label
+// that would take one already given gets a number of its own.
+func (n *nodeIDs) id(label string) string {
+	if id, ok := n.of[label]; ok {
+		return id
+	}
+
+	base := nodeID(label)
+	id := base
+
+	for i := 2; n.used[id]; i++ {
+		id = base + "_" + strconv.Itoa(i)
+	}
+
+	n.of[label], n.used[id] = id, true
+
+	return id
+}
+
+// mermaidWords are the words Mermaid does not read as a node's identifier.
+var mermaidWords = []string{
+	"call", "class", "classdef", "click", "default", "direction", "end", "flowchart",
+	"graph", "href", "interpolate", "linkstyle", "style", "subgraph",
 }
 
 // nodeID turns a node label into a Mermaid node identifier.
@@ -110,6 +219,10 @@ func nodeID(name string) string {
 	// identifier, which is a syntax error rather than an unnamed node.
 	if b.Len() == 0 {
 		return "node"
+	}
+
+	if slices.Contains(mermaidWords, strings.ToLower(b.String())) {
+		return b.String() + "_"
 	}
 
 	return b.String()

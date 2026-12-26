@@ -29,7 +29,7 @@ Report every component or method call that does not resolve: a receiver with
 no known component, a method the component does not declare, a component that
 does not exist. Reads the .clif.json above the first directory.
 
-  --json               print the results as JSON
+  --json               print the results as JSON, whose lines count from 0
   --known-issues       print them as a known-issues report, paths relative to
                        the config's directory
   --relative-to <dir>  with --known-issues, make paths relative to this instead

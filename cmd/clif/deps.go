@@ -7,6 +7,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/deps"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/graph"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -27,6 +28,11 @@ type DepEdge struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
 	Dashed   bool   `json:"dashed,omitempty"`
+	// ToFile is the file To is in: its label has only the file's name, which
+	// several folders may use.
+	ToFile string `json:"toFile,omitempty"`
+
+	sourceFile string // the file From is in: FromFile's, or one it depends on
 }
 
 // DepResult holds the full dependency graph.
@@ -75,16 +81,22 @@ func cmdDeps(args []string) {
 		seen  = make(map[string]bool)
 	)
 
+	read := depsReader(resolver)
+
 	for _, f := range files {
-		for _, e := range depsForFile(f, resolver, idx) {
-			key := f + "\x00" + e.From + "\x00" + e.To
+		for _, e := range depsForFile(f, resolver, idx, read) {
+			key := f + "\x00" + e.From + "\x00" + e.To + "\x00" + e.FromFile + "\x00" + e.ToFile
 			if seen[key] {
 				continue
 			}
 
 			seen[key] = true
 
-			edges = append(edges, DepEdge{FromFile: f, From: e.From, To: e.To, Dashed: e.Dashed})
+			if frameworkapi.IsStub(e.ToFile) {
+				e.ToFile = "" // clif's bundled copy: no file to open
+			}
+
+			edges = append(edges, DepEdge{FromFile: f, From: e.From, To: e.To, Dashed: e.Dashed, ToFile: e.ToFile, sourceFile: e.FromFile})
 		}
 	}
 
@@ -92,8 +104,10 @@ func cmdDeps(args []string) {
 
 	if format == "mermaid" {
 		g := graph.Graph{Direction: "LR"}
-		for _, e := range edges {
-			g.Edges = append(g.Edges, graph.Edge{From: e.From, To: e.To, Dashed: e.Dashed})
+
+		for i := range edges {
+			e := &edges[i]
+			g.Edges = append(g.Edges, graph.Edge{From: e.From, To: e.To, Dashed: e.Dashed, FromFile: e.sourceFile, ToFile: e.ToFile})
 		}
 
 		fmt.Println(g.Mermaid())
@@ -104,43 +118,57 @@ func cmdDeps(args []string) {
 	writeJSONOrExit(result)
 }
 
+// depsReader parses the files a run's graphs reach, keeping the last few hundred:
+// the graphs of one project keep walking through the same components.
+func depsReader(resolver *resolve.Resolver) func(uri.URI) *parser.ParseResult {
+	const kept = 512
+
+	parsed := make(map[uri.URI]*parser.ParseResult, kept)
+
+	return func(fileURI uri.URI) *parser.ParseResult {
+		if pr, ok := parsed[fileURI]; ok {
+			return pr
+		}
+
+		if len(parsed) >= kept {
+			clear(parsed)
+		}
+
+		var pr *parser.ParseResult
+
+		file := fileuri.Path(fileURI)
+		if text, err := (vfs.OS{}).ReadFileString(file); err == nil {
+			if text, isText := cfpath.AsTextString(text); isText {
+				pr = resolver.ParseFile(file, text, resolve.DepsSpec())
+			}
+		}
+
+		parsed[fileURI] = pr
+
+		return pr
+	}
+}
+
 // depsForFile builds the dependency graph rooted at one file, the same way
 // clif.exportDeps does for a whole document (deps.BuildDocument) — so the CLI and
 // the editor command answer with the same graph rather than each having their
 // own idea of what a dependency is.
-func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index) []graph.Edge {
-	content, err := (vfs.OS{}).ReadFileString(path)
-	if err != nil {
-		return nil
-	}
-
-	content, isText := cfpath.AsTextString(content)
-	if !isText {
-		return nil
-	}
-
+func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index, read func(uri.URI) *parser.ParseResult) []graph.Edge {
 	abs, _ := filepath.Abs(path)
+	docURI := fileuri.To(abs)
+
+	pr := read(docURI)
+	if pr == nil {
+		return nil
+	}
 
 	result := deps.BuildDocument(&deps.Document{
-		URI: string(uri.File(abs)),
-		PR:  resolver.ParseFile(abs, content, resolve.DepsSpec()),
-		Parse: func(fileURI uri.URI) *parser.ParseResult {
-			file := fileuri.From(string(fileURI))
-
-			text, err := (vfs.OS{}).ReadFileString(file)
-			if err != nil {
-				return nil
-			}
-
-			text, isText := cfpath.AsTextString(text)
-			if !isText {
-				return nil
-			}
-
-			return resolver.ParseFile(file, text, resolve.DepsSpec())
-		},
+		URI:      string(docURI),
+		PR:       pr,
+		Parse:    read,
 		Index:    idx,
 		Resolver: resolver,
+		Target:   resolver.ResolveCallTarget,
 	})
 
 	return result.Graph.Edges
