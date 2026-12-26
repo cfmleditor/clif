@@ -10,6 +10,7 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -131,6 +132,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 	var indexed, removed, skipped, appChanged, mappingChanged, openChanged, notIndexed int
 
 	discoveryChanged := false
+	reindex := false // a file discovery lists came or went, or says where to look
 	lintConfigChanged := false
 
 	reload := map[string]bool{}
@@ -153,6 +155,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 		// no framework keeps that answer until something it read changes.
 		if s.discoveryReads(path) {
 			discoveryChanged = true
+			reindex = reindex || cfpath.IsCFMLFile(path) && ev.Type != protocol.FileChangeTypeChanged
 		} else if !cfpath.IsCFMLFile(path) {
 			// Done here, not at the end: a batch of nothing else returns below
 			// before the end is reached.
@@ -192,6 +195,7 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 		}
 
 		discoveryChanged = discoveryChanged || application
+		reindex = reindex || application
 	}
 
 	for file := range reload {
@@ -211,8 +215,17 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 	// Disk-backed answers can change even if the indexed buffer is unchanged.
 	// This mirrors the invalidation didSave does for an edit in the editor.
 
+	// A bundled framework file is indexed when the project has none of its own,
+	// and a file name search would go on finding it once the project does.
+	if slices.ContainsFunc(changes, func(ev protocol.FileEvent) bool { return ev.Type != protocol.FileChangeTypeChanged }) {
+		s.index.RemoveFilesUnder(string(cfpath.ToURI(frameworkapi.Root)))
+	}
+
+	// Before discovery can run again, which reads the mappings.
+	cfpath.InvalidateAppMappingsCache()
+
 	if discoveryChanged || mappingChanged > 0 {
-		s.invalidateResolver()
+		s.invalidateDiscovery(reindex)
 	} else {
 		// A batch that indexed nothing (removals, open files) has nothing to
 		// drop from a resolver that is not built, and must not build one.
@@ -222,8 +235,6 @@ func (s *Server) applyWatchedFileChanges(changes []protocol.FileEvent) {
 
 		s.invalidateRoutes()
 	}
-
-	cfpath.InvalidateAppMappingsCache()
 
 	s.log.Info("watched files applied",
 		cflog.Int("indexed", indexed),

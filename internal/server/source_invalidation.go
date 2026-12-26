@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 )
@@ -128,14 +129,90 @@ func (s *Server) discoveryResolver() *resolve.Resolver {
 	return r
 }
 
+// invalidateDiscovery drops the resolver for a change to what discovery reads,
+// and indexes the workspace again when what it finds may be something else: an
+// index entry holds types discovery gave (`configBean` is this file), so a bean
+// added, moved or deleted leaves the entries of files nobody touched with the
+// answer from before, 109 components after a branch switch in MasaCMS.
+//
+// reindex is for a change whose effect the rules do not all show: a file
+// discovery lists came or went, or an Application.cfc says where it looks.
+// Without it the workspace is indexed again only when the component rules are
+// not the ones it was indexed with, which the usual save leaves alone.
+func (s *Server) invalidateDiscovery(reindex bool) {
+	s.invalidateResolver()
+
+	if !s.workspaceIndexed.Load() {
+		return
+	}
+
+	s.safeGo("reindexAfterDiscovery", func() {
+		if s.closed.Load() {
+			return
+		}
+
+		if reindex || s.rulesChanged() {
+			s.log.Info("what discovery reads changed; indexing the workspace again")
+			s.indexWorkspace()
+		}
+
+		// Ready for the next question, and for the next change: a resolver that
+		// has not looked cannot say what a change affects.
+		s.getResolver().PrepareDI()
+	})
+}
+
+// rulesChanged reports whether the component rules are not the ones the
+// workspace was last indexed with. A session that joined an index it did not
+// fill has recorded none, and counts any as changed.
+func (s *Server) rulesChanged() bool {
+	now := rulesOf(s.cfResolvers())
+
+	s.resolverMu.Lock()
+	defer s.resolverMu.Unlock()
+
+	return !slices.Equal(now, s.indexedRules)
+}
+
+// recordIndexedRules keeps the component rules the workspace is about to be
+// indexed with, for rulesChanged.
+func (s *Server) recordIndexedRules() {
+	rules := rulesOf(s.cfResolvers())
+
+	s.resolverMu.Lock()
+	s.indexedRules = rules
+	s.resolverMu.Unlock()
+}
+
+// rule is what tells one parser.Resolver from another. A Matcher is code, and
+// the one a Match names does not change while the server runs.
+type rule struct {
+	match, resolve, prefix                                  string
+	noFollow, anchored, dynamicIfMissing, nameOnly, matcher bool
+}
+
+func rulesOf(resolvers []parser.Resolver) []rule {
+	out := make([]rule, len(resolvers))
+
+	for i := range resolvers {
+		r := &resolvers[i]
+		out[i] = rule{
+			match: r.Match, resolve: r.Resolve, prefix: r.Prefix, noFollow: r.NoFollow, anchored: r.Anchored,
+			dynamicIfMissing: r.DynamicIfMissing, nameOnly: r.NameOnly, matcher: r.Matcher != nil,
+		}
+	}
+
+	return out
+}
+
 func (s *Server) invalidateSourceFile(file string) {
 	if !cfpath.IsCFMLFile(file) && !s.isMappingJSON(file) {
 		// Not source, but possibly a marker discovery read (a JSON config, a
 		// plugin's config.xml): what the session resolves with is kept until
 		// something it read changes, and that includes what it found missing.
 		if r := s.discoveryResolver(); r != nil && r.DiscoveryReadsFile(file) {
-			s.invalidateResolver()
 			cfpath.InvalidateAppMappingsCache()
+			s.invalidateDiscovery(false)
 		} else {
 			s.invalidateNonSourceCaches(file)
 		}
@@ -144,16 +221,17 @@ func (s *Server) invalidateSourceFile(file string) {
 	}
 
 	r := s.getResolver()
-	if isApplicationFile(file) || s.isMappingJSON(file) || r.DiscoveryAffected(file) {
-		s.invalidateResolver()
+	affected := isApplicationFile(file) || s.isMappingJSON(file) || r.DiscoveryAffected(file)
+
+	// Before discovery can run again, which reads the mappings.
+	cfpath.InvalidateAppMappingsCache()
+
+	if affected {
+		s.invalidateDiscovery(isApplicationFile(file))
 	} else {
 		r.InvalidatePaths()
 		s.invalidateRoutes()
 		s.callerFileChanged(file)
-	}
-
-	if cfpath.IsCFMLFile(file) || s.isMappingJSON(file) {
-		cfpath.InvalidateAppMappingsCache()
 	}
 }
 
@@ -173,8 +251,13 @@ func (s *Server) invalidateSourceFileOnSave(file string) {
 	}
 
 	r := s.getResolver()
-	if isApplicationFile(file) || s.isMappingJSON(file) || r.DiscoveryAffected(file) {
-		s.invalidateResolver()
+	affected := isApplicationFile(file) || s.isMappingJSON(file) || r.DiscoveryAffected(file)
+
+	// Before discovery can run again, which reads the mappings.
+	cfpath.InvalidateAppMappingsCache()
+
+	if affected {
+		s.invalidateDiscovery(isApplicationFile(file))
 	} else {
 		r.InvalidatePaths()
 		s.invalidateRoutes()
@@ -184,10 +267,6 @@ func (s *Server) invalidateSourceFileOnSave(file string) {
 				cur.CallerFileChanged(file)
 			}
 		})
-	}
-
-	if cfpath.IsCFMLFile(file) || s.isMappingJSON(file) {
-		cfpath.InvalidateAppMappingsCache()
 	}
 }
 

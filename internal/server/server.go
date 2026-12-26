@@ -156,6 +156,7 @@ type Server struct {
 	changeWindowStart     map[uri.URI]time.Time   // start of current rapid-change window
 	mappingJSONFiles      map[string]bool
 	mappingJSONDirs       map[string]bool
+	indexedRules          []rule // the rules the workspace was last indexed with
 	discoveryDependencies *resolve.DiscoveryDependencies
 	beansResolver         *resolve.Resolver // resolver whose bean roots the index contains
 	beansMu               sync.Mutex        // held while the bean map is built; taken before mu

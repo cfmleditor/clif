@@ -151,6 +151,9 @@ func (s *Server) indexWorkspaceOnce(force bool) {
 		}
 	}
 
+	// Before the first parse: a change during the run is then seen as one.
+	s.recordIndexedRules()
+
 	total := len(files)
 	s.log.Info("indexing workspace", cflog.String("source", source), cflog.Int("totalFiles", total), cflog.Any("paths", s.WorkspaceFolders))
 

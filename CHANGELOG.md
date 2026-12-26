@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- **Switching branches no longer leaves old answers behind.** When a switch added, moved or deleted beans, files it did not touch kept the types they were indexed with: 197 of 12,686 answers in a MasaCMS project. The workspace is now indexed again, in the background, when what clif finds by convention changes. A bundled framework file is also dropped once the project has its own.
 - **Completion offers argument names in every call.** They were missing once a call ran over several lines, in most calls in a page's text and attributes, and where the call's bracket is not closed yet; signature help now answers there too. After `name = `, where a value goes, they are no longer offered.
 - **Completion offers variables assigned without `var` or a scope**, such as `total = 1` in a function and `<cfquery name="people">` in a page, and those another function of the component sets.
 - **Completion offers a component's methods while their name is being typed.** They were offered only right after the dot: asked for at `svc.sa`, completion listed the file's names and every built-in function.
