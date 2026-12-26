@@ -3,6 +3,7 @@ package textdiff
 import (
 	"math/rand/v2"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -146,5 +147,80 @@ func TestHunksRoundTrip(t *testing.T) {
 		}
 
 		checkApply(t, a, b)
+	}
+}
+
+// shortest is the fewest single-line edits that turn a into b, by the textbook
+// table.
+func shortest(a, b []string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+
+	for i := range a {
+		diag := row[0]
+		row[0] = i + 1
+
+		for j := range b {
+			next := min(row[j], row[j+1]) + 1
+			if a[i] == b[j] {
+				next = diag
+			}
+
+			diag, row[j+1] = row[j+1], next
+		}
+	}
+
+	return row[len(b)]
+}
+
+// The hunks are also the smallest there are, for sequences of any two lengths.
+func TestHunksAreShortest(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+
+	random := func(n, kinds int) []string {
+		lines := make([]string, n)
+		for i := range lines {
+			lines[i] = strconv.Itoa(rng.IntN(kinds))
+		}
+
+		return lines
+	}
+
+	for range 20000 {
+		kinds := 1 + rng.IntN(6)
+		a, b := random(rng.IntN(18), kinds), random(rng.IntN(18), kinds)
+
+		edits := 0
+		for _, h := range checkApply(t, a, b) {
+			edits += h.AEnd - h.AStart + h.BEnd - h.BStart
+		}
+
+		if want := shortest(a, b); edits != want {
+			t.Fatalf("%d edits turn %q into %q, want %d", edits, a, b, want)
+		}
+	}
+}
+
+// A large file with a change on most lines takes memory for its lines, not for
+// lines times changes: that was gigabytes for "Format Selection".
+func TestHunksMemory(t *testing.T) {
+	a := make([]string, 6000)
+	b := make([]string, 0, 2*len(a))
+
+	for i := range a {
+		a[i] = strconv.Itoa(i)
+		b = append(b, a[i], "")
+	}
+
+	var before, after runtime.MemStats
+
+	runtime.ReadMemStats(&before)
+	Hunks(a, b)
+	runtime.ReadMemStats(&after)
+
+	if got := after.TotalAlloc - before.TotalAlloc; got > 8<<20 {
+		t.Errorf("a diff of 6,000 changes allocated %dMB", got>>20)
 	}
 }

@@ -139,3 +139,43 @@ func TestCommentAfterASplitStatementIsStable(t *testing.T) {
 		formatTwice(t, "component {\nfunction a() {\n"+stmt+"\nb = 1\n}\n}\n", &opts)
 	}
 }
+
+// A formatted file ends in one line break, also one that closes what another
+// template opened.
+func TestAFileEndsInOneLineBreak(t *testing.T) {
+	for _, src := range []string{
+		"<p>a</p>\n</body>\n</html>\n",
+		"<p>a</p>\n</div>",
+		"<cfset a = 1>\n</form>\n\n\n",
+		"<cfset a = 1>\nsome text\n",
+	} {
+		opts := testOpts()
+
+		got := formatTwice(t, src, &opts)
+		if !strings.HasSuffix(got, "\n") || strings.HasSuffix(got, "\n\n") {
+			t.Errorf("%q formats to %q", src, got)
+		}
+	}
+}
+
+// The closing tags of a footer, whose opening ones are in another template,
+// keep their lines. They were joined into one.
+func TestAFootersClosingTagsKeepTheirLines(t *testing.T) {
+	src := "\t\t</div>\n\t</div>\n<cfset a = 1>\n<cfif b>\n</div>\n</section>\n</cfif>\n<cfif c>\n</p></cfif>\n</body>\n</html>\n"
+	opts := testOpts()
+
+	got := formatTwice(t, src, &opts)
+
+	tags := []string{}
+
+	for line := range strings.Lines(got) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "</") {
+			tags = append(tags, line)
+		}
+	}
+
+	want := "</div> </div> </div> </section> </cfif> </p> </cfif> </body> </html>"
+	if strings.Join(tags, " ") != want {
+		t.Errorf("got %q, want %q in\n%s", tags, want, got)
+	}
+}
