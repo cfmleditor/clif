@@ -1,7 +1,7 @@
 // Package mcp serves a CFML workspace over the Model Context Protocol, so an
 // assistant can ask questions about a codebase instead of grepping for them:
 // its structure from a code map, and the checks the CLI runs (unresolved calls,
-// references, CFLint).
+// references, lint).
 //
 // It writes nothing. The map tools query an already-built map, and the task
 // tools parse source and report. The one tool that runs another program, lint,
@@ -49,7 +49,7 @@ type Unresolver func(paths []string, globalDefs bool, limit int) (any, error)
 // bare name) under paths.
 type RefFinder func(target string, paths []string, limit int) (any, error)
 
-// Linter runs CFLint over paths.
+// Linter runs lint over paths.
 type Linter func(paths []string, limit int) (any, error)
 
 // Outliner extracts a file's component declaration, properties, and function signatures.

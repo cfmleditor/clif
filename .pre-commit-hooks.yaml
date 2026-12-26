@@ -2,6 +2,14 @@
 # when a repository's .pre-commit-config.yaml or prek.toml lists clif. Both
 # stash unstaged changes before running a hook, so the files passed are as
 # staged. clif must be installed and on PATH (language: system).
+- id: clif-lint
+  name: lint (clif)
+  description: Lint the staged .cfm and .cfc files; every lint level fails the commit.
+  entry: clif lint --strict -q
+  language: system
+  files: \.(cfm|cfc)$
+  require_serial: true
+# clif-lint's old name.
 - id: clif-cflint
   name: CFLint (clif)
   description: Run CFLint over the staged .cfm and .cfc files; every CFLint level fails the commit.
