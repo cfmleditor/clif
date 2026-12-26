@@ -10,8 +10,9 @@ import (
 // package is used from the code-map builder, from the LSP handlers and from
 // tests, and each has a different idea of what "the workspace" is.
 type Lookups struct {
-	// ComponentPath turns a dot-path into an absolute .cfc path, or "".
-	ComponentPath func(component string) string
+	// ComponentPath turns a dot-path into an absolute .cfc path, or "", looked
+	// for from dir, or from the workspace root when dir is "".
+	ComponentPath func(component, dir string) string
 
 	// HasMethod reports whether the component file declares the method. Matching
 	// must be case-insensitive.
@@ -30,6 +31,126 @@ type Lookups struct {
 type Resolver struct {
 	Config  Config
 	Lookups Lookups
+
+	// Roots are the directories the lookups' relative paths are looked for in.
+	Roots []string
+
+	// prefix is what a component's dot-path has before it (see in).
+	prefix string
+}
+
+// ResolveFrom is Resolve for a route written in file.
+//
+// A preset's rules describe one application, and a workspace may hold several,
+// or an application's modules, each with its own controllers and views. Which
+// folder they are in is not written anywhere, so each folder above the file is
+// tried, the nearest first, and the first that has the target is the
+// application's. A project's own rules are written from its root and mean the
+// same wherever the route is.
+//
+// There, a function that shows a view names no controller: setView( "main/index" )
+// does not call main.index().
+func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
+	dirs, root := r.applications(file)
+
+	if r.Config.PerApplication && ref.Source == SourceFunctionArg && NamesView(ref.Name) {
+		views := *r
+		views.Config.Controllers = nil
+		r = &views
+	}
+
+	for _, dir := range dirs {
+		if ts := r.in(dir, root).Resolve(ref.Value); len(ts) > 0 {
+			return ts
+		}
+	}
+
+	return r.Resolve(ref.Value)
+}
+
+// NamesView reports whether a framework's function, by name in any case, is
+// given a view template rather than an action.
+func NamesView(function string) bool {
+	switch strings.ToLower(function) {
+	case "setview", "view", "renderview", "renderpartial", "includepartial":
+		return true
+	default:
+		return false
+	}
+}
+
+// Applications is each folder below the workspace root that file's application
+// may be in, the nearest first: none for a project's own rules.
+func (r *Resolver) Applications(file string) []string {
+	dirs, _ := r.applications(file)
+
+	return dirs
+}
+
+func (r *Resolver) applications(file string) (dirs []string, root string) {
+	if !r.Config.PerApplication {
+		return nil, ""
+	}
+
+	for _, candidate := range r.Roots {
+		if len(candidate) > len(root) && under(file, candidate) {
+			root = candidate
+		}
+	}
+
+	if root == "" {
+		return nil, ""
+	}
+
+	for dir := filepath.Dir(file); under(dir, root); dir = filepath.Dir(dir) {
+		dirs = append(dirs, dir)
+	}
+
+	return dirs, root
+}
+
+// in is r with every lookup made from dir, a directory below root, and
+// answering only with what is in it.
+func (r *Resolver) in(dir, root string) *Resolver {
+	rel, _ := filepath.Rel(root, dir)
+	rel = filepath.ToSlash(rel) + "/"
+
+	return &Resolver{
+		Config: r.Config,
+		prefix: strings.ReplaceAll(rel, "/", "."),
+		Lookups: Lookups{
+			ComponentPath: func(component, _ string) string {
+				file := r.Lookups.ComponentPath(component, dir)
+
+				// A component is looked for above dir too: from controllers/,
+				// controllers.main is found, but it is not in that folder's own
+				// controllers folder.
+				name, err := filepath.Rel(dir, strings.TrimSuffix(file, filepath.Ext(file)))
+				if file == "" || err != nil || !strings.EqualFold(strings.ReplaceAll(filepath.ToSlash(name), "/", "."), component) {
+					return ""
+				}
+
+				return file
+			},
+			HasMethod: r.Lookups.HasMethod,
+			DirExists: func(name string) bool { return r.Lookups.DirExists(rel + name) },
+			FindFile:  func(name string) string { return inside(r.Lookups.FindFile(rel+name), dir) },
+		},
+	}
+}
+
+func inside(file, dir string) string {
+	if file == "" || !under(file, dir) {
+		return ""
+	}
+
+	return file
+}
+
+func under(file, dir string) bool {
+	rel, err := filepath.Rel(dir, file)
+
+	return err == nil && filepath.IsLocal(rel) && rel != "."
 }
 
 // Resolve returns every target a route reaches, best first.
@@ -95,7 +216,7 @@ func (r *Resolver) controller(rule ControllerRule, segs []string) (Target, bool)
 	}
 
 	component, ok := expand(rule.Component, segs)
-	if !ok || component == "" {
+	if !ok || !r.Config.reads(segs, rule.Component, rule.Method) || component == "" {
 		return Target{}, false
 	}
 
@@ -104,7 +225,7 @@ func (r *Resolver) controller(rule ControllerRule, segs []string) (Target, bool)
 		return Target{}, false
 	}
 
-	path := r.Lookups.ComponentPath(component)
+	path := r.Lookups.ComponentPath(component, "")
 	if path == "" {
 		return Target{}, false
 	}
@@ -116,7 +237,7 @@ func (r *Resolver) controller(rule ControllerRule, segs []string) (Target, bool)
 	// :search safe: a start point that names nothing simply does not match.
 	for _, method := range methods {
 		if r.Lookups.HasMethod(path, method) {
-			return Target{Kind: KindController, Component: component, Method: method, Path: path}, true
+			return Target{Kind: KindController, Component: r.prefix + component, Method: method, Path: path}, true
 		}
 	}
 
@@ -144,7 +265,7 @@ func (r *Resolver) view(rule ViewRule, segs []string) (Target, bool) {
 	// like "webroot/${2}/${3+}" needs: webroot/assessment plus
 	// dialog.objectivegroup.setup.cfm, not a directory called dialog.
 	rel, ok := expand(rule.Path, segs)
-	if !ok || rel == "" {
+	if !ok || !r.Config.reads(segs, rule.Path) || rel == "" {
 		return Target{}, false
 	}
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/daemon"
 	"github.com/cfmleditor/clif/internal/index"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/route"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -291,15 +293,17 @@ func routeResolver(fsys vfs.FS, resolver *resolve.Resolver, cfg *daemon.Config) 
 	roots := append([]string{root}, cfg.WorkspaceFolders()...)
 
 	var (
-		mu    sync.Mutex
-		stats = map[string]bool{}
+		mu       sync.Mutex
+		stats    = map[string]bool{}
+		listings = cfpath.NewSnapshotDirCache()
 	)
 
 	return &route.Resolver{
 		Config: rc,
+		Roots:  roots,
 		Lookups: route.Lookups{
-			ComponentPath: func(component string) string {
-				return resolver.ComponentPath(component, root)
+			ComponentPath: func(component, dir string) string {
+				return resolver.ComponentPath(component, cmp.Or(dir, root))
 			},
 			HasMethod: func(cfcPath, method string) bool {
 				for _, fn := range resolver.EnsureIndexed(cfcPath) {
@@ -335,7 +339,11 @@ func routeResolver(fsys vfs.FS, resolver *resolve.Resolver, cfg *daemon.Config) 
 			},
 			FindFile: func(rel string) string {
 				for _, r := range roots {
-					p := filepath.Join(r, filepath.FromSlash(rel))
+					p := cfpath.FindFold(r, rel, listings)
+					if p == "" {
+						continue
+					}
+
 					if info, err := fsys.Stat(p); err == nil && !info.IsDir() {
 						return p
 					}

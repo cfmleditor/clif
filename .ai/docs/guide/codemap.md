@@ -232,6 +232,14 @@ method reads as uncalled. The convention lives in the `routes` config block, not
 in Go — `TestFw1Convention` resolves FW/1 with the same machinery as Acme, and is
 there to stop the grammar quietly becoming one framework's rules.
 
+**A preset's rules hold per application (`Config.PerApplication`).** Every caller
+that knows the file a route is in asks `ResolveFrom`, which tries each folder above
+it, nearest first, and keeps only a target inside that folder: component lookup
+falls back to mappings and the root, and would answer from another application. Its
+rules must also use every segment of the route (`Config.reads`), where a `routes`
+block may leave some out. `TestRoutesResolveInTheirOwnApplication`,
+`TestAProjectsOwnRulesMeanTheSameEverywhere`.
+
 Three things carry their reasons, each with a test:
 - **The method must exist** before a controller rule claims a route. A component
   template built from `${1}` matches every route starting with that segment, so

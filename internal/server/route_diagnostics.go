@@ -123,7 +123,7 @@ func (s *Server) publishRouteDiagnostics(docURI uri.URI) {
 	}
 
 	run := structureRun{st: st, gen: st.latest, version: version}
-	found := s.routeDiagnosticsFor(content)
+	found := s.routeDiagnosticsFor(cfpath.FromURI(string(docURI)), content)
 
 	s.setDiagnosticsIf(context.Background(), docURI, sourceRoute, found, func() bool {
 		s.mu.Lock()
@@ -141,7 +141,7 @@ func (s *Server) publishRouteDiagnostics(docURI uri.URI) {
 
 // routeDiagnosticsFor checks literal framework route strings in content and
 // returns warnings for targets that can be proved missing.
-func (s *Server) routeDiagnosticsFor(content string) []protocol.Diagnostic {
+func (s *Server) routeDiagnosticsFor(file, content string) []protocol.Diagnostic {
 	if !s.Features.RouteDiagnostics {
 		return nil
 	}
@@ -155,6 +155,10 @@ func (s *Server) routeDiagnosticsFor(content string) []protocol.Diagnostic {
 	if len(roots) == 0 {
 		return nil
 	}
+
+	// Where the file's own application may be comes first, so a missing view is
+	// offered there and not at the workspace's root.
+	roots = append(r.Applications(file), roots...)
 
 	namedRoutes := map[string]bool{}
 	declared := s.workspaceDeclarativeRoutes()
@@ -170,7 +174,7 @@ func (s *Server) routeDiagnosticsFor(content string) []protocol.Diagnostic {
 	var diags []protocol.Diagnostic
 
 	for _, ref := range s.scanDocumentRoutes(content, r) {
-		if diag, ok := s.diagnoseRouteRef(r, ref, roots, namedRoutes, cols); ok {
+		if diag, ok := s.diagnoseRouteRef(r, file, ref, roots, namedRoutes, cols); ok {
 			diags = append(diags, diag)
 		}
 	}
@@ -180,6 +184,7 @@ func (s *Server) routeDiagnosticsFor(content string) []protocol.Diagnostic {
 
 func (s *Server) diagnoseRouteRef(
 	r *routepkg.Resolver,
+	file string,
 	ref routepkg.Ref,
 	roots []string,
 	namedRoutes map[string]bool,
@@ -195,7 +200,7 @@ func (s *Server) diagnoseRouteRef(
 		return protocol.Diagnostic{}, false
 	}
 
-	if len(r.Resolve(ref.Value)) > 0 {
+	if len(r.ResolveFrom(file, &ref)) > 0 {
 		return protocol.Diagnostic{}, false
 	}
 
@@ -228,7 +233,7 @@ func (s *Server) missingRouteDetail(r *routepkg.Resolver, ref routepkg.Ref, root
 	lowerName := strings.ToLower(ref.Name)
 
 	// 1. View-specific functions (setView, view, renderView, ...): check view path.
-	if ref.Source == routepkg.SourceFunctionArg && routeViewFunctions[lowerName] {
+	if ref.Source == routepkg.SourceFunctionArg && routepkg.NamesView(ref.Name) {
 		return s.missingViewDetail(&r.Config, ref.Value, roots)
 	}
 
@@ -279,7 +284,7 @@ func (s *Server) missingControllerDetail(r *routepkg.Resolver, routeVal string, 
 			continue
 		}
 
-		cfcPath := r.Lookups.ComponentPath(ec.Component)
+		cfcPath := controllerFile(r, ec.Component, roots)
 		if cfcPath == "" {
 			continue
 		}
@@ -323,6 +328,19 @@ func (s *Server) componentHandlesMissingAction(cfcPath string) bool {
 	}
 
 	return false
+}
+
+// controllerFile is the component's file in the first of roots that has it.
+func controllerFile(r *routepkg.Resolver, component string, roots []string) string {
+	for _, root := range roots {
+		if file := r.Lookups.ComponentPath(component, root); file != "" {
+			if _, ok := cfpath.Under(file, root); ok {
+				return file
+			}
+		}
+	}
+
+	return r.Lookups.ComponentPath(component, "")
 }
 
 func existingWorkspaceRootForDir(roots []string, relDir string) string {

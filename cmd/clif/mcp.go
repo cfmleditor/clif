@@ -239,8 +239,8 @@ func mcpServer(f *mcpFlags, db *store.Store) *mcp.Server {
 	srv.Structure = func(paths []string, limit int) (any, error) {
 		return mcpCheckStructure(root, paths, limit)
 	}
-	srv.ResolveRoute = func(routeStr string) (any, error) {
-		return mcpResolveRoute(ws, root, routeStr)
+	srv.ResolveRoute = func(routeStr, file string) (any, error) {
+		return mcpResolveRoute(ws, root, routeStr, file)
 	}
 	srv.CheckFormat = func(paths []string, includeDiff bool, limit int) (any, error) {
 		return mcpCheckFormat(root, paths, includeDiff, limit)
@@ -446,13 +446,13 @@ func wireMCPDaemon(srv *mcp.Server, dc *mcpDaemonClient) {
 
 	if srv.ResolveRoute != nil {
 		fallback := srv.ResolveRoute
-		srv.ResolveRoute = func(routeStr string) (any, error) {
-			out, err := dc.ResolveRoute(routeStr)
+		srv.ResolveRoute = func(routeStr, file string) (any, error) {
+			out, err := dc.ResolveRoute(routeStr, file)
 			if err == nil || !dc.isTransportFailure(err) {
 				return out, err
 			}
 
-			return fallback(routeStr)
+			return fallback(routeStr, file)
 		}
 	}
 

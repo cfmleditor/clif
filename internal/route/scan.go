@@ -426,6 +426,12 @@ func scanFunctionArgs(content string, names []string) []Ref {
 			continue
 		}
 
+		if name == "to" && mapsObject(content[max(0, i-callArgBudget):i]) {
+			i = next - 1
+
+			continue
+		}
+
 		for _, span := range spans {
 			// Trim at the delimiter, keeping Start/End on what is left so an editor
 			// underlines the route and not the query string after it.
@@ -452,6 +458,55 @@ func scanFunctionArgs(content string, names []string) []Ref {
 	}
 
 	return out
+}
+
+// mapsObject reports whether before, the text up to a to(, ends in the chain
+// of a WireBox mapping: map( "Users" ).to( "models.UserService" ) names a
+// component, where a route's .to( "users.list" ) names an action.
+func mapsObject(before string) bool {
+	for {
+		before = strings.TrimRight(before, " \t\r\n")
+
+		called := strings.HasSuffix(before, ".")
+		if called {
+			before = strings.TrimRight(before[:len(before)-1], " \t\r\n")
+		}
+
+		if !called || !strings.HasSuffix(before, ")") {
+			return false
+		}
+
+		open, depth := len(before)-1, 0
+
+		for ; open >= 0; open-- {
+			if before[open] == ')' {
+				depth++
+			} else if before[open] == '(' {
+				depth--
+
+				if depth == 0 {
+					break
+				}
+			}
+		}
+
+		if open < 0 {
+			return false
+		}
+
+		before = strings.TrimRight(before[:open], " \t\r\n")
+		start := len(before)
+
+		for start > 0 && isNamePart(before[start-1]) {
+			start--
+		}
+
+		if lex.HasPrefixFold(before[start:], "map") {
+			return true
+		}
+
+		before = before[:start]
+	}
 }
 
 // callArgBudget bounds how far past a call's opening paren the scan will look for

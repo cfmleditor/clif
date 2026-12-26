@@ -64,8 +64,9 @@ type DocsLookup func(name, query, kind string, limit int) (any, error)
 // StructureChecker reports tag-structure and duplicate-argument diagnostics.
 type StructureChecker func(paths []string, limit int) (any, error)
 
-// RouteResolver resolves a framework route string using .clif.json's routes config.
-type RouteResolver func(route string) (any, error)
+// RouteResolver resolves a framework route string using .clif.json's routes
+// config, as written in file, which may be empty.
+type RouteResolver func(route, file string) (any, error)
 
 // FormatChecker checks whether CFML files would change under `clif format` without writing.
 type FormatChecker func(paths []string, includeDiff bool, limit int) (any, error)

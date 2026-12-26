@@ -1,6 +1,8 @@
 package route
 
 import (
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,7 +17,7 @@ type fake struct {
 
 func (f fake) lookups() Lookups {
 	return Lookups{
-		ComponentPath: func(c string) string {
+		ComponentPath: func(c, _ string) string {
 			if _, ok := f.components[c]; ok {
 				return "/w/" + strings.ReplaceAll(c, ".", "/") + ".cfc"
 			}
@@ -141,6 +143,53 @@ func TestAliasReachesEveryProduct(t *testing.T) {
 		if !seen[want] {
 			t.Errorf("%s missing from %v", want, seen)
 		}
+	}
+}
+
+// TestAProjectsOwnRulesMeanTheSameEverywhere: only a preset's rules are tried
+// in the folders above a file, and only a preset's must use every segment.
+func TestAProjectsOwnRulesMeanTheSameEverywhere(t *testing.T) {
+	w := fake{
+		components: map[string][]string{"handlers.main": {"index"}, "app.handlers.main": {"index"}},
+		files:      map[string]bool{"app/views/main/index.cfm": true},
+	}
+	r := &Resolver{Lookups: w.lookups(), Roots: []string{filepath.FromSlash("/w")}, Config: Config{
+		Controllers: []ControllerRule{{Component: "handlers.${1}", Method: "${2}"}},
+		Views:       []ViewRule{{Path: "views/${1}/${2}.cfm"}},
+	}}
+
+	got := r.ResolveFrom(filepath.FromSlash("/w/app/handlers/main.cfc"), &Ref{Value: "main.index.more"})
+	if len(got) != 1 || got[0].Component != "handlers.main" {
+		t.Errorf("got %+v, want handlers.main alone", got)
+	}
+
+	r.Config.PerApplication = true
+
+	if got := r.Resolve("main.index.more"); len(got) != 0 {
+		t.Errorf("a preset's rule left a segment out: %+v", got)
+	}
+}
+
+// TestAWireBoxMappingIsNoRoute: map().to() names a component.
+func TestAWireBoxMappingIsNoRoute(t *testing.T) {
+	src := `
+		map( "a" ).to( "models.One" );
+		mapPath( getSetting( "x" ) )
+			.asSingleton()
+			.to( "models.Two" );
+		route( "/x" ).to( "main.index" );
+		get( "/map" ).as( "map" ).to( "main.map" );
+		to( "main.bare" );`
+
+	var got []string
+
+	refs := Scan(src, &Config{Functions: []string{"to"}})
+	for i := range refs {
+		got = append(got, refs[i].Value)
+	}
+
+	if want := []string{"main.index", "main.map", "main.bare"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

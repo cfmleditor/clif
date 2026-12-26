@@ -18,6 +18,7 @@ import (
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
+	"github.com/cfmleditor/clif/internal/route"
 	"github.com/cfmleditor/clif/internal/textdiff"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/uri"
@@ -421,7 +422,7 @@ type routeTargetResult struct {
 	Alias     string `json:"alias,omitempty"`
 }
 
-func mcpResolveRoute(ws *mcpWorkspace, root, routeStr string) (any, error) {
+func mcpResolveRoute(ws *mcpWorkspace, root, routeStr, file string) (any, error) {
 	env, cfg, err := ws.get()
 	if err != nil {
 		return nil, err
@@ -446,7 +447,16 @@ func mcpResolveRoute(ws *mcpWorkspace, root, routeStr string) (any, error) {
 		}, nil
 	}
 
-	rawTargets := rr.Resolve(strings.TrimSpace(routeStr))
+	if file != "" {
+		abs, err := absPaths(root, []string{file})
+		if err != nil {
+			return nil, err
+		}
+
+		file = abs[0]
+	}
+
+	rawTargets := rr.ResolveFrom(file, &route.Ref{Value: strings.TrimSpace(routeStr)})
 	targets := make([]routeTargetResult, 0, len(rawTargets))
 
 	for i := range rawTargets {

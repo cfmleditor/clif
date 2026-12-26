@@ -85,7 +85,7 @@ func (s *Server) handleDocumentLink(_ context.Context, rawParams []byte) (any, e
 	// not a file path the parser could have produced.
 	dt.mark("buildLinks")
 
-	links = append(links, s.routeLinks(content)...)
+	links = append(links, s.routeLinks(cfpath.FromURI(string(docURI)), content)...)
 
 	dt.mark("routeLinks")
 

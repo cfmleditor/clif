@@ -631,6 +631,12 @@ func resolveSegmentsCached(baseDir string, segments []string, cache *DirCache) s
 	return dir
 }
 
+// FindFold returns the real path of rel, a slash path below root, whatever the
+// case its folders and name are in, or "" when there is none.
+func FindFold(root, rel string, cache *DirCache) string {
+	return resolveSegmentsCached(root, strings.Split(rel, "/"), cache)
+}
+
 // matchGlobSuffix reports whether the trailing segments of path match the
 // segment pattern suffix — the part of a glob that follows "**".
 //

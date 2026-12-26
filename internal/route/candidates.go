@@ -101,7 +101,7 @@ func ExpectedViews(cfg *Config, routeStr string) []ExpectedView {
 		return nil
 	}
 
-	segs := Split(routeStr)
+	segs := splitAsWritten(routeStr)
 	if len(segs) == 0 {
 		return nil
 	}
@@ -114,7 +114,7 @@ func ExpectedViews(cfg *Config, routeStr string) []ExpectedView {
 		}
 
 		rel, ok := expand(rule.Path, segs)
-		if !ok || rel == "" {
+		if !ok || !cfg.reads(segs, rule.Path) || rel == "" {
 			continue
 		}
 
@@ -151,7 +151,7 @@ func ExpectedControllers(cfg *Config, routeStr string) []ExpectedController {
 		return nil
 	}
 
-	segs := Split(routeStr)
+	segs := splitAsWritten(routeStr)
 	if len(segs) == 0 {
 		return nil
 	}
@@ -160,7 +160,7 @@ func ExpectedControllers(cfg *Config, routeStr string) []ExpectedController {
 
 	for i, rule := range cfg.Controllers {
 		comp, ok := expand(rule.Component, segs)
-		if !ok || comp == "" {
+		if !ok || !cfg.reads(segs, rule.Component, rule.Method) || comp == "" {
 			continue
 		}
 

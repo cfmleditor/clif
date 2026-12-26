@@ -23,7 +23,7 @@ func TestEveryToolAnswersAndRefusesMissingArguments(t *testing.T) {
 		return map[string]any{"doc": name + query}, nil
 	}
 	s.Structure = func(paths []string, _ int) (any, error) { return map[string]any{"structured": paths}, nil }
-	s.ResolveRoute = func(route string) (any, error) { return map[string]any{"route": route}, nil }
+	s.ResolveRoute = func(route, _ string) (any, error) { return map[string]any{"route": route}, nil }
 	s.CheckFormat = func(paths []string, _ bool, _ int) (any, error) { return map[string]any{"checked": paths}, nil }
 
 	for _, c := range []struct {
@@ -122,7 +122,7 @@ func TestEveryAdvertisedToolIsRunnable(t *testing.T) {
 	s.TypeHierarchy = func(string) (any, error) { return nil, nil }
 	s.LookupDocs = func(string, string, string, int) (any, error) { return nil, nil }
 	s.Structure = func([]string, int) (any, error) { return nil, nil }
-	s.ResolveRoute = func(string) (any, error) { return nil, nil }
+	s.ResolveRoute = func(string, string) (any, error) { return nil, nil }
 	s.CheckFormat = func([]string, bool, int) (any, error) { return nil, nil }
 
 	names := listTools(t, s)

@@ -20,7 +20,7 @@ func (*mcpDaemonClient) ExplainCall(string, int, string) (string, error) {
 	return "", errors.New("daemon mode is not supported in the wasip1 build")
 }
 
-func (*mcpDaemonClient) ResolveRoute(string) (any, error) {
+func (*mcpDaemonClient) ResolveRoute(string, string) (any, error) {
 	return nil, errors.New("daemon mode is not supported in the wasip1 build")
 }
 

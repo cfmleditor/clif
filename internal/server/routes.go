@@ -42,12 +42,19 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 	var (
 		dirMu sync.Mutex
 		dirs  = map[string]bool{}
+
+		listings = cfpath.NewDirCache()
 	)
 
 	s.cachedRoutes = &routepkg.Resolver{
 		Config: s.Routes,
+		Roots:  roots,
 		Lookups: routepkg.Lookups{
-			ComponentPath: func(component string) string {
+			ComponentPath: func(component, dir string) string {
+				if dir != "" {
+					return s.getResolver().ComponentPath(component, dir)
+				}
+
 				// One base directory for the whole workspace, not the directory of
 				// the file the route was written in. A route names a component
 				// globally — the same route means the same thing wherever it is
@@ -100,7 +107,11 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 			},
 			FindFile: func(rel string) string {
 				for _, r := range roots {
-					p := filepath.Join(r, filepath.FromSlash(rel))
+					p := cfpath.FindFold(r, rel, listings)
+					if p == "" {
+						continue
+					}
+
 					if info, err := os.Stat(p); err == nil && !info.IsDir() {
 						return p
 					}
@@ -213,7 +224,7 @@ func linesAround(content string, line, n int) (window string, baseLine int) {
 // which one serves a shared page is a runtime fact, and an editor showing a
 // picker is a truer answer than silently jumping to whichever happened to sort
 // first.
-func (s *Server) routeDefinitions(ref routepkg.Ref) []protocol.Location {
+func (s *Server) routeDefinitions(file string, ref routepkg.Ref) []protocol.Location {
 	r := s.routeResolver()
 	if r == nil || !routepkg.Plausible(ref.Value) {
 		return nil
@@ -221,7 +232,7 @@ func (s *Server) routeDefinitions(ref routepkg.Ref) []protocol.Location {
 
 	var out []protocol.Location
 
-	ts := r.Resolve(ref.Value)
+	ts := r.ResolveFrom(file, &ref)
 
 	for i := range ts {
 		t := &ts[i]
@@ -264,7 +275,7 @@ func (s *Server) findMethodPosition(cfcPath, method string) *protocol.Range {
 // one destination, and picking one of several would send the reader to the wrong
 // product without saying so. Go-to-definition handles the ambiguous ones, where
 // the editor can offer the choice.
-func (s *Server) routeLinks(docContent string) []protocol.DocumentLink {
+func (s *Server) routeLinks(file, docContent string) []protocol.DocumentLink {
 	r := s.routeResolver()
 	if r == nil {
 		return nil
@@ -279,7 +290,7 @@ func (s *Server) routeLinks(docContent string) []protocol.DocumentLink {
 			continue
 		}
 
-		best, ok := linkTarget(r.Resolve(ref.Value))
+		best, ok := linkTarget(r.ResolveFrom(file, &ref))
 		if !ok {
 			continue
 		}
@@ -431,7 +442,12 @@ func (s *Server) handleResolveRoute(params []protocol.LSPAny) (any, error) {
 		}, nil
 	}
 
-	targets := r.Resolve(route)
+	file, _ := argString(params, 1)
+	if strings.HasPrefix(file, "file:") {
+		file = cfpath.FromURI(file)
+	}
+
+	targets := r.ResolveFrom(file, &routepkg.Ref{Value: route})
 	out := make([]any, 0, len(targets))
 
 	for i := range targets {

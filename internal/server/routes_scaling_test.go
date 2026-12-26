@@ -89,21 +89,21 @@ func TestDocumentLinkScanIsReusedForUnchangedContent(t *testing.T) {
 	srv := routeServer(t)
 	content := `<a data-view="admin.report.view">x</a>` + "\n" + strings.Repeat("<cfset z = 1>\n", 500)
 
-	first := srv.routeLinks(content)
+	first := srv.routeLinks("", content)
 	key := srv.routeScanKey
 
 	if key == "" {
 		t.Fatal("expected the scan to be memoised after the first call")
 	}
 
-	srv.routeLinks(content)
+	srv.routeLinks("", content)
 
 	if srv.routeScanKey != key {
 		t.Error("unchanged content rescanned; the memo is keyed on something that is not the content")
 	}
 
 	// Changed content must not serve the old answer.
-	srv.routeLinks(content + `<a data-read="admin.thing.read">y</a>`)
+	srv.routeLinks("", content+`<a data-read="admin.thing.read">y</a>`)
 
 	if srv.routeScanKey == key {
 		t.Error("changed content served the previous scan")
@@ -123,7 +123,7 @@ func TestRoutesFeatureSwitchStopsTheScan(t *testing.T) {
 	}
 
 	content := `<a data-view="admin.report.view">x</a>`
-	if links := srv.routeLinks(content); links != nil {
+	if links := srv.routeLinks("", content); links != nil {
 		t.Errorf("expected no route links with the feature off, got %d", len(links))
 	}
 

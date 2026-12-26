@@ -34,7 +34,7 @@ func fullTaskServer() *mcp.Server {
 		TypeHierarchy: func(string) (any, error) { return nil, nil },
 		LookupDocs:    func(string, string, string, int) (any, error) { return nil, nil },
 		Structure:     func([]string, int) (any, error) { return nil, nil },
-		ResolveRoute:  func(string) (any, error) { return nil, nil },
+		ResolveRoute:  func(string, string) (any, error) { return nil, nil },
 		CheckFormat:   func([]string, bool, int) (any, error) { return nil, nil },
 		Lint:          func([]string, int) (any, error) { return nil, nil },
 		Debug:         func(json.RawMessage) (any, error) { return nil, nil },

@@ -356,10 +356,12 @@ func (s *Server) taskTools() []tool {
 			Name:  "resolve_route",
 			Title: "Resolve a framework route",
 			Description: "Resolve a framework route string (e.g. \"admin.users.edit\") against the " +
-				"workspace's .clif.json routes configuration, returning matching controller methods " +
+				"workspace's .clif.json routes configuration or framework preset, returning matching controller methods " +
 				"and view files.",
 			InputSchema: obj(map[string]any{
 				"route": str("The route string to resolve."),
+				"file": str("The file the route is written in. In a workspace of several applications or " +
+					"modules, a framework preset looks in that file's own one first."),
 			}, "route"),
 			Annotations: readOnly,
 		})
@@ -817,7 +819,7 @@ func (s *Server) resolveRoute(a *toolArgs) (any, error) {
 		return nil, errMissing("route")
 	}
 
-	return s.ResolveRoute(a.Route)
+	return s.ResolveRoute(a.Route, strings.TrimSpace(a.File))
 }
 
 func (s *Server) checkFormat(a *toolArgs) (any, error) {
