@@ -255,7 +255,7 @@ func (r *Resolver) LoadBeans(beanPaths map[string]string) map[string]string {
 
 	// Set even when empty: a config change that removes every bean path must
 	// clear the map the last one left.
-	beans := cfpath.BuildBeanMap(cfpath.BeanPathsFor(beanPaths, appDirs), r.FS)
+	beans := cfpath.BuildBeanMap(cfpath.BeanPathsFor(beanPaths, appDirs), TrackDiscoveryFS(r.FS, r.Discovery))
 	r.Index.SetBeans(beans)
 
 	return beans

@@ -51,7 +51,23 @@ func TestReviewSavesRetainBeansAndRefreshDependencies(t *testing.T) {
 		t.Fatal("ordinary save rebuilt beans/discovery")
 	}
 
-	for _, name := range []string{"registration.cfm", "mappings.cfm", "services/User.cfc", "Application.cfc"} {
+	// Discovery reads a bean root for the names in it: an edit to one of its
+	// components finds the same names, and only a new or deleted one others.
+	srv.invalidateSourceFile(filepath.Join(dir, "services", "User.cfc"))
+
+	if srv.getResolver() != r {
+		t.Fatal("editing a bean discovered the project again")
+	}
+
+	writeCFC(t, filepath.Join(dir, "services", "Added.cfc"), `component {}`)
+
+	for _, name := range []string{"registration.cfm", "mappings.cfm", "services/Added.cfc", "services/User.cfc", "Application.cfc"} {
+		if name == "services/User.cfc" {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
 		before := srv.getResolver()
 		srv.invalidateSourceFile(filepath.Join(dir, name))
 
@@ -106,5 +122,41 @@ func TestReviewMissingStartupIncludeRefreshesWhenCreated(t *testing.T) {
 
 	if before == srv.getResolver() {
 		t.Fatal("new startup include did not invalidate discovery")
+	}
+}
+
+// Opening a page the workspace walk read drops nothing: the index holds no
+// template, so each one opened was taken for a new file.
+func TestOpeningAKnownPageKeepsWhatIsFound(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "page.cfm")
+	added := filepath.Join(dir, "added.cfm")
+
+	writeCFC(t, page, `<cfset x=1>`)
+
+	srv := newTestServer()
+	srv.WorkspaceFolders = []string{dir}
+	srv.enableCallerInference([]string{page})
+
+	open := func(file string) uint64 {
+		_, err := srv.handleDidOpen(t.Context(), makeCall(t, protocol.MethodTextDocumentDidOpen, protocol.DidOpenTextDocumentParams{
+			TextDocument: protocol.TextDocumentItem{URI: cfpath.ToURI(file), LanguageID: "cfml", Version: 1, Text: `<cfset x=1>`},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return srv.getResolver().PathEpoch()
+	}
+
+	before := srv.getResolver().PathEpoch()
+	if got := open(page); got != before {
+		t.Errorf("opening a known page moved the epoch from %d to %d", before, got)
+	}
+
+	writeCFC(t, added, `<cfset x=1>`)
+
+	if got := open(added); got == before {
+		t.Error("opening a new page kept what was found without it")
 	}
 }

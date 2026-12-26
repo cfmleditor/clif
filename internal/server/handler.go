@@ -441,7 +441,14 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	// session, so the first line a reader sees is the one below.
 	s.attachLogSink()
 
-	s.safeGo("indexWorkspace", s.indexWorkspaceInitial)
+	s.safeGo("indexWorkspace", func() {
+		s.indexWorkspaceInitial()
+
+		// What the first document opened would otherwise wait for.
+		if !s.closed.Load() {
+			s.getResolver().PrepareDI()
+		}
+	})
 	s.safeGo("initLinter", s.initLinter)
 
 	// The switches as resolved, not as written: a feature that looks off in the
@@ -563,8 +570,8 @@ func (s *Server) handleDidOpen(_ context.Context, rawParams []byte) (any, error)
 	// A file created since the workspace was read, opened before the watcher
 	// says so: an open component may have looked for it and remembered that it
 	// is not there.
-	if s.peekResolver() != nil && !s.index.HasFile(docURI) {
-		s.invalidateSourceFile(fileuri.Path(docURI))
+	if file := fileuri.Path(docURI); s.peekResolver() != nil && !s.index.HasFile(docURI) && !s.knownSource(file) {
+		s.invalidateSourceFile(file)
 	}
 
 	// Lines end at a bare \r too, as the editor counts them; a document that
