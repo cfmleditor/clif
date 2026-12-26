@@ -394,8 +394,8 @@ more work.
 
 ## Replacing CFLint
 
-`clif cflint` lints as CFLint does, and by default with clif's own engine, so
-no Java is involved: CFLint's rules, the same `.cflintrc` files (folder
+`clif lint` lints as CFLint does (`clif cflint` is its old name, and still
+works), and by default with clif's own engine, so no Java is involved: CFLint's rules, the same `.cflintrc` files (folder
 overrides, `inheritParent` and `parameters` included) and the same
 `@CFLintIgnore` comments. The native engine passes CFLint's own test fixtures,
 but on real code it does not report finding for finding what CFLint does: each
@@ -417,8 +417,8 @@ platform.
 
 | With CFLint | With clif |
 |---|---|
-| `java -jar cflint.jar -file a.cfm,b.cfc -text -stdout` | `clif cflint --format text a.cfm b.cfc` |
-| `java -jar cflint.jar -folder src -json -stdout` | `clif cflint --format json src` |
+| `java -jar cflint.jar -file a.cfm,b.cfc -text -stdout` | `clif lint --format text a.cfm b.cfc` |
+| `java -jar cflint.jar -folder src -json -stdout` | `clif lint --format json src` |
 | `cflint --version` | `clif --version` |
 | grep the text for `Total issues:([1-9])` | the exit status: 0 clean, 1 findings, 2 the run can't be trusted. `--format text` still ends in `Total issues:N` |
 | a hook script per machine | `clif hook install`, committed in `.githooks/` (see [Linting](#linting)) |
@@ -427,7 +427,7 @@ platform.
 | (no equivalent) | `--format sarif`, `--baseline <file>`, `clif suppressions --baseline <file>` |
 
 CFLint's `-json` output names its list `issues`, not `issue`, and so does
-`clif cflint --format json`. CFLint wants a comma-separated list for
+`clif lint --format json`. CFLint wants a comma-separated list for
 `-file a,b` and silently does nothing given `-file a -file b`. clif takes
 plain arguments. A `.cflintrc` CFLint can't parse makes it lint with its
 default rules and say nothing; clif stops with exit 2 instead.
@@ -438,12 +438,12 @@ repository, so a developer, a CI job and an agent run the same thing:
 ```make
 # Makefile
 lint:
-	clif cflint --strict --format text .
+	clif lint --strict --format text .
 ```
 
 ```powershell
 # scripts\lint.ps1
-clif cflint --strict --format text .
+clif lint --strict --format text .
 exit $LASTEXITCODE
 ```
 
@@ -467,8 +467,8 @@ sonar-scanner -Dsonar.externalIssuesReportPaths=clif-sonar.json
 ```
 
 ```sh
-clif cflint --changed origin/main --strict --format sarif --out cflint.sarif   # each build
-clif cflint --strict --format sarif --out cflint.sarif .                       # nightly
+clif lint --changed origin/main --strict --format sarif --out lint.sarif   # each build
+clif lint --strict --format sarif --out lint.sarif .                       # nightly
 ```
 
 `--changed` needs the merge base of `HEAD` and the ref, and CI checkouts are
@@ -479,18 +479,18 @@ it never linted.
 
 ```groovy
 // Jenkinsfile: the same command on a Linux or a Windows agent
-stage('CFLint') {
+stage('Lint') {
   steps {
     script {
-      def cmd = 'clif cflint --changed origin/main --strict --format sarif --out cflint.sarif'
+      def cmd = 'clif lint --changed origin/main --strict --format sarif --out lint.sarif'
       if (isUnix()) { sh cmd } else { bat cmd }
     }
   }
 }
 ```
 
-**Agents and editor gates.** One file takes about half a second:
-`clif cflint --format json path/to/file.cfc` prints CFLint's JSON, and exit
+**Agents and editor gates.** `clif lint --format json path/to/file.cfc`
+prints one file's findings in CFLint's JSON format, and exit
 status 1 means findings. To block only on serious ones, add
 `--min-severity ERROR`.
 
@@ -855,12 +855,25 @@ WHERE kind = 'function' AND reachable = 0 AND file LIKE 'packages/acme/%';
 
 `clif mcp` serves a workspace over the Model Context Protocol on stdio,
 so an assistant can ask about the code instead of grepping for it. It writes
-nothing.
+nothing, unless `--watch` keeps the `--db` map up to date.
 
-Without a map it offers the checks the CLI runs, read from source on disk:
-`find_unresolved_calls` (what `unresolved` reports), `find_references` (`refs`)
-and `explain_call` (`explain`), which traces step by step how a call site's
-receiver was typed and which `componentResolver` fired. Paths are relative to the
+Without a map it offers these, read from source on disk:
+
+| Tool | Answers |
+|---|---|
+| `explore` | One symbol or file in one go: source, callers, callees, impact |
+| `find_unresolved_calls` | What `clif unresolved` reports |
+| `find_references` | What `clif refs` reports |
+| `explain_call` | What `clif explain` reports: step by step, how a call site's receiver was typed and which `componentResolver` fired |
+| `get_outline` | A component's declaration, properties and function signatures |
+| `get_type_hierarchy` | A component's supertypes and subtypes |
+| `lookup_docs` | The built-in CFML tag, function and member documentation |
+| `check_structure` | Tag structure and duplicate arguments |
+| `resolve_route` | What a framework route resolves to |
+| `check_format` | Whether a file is formatted, with a diff on request |
+
+`--tools <list>` offers only the tools named, or with `slim` only `explore`,
+`find_unresolved_calls` and `explain_call`. Paths are relative to the
 server's working directory, and the `.clif.json` above the first one decides
 how calls resolve. Lists are capped at 200 by default, with the total alongside.
 
@@ -876,11 +889,13 @@ how calls resolve. Lists are capped at 200 by default, with the total alongside.
 }
 ```
 
-`--allow-lint` adds `lint`, CFLint's findings as JSON. It is off by default because
-it starts a CFLint process; it writes no report.
+`--allow-lint` adds `lint`, what `clif lint` reports, as JSON; it writes no
+report. It is off by default because a config whose `linting.engine` asks for
+CFLint has it start, and perhaps download, one. `--allow-debug` adds `debug`, a
+step debugger for a running server: see [Debugging CFML](#debugging-cfml).
 
 `--db <file>` loads the code map `graph --db` built, and adds `search_symbols`,
-`get_symbol`, `get_callers`, `get_callees`, `find_path`, `list_islands`,
+`get_symbol`, `get_callers`, `get_callees`, `find_path`, `impact_analysis`, `list_islands`,
 `list_orphans` and `get_stats`. `--map-only` offers those alone and never reads
 source.
 
@@ -1013,6 +1028,9 @@ The same settings can also be supplied by your editor as LSP `initializationOpti
 | `cfmlEngine` | No | Target CFML engine (`"adobe"` or `"lucee"`). Used by `clif debug` and the DAP adapter to choose JDWP vs. Lucee's Extension Debugger and refuse mismatches. |
 | `debugger` | No | Where the project is on the server it is debugged on, so `clif debug` and editors need not repeat it per launch config: `remoteRoot` is where the folder holding `.clif.json` is there, and `pathMappings` lists further folders as `{ "remoteRoot": "/opt/shared", "localRoot": "../shared" }`, `localRoot` relative to `.clif.json`. |
 | `debug` | No | Enable debug logging (`zap.NewDevelopment`). Outputs verbose logs to stderr. |
+
+The examples below with `//` comments are to read, not to copy whole: a
+`.clif.json` is plain JSON, and one with comments is reported and not used.
 
 ### Mappings
 
@@ -1586,7 +1604,7 @@ rather than on the mapped severity, so it can still tell an `INFO` from a
 ### Known issues
 
 `knownIssues` lists files of documented findings, such as known issues, TODOs,
-a baseline of unresolved calls or a project-wide CFLint run. The server
+a baseline of unresolved calls or a project-wide lint run. The server
 publishes each entry as a diagnostic, so it appears in the editor's Problems
 panel beside everything else:
 
@@ -1597,7 +1615,7 @@ panel beside everything else:
     "severity": "warning",
     "files": [
       "docs/todo.txt",
-      { "file": ".clif-cflint.txt", "severity": "warning", "scope": "workspace" }
+      { "file": ".clif-lint.txt", "severity": "warning", "scope": "workspace" }
     ]
   }
 }
@@ -1620,12 +1638,12 @@ A file object:
 | `file` | The file, relative to the config |
 | `scope` | As the block's. Left out or `"inherit"`, it is the block's |
 | `severity` | As the block's. Left out or `"inherit"`, it is the block's. An entry's `[severity CODE]` tag overrides it |
-| `source` | The diagnostics' label: `known issue` by default, `cflint` for a `generate: "cflint"` file |
-| `generate` | `unresolved` or `cflint`: the file is a report the server writes. See below |
+| `source` | The diagnostics' label: `known issue` by default, `lint` for a `generate: "lint"` file |
+| `generate` | `unresolved` or `lint` (`cflint` is its old name): the file is a report the server writes. See below |
 
 The generated reports' default files, `.clif-unresolved.txt` and
-`.clif-cflint.txt` beside the `.clif.json`, are included without
-being listed, with `scope` and `severity` of `"inherit"`, and show whenever they
+`.clif-lint.txt` beside the `.clif.json`, are included without being listed
+(a `.clif-cflint.txt` already there is used in place of the second), with `scope` and `severity` of `"inherit"`, and show whenever they
 exist. List one only to set its own, as above; named by its default path, it
 keeps its `generate` kind.
 
@@ -1660,10 +1678,10 @@ Two reports are written by the server rather than by hand:
 | `generate` | Written by | Default file |
 |---|---|---|
 | `unresolved` | `clif.exportUnresolved`, or `clif unresolved --write <project>` | `.clif-unresolved.txt` |
-| `cflint` | `clif.exportCFLint`, or `clif cflint --write <project>` | `.clif-cflint.txt` |
+| `lint` | `clif.exportLint`, or `clif lint --write <project>` | `.clif-lint.txt` |
 
 Both are also offered as code actions on any CFML file, "Export unresolved
-calls report for the workspace" and "Export CFLint report for the workspace",
+calls report for the workspace" and "Export lint report for the workspace",
 which is how an editor that cannot run a server command itself reaches them:
 in Zed, `cmd-.` (`ctrl-.` elsewhere).
 
@@ -1676,34 +1694,30 @@ finding under none of them is left out and counted in the command's message.
 The header carries no date, so regenerating an unchanged project changes
 nothing a diff would show.
 
-A CFLint report covers only what was asked for: the directories given to
-`clif cflint`, or the folders open in the editor for
-`clif.exportCFLint`. The config's own directory stands for the
+A lint report covers only what was asked for: the directories given to
+`clif lint`, or the folders open in the editor for `clif.exportLint`. The config's own directory stands for the
 `workspacePaths` folders beneath it, never the ones outside it, which a
 project's config lists for resolution. Both refuse to rewrite a report whose
 directory holds more than was linted, since that would drop everything else's
 entries; the unresolved report still scans every workspace folder. `--out <file>` writes one report
 anywhere above the linted directories, with paths relative to it:
-`clif cflint --out myapp/.clif-cflint.txt myapp`.
+`clif lint --out myapp/.clif-lint.txt myapp`.
 
-`clif cflint` is also a front end for CFLint that a git hook, CI or a script
-can call directly, with no Java:
+A git hook, CI or a script can call `clif lint` directly:
 
 ```sh
-clif cflint --staged --strict --format text            # pre-commit: the staged content, every level fails
-clif cflint --changed origin/main --format sarif --out cflint.sarif   # CI: what the branch changed
-clif cflint --format json src/                         # CFLint's own -json schema
+clif lint --staged --strict --format text            # pre-commit: the staged content, every level fails
+clif lint --changed origin/main --format sarif --out lint.sarif   # CI: what the branch changed
+clif lint --format json src/                         # CFLint's -json schema
 ```
 
 - **What is linted.** Paths are files or directories. `--staged` lints each
-  staged `.cfm`/`.cfc` file *as staged*: the index content, through CFLint's
-  `-stdin`, so an unstaged edit neither hides nor adds a finding.
+  staged `.cfm`/`.cfc` file *as staged*: the index content, so an unstaged edit neither hides nor adds a finding.
   `--changed <ref>` lints the files `git diff <ref>...HEAD` lists. With no
   paths, both take the whole repository.
 - **Formats.** `report` is the known-issues report above, and the default.
-  `text` is CFLint's `-text` report, ending in its `Total issues:N` line.
-  `json` is CFLint's `-json` report: each issue exactly as CFLint wrote it,
-  under `issues`, with `counts` recomputed over the whole run. `sarif` is
+  `text` is laid out as CFLint's `-text` report, ending in its `Total issues:N` line.
+  `json` is laid out as CFLint's `-json` report: every issue under `issues`, with `counts` recomputed over the whole run. `sarif` is
   SARIF 2.1.0 from the tool `clif`, with CFLint's codes as rule ids, for CI servers and code-quality
   tools. `sonar` is SonarQube's generic external issue format (10.3+), each
   rule marked security, reliability or maintainability. `--out <file>` writes
@@ -1727,9 +1741,9 @@ clif cflint --format json src/                         # CFLint's own -json sche
 `core.hooksPath` at it. The hook runs `clif lint --staged --strict`.
 
 ```sh
-clif hook install                                  # lint what is committed; every CFLint level fails
+clif hook install                                  # lint what is committed; every level fails
 clif hook install --changed-lines                  # fail only on lines the commit adds or alters
-clif hook install --log ~/logs/cflint-commits.log  # also log each attempt
+clif hook install --log ~/logs/lint-commits.log  # also log each attempt
 clif hook check                                    # exit 1 if a repo with a .cflintrc lacks the hook
 ```
 
@@ -1765,8 +1779,8 @@ project turn a rule on without fixing or suppressing everything first, and
 stop the debt growing:
 
 ```sh
-clif cflint --out cflint-baseline.txt .                     # once: record today's findings
-clif cflint --baseline cflint-baseline.txt --format text .  # fail only on findings not in it
+clif lint --out lint-baseline.txt .                     # once: record today's findings
+clif lint --baseline lint-baseline.txt --format text .  # fail only on findings not in it
 
 clif suppressions --baseline suppressions.json --update-baseline .  # once
 clif suppressions --baseline suppressions.json .            # fail if @CFLintIgnore counts rose
@@ -1791,8 +1805,8 @@ and 2 when the run can't be trusted: a path that doesn't exist, a broken
 the progress on stderr. `clif --version` prints the version and exits, like
 `clif version`.
 
-A `cflint` report's entries are labelled `cflint` and carry the rule ID, as
-CFLint's own diagnostics do. They give way file by file to CFLint on save: once
+A lint report's entries are labelled `lint` and carry the rule ID, as live lint's
+diagnostics do. They give way file by file to live lint: once
 a file is linted, its report entries are hidden, even when the run finds
 nothing, so an issue is never listed twice or outlives its fix. Regenerating the
 report shows its entries again for files that are not open. The export works
@@ -1971,11 +1985,11 @@ counted, unless `--include-workspace` writes them as `../` paths.
 
 #### Diagnostics from several sources
 
-CFLint on save, the workspace parse scan and known issues all publish through
+Lint, the workspace parse scan and known issues all publish through
 one store, which keeps each source's diagnostics per file and always publishes a
 file with all of them. A publish replaces everything a server has sent for a
 file, so before the store, saving a file wiped its parse errors and a scan wiped
-its lint results. Closing a file clears its CFLint and parse diagnostics and its
+its lint results. Closing a file clears its lint and parse diagnostics and its
 `open`-scope known issues, and keeps its `workspace`-scope ones.
 
 ### Checks for CI

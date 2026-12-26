@@ -22,8 +22,8 @@ type tool struct {
 // confirmation, and nothing in this server writes.
 var readOnly = map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true}
 
-// runsCFLint marks lint, which writes nothing either but starts a CFLint
-// process, and in a build without CFLint embedded downloads it on first use:
+// runsCFLint marks lint, which writes nothing either but, where the config's
+// linting.engine asks for CFLint, starts its process and may download it first:
 // open-world, in MCP's terms.
 var runsCFLint = map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}
 

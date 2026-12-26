@@ -130,7 +130,21 @@ func jsonErrorAt(data []byte, err error) error {
 	// Offset counts the bytes read, the one at fault included.
 	before := data[:max(offset-1, 0)]
 
-	return fmt.Errorf("line %d, column %d: %w", bytes.Count(before, []byte("\n"))+1, len(before)-bytes.LastIndexByte(before, '\n'), err)
+	at := fmt.Errorf("line %d, column %d: %w", bytes.Count(before, []byte("\n"))+1, len(before)-bytes.LastIndexByte(before, '\n'), err)
+
+	if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
+		return at
+	}
+
+	// What VS Code's settings take and JSON does not.
+	switch rest := data[len(before):]; {
+	case bytes.HasPrefix(rest, []byte("//")), bytes.HasPrefix(rest, []byte("/*")):
+		return fmt.Errorf("%w (JSON takes no comments)", at)
+	case bytes.HasSuffix(bytes.TrimSpace(before), []byte(",")) && bytes.ContainsAny(rest[:min(1, len(rest))], "}]"):
+		return fmt.Errorf("%w (JSON takes no comma after the last value)", at)
+	}
+
+	return at
 }
 
 func (c *Config) raw() *configJSON {

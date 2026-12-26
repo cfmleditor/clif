@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- **A `.clif.json` with a comment or a trailing comma says so.** The error was the JSON parser's own, "looking for beginning of object key string".
+- **The README and `clif mcp --help` describe what clif does now.** They named `clif cflint`, its old report file and a CFLint process that lint no longer starts by default, and the README left out eight of the MCP server's tools. The pre-commit hook has a new id, `clif-lint`; `clif-cflint` still works.
 - **`clif lint --changed-lines` reports on files marked `-diff` in `.gitattributes`.** Git gave no lines for them, so every finding was dropped and the commit passed. A `textconv` driver no longer shifts the lines either.
 - **`clif hook install` names the hooks it stops.** Git runs hooks from one directory, so pointing it at `.githooks` silently ended those in `.git/hooks`, Git LFS's upload among them.
 - **`clif hook install --force` leaves a hook git will run.** Replacing a file that wasn't executable kept it so, git ignored it, and `clif hook check` said ok; that now fails.
