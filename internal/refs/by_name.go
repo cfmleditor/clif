@@ -405,8 +405,8 @@ func (b *byName) invoke(sc *parser.Scanner, text string, base int) (prev, t pars
 				path, isPath := literal(first)
 				if isPath && len(first.Value) == len(target) {
 					target = path
-				} else {
-					isPath = false
+				} else if path, isPath = constructed(target); isPath {
+					target = path
 				}
 
 				b.add(useByName, name, target, isPath, base+method.Offset+1)
@@ -414,6 +414,38 @@ func (b *byName) invoke(sc *parser.Scanner, text string, base int) (prev, t pars
 
 			return t, method
 		default:
+		}
+	}
+}
+
+// constructed is the component text creates, when it is `new a.b.C( … )` and
+// no more.
+func constructed(text string) (string, bool) {
+	sc := parser.NewSourceScanner(text)
+	if t := sc.NextSkipComments(); t.Kind != parser.TokIdent || !strings.EqualFold(t.Value, "new") {
+		return "", false
+	}
+
+	var path strings.Builder
+
+	t := sc.NextSkipComments()
+	for ; t.Kind == parser.TokIdent || t.Kind == parser.TokDot; t = sc.NextSkipComments() {
+		path.WriteString(t.Value)
+	}
+
+	for depth := 0; ; t = sc.NextSkipComments() {
+		switch t.Kind {
+		case parser.TokLParen:
+			depth++
+		case parser.TokRParen:
+			depth--
+		case parser.TokEOF:
+			return "", false
+		default:
+		}
+
+		if depth == 0 {
+			return path.String(), t.Kind == parser.TokRParen && path.Len() > 0 && sc.NextSkipComments().Kind == parser.TokEOF
 		}
 	}
 }

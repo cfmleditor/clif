@@ -82,8 +82,8 @@ and built-in switches): add a new one there too, or a saved map ignores it
 (`TestASavedMapFollowsTheOptions`).
 
 **Includes and the uses that are no call come from the shared readers.** `addIncludes` asks
-the parse for its include statements and custom tags and the resolver for the files
-(`IncludeTargets`, `CustomTagTemplate`), and draws each from the function it is in; the
+the resolver for the templates a file runs (`Resolver.TemplatesUsed`: its include
+statements and custom tags), and draws each from the function it is in; the
 document links it used to read hold form actions and hrefs, and leave out what a function
 includes. `addOtherUses` draws a function passed on as a value or called by name, through
 `refs.OtherUses`, the reading find references makes. It asks a set of the names declared
@@ -184,7 +184,11 @@ used the scan's parse and drew `$any` for `getService("UserService")` where the 
 component, while a comment in `deps.go` said they matched
 (`TestExportDepsDrawsTheComponentTheResolverNames`). A call is followed by `Resolver.ResolveCallTarget`
 (`Document.Target`), over that parse; the receiver's ref is only the fallback for a call it cannot follow
-(`TestDepsFollowsACallAsTheReportDoes`). A bare call inside one component is left out on purpose: with them
+(`TestDepsFollowsACallAsTheReportDoes`). What a file needs besides its calls is `Document.partsOf`: its
+base, its templates (`Resolver.TemplatesUsed`), and the components it creates or holds. All of them are
+drawn for the document itself; a file reached later gives only those of the function called, or of the code
+outside its functions, since taking it whole made ColdBox's graph four times the size
+(`TestDepsHasWhatAFileNeedsBesidesItsCalls`). A bare call inside one component is left out on purpose: with them
 ColdBox's graph was six times the size. A node is its label *and* its file (`graph.Edge.FromFile`/`ToFile`),
 since every folder has an `Application.cfc` (`TestEveryNodeIsItsOwn`). Bean maps load through `Resolver.LoadBeans`, which the
 server's lazy load had written out again; the server's assumed-framework decision is `assumedConfig`,

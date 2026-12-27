@@ -77,9 +77,12 @@ func cmdDeps(args []string) {
 	idx := resolver.Index
 
 	var (
-		edges []DepEdge
+		edges = []DepEdge{}
 		seen  = make(map[string]bool)
 	)
+
+	// Every path as the one it was given as.
+	typed := typedNames(files)
 
 	read := depsReader(resolver)
 
@@ -94,6 +97,10 @@ func cmdDeps(args []string) {
 
 			if frameworkapi.IsStub(e.ToFile) {
 				e.ToFile = "" // clif's bundled copy: no file to open
+			}
+
+			if name, ok := typed[e.ToFile]; ok {
+				e.ToFile = name
 			}
 
 			edges = append(edges, DepEdge{FromFile: f, From: e.From, To: e.To, Dashed: e.Dashed, ToFile: e.ToFile, sourceFile: e.FromFile})
@@ -163,12 +170,13 @@ func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index, read
 	}
 
 	result := deps.BuildDocument(&deps.Document{
-		URI:      string(docURI),
-		PR:       pr,
-		Parse:    read,
-		Index:    idx,
-		Resolver: resolver,
-		Target:   resolver.ResolveCallTarget,
+		URI:       string(docURI),
+		PR:        pr,
+		Parse:     read,
+		Index:     idx,
+		Resolver:  resolver,
+		Target:    resolver.ResolveCallTarget,
+		Templates: resolver.TemplatesUsed,
 	})
 
 	return result.Graph.Edges

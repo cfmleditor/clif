@@ -94,18 +94,19 @@ func TestTheMapCountsAFunctionPassedOnOrCalledByName(t *testing.T) {
 			" function go( rows ) {\n" +
 			"  var svc = new Svc();\n" +
 			"  invoke( svc, \"save\" );\n" +
+			"  invoke( new Svc( [ 1 ] ), \"load\" );\n" +
 			"  var plain = arguments.rows;\n" +
 			"  return arrayMap( arguments.rows, variables.clean );\n" +
 			" }\n" +
 			" function clean( row ) { return row; }\n" +
 			" function rows() { return []; }\n" +
 			"}\n",
-		"Svc.cfc": "component { function save() {} }\n",
+		"Svc.cfc": "component { function save() {} function load() {} }\n",
 	})
 
 	got := edgesOf(mapOf(t, &graphFlags{paths: []string{root}}), codemap.EdgeCalls)
 
-	want := []string{"Rows.cfc::go -> Rows.cfc::clean", "Rows.cfc::go -> Svc.cfc::save"}
+	want := []string{"Rows.cfc::go -> Rows.cfc::clean", "Rows.cfc::go -> Svc.cfc::load", "Rows.cfc::go -> Svc.cfc::save"}
 	if !slices.Equal(got, want) {
 		t.Errorf("calls = %q\nwant    %q", got, want)
 	}

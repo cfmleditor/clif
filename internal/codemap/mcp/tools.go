@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/codemap"
 	"github.com/cfmleditor/clif/internal/codemap/store"
 )
 
@@ -522,6 +523,10 @@ func (s *Server) run(name string, raw json.RawMessage) (any, error) {
 }
 
 func (s *Server) searchSymbols(a *toolArgs) (any, error) {
+	if root, err := s.Store.Meta("root"); err == nil && a.File != "" {
+		a.File = codemap.TypedPath(root, a.File)
+	}
+
 	found, err := s.Store.SearchSymbols(&store.SearchOptions{
 		Query: a.Query, Kind: a.Kind, File: a.File, Island: a.Island,
 		OnlyDead: a.OnlyUnreachable, SortByFan: a.SortByFanIn, Limit: a.Limit,
@@ -530,17 +535,40 @@ func (s *Server) searchSymbols(a *toolArgs) (any, error) {
 	return wrap("symbols", found), err
 }
 
+// findNodes replaces each name given with the id of its node. An unknown one is
+// an error: asked who calls it, the map answered nobody, which reads as unused.
+func (s *Server) findNodes(names ...*string) error {
+	for _, name := range names {
+		if *name == "" {
+			return errMissing("id")
+		}
+
+		id, err := s.Store.NodeID(*name)
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("%w; use search_symbols to find its id", err)
+		}
+
+		if err != nil {
+			return err
+		}
+
+		*name = id
+	}
+
+	return nil
+}
+
 func (s *Server) getSymbol(a *toolArgs) (any, error) {
-	if a.ID == "" {
-		return nil, errMissing("id")
+	if err := s.findNodes(&a.ID); err != nil {
+		return nil, err
 	}
 
 	return s.Store.Node(a.ID)
 }
 
 func (s *Server) getCallers(a *toolArgs) (any, error) {
-	if a.ID == "" {
-		return nil, errMissing("id")
+	if err := s.findNodes(&a.ID); err != nil {
+		return nil, err
 	}
 
 	found, err := s.Store.Callers(a.ID, a.Limit)
@@ -549,8 +577,8 @@ func (s *Server) getCallers(a *toolArgs) (any, error) {
 }
 
 func (s *Server) getCallees(a *toolArgs) (any, error) {
-	if a.ID == "" {
-		return nil, errMissing("id")
+	if err := s.findNodes(&a.ID); err != nil {
+		return nil, err
 	}
 
 	found, err := s.Store.Callees(a.ID, a.Limit)
@@ -561,6 +589,10 @@ func (s *Server) getCallees(a *toolArgs) (any, error) {
 func (s *Server) findPath(a *toolArgs) (any, error) {
 	if a.From == "" || a.To == "" {
 		return nil, errMissing("from and to")
+	}
+
+	if err := s.findNodes(&a.From, &a.To); err != nil {
+		return nil, err
 	}
 
 	path, err := s.Store.Path(a.From, a.To, a.MaxDepth)
@@ -580,8 +612,8 @@ func (s *Server) findPath(a *toolArgs) (any, error) {
 }
 
 func (s *Server) impactAnalysis(a *toolArgs) (any, error) {
-	if a.ID == "" {
-		return nil, errMissing("id")
+	if err := s.findNodes(&a.ID); err != nil {
+		return nil, err
 	}
 
 	return s.Store.Impact(a.ID, a.MaxDepth, a.Limit)

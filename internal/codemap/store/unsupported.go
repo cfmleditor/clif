@@ -46,6 +46,9 @@ func (*Store) PruneCache(string) error { return errUnsupported }
 // SearchSymbols always fails.
 func (*Store) SearchSymbols(*SearchOptions) ([]Symbol, error) { return nil, errUnsupported }
 
+// NodeID always fails.
+func (*Store) NodeID(string) (string, error) { return "", errUnsupported }
+
 // Node always fails.
 func (*Store) Node(string) (Symbol, error) { return Symbol{}, errUnsupported }
 

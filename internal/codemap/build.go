@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	cflog "github.com/cfmleditor/clif/internal/log"
 
@@ -873,47 +872,27 @@ func routeNodeName(t *route.Target, rel string) string {
 }
 
 // addIncludes joins the code that includes a template, or calls a custom tag,
-// to the template, found as the resolver finds it (Resolver.IncludeTargets,
-// CustomTagTemplate). The map once had a lookup of its own, over the parse's
+// to the template, found as the resolver finds it (Resolver.TemplatesUsed). The map once had a lookup of its own, over the parse's
 // document links: it had none of the includes inside a function, or written
 // through a mapping, and drew a form's action or a link to a page as an include.
 func (res *FileGraph) addIncludes(cfg *FileConfig, pr *parser.ParseResult, rel, file, root string) {
-	edge := func(line uint32, target string) {
-		if target == "" || !cfpath.IsCFMLFile(target) {
-			return
-		}
-
+	for _, use := range cfg.Resolver.TemplatesUsed(pr, file) {
+		target := use.File
 		if abs, err := filepath.Abs(target); err == nil {
 			target = abs
 		}
 
 		toRel := relPath(root, target)
 		if toRel == rel {
-			return
+			continue
 		}
 
 		res.Provisional = append(res.Provisional, Node{
 			ID: FileID(toRel), Kind: KindFile, Name: filepath.Base(target), File: toRel,
 		})
 		res.Edges = append(res.Edges, Edge{
-			From: res.callerID(pr, rel, line), To: FileID(toRel), Kind: EdgeIncludes, Count: 1,
+			From: res.callerID(pr, rel, use.Line), To: FileID(toRel), Kind: EdgeIncludes, Count: 1,
 		})
-	}
-
-	if sites := pr.IncludeSites(); len(sites) > 0 {
-		lines := parser.NewLineTable(pr.Content)
-
-		for i := range sites {
-			line := conv.Uint32(lines.LineOf(sites[i].Offset))
-			for _, target := range cfg.Resolver.IncludeTargets(sites[i].Path, file) {
-				edge(line, target)
-			}
-		}
-	}
-
-	tags := pr.CustomTagCalls(cfg.Resolver.CustomTagPrefixes())
-	for i := range tags {
-		edge(conv.Uint32(tags[i].Line), cfg.Resolver.CustomTagTemplate(&tags[i], file))
 	}
 }
 

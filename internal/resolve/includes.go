@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/uri"
@@ -463,6 +464,43 @@ func (r *Resolver) IncludersOf(file string) []string {
 		if p := g.paths[k]; p != "" && !slices.Contains(out, p) {
 			out = append(out, p)
 		}
+	}
+
+	return out
+}
+
+// TemplateUse is one template a file runs, and the 0-based line that runs it.
+type TemplateUse struct {
+	File string
+	Line uint32
+}
+
+// TemplatesUsed is the CFML templates pr, the parse of file, runs: those its
+// include statements name, and those its custom tags and cfmodules do. The code
+// map and the dependency graph both draw them.
+func (r *Resolver) TemplatesUsed(pr *parser.ParseResult, file string) []TemplateUse {
+	var out []TemplateUse
+
+	add := func(line uint32, target string) {
+		if target != "" && cfpath.IsCFMLFile(target) {
+			out = append(out, TemplateUse{File: target, Line: line})
+		}
+	}
+
+	if sites := pr.IncludeSites(); len(sites) > 0 {
+		lines := parser.NewLineTable(pr.Content)
+
+		for i := range sites {
+			line := conv.Uint32(lines.LineOf(sites[i].Offset))
+			for _, target := range r.IncludeTargets(sites[i].Path, file) {
+				add(line, target)
+			}
+		}
+	}
+
+	tags := pr.CustomTagCalls(r.CustomTagPrefixes())
+	for i := range tags {
+		add(conv.Uint32(tags[i].Line), r.CustomTagTemplate(&tags[i], file))
 	}
 
 	return out
