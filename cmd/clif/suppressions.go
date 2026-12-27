@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
 
@@ -15,9 +16,10 @@ import (
 const suppressionsUsage = `usage: clif suppressions [--format text|json] [--baseline <file> [--update-baseline]] [-q] <path> [...]
 
 Count the lint suppressions in the .cfm/.cfc files under the paths given, by
-rule: @CFLintIgnore tags and "// cflint ignore:" comments, each code a comment
-names counting once. A code list ends at the first space,
-so "@CFLintIgnore A, B" counts (and suppresses) A only.
+rule: @CFLintIgnore tags, "// cflint ignore:" comments and CFLINT-DISABLE ones
+(LINE when they name no rule), each code a comment names counting once. The
+list after @CFLintIgnore ends at the first space, so "@CFLintIgnore A, B" counts
+(and suppresses) A only.
 
   --format <f>        text (default) or json
   --baseline <file>   compare with a committed baseline and fail (exit 1) if
@@ -45,10 +47,18 @@ func parseSuppressionsFlags(args []string) suppressionsFlags {
 	rest := args
 
 	for len(rest) > 0 {
-		arg := rest[0]
+		arg, inline, hasInline := strings.Cut(rest[0], "=")
+		if !strings.HasPrefix(arg, "--") {
+			arg, hasInline = rest[0], false
+		}
+
 		rest = rest[1:]
 
 		value := func() string {
+			if hasInline {
+				return inline
+			}
+
 			if len(rest) == 0 {
 				cflintFailf("%s needs a value\n\n%s", arg, suppressionsUsage)
 			}
@@ -107,7 +117,13 @@ func cmdSuppressions(args []string) {
 		roots = append(roots, abs)
 	}
 
-	counts, err := report.CountSuppressions(cfpath.CollectCFML(vfs.OS{}, roots))
+	// A folder that cannot be read would count as one with none, and pass.
+	files, err := cfpath.CollectWithErrors(vfs.OS{}, roots, cfpath.IsCFMLFile)
+	if err != nil {
+		cflintFailf("%v\n", err)
+	}
+
+	counts, err := report.CountSuppressions(files)
 	if err != nil {
 		cflintFailf("%v\n", err)
 	}

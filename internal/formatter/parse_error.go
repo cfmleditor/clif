@@ -1,9 +1,11 @@
 package formatter
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -58,5 +60,13 @@ func ParseError(tree *sitter.Tree, src []byte) error {
 		snippet = snippet[:50] + "..."
 	}
 
-	return fmt.Errorf("parse error at line %d, col %d near %q", pos.Row+1, pos.Column+1, snippet)
+	return fmt.Errorf("parse error at line %d, col %d near %q", pos.Row+1, errorColumn(src, errNode), snippet)
+}
+
+// errorColumn is the 1-based column n starts at in src, in UTF-16 units as an
+// editor counts it.
+func errorColumn(src []byte, n *sitter.Node) int {
+	before := src[:n.StartByte()]
+
+	return lex.UTF16Len(string(before[bytes.LastIndexByte(before, '\n')+1:])) + 1
 }

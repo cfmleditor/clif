@@ -240,7 +240,7 @@ func scanQueryBodyHashes(fc *FileContext, body string, baseOffset int, lines []s
 
 			expr := strings.TrimSpace(body[i+1 : i+1+closeIdx])
 			off := baseOffset + i
-			lineNum, _ := fc.Pos1(off)
+			lineNum := fc.Line1(off)
 
 			lineText := ""
 			if lineNum-1 >= 0 && lineNum-1 < len(lines) {

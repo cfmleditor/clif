@@ -1796,11 +1796,11 @@ clif suppressions --baseline suppressions.json .            # fail if @CFLintIgn
 - **`--baseline <file>`** reports, and fails on, only the findings the file
   doesn't list. The file is a known-issues report, as `--out` writes one. A
   finding matches by file, rule and message, not line, so an edit above it
-  doesn't make it new. Entries no longer found are listed on stderr, so the
-  baseline can be regenerated to lock the fixes in.
-- **`clif suppressions`** counts `@CFLintIgnore` tags and `// cflint ignore:`
-  comments by rule, reading code lists as CFLint does: `@CFLintIgnore A, B`
-  suppresses, and counts, only `A`. With `--baseline` it fails (exit 1) when
+  doesn't make it new. Entries no longer found in the files linted are listed on
+  stderr, so the baseline can be regenerated to lock the fixes in.
+- **`clif suppressions`** counts `@CFLintIgnore` tags, `// cflint ignore:` comments
+  and `CFLINT-DISABLE` ones by rule, reading code lists as CFLint does:
+  `@CFLintIgnore A, B` suppresses, and counts, only `A`. With `--baseline` it fails (exit 1) when
   the total or any rule's count rises, so a new suppression needs a
   deliberate, reviewable baseline change. `--update-baseline` writes it.
 

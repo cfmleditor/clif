@@ -136,8 +136,7 @@ func (t *trustedCalls) trusted(expr string, off int) bool {
 		return false
 	}
 
-	line, _ := t.fc.Pos1(off)
-	comp := strings.ToLower(t.componentOf(receiver, line-1))
+	comp := strings.ToLower(t.componentOf(receiver, t.fc.LineTable().LineOf(off)))
 
 	methods := t.methods[comp]
 

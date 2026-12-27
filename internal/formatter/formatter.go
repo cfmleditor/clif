@@ -537,7 +537,7 @@ func parseErrorAt(context string, root *sitter.Node, src []byte, baseRow uint) e
 		snippet = snippet[:50] + "..."
 	}
 
-	return fmt.Errorf("parse error in %s at line %d, col %d near %q", context, line, pos.Column+1, snippet)
+	return fmt.Errorf("parse error in %s at line %d, col %d near %q", context, line, errorColumn(src, errNode), snippet)
 }
 
 func findFirstError(n *sitter.Node) *sitter.Node {

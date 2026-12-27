@@ -14,6 +14,7 @@ import (
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
@@ -376,7 +377,7 @@ func mcpCheckStructure(root string, paths []string, limit int) (any, error) {
 
 		for _, p := range parser.TagProblems(content) {
 			line := lines.LineOf(p.Start)
-			col := p.Start - int(lines[line]) + 1
+			col := lex.UTF16Len(content[lines[line]:p.Start]) + 1
 			sev := "error"
 
 			if p.Warning {
@@ -396,7 +397,7 @@ func mcpCheckStructure(root string, paths []string, limit int) (any, error) {
 		spans := parser.FunctionSpansOf(f, content)
 		for _, d := range parser.DuplicateArguments(content, spans) {
 			line := lines.LineOf(d.Start)
-			col := d.Start - int(lines[line]) + 1
+			col := lex.UTF16Len(content[lines[line]:d.Start]) + 1
 			problems = append(problems, structureProblem{
 				File:     f,
 				Line:     line + 1,

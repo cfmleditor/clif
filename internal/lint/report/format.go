@@ -276,14 +276,17 @@ func WriteSARIF(w io.Writer, run *Run, root string) error {
 	}
 
 	type sarifRun struct {
-		Tool struct {
+		// ColumnKind says what startColumn counts; unsaid, a reader is free to
+		// take it for code points.
+		ColumnKind string `json:"columnKind"`
+		Tool       struct {
 			Driver driver `json:"driver"`
 		} `json:"tool"`
 		OriginalURIBaseIDs map[string]artifactLocation `json:"originalUriBaseIds,omitempty"`
 		Results            []result                    `json:"results"`
 	}
 
-	r := sarifRun{Results: results}
+	r := sarifRun{Results: results, ColumnKind: "utf16CodeUnits"}
 	r.Tool.Driver = driver{
 		Name:           "clif",
 		Version:        run.Version,

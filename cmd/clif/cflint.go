@@ -432,7 +432,7 @@ func cmdCFLint(args []string) {
 	}
 
 	if fl.baseline != "" {
-		applyCFLintBaseline(fl.baseline, run, logf)
+		applyCFLintBaseline(&fl, &sel, scanRoots, run, logf)
 	}
 
 	if fl.format == "report" {
@@ -464,7 +464,9 @@ func finishCFLint(fl *cflintFlags, sel *cflintSelection, run *report.Run) {
 // applyCFLintBaseline drops from run the findings the baseline lists, so only
 // new ones are reported and fail the run. The baseline is read before CFLint
 // would have reason to, so a missing one is checked in checkCFLintFlags.
-func applyCFLintBaseline(path string, run *report.Run, logf func(string, ...any)) {
+func applyCFLintBaseline(fl *cflintFlags, sel *cflintSelection, scanRoots []string, run *report.Run, logf func(string, ...any)) {
+	path := fl.baseline
+
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		cflintFailf("--baseline %s: %v\n", path, err)
@@ -477,10 +479,12 @@ func applyCFLintBaseline(path string, run *report.Run, logf func(string, ...any)
 
 	matched, stale := run.Subtract(knownissues.Parse(string(data), filepath.Dir(abs)))
 
+	stale = lookedFor(fl, sel, scanRoots, stale)
+
 	logf("Baseline %s: %d findings already listed, %d new\n", path, matched, len(run.Issues))
 
 	if len(stale) > 0 {
-		logf("%d baseline entries are no longer found; regenerate it with clif cflint --out %s to drop them:\n", len(stale), path)
+		logf("%d baseline entries are no longer found; regenerate it with clif lint --out %s over all it covers to drop them:\n", len(stale), path)
 
 		const shown = 20
 
@@ -493,6 +497,43 @@ func applyCFLintBaseline(path string, run *report.Run, logf func(string, ...any)
 			logf("  ...and %d more\n", len(stale)-shown)
 		}
 	}
+}
+
+// lookedFor are the baseline entries that a run which did not find them can call
+// gone: those of the files it linted, or of ones under the paths it was given
+// that are no longer there. The rest of a project's baseline was listed as no
+// longer found by every run over its staged files, with advice that would have
+// dropped it.
+func lookedFor(fl *cflintFlags, sel *cflintSelection, scanRoots []string, entries []knownissues.Entry) []knownissues.Entry {
+	if fl.lines || fl.minSeverity != "" || len(fl.rules) > 0 {
+		return nil
+	}
+
+	realPath := report.RealPaths()
+	linted := make(map[string]bool, len(sel.files))
+
+	for _, f := range sel.files {
+		linted[realPath(f)] = true
+	}
+
+	var out []knownissues.Entry
+
+	for i := range entries {
+		path := entries[i].Path
+		gone := false
+
+		if sel.repo == "" && !linted[realPath(path)] {
+			_, err := os.Stat(path)
+			gone = errors.Is(err, os.ErrNotExist) &&
+				slices.ContainsFunc(scanRoots, func(r string) bool { return report.Within(path, r) })
+		}
+
+		if gone || linted[realPath(path)] {
+			out = append(out, entries[i])
+		}
+	}
+
+	return out
 }
 
 // cflintRoots makes the paths given absolute and checks each exists. With

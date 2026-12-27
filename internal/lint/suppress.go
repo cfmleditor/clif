@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -128,7 +129,7 @@ func ParseFileSuppressions(path, content string) *LineSuppressions {
 			s.recordDirectives(lineNum, codes, tag, fw, lineNum, max(lineNum, endLine))
 		}
 
-		if codes := parseCFLintDisable(line); len(codes) > 0 {
+		if codes := report.DisabledCodes(line); len(codes) > 0 {
 			s.addLine(lineNum, codes)
 			tag, fw, endLine := s.addNextNonBlank(lines, i+1, codes)
 			s.recordDirectives(lineNum, codes, tag, fw, lineNum, max(lineNum, endLine))
@@ -784,36 +785,6 @@ func parseTagIgnore(line string) []string {
 
 		i = at + 1
 	}
-}
-
-// parseCFLintDisable parses `<!--- CFLINT-DISABLE [CODE1, CODE2] --->`
-// matching CFLint's CFLINT_DISABLE_PATTERN. An empty code list disables all
-// rules ("LINE") on the following element.
-func parseCFLintDisable(line string) []string {
-	idx := lex.IndexFold(line, "CFLINT-DISABLE")
-	if idx < 0 {
-		return nil
-	}
-
-	rest := line[idx+len("CFLINT-DISABLE"):]
-	if before, _, found := strings.Cut(rest, "---"); found {
-		rest = before
-	}
-
-	rest = strings.TrimSpace(rest)
-	if rest == "" {
-		return []string{"LINE"}
-	}
-
-	var out []string
-
-	for part := range strings.SplitSeq(rest, ",") {
-		if code := strings.TrimSpace(part); code != "" {
-			out = append(out, strings.ToUpper(code))
-		}
-	}
-
-	return out
 }
 
 func parseLineIgnore(line string) []string {

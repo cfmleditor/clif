@@ -708,6 +708,7 @@ type unresolvedKey struct{ file, text string }
 // and how many it dropped.
 func subtractUnresolved(calls []unresolved.Call, baseline []knownissues.Entry) ([]unresolved.Call, int) {
 	left := map[unresolvedKey]int{}
+	realPath := report.RealPaths()
 
 	for i := range baseline {
 		e := &baseline[i]
@@ -717,7 +718,7 @@ func subtractUnresolved(calls []unresolved.Call, baseline []knownissues.Entry) (
 			text = "[" + e.Code + "] " + text
 		}
 
-		left[unresolvedKey{filepath.Clean(e.Path), text}]++
+		left[unresolvedKey{realPath(e.Path), text}]++
 	}
 
 	kept := make([]unresolved.Call, 0, len(calls))
@@ -726,7 +727,7 @@ func subtractUnresolved(calls []unresolved.Call, baseline []knownissues.Entry) (
 	for i := range calls {
 		c := &calls[i]
 
-		k := unresolvedKey{filepath.Clean(c.File), unresolvedEntryText(c.CallText(), c.Reason)}
+		k := unresolvedKey{realPath(c.File), unresolvedEntryText(c.CallText(), c.Reason)}
 		if left[k] > 0 {
 			left[k]--
 			matched++

@@ -76,8 +76,8 @@ func LintChecker(build func() (*resolve.Resolver, *Options)) lint.UnresolvedChec
 	}
 }
 
-// callColumn is the 1-based column of the method c calls on its line, or 1
-// when the line does not name it (a missing base's entry, say).
+// callColumn is the 1-based column, in UTF-16 units, of the method c calls on
+// its line, or 1 when the line does not name it (a missing base's entry, say).
 func callColumn(lineTab parser.LineTable, text string, c *Call) int {
 	if c.Function == "" {
 		return 1
@@ -97,7 +97,7 @@ func callColumn(lineTab parser.LineTable, text string, c *Call) int {
 	}
 
 	if at := lex.IndexFoldFrom(line, c.Function, from); at >= 0 {
-		return at + 1
+		return lex.UTF16Len(line[:at]) + 1
 	}
 
 	return 1

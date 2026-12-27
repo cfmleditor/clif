@@ -14,6 +14,7 @@ import (
 	"go.lsp.dev/protocol"
 
 	"github.com/cfmleditor/clif/internal/language"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -412,13 +413,20 @@ func (fc *FileContext) LineTable() parser.LineTable {
 	return fc.lineTable
 }
 
-// Pos1 converts a 0-based byte offset into 1-based (line, column).
+// Pos1 converts a 0-based byte offset into 1-based (line, column). The column
+// counts UTF-16 units, as CFLint, an editor and SARIF do: counted in bytes, it
+// was past the place on a line holding an accented letter or a dash before it.
 func (fc *FileContext) Pos1(offset int) (line, col int) {
 	lt := fc.LineTable()
 	l := lt.LineOf(offset)
 	start, _ := lt.Start(l)
 
-	return l + 1, offset - start + 1
+	return l + 1, lex.UTF16Len(fc.Text()[start:max(start, min(offset, len(fc.Text())))]) + 1
+}
+
+// Line1 is the 1-based line of a 0-based byte offset.
+func (fc *FileContext) Line1(offset int) int {
+	return fc.LineTable().LineOf(offset) + 1
 }
 
 // IssueAt constructs a single-location report.Issue at byte offset.

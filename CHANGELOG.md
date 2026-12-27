@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- **Lint findings and parse errors point at the right column after an accented letter, a dash or an emoji.** Columns counted bytes, so on such a line the editor's mark, and the column in every report, was a few characters too far right. SARIF reports now say what their columns count. A parse error in a `<cfscript>` that starts partway along a line also gives its place in that line.
+- **`clif lint --baseline` lists an entry as no longer found only when it looked for it.** A run over the staged files, one folder or a few rules listed the rest of the project's baseline, and advised writing it again without them. A baseline also matches when it, or the project, is reached through a symlink; every finding was new.
+- **`clif lint --staged` and `--changed` give the same findings whatever a developer's git settings are.** With `diff.renames` off or `diff.interHunkContext` set, `--changed-lines` reported lines the change does not touch. A symlink replaced by a file is now linted.
+- **`clif suppressions` counts `CFLINT-DISABLE` comments**, which the linter honours, so they could be added without failing a baseline. A project that has some needs its baseline written again. A rule written in another case counts as the same rule, and a folder that cannot be read is an error.
+- **`clif unresolved-diff --root` can compare two checkouts**: give it once for each. A relative path, such as `--root .`, had no effect.
 - **Renaming or moving a folder updates what names the files in it**: components, and the templates included. Only a file renamed on its own did.
 - **Renaming or moving a file writes names that work, in more places.** An include through a mapping, or found from the application's folder, is updated, as is a component named by a path (`extends="../base"`). An unquoted name is no longer rewritten to one CFML cannot read, `new starter-app.User()`, and no name is written through a folder with a dot in its name.
 - **The type hierarchy, "go to implementation" and usage counts include components that name their base by a path**, `extends="../base"`, as CommandBox commands do. A class with the word "interface" in its declaration is no longer shown as an interface.

@@ -289,7 +289,7 @@ func checkCSRFCFC(fc *FileContext, customVerifiers []string) []report.Issue {
 			continue
 		}
 
-		line, _ := fc.Pos1(span.Start)
+		line := fc.Line1(span.Start)
 		if reported[line] {
 			continue
 		}
