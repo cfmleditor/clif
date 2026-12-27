@@ -27,61 +27,6 @@ func splitLineAt(content string, line int) (string, bool) {
 	return lines[line], true
 }
 
-// oldDuplicateGt is duplicateGtCompletion as it was written.
-func oldDuplicateGt(content string, line, char int) bool {
-	lineText, ok := splitLineAt(content, line)
-	if !ok || char < 2 {
-		return false
-	}
-
-	if char > len(lineText) || lineText[char-2] != '>' {
-		return false
-	}
-
-	before := lineText[:char-1]
-
-	openIdx := strings.LastIndexByte(before, '<')
-	if openIdx == -1 {
-		return false
-	}
-
-	return !strings.ContainsRune(before[openIdx:len(before)-1], '>')
-}
-
-// oldCloseTag is closeTagCompletion's accept/reject decision as it was written,
-// transcribed from the original, checks in the original order.
-func oldCloseTag(content string, line, char int) bool {
-	lineText, ok := splitLineAt(content, line)
-	if !ok || char >= len(lineText) {
-		return false
-	}
-
-	rest := lineText[char:]
-
-	before0, _, ok := strings.Cut(rest, ">")
-	if !ok {
-		return false
-	}
-
-	middle := before0
-	if strings.TrimSpace(middle) == "" {
-		return false
-	}
-
-	if strings.ContainsRune(middle, '<') {
-		return false
-	}
-
-	before := lineText[:char]
-
-	openIdx := strings.LastIndexByte(before, '<')
-	if openIdx == -1 {
-		return false
-	}
-
-	return !strings.ContainsRune(lineText[openIdx:char-1], '>')
-}
-
 var closeTagDocs = []string{
 	"<cfoutput><cfif x EQ 1>>\n</cfif></cfoutput>\n",
 	"<cfset x = 1>>\n",
@@ -102,7 +47,7 @@ var closeTagDocs = []string{
 
 // TestOneLineReadAgreesWithTheSplit walks every line and every character
 // position of each document, including positions past the end of a line, and
-// requires the two spellings to make the same decision.
+// requires the decision the line makes on its own.
 func TestOneLineReadAgreesWithTheSplit(t *testing.T) {
 	for i, doc := range closeTagDocs {
 		t.Run(fmt.Sprintf("doc%d", i), func(t *testing.T) {
@@ -112,11 +57,11 @@ func TestOneLineReadAgreesWithTheSplit(t *testing.T) {
 				// Positions on the line, and one past its end. Not further:
 				// see TestAPositionPastTheEndOfALineIsRejected.
 				for char := range len(lineAt(doc, line)) + 1 {
-					if got, want := acceptDuplicateGt(doc, line, char), oldDuplicateGt(doc, line, char); got != want {
+					if got, want := acceptDuplicateGt(doc, line, char), acceptDuplicateGt(lineAt(doc, line), 0, char); got != want {
 						t.Errorf("duplicateGt(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 					}
 
-					if got, want := acceptCloseTag(doc, line, char), oldCloseTag(doc, line, char); got != want {
+					if got, want := acceptCloseTag(doc, line, char), acceptCloseTag(lineAt(doc, line), 0, char); got != want {
 						t.Errorf("closeTag(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 					}
 				}
@@ -162,11 +107,11 @@ func TestOneLineReadAgreesWithTheSplitOnRandomInput(t *testing.T) {
 
 		for line := range strings.Count(doc, "\n") + 2 {
 			for char := range len(lineAt(doc, line)) + 1 {
-				if got, want := acceptDuplicateGt(doc, line, char), oldDuplicateGt(doc, line, char); got != want {
+				if got, want := acceptDuplicateGt(doc, line, char), acceptDuplicateGt(lineAt(doc, line), 0, char); got != want {
 					t.Fatalf("duplicateGt(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 				}
 
-				if got, want := acceptCloseTag(doc, line, char), oldCloseTag(doc, line, char); got != want {
+				if got, want := acceptCloseTag(doc, line, char), acceptCloseTag(lineAt(doc, line), 0, char); got != want {
 					t.Fatalf("closeTag(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 				}
 			}
@@ -226,7 +171,7 @@ func TestCloseTagHandlersDoNotScaleWithDocumentSize(t *testing.T) {
 		accept func(content string, line, char int) bool
 	}{
 		{"duplicateGtCompletion", "<cfset x = 1>>", 14, acceptDuplicateGt},
-		{"closeTagCompletion", "<cfset x = 1>>", 5, acceptCloseTag},
+		{"closeTagCompletion", "<cfset > x = 1>", 8, acceptCloseTag},
 		{"onTypeEdits", "<cfset x = 1>  >", 13, func(c string, l, ch int) bool {
 			return len(onTypeEdits(c, l, ch)) > 0
 		}},

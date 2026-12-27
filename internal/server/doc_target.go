@@ -42,6 +42,8 @@ func docIsReturnType(tok string) bool {
 		return false
 	}
 
+	tok = strings.TrimSuffix(tok, "[]")
+
 	for i := range len(tok) {
 		if !lex.IsIdent(tok[i]) && tok[i] != '.' {
 			return false
@@ -55,7 +57,7 @@ func docIsReturnType(tok string) bool {
 // s: FindStringIndex of
 //
 //	(?i)^(\s*)(?:\b(?:private|package|public|remote|static|final|abstract|default)\s+)*
-//	    (?:\b(?:[A-Za-z0-9_.$]+)\s+)?function\s+([_$a-zA-Z][$\w]*)\s*
+//	    (?:\b(?:[A-Za-z0-9_.$]+)(?:\[\])?\s+)?function\s+([_$a-zA-Z][$\w]*)\s*
 //	    (?:\((?:=\s*\{|[^{])*)[{;]
 //
 // the end, just past the `{` or `;` that closes the header, and whether there

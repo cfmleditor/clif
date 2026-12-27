@@ -128,6 +128,16 @@ type argumentFrame struct {
 	open     int
 	argStart int
 	argIndex int
+	body     bool // a `{` that opens statements, not a struct
+}
+
+// opensBody reports whether a `{` after before opens a body: that of a
+// function, an arrow function or an `if (…)`. A struct follows neither `)` nor
+// `=>`.
+func opensBody(before string) bool {
+	before = strings.TrimRight(before, " \t\r\n")
+
+	return strings.HasSuffix(before, ")") || strings.HasSuffix(before, "=>")
 }
 
 func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall {
@@ -140,7 +150,7 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 		case TokLParen:
 			stack = append(stack, argumentFrame{close: TokRParen, open: tok.Offset, argStart: tok.Offset + 1})
 		case TokLBrace:
-			stack = append(stack, argumentFrame{close: TokRBrace})
+			stack = append(stack, argumentFrame{close: TokRBrace, body: opensBody(text[:tok.Offset])})
 		case TokLBracket:
 			stack = append(stack, argumentFrame{close: TokRBracket})
 		case TokRParen, TokRBrace, TokRBracket:
@@ -173,6 +183,12 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 	}
 
 	for i, frame := range slices.Backward(stack) {
+		// A statement in a callback's body is no argument of the call the
+		// callback is given to.
+		if frame.body {
+			break
+		}
+
 		if frame.close != TokRParen {
 			continue
 		}
@@ -180,6 +196,10 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 		before := strings.TrimRight(text[:frame.open], " \t\r\n")
 
 		name, qualifier := calleeBefore(before, len(before))
+		if strings.EqualFold(name, "function") || declaresFunction(before[:len(before)-len(name)]) {
+			break // parameters being declared
+		}
+
 		if name != "" {
 			return SignatureCall{
 				Name: name, Qualifier: qualifier,
@@ -193,6 +213,15 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 	}
 
 	return SignatureCall{}
+}
+
+// declaresFunction reports whether before, the text up to a name, ends with the
+// word that declares it a function.
+func declaresFunction(before string) bool {
+	trimmed := strings.TrimRight(before, " \t\r\n")
+	at := len(trimmed) - len("function")
+
+	return len(trimmed) < len(before) && at >= 0 && strings.EqualFold(trimmed[at:], "function") && (at == 0 || !lex.IsIdent(trimmed[at-1]))
 }
 
 // argumentStarts reports whether text, an argument up to the cursor, is no more

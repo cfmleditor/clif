@@ -3,11 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
-	"strings"
 
 	"go.lsp.dev/protocol"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -49,30 +49,33 @@ func onTypeEdits(content string, line, char int) []protocol.TextEdit {
 		return []protocol.TextEdit{}
 	}
 
-	// Find the next '>' after the cursor on the same line.
+	around, ok := gtClosesTag(lineText, char)
+	if !ok {
+		return []protocol.TextEdit{}
+	}
+
+	// The next '>' is a second one for this tag when nothing but space stands
+	// before it, and the tags around this one have theirs after it.
 	rest := lineText[char:]
+	idx, found := -1, 0
 
-	idx := strings.IndexByte(rest, '>')
-	if idx == -1 {
-		return []protocol.TextEdit{}
+	for i := 0; i < len(rest) && (rest[i] == '>' || lex.IsRegexpSpace(rest[i])); i++ {
+		if rest[i] == '>' {
+			if idx < 0 {
+				idx = i
+			}
+
+			found++
+		}
 	}
 
-	// Verify we're inside a tag.
-	before := lineText[:char]
-
-	openIdx := strings.LastIndexByte(before, '<')
-	if openIdx == -1 {
-		return []protocol.TextEdit{}
+	// One whose attribute value holds this tag has its '>' after the quote.
+	needed := 0
+	for i := len(around) - 1; i >= 0 && around[i].quote == 0; i-- {
+		needed++
 	}
 
-	if strings.ContainsRune(lineText[openIdx:char-1], '>') {
-		return []protocol.TextEdit{}
-	}
-
-	middle := rest[:idx]
-
-	// Only act if the content between typed '>' and existing '>' is whitespace-only.
-	if strings.TrimSpace(middle) != "" {
+	if found <= needed {
 		return []protocol.TextEdit{}
 	}
 

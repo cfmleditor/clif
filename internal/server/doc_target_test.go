@@ -15,7 +15,7 @@ import (
 // The expressions doc_target.go replaced, kept as the oracle each reader is
 // held to.
 var (
-	oracleDocFunction  = regexp.MustCompile(`(?i)^(\s*)(?:\b(?:private|package|public|remote|static|final|abstract|default)\s+)*(?:\b(?:[A-Za-z0-9_.$]+)\s+)?function\s+([_$a-zA-Z][$\w]*)\s*(?:\((?:=\s*\{|[^{])*)[{;]`)
+	oracleDocFunction  = regexp.MustCompile(`(?i)^(\s*)(?:\b(?:private|package|public|remote|static|final|abstract|default)\s+)*(?:\b(?:[A-Za-z0-9_.$]+)(?:\[\])?\s+)?function\s+([_$a-zA-Z][$\w]*)\s*(?:\((?:=\s*\{|[^{])*)[{;]`)
 	oracleDocProperty  = regexp.MustCompile(`(?i)^(\s*property)\s+`)
 	oracleDocComponent = regexp.MustCompile(`(?i)^(\s*(component|interface))\b[^{]*\{`)
 	oracleDocCFTag     = regexp.MustCompile(`(?i)^\s*<cf(function|property|component|interface)\b`)
@@ -29,7 +29,7 @@ var docTargetCases = []string{
 	"function f( a = { ) ;", "function f( a = ", "function f( a ={", "function f( a == { b ) {", "function f( a\t=\n{}\n) {",
 	"function f( a ) ; x; y", "function f( a ) x y z", "function f(", "function f", "function f ( ", "function", "function ", "function  f ( ) {",
 	"function function f() {", "function function(){", "function function (){", "public public function f(){", "public function function f(){",
-	"string function f(){", "pkg.models.User function f(){", "$x function f(){", ".x function f(){", "a.b.c function f(){", "9 function f(){",
+	"string function f(){", "pkg.models.User function f(){", "$x function f(){", ".x function f(){", "a.b.c function f(){", "9 function f(){", "struct[] function f(){", "a.b[] function f(){", "[] function f(){", "a[][] function f(){", "a[]b function f(){",
 	"public string static function f(){", "string public function f(){", "a b function f(){", "public a b function f(){",
 	"public a function f(){", "Public Static FUNCTION F(){", "PUBLIC STRING FUNCTION F(){", "publicfunction f(){", "public\tfunction\nf(){",
 	"public\vfunction f(){", "\n\t  function f(){", "xfunction f(){", "function f(){", "function 1f(){", "function _f(){", "function $f(){",
