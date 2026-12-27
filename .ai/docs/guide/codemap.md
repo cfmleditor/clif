@@ -76,7 +76,18 @@ indexed `.cfc`, because resolving a call site reads the index built from every o
 component: keying on content alone serves a stale edge set after an unrelated file
 moves a method. Editing any `.cfc` therefore invalidates everything; editing `.cfm`
 pages does not, unless the edit changes what the page `<cfinclude>`s. `PruneCache` keeps
-one generation, since older ones can never match.
+one generation, since older ones can never match. The fingerprint also holds every option
+that decides a file's nodes or edges (the root, the entry and utility globs, the unresolved
+and built-in switches): add a new one there too, or a saved map ignores it
+(`TestASavedMapFollowsTheOptions`).
+
+**Includes and the uses that are no call come from the shared readers.** `addIncludes` asks
+the parse for its include statements and custom tags and the resolver for the files
+(`IncludeTargets`, `CustomTagTemplate`), and draws each from the function it is in; the
+document links it used to read hold form actions and hrefs, and leave out what a function
+includes. `addOtherUses` draws a function passed on as a value or called by name, through
+`refs.OtherUses`, the reading find references makes. It asks a set of the names declared
+when the index pass ended (`Options.declared`), not the index, which grows during the scan.
 
 **`Options.InferArgs` makes the map accept what `unresolved` accepts.** `unresolved` types an
 untyped argument from what every caller passes it (`Resolver.InferArgsFiles`); the map's

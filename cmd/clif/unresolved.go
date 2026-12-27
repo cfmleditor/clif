@@ -94,6 +94,7 @@ type unresolvedFlags struct {
 	oneConfig          bool
 	speculative        bool
 	speculativeNative  bool
+	quiet              bool // clif check's --quiet: no progress, warnings only
 }
 
 // parseUnresolvedFlags splits the flags from the files and directories.
@@ -302,7 +303,9 @@ func scanUnresolved(args []string, fl *unresolvedFlags) (unresolved.Report, *dae
 
 	scanFiles, targetErr := scanTargets(fsys, ws.args, ws.configuredRoots)
 
-	fmt.Fprintf(os.Stderr, "Indexing %d files, then scanning for unresolved calls...\n", len(ws.files))
+	if !fl.quiet {
+		fmt.Fprintf(os.Stderr, "Indexing %d files, then scanning for unresolved calls...\n", len(ws.files))
+	}
 
 	rep := unresolved.Scan(fsys, ws.files, scanFiles, ws.opt)
 	rep.Err = errors.Join(ws.walkErr, targetErr, rep.Err)
@@ -408,7 +411,9 @@ func unresolvedOptionsTo(cfg *daemon.Config, args []string, fl *unresolvedFlags,
 			_, _ = fmt.Fprintln(notes, config.RegexMatchWarning(regex))
 		}
 
-		_, _ = fmt.Fprintf(notes, "Using config: %s\n", cfg.Path)
+		if !fl.quiet {
+			_, _ = fmt.Fprintf(notes, "Using config: %s\n", cfg.Path)
+		}
 
 		return opt
 	}
@@ -418,7 +423,7 @@ func unresolvedOptionsTo(cfg *daemon.Config, args []string, fl *unresolvedFlags,
 		os.Exit(1)
 	}
 
-	if len(assumed) > 0 {
+	if len(assumed) > 0 && !fl.quiet {
 		_, _ = fmt.Fprintf(notes, "Assuming framework context from project source: %s (override with .clif.json)\n", strings.Join(assumed, ", "))
 	}
 
