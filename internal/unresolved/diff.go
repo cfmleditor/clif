@@ -181,14 +181,28 @@ func callLabel(c *Call) string {
 	return strings.TrimSpace(label)
 }
 
-// RelativeTo returns a Rel that shows paths under root without it, and other
-// paths as they are.
-func RelativeTo(root string) func(string) string {
-	root = filepath.Clean(root)
+// RelativeTo returns a Rel that shows paths under one of roots without it, the
+// closest when one holds another, and other paths as they are. Two checkouts of
+// one project, each a root, then have the same paths.
+func RelativeTo(roots ...string) func(string) string {
+	clean := make([]string, 0, len(roots))
+
+	for _, r := range roots {
+		// The paths in a report are absolute.
+		if abs, err := filepath.Abs(r); err == nil {
+			r = abs
+		}
+
+		clean = append(clean, r)
+	}
+
+	slices.SortStableFunc(clean, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 
 	return func(path string) string {
-		if rel, err := filepath.Rel(root, path); err == nil && confine.Within(path, []string{root}) {
-			return filepath.ToSlash(rel)
+		for _, root := range clean {
+			if rel, err := filepath.Rel(root, path); err == nil && confine.Within(path, []string{root}) {
+				return filepath.ToSlash(rel)
+			}
 		}
 
 		return path

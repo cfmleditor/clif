@@ -62,7 +62,7 @@ func checkInvalidSourceCharacter(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		l, _ := fc.Pos1(i)
+		l := fc.Line1(i)
 		if l != line {
 			flushExtra()
 

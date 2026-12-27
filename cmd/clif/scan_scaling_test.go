@@ -20,7 +20,7 @@ func TestLineAtStartsExactAndFast(t *testing.T) {
 	starts := buildLineStarts(src)
 
 	cases := []struct {
-		row  uint
+		row  int
 		want string
 	}{
 		{0, "first line"},
@@ -46,7 +46,7 @@ func TestLineAtStartsExactAndFast(t *testing.T) {
 	defer largeTree.Close()
 
 	run := func(tree *sitter.Tree, src []byte) {
-		if len(collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), src, 0)) == 0 {
+		if len(collectErrorNodes(nil, "bad.cfc", "cfscript", tree.RootNode(), &scanText{src: src}, 0)) == 0 {
 			t.Fatalf("expected parse errors on malformed input")
 		}
 	}

@@ -120,6 +120,35 @@ func lineIgnoreAt(s string, i int) (list string, end int, ok bool) {
 	return codeList(s, len(s)-len(rest))
 }
 
+// DisabledCodes reads `<!--- CFLINT-DISABLE [CODE1, CODE2] --->` on a line, as
+// CFLint's CFLINT_DISABLE_PATTERN: the codes, in capitals. With none written it
+// covers every rule, "LINE".
+func DisabledCodes(line string) []string {
+	const word = "CFLINT-DISABLE"
+
+	idx := lex.IndexFold(line, word)
+	if idx < 0 {
+		return nil
+	}
+
+	rest, _, _ := strings.Cut(line[idx+len(word):], "---")
+
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return []string{"LINE"}
+	}
+
+	var out []string
+
+	for part := range strings.SplitSeq(rest, ",") {
+		if code := strings.TrimSpace(part); code != "" {
+			out = append(out, strings.ToUpper(code))
+		}
+	}
+
+	return out
+}
+
 // Suppressions counts the suppression comments in a set of files.
 type Suppressions struct {
 	Total int            `json:"total"`
@@ -127,8 +156,8 @@ type Suppressions struct {
 	Rules map[string]int `json:"byRule"`
 }
 
-// CountSuppressions counts @CFLintIgnore tags and `// cflint ignore:` comments
-// in files, by rule: each code a comment names counts once. Files counts the
+// CountSuppressions counts @CFLintIgnore tags, `// cflint ignore:` comments and
+// CFLINT-DISABLE ones in files, by rule: each code a comment names counts once. Files counts the
 // files holding at least one. It reads the source as a grep would, so a tag
 // inside a string literal counts too; nothing in CFML puts one there.
 func CountSuppressions(files []string) (*Suppressions, error) {
@@ -157,13 +186,24 @@ func (s *Suppressions) add(content string) int {
 		for _, list := range lists {
 			for code := range strings.SplitSeq(list, ",") {
 				if code = strings.TrimSpace(code); code != "" {
-					s.Rules[code]++
-					s.Total++
+					// A rule's name is read in any case.
+					s.Rules[strings.ToUpper(code)]++
 					n++
 				}
 			}
 		}
 	}
+
+	if lex.IndexFold(content, "CFLINT-DISABLE") >= 0 {
+		for line := range strings.SplitSeq(content, "\n") {
+			for _, code := range DisabledCodes(line) {
+				s.Rules[code]++
+				n++
+			}
+		}
+	}
+
+	s.Total += n
 
 	return n
 }
@@ -200,9 +240,13 @@ func ReadSuppressionBaseline(path string) (*Suppressions, error) {
 		return nil, fmt.Errorf("%s is not a suppression baseline: %w", path, err)
 	}
 
-	if s.Rules == nil {
-		s.Rules = map[string]int{}
+	// One written before the counts went by capitals alone may hold a rule twice.
+	rules := make(map[string]int, len(s.Rules))
+	for code, n := range s.Rules {
+		rules[strings.ToUpper(code)] += n
 	}
+
+	s.Rules = rules
 
 	return &s, nil
 }
@@ -327,10 +371,11 @@ type baselineKey struct {
 // is right either way.
 func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []knownissues.Entry) {
 	entries := map[baselineKey][]int{}
+	realPath := RealPaths()
 
 	for i := range baseline {
 		e := &baseline[i]
-		k := baselineKey{filepath.Clean(e.Path), e.Code, baselineMessage(e.Code, e.Message)}
+		k := baselineKey{realPath(e.Path), e.Code, baselineMessage(e.Code, e.Message)}
 		entries[k] = append(entries[k], i)
 	}
 
@@ -338,7 +383,7 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 
 	for i := range run.Issues {
 		loc := FirstLocation(&run.Issues[i].Issue)
-		k := baselineKey{filepath.Clean(loc.File), run.Issues[i].ID, baselineMessage(run.Issues[i].ID, loc.Message)}
+		k := baselineKey{realPath(loc.File), run.Issues[i].ID, baselineMessage(run.Issues[i].ID, loc.Message)}
 		issues[k] = append(issues[k], i)
 	}
 
@@ -370,6 +415,30 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 	})
 
 	return matched, stale
+}
+
+// RealPaths returns a function giving a file's path with the symlinks above it
+// followed, so that a baseline and a run match when one was reached through a
+// link, as a project under macOS's /tmp is. Folders are looked at once each.
+func RealPaths() func(path string) string {
+	dirs := map[string]string{}
+
+	return func(path string) string {
+		path = filepath.Clean(path)
+		dir := filepath.Dir(path)
+
+		resolved, seen := dirs[dir]
+		if !seen {
+			resolved = dir
+			if followed, err := filepath.EvalSymlinks(dir); err == nil {
+				resolved = followed
+			}
+
+			dirs[dir] = resolved
+		}
+
+		return filepath.Join(resolved, filepath.Base(path))
+	}
 }
 
 type pairNode struct {

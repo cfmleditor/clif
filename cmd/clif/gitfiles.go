@@ -103,11 +103,19 @@ func gitPaths(repo string, out []byte) []string {
 	return paths
 }
 
+// diffTheSameWay are options git diff reads from the user's settings unless told:
+// with diff.renames off a renamed file was new, and each of its lines added.
+//
+// A type change ("T") is a symlink or a submodule replaced by a file.
+func diffTheSameWay(args ...string) []string {
+	return append([]string{"diff", "--find-renames", "--diff-filter=ACMRT", "--ignore-submodules=all"}, args...)
+}
+
 // gitStagedFiles are the files staged in repo, added, copied, modified or
 // renamed: a deleted file has nothing to lint, and neither has a submodule,
 // whatever its name ends in.
 func gitStagedFiles(repo string) ([]string, error) {
-	out, err := git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--ignore-submodules=all", "-z")
+	out, err := git(repo, diffTheSameWay("--cached", "--name-only", "-z")...)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +130,7 @@ func gitChangedFiles(repo, ref string) ([]string, error) {
 		return nil, err
 	}
 
-	out, err := git(repo, "diff", "--name-only", "--diff-filter=ACMR", "--ignore-submodules=all", "-z", ref+"...HEAD")
+	out, err := git(repo, diffTheSameWay("--name-only", "-z", ref+"...HEAD")...)
 	if err != nil {
 		// What a CI job that fetched one commit gets.
 		if strings.Contains(err.Error(), "no merge base") {
@@ -166,8 +174,11 @@ func gitStagedContent(repo, path string) ([]byte, error) {
 // A .gitattributes can say -diff, or name a filter that shows a file as other
 // text: git then gives no lines, or another file's, and every finding was
 // dropped as untouched. --text and --no-textconv ask for the file's own.
+//
+// diff.interHunkContext joins hunks near each other, with the lines between
+// them, which the change does not touch.
 func gitAddedLines(repo string, staged bool, ref string) (map[string]map[int]bool, error) {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--diff-filter=ACMR"}
+	args := diffTheSameWay("--no-color", "--no-ext-diff", "--no-textconv", "--text", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--inter-hunk-context=0")
 	if staged {
 		args = append(args, "--cached")
 	} else {

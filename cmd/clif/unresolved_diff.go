@@ -19,7 +19,8 @@ change that breaks one file and fixes another leaves the total where it was.
   --show <n>     list the removed and added findings grouped by reason, up to
                  n examples a group (default 5; 0 prints the counts line alone)
   --root <dir>   show paths relative to this directory, and compare them that
-                 way, so runs made in two checkouts of one project line up
+                 way. Give it once for each checkout and runs made in two
+                 checkouts of one project line up
 
 The reports are the "--json" output of any two builds over the same project:
 
@@ -36,7 +37,7 @@ func cmdUnresolvedDiff(args []string) {
 	show := 5
 
 	var (
-		root  string
+		roots []string
 		files []string
 	)
 
@@ -55,7 +56,7 @@ func cmdUnresolvedDiff(args []string) {
 
 			continue
 		case "--root":
-			root, want = a, ""
+			roots, want = append(roots, a), ""
 
 			continue
 		}
@@ -80,8 +81,8 @@ func cmdUnresolvedDiff(args []string) {
 	before, after := readUnresolvedReport(files[0]), readUnresolvedReport(files[1])
 
 	opt := &unresolved.DiffOptions{}
-	if root != "" {
-		opt.Rel = unresolved.RelativeTo(root)
+	if len(roots) > 0 {
+		opt.Rel = unresolved.RelativeTo(roots...)
 	}
 
 	delta := unresolved.Diff(before, after, opt)
