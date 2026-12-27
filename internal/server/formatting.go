@@ -110,7 +110,7 @@ func formatDocument(content string, opts protocol.FormattingOptions, cfg *config
 
 	// A workspace indentWidth is authoritative; the editor's tabSize only fills
 	// in when the workspace has not set one.
-	if cfg.IndentWidth == 0 && opts.TabSize > 0 {
+	if !cfg.IndentWidthSet && opts.TabSize > 0 {
 		fmtOpts.IndentWidth = int(opts.TabSize)
 	}
 

@@ -525,6 +525,14 @@ func isRegexPattern(s string) bool {
 // with `$N` placeholders where it captures, and is read without one.
 func IsRegexMatch(pattern string) bool { return isRegexPattern(pattern) }
 
+// CheckRegexMatch is why a match IsRegexMatch reports cannot be compiled, and so
+// matches nothing, or nil.
+func CheckRegexMatch(pattern string) error {
+	_, err := regexp.Compile("(?i)" + withoutPlaceholders(pattern))
+
+	return err
+}
+
 // compiledRe ensures the resolver's regex/simple-match fields are initialized.
 // Sets r.simple=true if the pattern needs no regex.
 func (r *Resolver) compiledRe() {
@@ -618,7 +626,7 @@ func matchPropertyPattern(value, pattern, resolve string) string {
 		return ""
 	}
 
-	resolved := strings.ReplaceAll(resolve, "$1", captured)
+	resolved := substitutePlaceholder(resolve, 1, captured)
 	resolved = strings.TrimSuffix(resolved, ".cfc")
 	resolved = strings.ReplaceAll(resolved, "/", ".")
 
@@ -1180,6 +1188,9 @@ func substitutePlaceholder(result string, n int, captured string) string {
 	}
 
 	if strings.Contains(result, "${") {
+		// As a route's template writes it.
+		result = strings.ReplaceAll(result, "${"+toks.plain[1:]+"}", captured)
+
 		if strings.Contains(result, toks.lower) {
 			result = strings.ReplaceAll(result, toks.lower, strings.ToLower(captured))
 		}

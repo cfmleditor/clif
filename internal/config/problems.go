@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,11 +23,12 @@ var choices = map[string][]string{
 }
 
 // Problems is what a config file that parses still gets wrong: a key that is
-// no setting, and so does nothing, and a value its setting does not take. Each
-// says what it is about. A key starting "$", "_" or "//" is left alone, as the
+// no setting, and so does nothing, a value its setting does not take, and a
+// folder that is not there. Each says what it is about. dir is the file's
+// directory, or "" to look for no folders. A key starting "$", "_" or "//" is left alone, as the
 // ways JSON has of naming a schema or holding a comment.
-func Problems(data []byte) []string {
-	var problems []string
+func Problems(data []byte, dir string) []string {
+	problems := valueProblems(data, dir)
 
 	keyProblems(data, reflect.TypeFor[JSON](), "", &problems)
 
@@ -124,7 +126,7 @@ func ReportProblems(path string, data []byte) {
 		return
 	}
 
-	for _, p := range Problems(data) {
+	for _, p := range Problems(data, filepath.Dir(path)) {
 		(*r)(path, p)
 	}
 }

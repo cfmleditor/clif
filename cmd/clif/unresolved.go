@@ -402,11 +402,6 @@ func unresolvedOptionsTo(cfg *daemon.Config, args []string, fl *unresolvedFlags,
 	opt.Settings = settings
 
 	if cfg != nil {
-		if unknown := config.UnknownFrameworks(cfg.Frameworks()); len(unknown) > 0 {
-			_, _ = fmt.Fprintf(notes, "frameworks: no preset named %s (known: %s)\n",
-				strings.Join(unknown, ", "), strings.Join(config.KnownFrameworks(), ", "))
-		}
-
 		if regex := config.RegexMatches(cfg.ComponentResolvers()); len(regex) > 0 {
 			_, _ = fmt.Fprintln(notes, config.RegexMatchWarning(regex))
 		}

@@ -4,14 +4,8 @@ import "github.com/cfmleditor/clif/internal/formatter"
 
 // DefaultResolvedFormatting returns the documented default for every knob,
 // for callers that format without a config to read. Enabled stays false,
-// because the LSP formatting capability is opt-in.
-//
-// Note that [Resolve] deliberately does not use this: an absent "formatting"
-// block resolves to the zero value there, pinned by
-// TestResolve_FormattingAbsentIsZeroValueNotDefaults. That is inert for the
-// server, which gates on Enabled first, but it means a zero-valued
-// ResolvedFormatting must not be handed to FormatterOptions expecting
-// defaults.
+// because the LSP formatting capability is opt-in. An absent "formatting"
+// block resolves to this too.
 func DefaultResolvedFormatting() ResolvedFormatting {
 	return ResolvedFormatting{
 		SelfCloseTags:          true,
