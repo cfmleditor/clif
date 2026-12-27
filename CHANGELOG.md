@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- **A baseline keeps what it lists.** `clif check` and `clif lint --baseline` reported known findings as new:
+  - adding a call to a file whose base component does not resolve changed the "N calls not checked" in the entry for that base, and failed the check
+  - a file whose path starts with `#` was written as a comment, so none of its entries were read back
+  - the count in "hides N findings" (`MISPLACED_SUPPRESSION`) had to stay the same
+- `clif check` reports the new one of two identical unresolved calls, not the later one, as lint does.
+- `clif suppressions --baseline … --format json` answers in JSON. It printed text.
 - **A project setting that does nothing says so.** The warnings about unknown keys in `.clif.json` now cover values too:
   - a folder in `mappings`, `beanPaths`, `workspacePaths` or `customTagPaths` that is not there, and a `workspaceIndexGlobs` pattern that starts with no workspace folder's name (with none left, the editor indexed everything)
   - a `componentResolvers`, `propertyResolvers` or `routes` rule missing a part it needs, using a `$2` its `match` does not capture, or holding a regular expression or `${…}` that cannot be read

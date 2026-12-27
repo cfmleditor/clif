@@ -21,7 +21,8 @@ rule: @CFLintIgnore tags, "// cflint ignore:" comments and CFLINT-DISABLE ones
 list after @CFLintIgnore ends at the first space, so "@CFLintIgnore A, B" counts
 (and suppresses) A only.
 
-  --format <f>        text (default) or json
+  --format <f>        text (default) or json; with --baseline, json adds what
+                      rose and what fell
   --baseline <file>   compare with a committed baseline and fail (exit 1) if
                       the total or any rule's count rose: a ratchet, so new
                       suppressions need a deliberate baseline change
@@ -173,6 +174,38 @@ func printSuppressions(fl *suppressionsFlags, counts *report.Suppressions) {
 	}
 }
 
+// printRatchetJSON prints a comparison with a baseline: the counts, and each
+// one that moved, the total first with no rule.
+func printRatchetJSON(baseline, counts *report.Suppressions, rose, fell []report.Change) {
+	type change struct {
+		Rule string `json:"rule,omitempty"`
+		Was  int    `json:"was"`
+		Is   int    `json:"is"`
+	}
+
+	changes := func(in []report.Change) []change {
+		out := make([]change, 0, len(in))
+		for _, c := range in {
+			out = append(out, change{Rule: c.Code, Was: c.Was, Is: c.Is})
+		}
+
+		return out
+	}
+
+	out, err := json.MarshalIndent(struct {
+		*report.Suppressions
+
+		Baseline int      `json:"baselineTotal"`
+		Rose     []change `json:"rose"`
+		Fell     []change `json:"fell"`
+	}{counts, baseline.Total, changes(rose), changes(fell)}, "", "  ")
+	if err != nil {
+		cflintFailf("%v\n", err)
+	}
+
+	fmt.Println(string(out))
+}
+
 // ratchetSuppressions prints how the counts moved against the baseline and
 // reports whether anything rose.
 func ratchetSuppressions(fl *suppressionsFlags, baseline, counts *report.Suppressions) bool {
@@ -188,6 +221,12 @@ func ratchetSuppressions(fl *suppressionsFlags, baseline, counts *report.Suppres
 		}
 
 		return c.Code
+	}
+
+	if fl.format == "json" {
+		printRatchetJSON(baseline, counts, rose, fell)
+
+		return len(rose) > 0
 	}
 
 	for _, c := range rose {

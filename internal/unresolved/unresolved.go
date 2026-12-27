@@ -773,7 +773,7 @@ func WriteKnownIssues(w io.Writer, calls []Call, baseDir string, includeWorkspac
 	_, _ = fmt.Fprintf(w, "# %d entries; clif %s.\n", len(rows), version)
 
 	for _, r := range rows {
-		_, _ = fmt.Fprintf(w, "%s:%d: %s\n", r.path, r.line, r.text)
+		_, _ = fmt.Fprintf(w, "%s:%d: %s\n", knownissues.EntryPath(r.path), r.line, r.text)
 	}
 
 	return skipped

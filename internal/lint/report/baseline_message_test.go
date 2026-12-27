@@ -13,6 +13,10 @@ func TestBaselineMessage(t *testing.T) {
 		{"EXCESSIVE_COMPONENT_LENGTH", "Component is too long (532 lines).", "Component is too long (535 lines).", true},
 		{"FUNCTION_TOO_COMPLEX", "Function a is too complex (12).", "Function a is too complex (11).", true},
 		{"FUNCTION_TOO_COMPLEX", "Function a is too complex (12).", "Function b is too complex (12).", false},
+		{"UNRESOLVED", "a.B (base does not resolve; 1 inherited call not checked)", "a.B (base does not resolve; 3 inherited calls not checked)", true},
+		{"UNRESOLVED", "a.B (base does not resolve; 1 inherited call not checked)", "a.C (base does not resolve; 1 inherited call not checked)", false},
+		{"MISPLACED_SUPPRESSION", "Suppression for A on <cfoutput> hides 2 findings; narrow it.", "Suppression for A on <cfoutput> hides 13 findings; narrow it.", true},
+		{"MISPLACED_SUPPRESSION", "Suppression for A on <cfoutput> hides 2 findings; narrow it.", "Suppression for B on <cfoutput> hides 2 findings; narrow it.", false},
 		// A number in brackets is part of what another rule quotes.
 		{"LOCAL_LITERAL_VALUE_USED_TOO_OFTEN", "Literal (5) occurs", "Literal (6) occurs", false},
 	} {

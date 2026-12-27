@@ -704,43 +704,32 @@ func readBaseline(path string) ([]knownissues.Entry, error) {
 	return append([]knownissues.Entry{}, knownissues.Parse(text, filepath.Dir(path))...), nil
 }
 
-// unresolvedKey is what matches a call to a baseline entry: file and text, not
-// line, so an edit above a call does not make it new. Each entry matches one
-// call.
-type unresolvedKey struct{ file, text string }
-
 // subtractUnresolved drops the calls the baseline lists, returning the rest
-// and how many it dropped.
+// and how many it dropped. They are matched as lint findings are
+// (report.Listed): by file and text, not line, the nearest line first.
 func subtractUnresolved(calls []unresolved.Call, baseline []knownissues.Entry) ([]unresolved.Call, int) {
-	left := map[unresolvedKey]int{}
-	realPath := report.RealPaths()
-
-	for i := range baseline {
-		e := &baseline[i]
-		text := e.Message
-
-		if e.Code != "" {
-			text = "[" + e.Code + "] " + text
+	entries := slices.Clone(baseline)
+	for i := range entries {
+		// Text that starts "[x]" is a call's own, not a rule.
+		if e := &entries[i]; e.Code != "" {
+			e.Message, e.Code = "["+e.Code+"] "+e.Message, ""
 		}
-
-		left[unresolvedKey{realPath(e.Path), text}]++
 	}
 
-	kept := make([]unresolved.Call, 0, len(calls))
-	matched := 0
-
+	found := make([]report.RunIssue, len(calls))
 	for i := range calls {
 		c := &calls[i]
+		found[i].Locations = []report.Location{{File: c.File, Line: int(c.Line) + 1, Message: unresolvedEntryText(c.CallText(), c.Reason)}}
+	}
 
-		k := unresolvedKey{realPath(c.File), unresolvedEntryText(c.CallText(), c.Reason)}
-		if left[k] > 0 {
-			left[k]--
-			matched++
+	known, matched, _ := report.Listed(found, entries)
 
-			continue
+	kept := make([]unresolved.Call, 0, len(calls)-matched)
+
+	for i := range calls {
+		if !known[i] {
+			kept = append(kept, calls[i])
 		}
-
-		kept = append(kept, *c)
 	}
 
 	return kept, matched
