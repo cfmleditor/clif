@@ -3,6 +3,7 @@ package lint
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -272,34 +273,13 @@ func hashExprEnd(s string, start int) int {
 // passed too, after it: callers tokenise what they are given, and would not
 // look inside a string.
 func forEachHashExpr(text string, fn func(expr string, off int)) {
-	for i := 0; i < len(text); {
-		open := strings.IndexByte(text[i:], '#')
-		if open < 0 {
-			return
+	forEachHashExprOnce(text, func(expr string, at int) {
+		fn(expr, at)
+
+		if strings.IndexByte(expr, '#') >= 0 {
+			forEachHashExpr(expr, func(inner string, off int) { fn(inner, at+off) })
 		}
-
-		open += i
-		if open+1 < len(text) && text[open+1] == '#' {
-			i = open + 2
-
-			continue
-		}
-
-		end := hashExprEnd(text, open+1)
-		if end < 0 {
-			return
-		}
-
-		if expr := text[open+1 : end]; strings.TrimSpace(expr) != "" {
-			fn(expr, open+1)
-
-			if strings.IndexByte(expr, '#') >= 0 {
-				forEachHashExpr(expr, func(inner string, off int) { fn(inner, open+1+off) })
-			}
-		}
-
-		i = end + 1
-	}
+	})
 }
 
 // opensQueryTag reports whether s[i:] starts a tag the server runs inside a
@@ -354,38 +334,77 @@ func checkQueryParamReq(fc *FileContext) []report.Issue {
 
 	var out []report.Issue
 
-	for _, r := range fc.Regions() {
-		if r.Kind != parser.RegionScript {
+	calls := fc.CodeCalls()
+	for i := range calls {
+		call := &calls[i]
+		if !strings.EqualFold(call.Name, "queryExecute") && !strings.EqualFold(call.Name, "setSQL") {
 			continue
 		}
 
-		sc := parser.NewSourceScanner(r.Text)
-
-		for cur := sc.NextSkipComments(); cur.Kind != parser.TokEOF; cur = sc.NextSkipComments() {
-			if cur.Kind != parser.TokIdent {
-				continue
-			}
-
-			if !strings.EqualFold(cur.Value, "queryExecute") && !strings.EqualFold(cur.Value, "setSQL") {
-				continue
-			}
-
-			if lp := sc.NextSkipComments(); lp.Kind != parser.TokLParen {
-				continue
-			}
-
-			str := sc.NextSkipComments()
-			if str.Kind != parser.TokString {
-				continue
-			}
-
-			// Scan `#expr#` inside the SQL string literal. Report at most once
-			// per setSQL/queryExecute call at the call site to match CFLint's QUERYPARAM_REQ.
-			if issues := scanQueryBodyHashes(fc, str.Value, r.Offset+str.Offset, lines, &matcher, nil); len(issues) > 0 {
-				out = append(out, fc.IssueAt(r.Offset+cur.Offset, fmt.Sprintf("setSql/queryExecute '%s' should use query parameters.", cur.Value), cur.Value))
-			}
+		// Reported once per call, at the call, to match CFLint's QUERYPARAM_REQ.
+		if interpolatesIntoSQL(fc, sqlOperands(call), lines, &matcher) {
+			out = append(out, fc.IssueAt(call.Offset, fmt.Sprintf("setSql/queryExecute '%s' should use query parameters.", call.Name), call.Name))
 		}
 	}
 
 	return out
+}
+
+// interpolatesIntoSQL reports whether parts, the SQL a call is given, put a
+// value into its text: `"... = #x#"` or `"... = " & x`. SQL held in a variable
+// is not read.
+func interpolatesIntoSQL(fc *FileContext, parts []sqlOperand, lines []string, matcher *queryParamMatcher) bool {
+	if !slices.ContainsFunc(parts, func(p sqlOperand) bool { return p.literal }) {
+		return false
+	}
+
+	for _, p := range parts {
+		if p.literal {
+			if len(scanQueryBodyHashes(fc, p.text, p.offset, lines, matcher, nil)) > 0 {
+				return true
+			}
+
+			continue
+		}
+
+		lineText := ""
+		if n := fc.Line1(p.offset) - 1; n >= 0 && n < len(lines) {
+			lineText = lines[n]
+		}
+
+		if !matcher.allowed(p.text, lineText) && !matcher.exempt(p.text, p.offset) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// forEachHashExprOnce is forEachHashExpr without what an expression's own
+// strings hold.
+func forEachHashExprOnce(text string, fn func(expr string, off int)) {
+	for i := 0; i < len(text); {
+		open := strings.IndexByte(text[i:], '#')
+		if open < 0 {
+			return
+		}
+
+		open += i
+		if open+1 < len(text) && text[open+1] == '#' {
+			i = open + 2
+
+			continue
+		}
+
+		end := hashExprEnd(text, open+1)
+		if end < 0 {
+			return
+		}
+
+		if expr := text[open+1 : end]; strings.TrimSpace(expr) != "" {
+			fn(expr, open+1)
+		}
+
+		i = end + 1
+	}
 }

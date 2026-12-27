@@ -2,6 +2,7 @@ package lint
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
@@ -87,7 +88,17 @@ func findScriptCalls(fc *FileContext, fnName, msg string) []report.Issue {
 		out = append(out, scanScriptTextForCall(fc, inner, tag.Start+innerStart, fnName, msg)...)
 	}
 
-	return out
+	// A call in a string of a tag's expression, or of another #...#, is come
+	// to twice.
+	seen := map[int]bool{}
+
+	return slices.DeleteFunc(out, func(issue report.Issue) bool {
+		at := issue.Locations[0].Offset
+		again := seen[at]
+		seen[at] = true
+
+		return again
+	})
 }
 
 func scanHashExprsForCall(fc *FileContext, text string, baseOffset int, fnName, msg string) []report.Issue {
@@ -118,9 +129,19 @@ func scanScriptTextForCall(fc *FileContext, text string, baseOffset int, fnName,
 		out  []report.Issue
 	)
 
+	inString := func(tok parser.Token) {
+		if tok.Kind == parser.TokString {
+			forEachStringHashExpr(tok, func(expr string, off int) {
+				out = append(out, scanScriptTextForCall(fc, expr, baseOffset+tok.Offset+off, fnName, msg)...)
+			})
+		}
+	}
+
 	cur := sc.NextSkipComments()
 	for cur.Kind != parser.TokEOF {
 		next := sc.NextSkipComments()
+
+		inString(cur)
 
 		if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, fnName) && next.Kind == parser.TokLParen {
 			// Skip member calls (`obj.fnName(`) and function declarations (`function fnName(`).

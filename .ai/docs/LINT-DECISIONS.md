@@ -773,6 +773,17 @@ tag functions (`span.Params < 0`).
 - `INSECURE_COOKIE` does not call an attribute missing when the tag has an `attributeCollection`. One written on the tag and turned off is still reported.
 - `HARDCODED_SECRET` skips a name that says something about a secret (`passwordRegex`, `forgotPasswordFormClass`; `describesSecret`) and the values `true` and `false`.
 
-**Left as they are:** `form["x"]` is not seen as untrusted input.
-
 **Test:** `TestCorrectCodeIsNotReported`.
+
+## Every rule about a call or a tag reads every form it is written in
+
+**Decision:**
+- A rule about a function call uses `FileContext.CodeCalls` (or `untrustedCalls`), not a scanner of its own over the script regions: it covers script, `<cfset>`/`<cfif>`/`<cfreturn>`, tag attributes, strings, and the text of `<cfoutput>`, `<cfquery>` and `<cfmail>`.
+- A rule about a tag's attributes uses `tagUses`, which gives `<cfcookie …>`, `cfcookie(…)` and the statement `cookie name=…;` alike. A new tag's statement form is added to `statementTags`.
+- `form["x"]`, `url[key]` and the listed `cgi` fields by key are untrusted (`bracketRef`).
+- `QUERYPARAM_REQ` reads the SQL argument, first or `sql=`, and each part joined with `&`; a part that is no string is judged as `#x#` is. SQL first put in a variable is not followed.
+- `HARDCODED_SECRET` reads struct keys and named arguments, except values with a space (labels and messages under such keys) and placeholders a build fills in (`@x@`, `${X}`).
+
+**Left as they are:** Lucee's `dump()` is not reported, as components declare methods of that name; output written by `cfquery( … ) { writeOutput( "… #x#" ); }` is not read as SQL.
+
+**Tests:** `TestAMistakeIsReportedInEveryForm`, `TestTheSQLOfACallKeepsItsPlace`, `TestACallIsReportedOnce`.

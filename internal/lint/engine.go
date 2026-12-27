@@ -194,6 +194,9 @@ type FileContext struct {
 	codeCallsOnce sync.Once
 	codeCalls     []CodeCall
 
+	tagUsesOnce sync.Once
+	tagUses     []tagUse // see scriptTagUses
+
 	taintOnce sync.Once
 	taint     *fileTaintMap
 
@@ -204,14 +207,16 @@ type FileContext struct {
 	scriptTree     *sitter.Tree
 }
 
-// CodeCall is one function or method call in CFScript, tag expressions
-// (<cfset>, <cfif>, <cfelseif>, <cfreturn>), or #...# interpolations inside
-// <cfoutput> blocks.
+// CodeCall is one function or method call: in CFScript, in a tag's expression
+// (<cfset>, <cfif>, <cfelseif>, <cfreturn>) or attribute, or between #...# in a
+// string or in the text of a <cfoutput>, <cfquery> or <cfmail>.
 type CodeCall struct {
 	Name     string
 	Offset   int
 	ArgsText string
-	IsMember bool
+	// ArgsStart is where ArgsText starts in the file.
+	ArgsStart int
+	IsMember  bool
 }
 
 // CodeCalls returns all function and method calls in the file, computed once
