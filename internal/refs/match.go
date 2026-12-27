@@ -20,7 +20,10 @@ type matcher struct {
 	file     string
 	content  string
 	names    []string
-	pr       *parser.ParseResult
+	// known, when set, stands for names: whether a function of the name,
+	// lowercased, is one to look for.
+	known func(name string) bool
+	pr    *parser.ParseResult
 
 	// calls are the calls of names: the parse's, and the other uses, whose
 	// places and kinds other holds.

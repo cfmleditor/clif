@@ -580,7 +580,7 @@ func (env *checkEnv) runUnresolved(res *checkResult, rule *config.ResolvedCheckR
 		return err
 	}
 
-	rep, _, _ := scanUnresolved(env.roots, &unresolvedFlags{})
+	rep, _, _ := scanUnresolved(env.roots, &unresolvedFlags{quiet: env.fl.quiet})
 	res.Files = rep.Scanned
 	res.Skipped = rep.Skipped
 

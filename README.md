@@ -625,6 +625,10 @@ instead removes every caller from elsewhere — which is exactly what you scoped
 map down in order to see — and the package comes back looking uncalled rather than
 narrow. `--under-strict` does the hard cut if you want it.
 
+Paths here, and in `--entry` and `--utility`, are from the map's root; `./src` and an
+absolute path work too. `--from <id>` keeps what a file (`app/Svc.cfc`) or a function
+(`app/Svc.cfc::load`) reaches. Naming something the map does not have is an error.
+
 A map collapsed with `--level file` or `--level package` has no function nodes in
 it, so searching one for a function name can only come back empty; the HTML report
 says so rather than showing nothing.

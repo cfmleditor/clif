@@ -113,7 +113,11 @@ func cmdGraph(args []string) {
 		os.Exit(1)
 	}
 
-	m = applyGraphViews(m, &flags)
+	m, err = applyGraphViews(m, &flags)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
 
 	if err := writeGraph(m, &flags); err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -467,34 +471,10 @@ func graphProgress() func(codemap.Phase, int, int) {
 	}
 }
 
-func applyGraphViews(m *codemap.Map, f *graphFlags) *codemap.Map {
-	if f.under != "" {
-		if f.underStrict {
-			m = m.Filter(f.under)
-		} else {
-			m = m.FilterUnder(f.under)
-		}
-	}
-
-	switch {
-	case len(f.from) > 0:
-		m = m.Reachable(f.from)
-	case f.live:
-		m = m.Reachable(nil)
-	case f.detached:
-		m = m.Detached()
-	}
-
-	switch f.level {
-	case "call":
-		m = m.CallGraph()
-	case "file":
-		m = m.Collapse(codemap.LevelFile)
-	case "package":
-		m = m.Collapse(codemap.LevelPackage)
-	}
-
-	return m
+func applyGraphViews(m *codemap.Map, f *graphFlags) (*codemap.Map, error) {
+	return m.View(&codemap.View{
+		Under: f.under, UnderStrict: f.underStrict, From: f.from, Live: f.live, Detached: f.detached, Level: f.level,
+	})
 }
 
 func writeGraph(m *codemap.Map, f *graphFlags) error {

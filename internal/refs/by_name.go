@@ -1,12 +1,14 @@
 package refs
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/resolve"
 )
 
 // Uses of a function the parse records no call for, so that one used only this
@@ -53,6 +55,43 @@ func (m *matcher) addOtherUses() {
 	m.calls = append(slices.Clone(m.calls), b.calls...)
 
 	slices.SortStableFunc(m.calls, func(x, y parser.CallSite) int { return int(x.Line) - int(y.Line) })
+}
+
+// wanted reports whether name is one of the functions searched for.
+func (m *matcher) wanted(name string) bool {
+	if m.known != nil {
+		return m.known(strings.ToLower(name))
+	}
+
+	return slices.ContainsFunc(m.names, func(n string) bool { return strings.EqualFold(n, name) })
+}
+
+// OtherUse is a use of a function that is no call, followed to the function:
+// it is called by name, or passed on as a value for something else to call.
+type OtherUse struct {
+	Line   uint32 // 0-based
+	Target resolve.CallTarget
+}
+
+// OtherUses is the uses of functions in pr, the parse of file, that are no
+// call, for a map of what uses what. known says whether a name, lowercased, is
+// a function's at all, since most words passed on are data.
+func OtherUses(r *resolve.Resolver, file string, pr *parser.ParseResult, known func(name string) bool) []OtherUse {
+	m := &matcher{resolver: r, file: file, content: pr.Content, pr: pr, known: known}
+	m.addOtherUses()
+
+	var out []OtherUse
+
+	for i := range m.calls {
+		call := &m.calls[i]
+
+		target, reason := r.ResolveCallTarget(call, pr, filepath.Dir(file))
+		if reason == "" && target.Kind.Definite() && target.URI.IsFile() {
+			out = append(out, OtherUse{Line: call.Line, Target: target})
+		}
+	}
+
+	return out
 }
 
 // byName collects the calls by name of one file.
@@ -171,7 +210,7 @@ const (
 // add records a call of name, which stands at the offset at, on target: a
 // component's path or, with isPath false, an expression. "" is the page itself.
 func (b *byName) add(kind useKind, name, target string, isPath bool, at int) {
-	if !slices.ContainsFunc(b.m.names, func(n string) bool { return strings.EqualFold(n, name) }) {
+	if !b.m.wanted(name) {
 		return
 	}
 
@@ -232,7 +271,7 @@ func (b *byName) tag(tag *parser.CFTag, start int) {
 // code reads the uses in script, or in a tag's expressions. base is where text
 // stands in the file.
 func (b *byName) code(text string, base int) {
-	if !slices.ContainsFunc(b.m.names, func(n string) bool { return lex.IndexFold(text, n) >= 0 }) {
+	if b.m.known == nil && !slices.ContainsFunc(b.m.names, func(n string) bool { return lex.IndexFold(text, n) >= 0 }) {
 		return
 	}
 
@@ -290,6 +329,10 @@ func (b *byName) passed(prev, next parser.Token, text string) bool {
 // value records the word t as a function passed on. A bare one that the file
 // also gives a value is that variable.
 func (b *byName) value(t, prev parser.Token, text string, base int) {
+	if !b.m.wanted(t.Value) {
+		return
+	}
+
 	target := ""
 
 	if prev.Kind == parser.TokDot {

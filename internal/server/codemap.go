@@ -144,33 +144,9 @@ func (s *Server) buildCodeMap(req *codeMapRequest, roots []string) (*codemap.Map
 		ConfigFor:    func(string) codemap.FileConfig { return cfg },
 	})
 
-	return applyCodeMapViews(m, req), nil
-}
-
-func applyCodeMapViews(m *codemap.Map, req *codeMapRequest) *codemap.Map {
-	if req.Under != "" {
-		m = m.FilterUnder(req.Under)
-	}
-
-	switch {
-	case len(req.From) > 0:
-		m = m.Reachable(req.From)
-	case req.Live:
-		m = m.Reachable(nil)
-	case req.Detached:
-		m = m.Detached()
-	}
-
-	switch req.Level {
-	case "call":
-		m = m.CallGraph()
-	case "file":
-		m = m.Collapse(codemap.LevelFile)
-	case "package":
-		m = m.Collapse(codemap.LevelPackage)
-	}
-
-	return m
+	return m.View(&codemap.View{
+		Under: req.Under, From: req.From, Live: req.Live, Detached: req.Detached, Level: req.Level,
+	})
 }
 
 func (s *Server) writeCodeMap(m *codemap.Map, req *codeMapRequest, out, root string) error {

@@ -129,10 +129,10 @@ func (r *Resolver) includePathUncached(raw, baseDir string) string {
 	return ""
 }
 
-// includeTargets is the files raw names from fromFile: IncludePath's one, or
+// IncludeTargets is the files raw names from fromFile: IncludePath's one, or
 // for a directory listing's glob (parser.directoryIncludes, `sub/*.cfm`) every
 // template in that directory beside fromFile, in name order.
-func (r *Resolver) includeTargets(raw, fromFile string) []string {
+func (r *Resolver) IncludeTargets(raw, fromFile string) []string {
 	if attr, ok := parser.AttributeInclude(raw); ok {
 		return r.attributeIncludeTargets(attr, fromFile)
 	}
@@ -226,7 +226,7 @@ func (r *Resolver) includes() *includeGraph {
 		g.paths[from] = e.file
 
 		for _, raw := range e.paths {
-			for _, target := range r.includeTargets(raw, e.file) {
+			for _, target := range r.IncludeTargets(raw, e.file) {
 				to := pathKey(target)
 				g.paths[to] = target
 				g.fwd[from] = append(g.fwd[from], to)

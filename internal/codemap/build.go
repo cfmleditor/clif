@@ -17,11 +17,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	cflog "github.com/cfmleditor/clif/internal/log"
 
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/route"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -152,6 +154,11 @@ type Options struct {
 	// Progress, if set, is called as the build advances. It must be safe to call
 	// from several goroutines.
 	Progress func(phase Phase, done, total int)
+
+	// declared is the name, lowercased, of every function the index held
+	// after the first pass: asked of the index during the scan, the answer
+	// would depend on what other workers had read by then.
+	declared map[string]bool
 }
 
 // Cache stores what one file contributed, so a rebuild can skip re-parsing it.
@@ -189,7 +196,7 @@ var cfcLifecycle = map[string]bool{
 // to what a file's graph holds (the parse, the resolver, addRefs, addCalls):
 // a cached FileGraph is keyed on the source and its environment, so without
 // it a --db cache serves the edges the previous build drew.
-const builderVersion = 2
+const builderVersion = 3
 
 // Build makes a whole-project map.
 //
@@ -227,6 +234,8 @@ func BuildContext(ctx context.Context, opts *Options) *Map {
 		root = abs
 	}
 
+	opts.EntryGlobs, opts.UtilityGlobs = typedPaths(root, opts.EntryGlobs), typedPaths(root, opts.UtilityGlobs)
+
 	if opts.ConfigFor == nil {
 		single := FileConfig{Resolver: opts.Resolver}
 		opts.ConfigFor = func(string) FileConfig { return single }
@@ -246,6 +255,7 @@ func BuildContext(ctx context.Context, opts *Options) *Map {
 	}
 
 	fingerprint := indexPass(opts)
+	opts.declared = declaredNames(opts.Resolver)
 
 	m := &Map{Root: root, Level: LevelFunction, Fingerprint: fingerprint}
 	if ctxDone() {
@@ -428,6 +438,12 @@ func indexPass(opts *Options) string {
 	_, _ = fmt.Fprintf(fp, "builder\x00%d\n", builderVersion)
 	_, _ = fmt.Fprintf(fp, "config\x00%s\n", opts.ConfigExtra)
 
+	// What else decides a file's nodes and edges. Without these, a cached map
+	// asked for with another --entry, --utility or --unresolved, or from
+	// another root, answered as the first one had.
+	_, _ = fmt.Fprintf(fp, "options\x00%q\x00%q\x00%q\x00%t\x00%t\n",
+		opts.Root, opts.EntryGlobs, opts.UtilityGlobs, opts.IncludeUnresolved, opts.IncludeBuiltins)
+
 	if opts.InferArgs {
 		_, _ = fmt.Fprintf(fp, "infer-args\n")
 	}
@@ -452,6 +468,19 @@ func indexPass(opts *Options) string {
 	}
 
 	return hex.EncodeToString(fp.Sum(nil))
+}
+
+func declaredNames(r *resolve.Resolver) map[string]bool {
+	names := map[string]bool{}
+	if r == nil || r.Index == nil {
+		return names
+	}
+
+	for _, f := range r.Index.AllFunctions() {
+		names[strings.ToLower(f.Name)] = true
+	}
+
+	return names
 }
 
 // inferArgsFrom sets InferArgsFiles on every distinct resolver the scan will
@@ -649,8 +678,9 @@ func scanFile(opts *Options, root, file, fingerprint string) *FileGraph {
 	res.addFunctions(pr, rel, isApplication, MatchesEntryGlob(opts.EntryGlobs, rel), utility)
 	res.addExtends(&cfg, pr, rel, baseDir, root)
 	res.addRefs(&cfg, pr, rel, baseDir, root)
-	res.addIncludes(opts, &cfg, pr, rel, baseDir, root)
+	res.addIncludes(&cfg, pr, rel, file, root)
 	res.addCalls(opts, &cfg, pr, rel, baseDir, root)
+	res.addOtherUses(opts, &cfg, pr, rel, file, root)
 	res.addRoutes(&cfg, rel, root, content)
 
 	// Drop the temporary callerID scope index so open FileGraphs kept in memory
@@ -842,26 +872,66 @@ func routeNodeName(t *route.Target, rel string) string {
 	return filepath.Base(rel)
 }
 
-// addIncludes emits an edge only for a link that resolves to a real CFML file.
-// Links carry hrefs and src attributes too, and turning every one of those into a
-// node would bury the code map under the site's static assets and outbound URLs.
-func (res *FileGraph) addIncludes(opts *Options, cfg *FileConfig, pr *parser.ParseResult, rel, baseDir, root string) {
-	for i := range pr.Links {
-		link := &pr.Links[i]
+// addIncludes joins the code that includes a template, or calls a custom tag,
+// to the template, found as the resolver finds it (Resolver.IncludeTargets,
+// CustomTagTemplate). The map once had a lookup of its own, over the parse's
+// document links: it had none of the includes inside a function, or written
+// through a mapping, and drew a form's action or a link to a page as an include.
+func (res *FileGraph) addIncludes(cfg *FileConfig, pr *parser.ParseResult, rel, file, root string) {
+	edge := func(line uint32, target string) {
+		if target == "" || !cfpath.IsCFMLFile(target) {
+			return
+		}
 
-		target := resolveInclude(opts, cfg, link.Path, baseDir)
-		if target == "" {
-			continue
+		if abs, err := filepath.Abs(target); err == nil {
+			target = abs
 		}
 
 		toRel := relPath(root, target)
+		if toRel == rel {
+			return
+		}
 
 		res.Provisional = append(res.Provisional, Node{
 			ID: FileID(toRel), Kind: KindFile, Name: filepath.Base(target), File: toRel,
 		})
 		res.Edges = append(res.Edges, Edge{
-			From: FileID(rel), To: FileID(toRel), Kind: EdgeIncludes, Count: 1,
+			From: res.callerID(pr, rel, line), To: FileID(toRel), Kind: EdgeIncludes, Count: 1,
 		})
+	}
+
+	if sites := pr.IncludeSites(); len(sites) > 0 {
+		lines := parser.NewLineTable(pr.Content)
+
+		for i := range sites {
+			line := conv.Uint32(lines.LineOf(sites[i].Offset))
+			for _, target := range cfg.Resolver.IncludeTargets(sites[i].Path, file) {
+				edge(line, target)
+			}
+		}
+	}
+
+	tags := pr.CustomTagCalls(cfg.Resolver.CustomTagPrefixes())
+	for i := range tags {
+		edge(conv.Uint32(tags[i].Line), cfg.Resolver.CustomTagTemplate(&tags[i], file))
+	}
+}
+
+// addOtherUses draws a call to each function the file uses without calling it:
+// invoke( o, "save" ), arrayMap( rows, variables.clean ). Without them, a
+// function used only so was listed as unreferenced.
+func (res *FileGraph) addOtherUses(opts *Options, cfg *FileConfig, pr *parser.ParseResult, rel, file, root string) {
+	own := make(map[string]bool, len(pr.Funcs))
+	for i := range pr.Funcs {
+		own[strings.ToLower(pr.Funcs[i].Name)] = true
+	}
+
+	uses := refs.OtherUses(cfg.Resolver, file, pr, func(name string) bool { return own[name] || opts.declared[name] })
+	for i := range uses {
+		u := &uses[i]
+		if !frameworkapi.IsStubURI(string(u.Target.URI)) {
+			res.addCallEdge(res.callerID(pr, rel, u.Line), funcNodeFor(root, u.Target), false)
+		}
 	}
 }
 
@@ -1062,37 +1132,6 @@ func externalLabel(component string, call *parser.CallSite) string {
 	}
 
 	return call.FuncName
-}
-
-// resolveInclude turns a cfinclude-style path into an absolute file, or "" when it
-// does not name a CFML file that exists.
-func resolveInclude(opts *Options, cfg *FileConfig, raw, baseDir string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "#") || strings.Contains(raw, "://") {
-		return ""
-	}
-
-	if !cfpath.IsCFMLFile(raw) {
-		return ""
-	}
-
-	candidates := []string{filepath.Join(baseDir, filepath.FromSlash(raw))}
-	for _, wf := range cfg.Resolver.WorkspaceFolders {
-		candidates = append(candidates, filepath.Join(wf, filepath.FromSlash(strings.TrimPrefix(raw, "/"))))
-	}
-
-	for _, c := range candidates {
-		if info, err := opts.FS.Stat(c); err == nil && !info.IsDir() {
-			abs, err := filepath.Abs(c)
-			if err != nil {
-				return c
-			}
-
-			return abs
-		}
-	}
-
-	return ""
 }
 
 // relPath reports file relative to root, slash-separated so a node id is the same

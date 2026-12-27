@@ -72,3 +72,16 @@ func TestReviewLiveExploreDoesNotSayWhatExistsOutside(t *testing.T) {
 		t.Errorf("exists: %q\nmissing: %q", there, missing)
 	}
 }
+
+// TestReviewQuietCheckIsQuiet: the unresolved check printed its progress and
+// the config again under --quiet.
+func TestReviewQuietCheckIsQuiet(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, ".clif.json"), `{"workspaceName":"t"}`)
+	writeTestFile(t, filepath.Join(dir, "a.cfm"), "<cfset x = 1>\n")
+
+	out, code := runClif(t, dir, "check", "--quiet", "--checks", "unresolved", ".")
+	if code != 0 || strings.Contains(out, "Indexing") || strings.Contains(out, "Using config") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}

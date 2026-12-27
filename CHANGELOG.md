@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- **The code map has the includes inside functions, the ones written through a mapping, and custom tags.** It read only a file's links outside functions and did not know mappings, so MasaCMS's map had 239 of 341. An include in a function is now drawn from that function. A form's action or a link to a page is no longer drawn as an include.
+- **The code map counts a function that is passed on (`arrayMap( rows, variables.clean )`) or called by name (`invoke( svc, "save" )`, `<cfinvoke method="save">`)**, as find references does. One used only so was listed as unreferenced.
+- **`clif graph --db` gives the right map when `--entry`, `--utility`, `--unresolved` or the root changes.** It kept the answers of the run that saved the map. Existing saved maps are rebuilt once.
+- **`clif graph` takes paths as a shell writes them**, `./src` and absolute ones, in `--under`, `--from`, `--entry` and `--utility`, and a function name in `--from` in any letter case. `--under` or `--from` naming nothing in the map is an error; it gave an empty map. The editor's `clif.generateCodeMap` does the same.
+- **`clif check --quiet` prints no progress from the unresolved check.**
 - **Lint findings and parse errors point at the right column after an accented letter, a dash or an emoji.** Columns counted bytes, so on such a line the editor's mark, and the column in every report, was a few characters too far right. SARIF reports now say what their columns count. A parse error in a `<cfscript>` that starts partway along a line also gives its place in that line.
 - **`clif lint --baseline` lists an entry as no longer found only when it looked for it.** A run over the staged files, one folder or a few rules listed the rest of the project's baseline, and advised writing it again without them. A baseline also matches when it, or the project, is reached through a symlink; every finding was new.
 - **`clif lint --staged` and `--changed` give the same findings whatever a developer's git settings are.** With `diff.renames` off or `diff.interHunkContext` set, `--changed-lines` reported lines the change does not touch. A symlink replaced by a file is now linted.

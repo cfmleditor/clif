@@ -66,7 +66,8 @@ const (
 	// EdgeExtends is an inheritance edge, child to parent.
 	EdgeExtends EdgeKind = "extends"
 
-	// EdgeIncludes is a cfinclude or equivalent file reference.
+	// EdgeIncludes is a cfinclude, or a custom tag or cfmodule call, to the
+	// template it runs.
 	EdgeIncludes EdgeKind = "includes"
 
 	// EdgeRoute is a framework route: a page naming a controller method or a view
