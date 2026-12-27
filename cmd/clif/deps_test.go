@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -195,5 +196,57 @@ func TestDepsFollowsACallAsTheReportDoes(t *testing.T) {
 
 	if t.Failed() {
 		t.Logf("edges: %v", dashed)
+	}
+}
+
+// deps drew calls made in functions alone: a page had no dependencies, and a
+// component's base and the templates it includes were missing.
+func TestDepsHasWhatAFileNeedsBesidesItsCalls(t *testing.T) {
+	dir := t.TempDir()
+
+	for name, text := range map[string]string{
+		"Main.cfc": "component extends=\"Base\" {\n\tfunction a() {\n\t\tinclude \"nav.cfm\";\n\t\tvar unused = new Svc();\n\t}\n}\n",
+		"Base.cfc": "component {}\n",
+		"Svc.cfc":  "component {\n\tfunction go() { include \"part.cfm\"; }\n\tfunction other() { return new Base(); }\n}\n",
+		"nav.cfm":  "<cfset x = new Svc().go()>\n",
+		"part.cfm": "part\n",
+	} {
+		writeTestFile(t, filepath.Join(dir, name), text)
+	}
+
+	t.Chdir(dir)
+
+	var got DepResult
+	if err := json.Unmarshal([]byte(captureStdout(t, func() { cmdDeps([]string{"Main.cfc", "nav.cfm", "part.cfm"}) })), &got); err != nil {
+		t.Fatal(err)
+	}
+
+	edges := map[string][]string{}
+	for _, e := range got.Edges {
+		edges[e.FromFile] = append(edges[e.FromFile], e.From+" -> "+e.To)
+	}
+
+	want := map[string][]string{
+		"Main.cfc": {
+			"Main.cfc -> Base.cfc (extends)",
+			"Main.cfc -> nav.cfm (line 3)",
+			"Main.cfc -> Svc.cfc (line 4)",
+			"nav.cfm (line 3) -> Svc.cfc::go (line 1)",
+			"Svc.cfc::go (line 1) -> part.cfm (line 2)",
+		},
+		"nav.cfm": {"nav.cfm -> Svc.cfc::go (line 1)", "Svc.cfc::go (line 1) -> part.cfm (line 2)"},
+	}
+	if !reflect.DeepEqual(edges, want) {
+		t.Errorf("edges = %q\nwant    %q", edges, want)
+	}
+
+	for _, e := range got.Edges {
+		if e.To == "nav.cfm (line 3)" && e.ToFile != "nav.cfm" {
+			t.Errorf("toFile = %q, want the path as it was given", e.ToFile)
+		}
+	}
+
+	if out := captureStdout(t, func() { cmdDeps([]string{"part.cfm"}) }); !strings.Contains(out, `"edges": []`) {
+		t.Errorf("no dependencies are not an empty list:\n%s", out)
 	}
 }

@@ -34,7 +34,7 @@ func (m *Map) View(v *View) (*Map, error) {
 	}
 
 	if v.Under != "" {
-		if under := typedPath(m.Root, v.Under); v.UnderStrict {
+		if under := TypedPath(m.Root, v.Under); v.UnderStrict {
 			m = m.Filter(under)
 		} else {
 			m = m.FilterUnder(under)
@@ -71,7 +71,7 @@ func (m *Map) View(v *View) (*Map, error) {
 func (m *Map) nodeNamed(name string) (string, bool) {
 	file, fn, isFunc := strings.Cut(name, "::")
 
-	id := typedPath(m.Root, file)
+	id := TypedPath(m.Root, file)
 	if isFunc {
 		id += "::" + fn
 	}
@@ -90,11 +90,11 @@ func (m *Map) nodeNamed(name string) (string, bool) {
 	return folded, folded != ""
 }
 
-// typedPath is p, a path or glob a person typed, as the map writes paths: from
+// TypedPath is p, a path or glob a person typed, as the map writes paths: from
 // its root, with forward slashes. An absolute path and `./src` are ones a shell
 // completes, and each matched nothing, with no word that it had. A slash at the
 // end stays, since a prefix with one is that folder alone.
-func typedPath(root, p string) string {
+func TypedPath(root, p string) string {
 	out := filepath.ToSlash(p)
 	slash := strings.HasSuffix(out, "/")
 
@@ -119,7 +119,7 @@ func typedPath(root, p string) string {
 func typedPaths(root string, paths []string) []string {
 	out := make([]string, len(paths))
 	for i, p := range paths {
-		out[i] = typedPath(root, p)
+		out[i] = TypedPath(root, p)
 	}
 
 	return out

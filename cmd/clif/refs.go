@@ -71,15 +71,16 @@ func cmdRefs(args []string) {
 	// directories were typed.
 	entries, scanned := refs.FindTarget(fsys, absolutePaths(dirs), target, resolver)
 
-	typed := make(map[string]string, len(files))
-	for i, abs := range absolutePaths(files) {
-		typed[abs] = files[i]
-	}
+	typed := typedNames(files)
 
 	for i := range entries {
 		if f, ok := typed[entries[i].File]; ok {
 			entries[i].File = f
 		}
+	}
+
+	if entries == nil {
+		entries = []refs.Entry{} // a list with nothing in it, not null
 	}
 
 	result := RefResult{
@@ -94,6 +95,16 @@ func cmdRefs(args []string) {
 	default:
 		writeJSONOrExit(result)
 	}
+}
+
+// typedNames is each of files as it was given, by its absolute path.
+func typedNames(files []string) map[string]string {
+	typed := make(map[string]string, len(files))
+	for i, abs := range absolutePaths(files) {
+		typed[abs] = files[i]
+	}
+
+	return typed
 }
 
 // requirePaths ends the command when a path it was given does not exist. The

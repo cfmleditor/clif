@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- **`clif deps`, and the editor's dependency export, have everything a file needs.** They drew only the calls made inside functions, so a page had no dependencies, and a component's base, the templates it includes, its custom tags and a component it creates without calling were missing. On MasaCMS 738 files have dependencies, where 344 had. `toFile` is written as `fromFile` is, relative when the folder given was.
+- **The MCP map tools say when they do not know a name.** Asked for the callers of a mistyped function, `get_callers`, `get_callees` and `find_path` answered that there were none. An id is now taken in any letter case, and with a `./` or absolute path.
+- **`invoke( new Svc(), "save" )` is a resolved reference to `save`** in find references, `clif refs` and the code map.
+- **`clif refs` and `clif deps` write an empty list, not `null`,** when they find nothing.
 - **The code map has the includes inside functions, the ones written through a mapping, and custom tags.** It read only a file's links outside functions and did not know mappings, so MasaCMS's map had 239 of 341. An include in a function is now drawn from that function. A form's action or a link to a page is no longer drawn as an include.
 - **The code map counts a function that is passed on (`arrayMap( rows, variables.clean )`) or called by name (`invoke( svc, "save" )`, `<cfinvoke method="save">`)**, as find references does. One used only so was listed as unreferenced.
 - **`clif graph --db` gives the right map when `--entry`, `--utility`, `--unresolved` or the root changes.** It kept the answers of the run that saved the map. Existing saved maps are rebuilt once.

@@ -105,9 +105,38 @@ func TestAToolErrorCarriesTheFailure(t *testing.T) {
 		t.Errorf("explain_call = %q (isError %v), want the hook's error", text, isError)
 	}
 
-	// Nodes the map does not hold have no path between them: an answer, not an error.
-	if text, isError := callResult(t, s, `{"name":"find_path","arguments":{"from":"nope","to":"also-nope"}}`); isError || !strings.Contains(text, `"found": false`) {
-		t.Errorf("find_path between unknown nodes = %q (isError %v), want found: false", text, isError)
+	// A node the map does not hold is an error: "no path" or "no callers" for a
+	// mistyped name reads as code nothing uses.
+	for _, call := range []string{
+		`{"name":"find_path","arguments":{"from":"page.cfm","to":"nope"}}`,
+		`{"name":"get_callers","arguments":{"id":"nope"}}`,
+		`{"name":"get_callees","arguments":{"id":"nope"}}`,
+		`{"name":"impact_analysis","arguments":{"id":"nope"}}`,
+	} {
+		if text, isError := callResult(t, s, call); !isError || !strings.Contains(text, "search_symbols") {
+			t.Errorf("%s = %q (isError %v), want an error saying how to find the id", call, text, isError)
+		}
+	}
+
+	// Two that it does, with nothing between them, is an answer.
+	if text, isError := callResult(t, s, `{"name":"find_path","arguments":{"from":"svc.cfc::getuser","to":"page.cfm"}}`); isError || !strings.Contains(text, `"found": false`) {
+		t.Errorf("find_path between unconnected nodes = %q (isError %v), want found: false", text, isError)
+	}
+}
+
+// A name as the source or a shell writes it is the node: get_symbol did not know
+// loadUser for loaduser, and a ./ path matched nothing.
+func TestAToolTakesANameAsWritten(t *testing.T) {
+	s := server(t, true)
+
+	for _, c := range []struct{ call, want string }{
+		{`{"name":"get_symbol","arguments":{"id":"svc.cfc::getUser"}}`, `"svc.cfc::getuser"`},
+		{`{"name":"get_callers","arguments":{"id":"./Svc.cfc::getUser"}}`, `"page.cfm"`},
+		{`{"name":"search_symbols","arguments":{"file":"./svc.cfc"}}`, `"svc.cfc::getuser"`},
+	} {
+		if text, isError := callResult(t, s, c.call); isError || !strings.Contains(text, c.want) {
+			t.Errorf("%s = %q (isError %v), want %s", c.call, text, isError, c.want)
+		}
 	}
 }
 

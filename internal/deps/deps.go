@@ -4,6 +4,7 @@ package deps
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
@@ -49,7 +50,24 @@ type Options struct {
 	// or a call it cannot follow, leaves the call to its receiver's ref.
 	Target func(fileURI uri.URI, call *parser.CallSite) resolve.CallTarget
 
+	// Parts is what the start needs besides its calls, and LoadParts the same of
+	// a function or, for no name, a file the walk reaches.
+	Parts     []Part
+	LoadParts func(fileURI uri.URI, funcName string) []Part
+
 	MaxDepth int
+}
+
+// Part is something a file needs that is no call: its base component, a
+// template it includes, a component it creates or declares a variable to be.
+type Part struct {
+	Label string // the file's name, or the component as written when File is ""
+	File  string
+	Where string // "line 3", or "extends"
+
+	// IfNew leaves the part out where a call from the same place already leads
+	// to its file: the `new Svc()` of `new Svc().go()`.
+	IfNew bool
 }
 
 // Result holds the dependency graph output.
@@ -78,8 +96,9 @@ func Build(opts *Options) Result {
 
 	seen := make(map[string]bool)
 	seen[opts.DocURI+"::"+opts.FuncName] = true
+	seen[filePath+"::"+opts.FuncName] = true
 
-	if len(opts.Calls) > 0 {
+	if len(opts.Calls) > 0 || len(opts.Parts) > 0 {
 		edges = buildFromCalls(opts, startLabel, baseDir, maxDepth, seen)
 	} else {
 		edges = buildFromRefs(opts, startLabel, baseDir, maxDepth, seen)
@@ -101,6 +120,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 		file    string
 		calls   []parser.CallSite
 		refs    []parser.ComponentRef
+		parts   []Part
 		baseDir string
 	}
 
@@ -116,7 +136,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 		startRefs = derefRefs(opts.Index.RefsForFile(uri.URI(opts.DocURI)))
 	}
 
-	queue := []node{{label: startLabel, file: fileuri.From(opts.DocURI), calls: opts.Calls, refs: startRefs, baseDir: baseDir}}
+	queue := []node{{label: startLabel, file: fileuri.From(opts.DocURI), calls: opts.Calls, refs: startRefs, parts: opts.Parts, baseDir: baseDir}}
 
 	for depth := 0; depth < maxDepth && len(queue) > 0; depth++ {
 		var next []node
@@ -124,26 +144,15 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 		for j := range queue {
 			current := &queue[j]
 
-			for i := range current.calls {
-				call := &current.calls[i]
-
-				if call.Component == "" && call.Variable == "" {
-					continue
-				}
-
-				callee, isDependency := followCall(opts, call, current.file, current.refs)
-				if !isDependency {
-					continue
-				}
-
-				toLabel, resolved := callee.label, callee.file
+			for _, callee := range calleesOf(opts, current.file, current.calls, current.refs, current.parts) {
+				resolved := callee.file
 
 				// The node the edge points at and the node any onward edge
 				// starts from have to be the same string, or the rendered graph
 				// is a set of disconnected pairs instead of a path — the target
 				// carried a " (line N)" suffix that the queued child's label
 				// did not.
-				target := fmt.Sprintf("%s (line %d)", toLabel, call.Line+1)
+				target := callee.label + " (" + callee.where + ")"
 
 				edges = append(edges, graph.Edge{
 					From:     current.label,
@@ -166,9 +175,14 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 
 				// Get calls for the target function from the index
 				targetURI := fileuri.To(resolved)
-
 				targetCalls, targetRefs := getFuncCalls(opts, targetURI, callee.function)
-				if len(targetCalls) == 0 {
+
+				var parts []Part
+				if opts.LoadParts != nil {
+					parts = opts.LoadParts(targetURI, callee.function)
+				}
+
+				if len(targetCalls) == 0 && len(parts) == 0 {
 					continue
 				}
 
@@ -181,6 +195,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 					file:    resolved,
 					calls:   targetCalls,
 					refs:    targetRefs,
+					parts:   parts,
 					baseDir: filepath.Dir(resolved),
 				})
 			}
@@ -196,7 +211,47 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 // that is known.
 type callee struct {
 	label, file, function string
+
+	where string // where it is needed, as the label says it
 }
+
+// calleesOf is what code in file depends on through its calls, then parts.
+func calleesOf(opts *Options, file string, calls []parser.CallSite, refs []parser.ComponentRef, parts []Part) []callee {
+	var out []callee
+
+	called := make(map[string]bool)
+
+	for i := range calls {
+		call := &calls[i]
+
+		if call.Component == "" && call.Variable == "" {
+			continue
+		}
+
+		found, isDependency := followCall(opts, call, file, refs)
+		if !isDependency {
+			continue
+		}
+
+		found.where = lineLabel(call.Line)
+		called[found.file] = true
+
+		out = append(out, found)
+	}
+
+	for i := range parts {
+		p := &parts[i]
+		if p.File == file || p.IfNew && p.File != "" && called[p.File] {
+			continue
+		}
+
+		out = append(out, callee{label: p.Label, file: p.File, where: p.Where})
+	}
+
+	return out
+}
+
+func lineLabel(line uint32) string { return "line " + strconv.FormatUint(uint64(line)+1, 10) }
 
 // followCall finds what a call made in file depends on, and reports false for
 // one that is no dependency, a method of a built-in value.

@@ -56,7 +56,7 @@ func TestRefsRefusesADirectoryItCannotSearch(t *testing.T) {
 		{"missing, as a diagram", []string{"--mermaid", "g", missing}, 1, missing},
 		{"no CFML in it", []string{"g", empty}, 1, "no CFML files found"},
 		{"searched", []string{"g", good}, 0, `"filesScanned": 1`},
-		{"searched, nothing found", []string{"nosuch", good}, 0, `"refs": null`},
+		{"searched, nothing found", []string{"nosuch", good}, 0, `"refs": []`},
 	} {
 		out, code := runClif(t, dir, append([]string{"refs"}, tc.args...)...)
 		if code != tc.code || !strings.Contains(out, tc.says) {

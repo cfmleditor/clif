@@ -177,6 +177,38 @@ func (s *Store) Node(id string) (Symbol, error) {
 	return found[0], nil
 }
 
+// NodeID is the id of the node a caller names: as stored, or in another letter
+// case, or by a path as a person types it (codemap.TypedPath). A name the map
+// does not have is ErrNotFound.
+func (s *Store) NodeID(name string) (string, error) {
+	file, fn, isFunc := strings.Cut(name, "::")
+
+	id := file
+	if root, err := s.Meta("root"); err == nil {
+		id = codemap.TypedPath(root, file)
+	}
+
+	if isFunc {
+		id += "::" + fn
+	}
+
+	var found string
+
+	err := s.db.QueryRow(`SELECT id FROM nodes WHERE id IN (?, ?) LIMIT 1`, name, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = s.db.QueryRow(`SELECT id FROM nodes WHERE id = ? COLLATE NOCASE ORDER BY id LIMIT 1`, id).Scan(&found)
+	}
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", fmt.Errorf("%w: node %q", ErrNotFound, name)
+	case err != nil:
+		return "", fmt.Errorf("reading node %s: %w", name, err)
+	}
+
+	return found, nil
+}
+
 // Callers returns what depends on id; Callees what id depends on.
 func (s *Store) Callers(id string, limit int) ([]Neighbour, error) {
 	return s.neighbours(callersQuery, id, limit)

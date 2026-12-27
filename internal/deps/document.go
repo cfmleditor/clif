@@ -36,6 +36,9 @@ type Document struct {
 	// only when PR is nil.
 	IndexRefs func() []parser.ComponentRef
 
+	// Templates is the templates a parsed file runs (resolve.Resolver.TemplatesUsed).
+	Templates func(pr *parser.ParseResult, file string) []resolve.TemplateUse
+
 	Index    Index
 	Resolver Resolver
 
@@ -81,7 +84,21 @@ func BuildDocument(d *Document) Result {
 		}
 	}
 
+	var parts []Part
+	if d.PR != nil {
+		parts = d.partsOf(d.PR, fileuri.From(d.URI), d.FuncName, d.FuncName == "")
+	}
+
 	return Build(&Options{
+		Parts: parts,
+		LoadParts: func(fileURI uri.URI, funcName string) []Part {
+			pr := parse(fileURI)
+			if pr == nil {
+				return nil
+			}
+
+			return d.partsOf(pr, fileuri.Path(fileURI), funcName, false)
+		},
 		DocURI:    d.URI,
 		FuncName:  d.FuncName,
 		Calls:     calls,
@@ -94,10 +111,81 @@ func BuildDocument(d *Document) Result {
 	})
 }
 
+// partsOf is what pr, the parse of file, needs besides its calls: what one
+// function does, or for no name the code outside every function, or with whole
+// everything in the file. Only the document itself is taken whole: a component
+// reached for one function, or as a base, does not need what its others do, and
+// with it ColdBox's graph was four times the size.
+func (d *Document) partsOf(pr *parser.ParseResult, file, funcName string, whole bool) []Part {
+	var out []Part
+
+	inScope := func(line uint32) bool {
+		return whole || strings.EqualFold(pr.FuncScopeAt(int(line)).Name, funcName)
+	}
+
+	component := func(name, where string, ifNew bool) {
+		if name == "" || strings.HasPrefix(name, "$") {
+			return
+		}
+
+		p := Part{Label: name, Where: where, IfNew: ifNew}
+		if found := d.Resolver.ComponentPath(name, filepath.Dir(file)); found != "" {
+			p.File, p.Label = found, filepath.Base(found)
+		}
+
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+
+	if funcName == "" {
+		component(pr.Extends, "extends", false)
+	}
+
+	if d.Templates != nil {
+		for _, use := range d.Templates(pr, file) {
+			if inScope(use.Line) {
+				out = append(out, Part{Label: filepath.Base(use.File), File: use.File, Where: lineLabel(use.Line)})
+			}
+		}
+	}
+
+	for i := range pr.Instantiations {
+		if in := &pr.Instantiations[i]; inScope(in.Line) {
+			component(in.Component, lineLabel(in.Line), true)
+		}
+	}
+
+	for i := range pr.ComponentRefs {
+		if ref := &pr.ComponentRefs[i]; inScope(ref.Line) && (whole || funcName == "") {
+			component(ref.Component, lineLabel(ref.Line), true)
+		}
+	}
+
+	return out
+}
+
+// callsOutsideFunctions is a page's own calls, and those of a component's body.
+func callsOutsideFunctions(pr *parser.ParseResult) []parser.CallSite {
+	var calls []parser.CallSite
+
+	for i := range pr.Calls {
+		if pr.Calls[i].Caller == "" {
+			calls = append(calls, pr.Calls[i])
+		}
+	}
+
+	return calls
+}
+
 // DocumentCalls are the calls a document's graph starts from: the calls of the
-// function named, or of every function when none is.
+// function named, or, when none is, of every function and outside them all.
 func DocumentCalls(pr *parser.ParseResult, funcName string) []parser.CallSite {
 	var calls []parser.CallSite
+
+	if funcName == "" {
+		calls = callsOutsideFunctions(pr)
+	}
 
 	for _, sc := range pr.Scopes {
 		if funcName == "" {
@@ -138,6 +226,10 @@ func CallLoader(parse func(fileURI uri.URI) *parser.ParseResult) func(fileURI ur
 		pr := parse(fileURI)
 		if pr == nil {
 			return nil, nil
+		}
+
+		if funcName == "" {
+			return callsOutsideFunctions(pr), pr.ComponentRefs
 		}
 
 		for _, sc := range pr.Scopes {

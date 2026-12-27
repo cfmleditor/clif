@@ -588,9 +588,10 @@ func (s *Server) cmdExportDeps(ctx context.Context, args []protocol.LSPAny) (any
 
 			return refs
 		},
-		Index:    s.index,
-		Resolver: s.getResolver(),
-		Target:   s.getResolver().ResolveCallTarget,
+		Index:     s.index,
+		Resolver:  s.getResolver(),
+		Target:    s.getResolver().ResolveCallTarget,
+		Templates: s.getResolver().TemplatesUsed,
 	})
 
 	filePath := cfpath.FromURI(docURI)
