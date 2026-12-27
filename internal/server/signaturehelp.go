@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
@@ -77,17 +78,24 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 	}
 
 	if e, ok := docs.LookupFunction(call.Name); ok {
+		params := e.Params
+
+		// `name.left( 3 )` is given no string.
+		if at, ok := e.Receiver(); ok && call.Qualifier != "" {
+			params = slices.Delete(slices.Clone(params), at, at+1)
+		}
+
 		idx := call.ArgumentIndex
 
-		for i := range e.Params {
-			if strings.EqualFold(call.ArgumentName, e.Params[i].Name) {
+		for i := range params {
+			if strings.EqualFold(call.ArgumentName, params[i].Name) {
 				idx = i
 
 				break
 			}
 		}
 
-		return signatureHelp(buildBuiltinSignature(e), idx), nil
+		return signatureHelp(buildBuiltinSignature(e, params), idx), nil
 	}
 
 	// On a receiver that is not known, any of several functions of the name
@@ -207,15 +215,15 @@ func buildUserSignature(def *parser.FunctionDef) protocol.SignatureInformation {
 	return sig
 }
 
-func buildBuiltinSignature(e *docs.Entry) protocol.SignatureInformation {
-	paramInfos := make([]protocol.ParameterInformation, 0, len(e.Params))
+func buildBuiltinSignature(e *docs.Entry, params []docs.Param) protocol.SignatureInformation {
+	paramInfos := make([]protocol.ParameterInformation, 0, len(params))
 
 	var label strings.Builder
 	label.WriteString(e.Name)
 	label.WriteByte('(')
 
-	for i := range e.Params {
-		p := &e.Params[i]
+	for i := range params {
+		p := &params[i]
 
 		if i > 0 {
 			label.WriteString(", ")

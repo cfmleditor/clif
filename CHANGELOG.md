@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- **Typing aids act on what is being written.**
+  - typing the `>` of a tag inside another (`<option <cfif x> selected</cfif>`) no longer removes the outer tag's `>`, nor does the `>` of `=>` in a `<cfset>`
+  - `/**` no longer expands in a string (`"src/**"`), in page text or on a doc block already written, and knows `abstract component`, `final property` and `struct[] function`
+  - signature help for a built-in called on a value (`name.left( | )`) leaves out the parameter the value fills, so it highlights the right one
+  - signature help stays away while a callback's body or a function's parameters are being written
 - **A baseline keeps what it lists.** `clif check` and `clif lint --baseline` reported known findings as new:
   - adding a call to a file whose base component does not resolve changed the "N calls not checked" in the entry for that base, and failed the check
   - a file whose path starts with `#` was written as a comment, so none of its entries were read back

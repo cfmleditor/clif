@@ -249,15 +249,8 @@ func duplicateGtCompletion(content string, line, char int) (protocol.CompletionI
 	if char > len(lineText) || lineText[char-2] != '>' {
 		return protocol.CompletionItem{}, false
 	}
-	// Verify the previous '>' closes a tag.
-	before := lineText[:char-1]
-
-	openIdx := strings.LastIndexByte(before, '<')
-	if openIdx == -1 {
-		return protocol.CompletionItem{}, false
-	}
-
-	if strings.ContainsRune(before[openIdx:len(before)-1], '>') {
+	// The previous '>' closes a tag, and this one none around it.
+	if around, ok := gtClosesTag(lineText, char-1); !ok || len(around) > 0 {
 		return protocol.CompletionItem{}, false
 	}
 
@@ -310,15 +303,8 @@ func closeTagCompletion(content string, line, char int) (protocol.CompletionItem
 		return protocol.CompletionItem{}, false
 	}
 
-	// Verify we're inside a tag.
-	before := lineText[:char]
-
-	openIdx := strings.LastIndexByte(before, '<')
-	if openIdx == -1 {
-		return protocol.CompletionItem{}, false
-	}
-
-	if strings.ContainsRune(lineText[openIdx:char-1], '>') {
+	// What follows is this tag's, not that of one around it.
+	if around, ok := gtClosesTag(lineText, char); !ok || len(around) > 0 {
 		return protocol.CompletionItem{}, false
 	}
 

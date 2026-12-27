@@ -47,6 +47,16 @@ func docTarget(after string) docKind {
 		return docFunction
 	}
 
+	// `abstract component`, `final property`.
+	for {
+		tok, end := docToken(after, lex.SkipRegexpSpace(after, 0))
+		if !docIsModifier(tok) {
+			break
+		}
+
+		after = after[end:]
+	}
+
 	if docPropertyStart(after) {
 		return docProperty
 	}
@@ -91,6 +101,11 @@ func (s *Server) docBlockItems(content string, params *protocol.CompletionParams
 	// The extension's word range for `/**`: the cursor in it or at its end.
 	for i := max(0, col-3); i <= col && i+3 <= len(text); i++ {
 		if text[i:i+3] == "/**" {
+			// In a string of script it is a glob's: "src/**".
+			if pr := s.parseResultOf(params.TextDocument.URI); pr != nil && pr.InScript(content, line, i) && !pr.InScriptCode(content, line, i) {
+				return nil, false
+			}
+
 			return s.docBlockExpansion(content, params, text, i), true
 		}
 	}
@@ -106,9 +121,21 @@ func (s *Server) docBlockItems(content string, params *protocol.CompletionParams
 func (s *Server) docBlockExpansion(content string, params *protocol.CompletionParams, text string, start int) []protocol.CompletionItem {
 	offset := lineStartOffset(content, int(params.Position.Line)) + start + 3
 	after := strings.TrimLeft(content[offset:], " \t")
+
+	// A block already written: its next line begins with a star.
+	if next := strings.TrimLeft(after, " \t\r\n"); next != after && strings.HasPrefix(next, "*") {
+		return nil
+	}
+
 	// An editor that closed the comment as it opened it leaves ` */` first.
 	after = strings.TrimPrefix(after, "*/")
+
+	pr := s.parseResultOf(params.TextDocument.URI)
+
 	kind := docTarget(after)
+	if kind == docUnknown && pr != nil && !pr.InScript(content, int(params.Position.Line), start) {
+		return nil // page text
+	}
 
 	var args []string
 	if kind == docFunction {

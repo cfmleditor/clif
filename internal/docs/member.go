@@ -31,6 +31,10 @@ type Member struct {
 // or a boolean a chaining member does not really return).
 var members map[string]map[string]string
 
+// receivers maps a function's lowercased name to the type of value it is a
+// member of.
+var receivers map[string]string
+
 func init() {
 	buildMemberFuncs()
 	buildMembers()
@@ -38,11 +42,14 @@ func init() {
 
 func buildMembers() {
 	members = map[string]map[string]string{}
+	receivers = map[string]string{}
 
 	for _, m := range builtinMembers() {
 		if members[m.Type] == nil {
 			members[m.Type] = map[string]string{}
 		}
+
+		receivers[strings.ToLower(m.Function)] = m.Type
 
 		ret := ""
 		if e := funcMap[strings.ToLower(m.Function)]; e != nil {
@@ -133,6 +140,33 @@ func lowerASCII(buf []byte, s string) []byte {
 	}
 
 	return buf
+}
+
+// Receiver is the position among e's parameters of the value a member call
+// (`name.left( 3 )`) is made on, which its arguments leave out, and whether e
+// can be called that way.
+func (e *Entry) Receiver() (param int, ok bool) {
+	typ, ok := receivers[strings.ToLower(e.Name)]
+	if !ok || len(e.Params) == 0 {
+		return 0, false
+	}
+
+	// find( substring, string ) and dateAdd( datepart, number, date ) do not
+	// take it first.
+	for _, same := range []func(p *Param) bool{
+		func(p *Param) bool { return strings.EqualFold(p.Name, typ) },
+		func(p *Param) bool {
+			return strings.EqualFold(p.Type, typ) || strings.EqualFold(p.Type, "any") || strings.EqualFold(p.Type, "object")
+		},
+	} {
+		for i := range e.Params {
+			if same(&e.Params[i]) {
+				return i, true
+			}
+		}
+	}
+
+	return 0, true
 }
 
 func buildMemberFuncs() {
