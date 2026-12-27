@@ -334,7 +334,14 @@ var measured = map[string]bool{
 // added to a component that is too long, or taken from it, changes it.
 func baselineMessage(code, message string) string {
 	message = strings.Join(strings.Fields(withoutNote(message)), " ")
-	if !measured[code] {
+
+	switch {
+	case code == "" || code == "UNRESOLVED":
+		// A call added below a base that does not resolve is not a finding.
+		return WithoutUncheckedCount(message)
+	case code == "MISPLACED_SUPPRESSION":
+		return withoutHiddenCount(message)
+	case !measured[code]:
 		return message
 	}
 
@@ -347,6 +354,16 @@ func baselineMessage(code, message string) string {
 	}
 
 	return before + after
+}
+
+// withoutHiddenCount is message without the number in "hides 3 findings".
+func withoutHiddenCount(message string) string {
+	before, rest, found := strings.Cut(message, " hides ")
+	if !found {
+		return message
+	}
+
+	return before + strings.TrimLeft(rest, "0123456789")
 }
 
 // baselineKey matches a finding to a baseline entry: the file, the rule and
@@ -370,6 +387,24 @@ type baselineKey struct {
 // exactly as far as a new one lands, the two cannot be told apart; the count
 // is right either way.
 func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []knownissues.Entry) {
+	known, matched, stale := Listed(run.Issues, baseline)
+	kept := run.Issues[:0]
+
+	for i := range run.Issues {
+		if !known[i] {
+			kept = append(kept, run.Issues[i])
+		}
+	}
+
+	run.Issues = kept
+
+	return matched, stale
+}
+
+// Listed says which of found the baseline lists, as Subtract matches them, how
+// many that is, and which entries matched nothing. An issue with no ID matches
+// an entry with no code.
+func Listed(found []RunIssue, baseline []knownissues.Entry) (known []bool, matched int, stale []knownissues.Entry) {
 	entries := map[baselineKey][]int{}
 	realPath := RealPaths()
 
@@ -381,28 +416,18 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 
 	issues := map[baselineKey][]int{}
 
-	for i := range run.Issues {
-		loc := FirstLocation(&run.Issues[i].Issue)
-		k := baselineKey{realPath(loc.File), run.Issues[i].ID, baselineMessage(run.Issues[i].ID, loc.Message)}
+	for i := range found {
+		loc := FirstLocation(&found[i].Issue)
+		k := baselineKey{realPath(loc.File), found[i].ID, baselineMessage(found[i].ID, loc.Message)}
 		issues[k] = append(issues[k], i)
 	}
 
-	known := make([]bool, len(run.Issues))
+	known = make([]bool, len(found))
 	used := make([]bool, len(baseline))
 
 	for k, idx := range issues {
-		matched += pairNearest(run.Issues, idx, baseline, entries[k], known, used)
+		matched += pairNearest(found, idx, baseline, entries[k], known, used)
 	}
-
-	kept := run.Issues[:0]
-
-	for i := range run.Issues {
-		if !known[i] {
-			kept = append(kept, run.Issues[i])
-		}
-	}
-
-	run.Issues = kept
 
 	for i := range baseline {
 		if !used[i] {
@@ -414,7 +439,7 @@ func (run *Run) Subtract(baseline []knownissues.Entry) (matched int, stale []kno
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
 	})
 
-	return matched, stale
+	return known, matched, stale
 }
 
 // RealPaths returns a function giving a file's path with the symlinks above it

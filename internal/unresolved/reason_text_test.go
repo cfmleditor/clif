@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 // The regular expressions reason_text.go replaced, kept as the oracle each
@@ -95,7 +97,7 @@ func agree(s string) []string {
 	m = oracleMissingCompoent.FindStringSubmatch(s)
 	check("missingComponent", fmt.Sprint(comp, ok), fmt.Sprint(firstSubmatch(m), m != nil))
 
-	check("withoutUncheckedCount", fmt.Sprintf("%q", withoutUncheckedCount(s)), fmt.Sprintf("%q", oracleUnchecked.ReplaceAllString(s, "")))
+	check("withoutUncheckedCount", fmt.Sprintf("%q", report.WithoutUncheckedCount(s)), fmt.Sprintf("%q", oracleUnchecked.ReplaceAllString(s, "")))
 	check("quotesBlanked", fmt.Sprintf("%q", quotesBlanked(s)), fmt.Sprintf("%q", oracleQuoted.ReplaceAllString(s, "'_'")))
 	check("numbersBlanked", fmt.Sprintf("%q", numbersBlanked(s)), fmt.Sprintf("%q", oracleNumber.ReplaceAllString(s, "N")))
 

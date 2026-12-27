@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/confine"
+
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 // Delta is how one run's findings differ from an earlier run's. A count of
@@ -41,7 +43,7 @@ func (o *DiffOptions) rel(path string) string {
 // in its reason is not a change: the entry for a broken extends chain says how
 // many calls it leaves unchecked, and that moves whenever any of them does.
 func (o *DiffOptions) findingKey(c *Call) string {
-	return fmt.Sprintf("%s\x00%d\x00%s\x00%s", o.rel(c.File), c.Line, c.Function, withoutUncheckedCount(c.Reason))
+	return fmt.Sprintf("%s\x00%d\x00%s\x00%s", o.rel(c.File), c.Line, c.Function, report.WithoutUncheckedCount(c.Reason))
 }
 
 // Diff compares two runs finding by finding, as multisets: two findings with
@@ -131,7 +133,7 @@ func GroupByReason(calls []Call) []ReasonGroup {
 }
 
 func reasonShape(reason string) string {
-	return numbersBlanked(quotesBlanked(withoutUncheckedCount(reason)))
+	return numbersBlanked(quotesBlanked(report.WithoutUncheckedCount(reason)))
 }
 
 // WriteDelta prints a comparison: one line of counts, and with show > 0 the

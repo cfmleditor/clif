@@ -289,6 +289,16 @@ func SeverityName(sev protocol.DiagnosticSeverity) string {
 	}
 }
 
+// EntryPath is a relative path as an entry begins with it: a line starting "#"
+// is a comment.
+func EntryPath(rel string) string {
+	if strings.HasPrefix(rel, "#") {
+		return "./" + rel
+	}
+
+	return rel
+}
+
 // Row is one entry to write: 1-based line, and column (0 for none).
 type Row struct {
 	Path     string // relative, with forward slashes
@@ -347,7 +357,7 @@ func Write(w io.Writer, header []string, rows []Row) {
 		// A message is one line in this format.
 		msg := strings.Join(strings.Fields(r.Message), " ")
 
-		_, _ = fmt.Fprintf(w, "%s:%s: %s%s\n", r.Path, pos, tag, msg)
+		_, _ = fmt.Fprintf(w, "%s:%s: %s%s\n", EntryPath(r.Path), pos, tag, msg)
 	}
 }
 

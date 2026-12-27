@@ -32,6 +32,11 @@ func TestSuppressionsRatchet(t *testing.T) {
 		t.Errorf("one more suppression: exit %d, want %d naming the rule\n%s", code, exitCFLintFindings, out)
 	}
 
+	out, code = runClif(t, dir, "suppressions", "--baseline", baseline, "--format", "json", dir)
+	if code != exitCFLintFindings || !strings.Contains(out, `"baselineTotal": 1`) || !strings.Contains(out, `"rule": "AVOID_USING_CFDUMP_TAG"`) || strings.Contains(out, "rose  ") {
+		t.Errorf("as JSON: exit %d, want %d and what rose\n%s", code, exitCFLintFindings, out)
+	}
+
 	if err := os.Remove(baseline); err != nil {
 		t.Fatal(err)
 	}

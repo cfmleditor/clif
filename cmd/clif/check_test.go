@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -363,5 +364,34 @@ func TestSubtractUnresolvedMatchesByTextNotLine(t *testing.T) {
 	kept, matched := subtractUnresolved(calls, baseline)
 	if matched != 1 || len(kept) != 2 || kept[1].Function != "other" {
 		t.Errorf("kept %+v, matched %d; want one svc.go dropped", kept, matched)
+	}
+}
+
+// TestAKnownUnresolvedCallStaysKnownAcrossAnEdit: a call added under a base
+// that does not resolve changed the text of the entry for that base, and a new
+// call like a known one was reported at the known one's line.
+func TestAKnownUnresolvedCallStaysKnownAcrossAnEdit(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "#x", "a.cfc")
+
+	before := []unresolved.Call{
+		{File: file, Line: 0, Function: "a.Base", Reason: "base component does not resolve; 2 inherited calls not checked"},
+		{File: file, Line: 9, Variable: "svc", Function: "go", Reason: "no ref"},
+		{File: file, Line: 12, Variable: "[x] y", Function: "go", Reason: "no ref"},
+	}
+
+	var written strings.Builder
+
+	unresolved.WriteKnownIssues(&written, before, dir, false, "", "")
+	baseline := knownissues.Parse(written.String(), dir)
+
+	after := slices.Clone(before)
+	after[0].Reason = "base component does not resolve; 3 inherited calls not checked"
+	after = slices.Insert(after, 1, unresolved.Call{File: file, Line: 2, Variable: "svc", Function: "go", Reason: "no ref"})
+	after = append(after, unresolved.Call{File: file, Line: 40, Variable: "svc", Function: "go", Reason: "no ref"})
+
+	kept, matched := subtractUnresolved(after, baseline)
+	if matched != 3 || len(kept) != 2 || kept[0].Line != 2 || kept[1].Line != 40 {
+		t.Errorf("matched %d, kept %+v; want the calls on lines 2 and 40\n%s", matched, kept, written.String())
 	}
 }
