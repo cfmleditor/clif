@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode"
 
 	"github.com/cfmleditor/clif/internal/cfdap"
 	"github.com/cfmleditor/clif/internal/cfdebug"
@@ -393,7 +394,30 @@ func (r *debugREPL) printf(format string, a ...any) {
 	r.outMu.Lock()
 	defer r.outMu.Unlock()
 
-	_, _ = fmt.Fprintf(r.out, format, a...)
+	_, _ = io.WriteString(r.out, printable(fmt.Sprintf(format, a...)))
+}
+
+// printable shows control characters as escapes, but for a new line and a tab.
+// What the server's variables hold is printed, and a request can put anything
+// in one: a terminal's own commands are not to reach the terminal.
+func printable(s string) string {
+	bad := func(c rune) bool { return c != '\n' && c != '\t' && unicode.IsControl(c) }
+
+	if !strings.ContainsFunc(s, bad) {
+		return s
+	}
+
+	var b strings.Builder
+
+	for _, c := range s {
+		if bad(c) {
+			b.WriteString(strings.Trim(strconv.QuoteRune(c), "'"))
+		} else {
+			b.WriteRune(c)
+		}
+	}
+
+	return b.String()
 }
 
 func (r *debugREPL) onEvent(e cfdebug.Event) {

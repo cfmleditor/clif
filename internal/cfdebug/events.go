@@ -204,7 +204,7 @@ func (s *Session) collectHit(es *jdwp.EventSet) hit {
 				break
 			}
 
-			if bp := s.hitBreakpoint(e.RequestID); bp != nil && h.reason == "" {
+			if bp := s.hitBreakpoint(e.RequestID); bp != nil {
 				h.thread, h.loc, h.bp = e.Thread, e.Location, bp
 			}
 		case jdwp.EventSingleStep:
@@ -227,14 +227,11 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 
 	h := s.collectHit(es)
 
-	// Any stop on a thread being paused cancels its pending pause grace timer;
-	// a step event is the pause itself arriving.
-	if s.pausing[h.thread] {
+	// A step event on a thread being paused is the pause itself arriving.
+	if s.pausing[h.thread] && h.reason == "step" {
 		delete(s.pausing, h.thread)
 
-		if h.reason == "step" {
-			h.reason = "pause"
-		}
+		h.reason = "pause"
 	}
 
 	if h.mutation && h.reason == "" {
@@ -291,12 +288,27 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		}
 	}
 
-	if h.reason == "step" && s.stepAgain(h.thread, h.loc) {
-		s.resume(es.SuspendPolicy, h.thread)
+	// A step can reach a breakpoint: both come in one event set. The breakpoint
+	// counts its hit and writes its message all the same, and stops a step that
+	// would have gone on.
+	atBreakpoint := h.reason == "step" && h.bp != nil && s.breakpointStops(&h)
 
-		return
+	if h.reason == "step" && s.stepAgain(h.thread, h.loc) {
+		if !atBreakpoint {
+			if h.bp != nil {
+				s.releasePins(h.thread)
+			}
+
+			s.resume(es.SuspendPolicy, h.thread)
+
+			return
+		}
+
+		h.reason = "breakpoint"
 	}
 
+	// Any stop ends a pause still waiting for its step.
+	delete(s.pausing, h.thread)
 	s.clearStep(h.thread)
 	delete(s.stepFrom, h.thread)
 
@@ -314,7 +326,7 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 		Location: s.location(h.loc), ConditionError: condErr,
 	}
 
-	if h.bp != nil {
+	if h.bp != nil && h.reason == "breakpoint" {
 		st.Breakpoint = h.bp.id
 	}
 
@@ -343,6 +355,26 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	s.dropStopped(h.thread)
 	s.stopped = append(s.stopped, &stopped{stop: st, thread: h.thread, policy: es.SuspendPolicy, exc: h.exc})
 	s.emit(Event{Kind: EventStopped, Stop: &st})
+}
+
+// breakpointStops judges a breakpoint a step landed on: its condition, its hit
+// condition and, for a logpoint, its message, which is written. It reports
+// whether the breakpoint would have stopped the thread. The caller holds mu.
+func (s *Session) breakpointStops(h *hit) bool {
+	if h.bp.cond != nil {
+		if ok, err := s.evalCondition(h.thread, h.bp.cond); err != nil || !ok {
+			return err != nil
+		}
+	}
+
+	stop, msg := s.passHit(h.bp)
+	if stop && msg != "" {
+		s.emit(Event{Kind: EventMessage, Message: s.interpolate(h.thread, 0, msg)})
+
+		return false
+	}
+
+	return stop
 }
 
 func (s *Session) firstCFMLFrame(th jdwp.ThreadID) int {
@@ -680,6 +712,13 @@ func (s *Session) CatchException(class string) error {
 			jdwp.ModClassMatch{Pattern: class})
 		if err != nil {
 			return err
+		}
+
+		// It may have loaded since it was looked for, before anything waited.
+		if cls, err = s.conn.ClassesBySignature(sig); err == nil {
+			for i := range cls {
+				_ = s.catchClass(cp, cls[i].ID)
+			}
 		}
 	}
 

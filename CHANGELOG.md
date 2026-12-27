@@ -16,6 +16,16 @@
 
 ### Fixed
 
+- **The debugger sets an unscoped variable where the function has it.** `set total = 5` in a function with a `local.total` or an argument of that name made a new variable in `variables` and left the function's own as it was. A data breakpoint on such a name watched the wrong scope in the same way.
+- **A string edited in the debugger is saved as shown.** Backslashes, quotes and new lines were shown escaped and read back as typed, so editing `C:\temp` doubled its backslashes. Keys with a quote or a backslash can be read, set and watched too, and `set items[i] = 3` works.
+- **Stepping no longer passes over a breakpoint.** One on a function's declaration line was missed when stepping in, and stepping onto a logpoint wrote nothing.
+- **A data breakpoint stops when a struct or array is replaced by another of the same size**, and two that change together are reported together. The second was shown later, on a line that had not changed it.
+- **VS Code can use the "ColdFusion requests" thread it is shown when nothing is stopped.** Its id was too large for JavaScript to hold exactly, so asking about it was an error.
+- **Adding a breakpoint in the editor keeps the hit counts of the file's others**, and the variables of a request that stops again at once are no longer reported as stale.
+- **A folder with a path mapping of its own inside another mapped folder is found**, whichever is listed first.
+- **Lucee: keys such as `form["first-name"]` can be set**, a breakpoint given by a relative path is sent in full, and the `clif debug` prompt says where it was set.
+- **The debugger says when it shows only part of a large struct or array**, in the editor and to an assistant. The MCP `debug` tool keeps the latest events, not the first 40, and moves on to another stopped request when the last one has gone on.
+- **`delete 0` and `unwatch 0` no longer remove every breakpoint** at the `clif debug` prompt, and a variable's contents can no longer send commands to the terminal.
 - **A mapping in `.clif.json` may start with a slash, as CFML writes it.** With `"/models"` in place of `"models"`, includes were found and components were not, with no message, in the editor and on the command line.
 - **`clif refs`, `clif deps` and the MCP tools read each file by its own project's settings.** In a folder of several projects, `find_references`, `get_type_hierarchy` and `resolve_route` went by one `.clif.json`, so a call or a base component that another project's mappings name was missing.
 - **The MCP server notices an edit to any project's `.clif.json`.** Only the workspace's own was watched; another's counted after a restart. `clif mcp --watch` rebuilds the map for them too.

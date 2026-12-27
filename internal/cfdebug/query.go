@@ -30,10 +30,19 @@ func (s *Session) queryColumns(th jdwp.ThreadID, obj jdwp.ObjectID) []string {
 
 	out := make([]string, 0, len(vars))
 	for i := range vars {
-		out = append(out, strings.Trim(vars[i].Value, `"`))
+		out = append(out, unquoteText(vars[i].Value))
 	}
 
 	return out
+}
+
+// unquoteText is a string value without the quotes it is shown in.
+func unquoteText(shown string) string {
+	if len(shown) >= 2 && shown[0] == '"' && shown[len(shown)-1] == '"' {
+		return unquoteCFML(shown)
+	}
+
+	return shown
 }
 
 // describeQuery fills in out for a query.

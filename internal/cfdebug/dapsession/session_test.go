@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -171,7 +173,7 @@ func (a *adapter) serve() {
 			}})
 		case "scopes":
 			ok(map[string]any{"scopes": []map[string]any{
-				{"name": "Variables", "variablesReference": 21}, {"name": "Url", "variablesReference": 22},
+				{"name": "Local", "variablesReference": 23}, {"name": "Variables", "variablesReference": 21}, {"name": "Url", "variablesReference": 22},
 			}})
 		case "variables":
 			var args struct {
@@ -188,6 +190,8 @@ func (a *adapter) serve() {
 				}})
 			case 31:
 				ok(map[string]any{"variables": []map[string]any{{"name": "name", "value": `"ann"`, "type": "string"}}})
+			case 23:
+				ok(map[string]any{"variables": []map[string]any{{"name": "count", "value": "1", "type": "number"}}})
 			default:
 				ok(map[string]any{"variables": []any{}})
 			}
@@ -410,6 +414,17 @@ func TestValuesComeFromTheAdapter(t *testing.T) {
 	if args["name"] != "name" || args["variablesReference"] != float64(31) {
 		t.Fatalf("setVariable = %v", args)
 	}
+
+	// An unscoped name is set where the function has it, else in variables.
+	for name, ref := range map[string]float64{"count": 23, "fresh": 21} {
+		if err := s.SetValue(5, 0, name, "2"); err != nil {
+			t.Fatal(err)
+		}
+
+		if args := a.argsOf("setVariable"); args["variablesReference"] != ref {
+			t.Errorf("%s was set in %v, want %v", name, args["variablesReference"], ref)
+		}
+	}
 }
 
 func TestSteppingAndContinuingReleaseTheThread(t *testing.T) {
@@ -467,6 +482,41 @@ func TestSplitPath(t *testing.T) {
 	got := strings.Join(splitPath("variables.a[1].b"), "|")
 	if got != "variables|a|[1]|b" {
 		t.Fatalf("splitPath = %s", got)
+	}
+}
+
+// A quoted key was taken with its brackets and quotes, and split at a dot in it,
+// so it could not be set.
+func TestSplitPathReadsQuotedKeys(t *testing.T) {
+	for in, want := range map[string]string{
+		`form["first-name"]`:   "form|first-name",
+		`x[ 'a.b' ].c[2]`:      "x|a.b|c|[2]",
+		`x["say ""hi"""]["é"]`: `x|say "hi"|é`,
+	} {
+		if got := strings.Join(splitPath(in), "|"); got != want {
+			t.Errorf("splitPath(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// A file found from the working directory was sent by its relative path, which
+// means nothing to the server.
+func TestABreakpointsFileIsSentInFull(t *testing.T) {
+	s, a, _ := attach(t)
+
+	t.Chdir(t.TempDir())
+
+	if err := os.WriteFile("page.cfm", []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.SetBreakpoint("page.cfm", 1, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	src, isMap := a.argsOf("setBreakpoints")["source"].(map[string]any)
+	if path, isText := src["path"].(string); !isMap || !isText || !filepath.IsAbs(path) {
+		t.Errorf("source = %v, want a full path", src)
 	}
 }
 

@@ -6,8 +6,8 @@ import java.util.*;
 // runs in runFunction, whose first line is the declaration, where the arguments
 // are bound. Lines here are the lines of the CFML they stand for.
 public class cfwidget2ecfc1111111$funcGETNAME {
-    static Object runFunction(FakePageContext pc) { Map<String, Object> v = pc.SymTab_findBuiltinScope("VARIABLES");
-        v.put("WIDGETNAME", "sprocket");
+    static Object runFunction(FakePageContext pc, FakeLocalScope local) { local.put("COUNT", 1); local.put("BOX", FakePageContext.struct("A", 1)); Map<String, Object> v = pc.SymTab_findBuiltinScope("VARIABLES");
+        v.put("WIDGETNAME", "sprocket"); local.put("BOX", FakePageContext.struct("A", 2));
         String name = (String) v.get("WIDGETNAME");
         return name;
     }

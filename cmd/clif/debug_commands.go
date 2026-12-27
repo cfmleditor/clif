@@ -196,8 +196,13 @@ func (r *debugREPL) cmdBreak(arg string) error {
 		return err
 	}
 
-	if len(bi.Sources) == 0 {
+	switch {
+	case len(bi.Sources) == 0:
 		r.printf("Breakpoint %d at %s:%d, pending until the template is compiled\n", bi.ID, file, line)
+	case r.s.Engine() == cfdebug.EngineLucee:
+		// The Adobe session reports each template it resolves in; Lucee's
+		// debugger only answers.
+		r.printf("Breakpoint %d at %s:%d\n", bi.ID, file, bi.ActualLine)
 	}
 
 	return nil
@@ -208,7 +213,7 @@ func (r *debugREPL) cmdDelete(arg string) error {
 
 	if arg != "all" {
 		n, err := strconv.Atoi(arg)
-		if err != nil {
+		if err != nil || n < 1 { // 0 would remove every one
 			return errors.New("usage: delete <id>|all")
 		}
 
@@ -635,7 +640,7 @@ func (r *debugREPL) cmdLocals(string) error {
 }
 
 func (r *debugREPL) cmdSet(arg string) error {
-	expr, value, ok := strings.Cut(arg, "=")
+	expr, value, ok := cutAssignment(arg)
 	if !ok {
 		return errors.New("usage: set <expr> = <value>")
 	}
@@ -649,6 +654,27 @@ func (r *debugREPL) cmdSet(arg string) error {
 	}
 
 	return r.cmdPrint(strings.TrimSpace(expr))
+}
+
+// cutAssignment splits "<expr> = <value>" at the first = outside quotes: a key
+// may hold one (x["a=b"] = 5).
+func cutAssignment(arg string) (expr, value string, ok bool) {
+	quote := byte(0)
+
+	for i := range len(arg) {
+		switch c := arg[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '=':
+			return arg[:i], arg[i+1:], true
+		}
+	}
+
+	return "", "", false
 }
 
 func (r *debugREPL) watcher() (cfdebug.Watcher, error) {
@@ -713,7 +739,7 @@ func (r *debugREPL) cmdUnwatch(arg string) error {
 
 	if arg != "all" {
 		n, err := strconv.Atoi(arg)
-		if err != nil {
+		if err != nil || n < 1 {
 			return errors.New("usage: unwatch <id>|all")
 		}
 

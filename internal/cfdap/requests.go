@@ -75,7 +75,9 @@ func (s *Server) setExceptionBreakpoints(d debugger, r *request) error {
 
 // anyRequest is the id of the thread threads lists when no request is running.
 // A JVM's own object ids are small and count up from 1, so this cannot be one.
-const anyRequest = 1 << 62
+// It is a number JavaScript holds exactly, which editors written in it need to
+// send it back as it was.
+const anyRequest = 1 << 52
 
 // dataBreakpointInfo says whether a variable can be watched, and gives the id
 // setDataBreakpoints takes back: its thread, frame and path. A scope's
@@ -360,10 +362,13 @@ func (s *Server) lookup(id int) (*handle, error) {
 	return h, nil
 }
 
-// forget drops what a resumed thread's ids stood for.
-func (s *Server) forget(t cfdebug.ThreadID) {
+// forget drops what a resumed thread's ids stood for, and returns a way to put
+// it back should the thread turn out not to have resumed.
+func (s *Server) forget(t cfdebug.ThreadID) (undo func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	dropped := map[int]*handle{}
 
 	for id, h := range s.handles {
 		if h.thread == t {
@@ -371,7 +376,21 @@ func (s *Server) forget(t cfdebug.ThreadID) {
 				delete(s.frameHandles, frameKey{thread: h.thread, frame: h.frame})
 			}
 
+			dropped[id] = h
 			delete(s.handles, id)
+		}
+	}
+
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		for id, h := range dropped {
+			s.handles[id] = h
+
+			if h.kind == hFrame {
+				s.frameHandles[frameKey{thread: h.thread, frame: h.frame}] = id
+			}
 		}
 	}
 }
@@ -533,7 +552,10 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 		return nil, err
 	}
 
-	var kids []cfdebug.Variable
+	var (
+		kids  []cfdebug.Variable
+		total int
+	)
 
 	switch h.kind {
 	case hScope:
@@ -548,12 +570,16 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+
+			total = v.Len
 		}
 	case hObject:
 		kids, err = d.Children(h.thread, h.ref, a.Count)
 		if err != nil {
 			return nil, err
 		}
+
+		total = h.size
 	default:
 		return nil, errors.New("not a variable container")
 	}
@@ -563,12 +589,20 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 		out = append(out, s.variable(h, &kids[i]))
 	}
 
+	// A big container is read in part: say so, rather than look complete.
+	if a.Count == 0 && total > len(kids) {
+		out = append(out, map[string]any{
+			"name": "…", "value": fmt.Sprintf("%d more not shown", total-len(kids)), "variablesReference": 0,
+			"presentationHint": map[string]any{"attributes": []string{"readOnly"}},
+		})
+	}
+
 	return map[string]any{"variables": out}, nil
 }
 
 // childPath extends a container's path with a child's name.
 func childPath(parent, name string) string {
-	if strings.HasPrefix(name, "[") {
+	if isIndexName(name) {
 		return parent + name
 	}
 
@@ -576,7 +610,19 @@ func childPath(parent, name string) string {
 		return parent + "." + name
 	}
 
-	return parent + "[" + strconv.Quote(name) + "]"
+	return parent + "[" + cfdebug.QuoteCFML(name) + "]"
+}
+
+// isIndexName reports whether a child is an array's element, named [n].
+func isIndexName(name string) bool {
+	n, ok := strings.CutPrefix(name, "[")
+	if !ok {
+		return false
+	}
+
+	n, ok = strings.CutSuffix(n, "]")
+
+	return ok && n != "" && strings.Trim(n, "0123456789") == ""
 }
 
 func isPlainIdent(s string) bool {
@@ -598,7 +644,7 @@ func (s *Server) variable(parent *handle, v *cfdebug.Variable) map[string]any {
 	m := map[string]any{"name": v.Name, "value": v.Value, "type": v.Type, "evaluateName": path}
 
 	if v.Ref != 0 {
-		m["variablesReference"] = s.alloc(&handle{kind: hObject, thread: parent.thread, frame: parent.frame, ref: v.Ref, path: path})
+		m["variablesReference"] = s.alloc(&handle{kind: hObject, thread: parent.thread, frame: parent.frame, ref: v.Ref, size: v.Len, path: path})
 	} else {
 		m["variablesReference"] = 0
 	}
@@ -662,7 +708,7 @@ func (s *Server) evaluate(d debugger, r *request) (any, error) {
 
 	body := map[string]any{"result": v.Value, "type": v.Type, "variablesReference": 0}
 	if v.Ref != 0 {
-		body["variablesReference"] = s.alloc(&handle{kind: hObject, thread: t, frame: frame, ref: v.Ref, path: expr})
+		body["variablesReference"] = s.alloc(&handle{kind: hObject, thread: t, frame: frame, ref: v.Ref, size: v.Len, path: expr})
 	}
 
 	return body, nil
@@ -697,7 +743,7 @@ func (s *Server) setVariable(d debugger, r *request) (any, error) {
 
 	body := map[string]any{"value": v.Value, "type": v.Type, "variablesReference": 0}
 	if v.Ref != 0 {
-		body["variablesReference"] = s.alloc(&handle{kind: hObject, thread: h.thread, frame: h.frame, ref: v.Ref, path: path})
+		body["variablesReference"] = s.alloc(&handle{kind: hObject, thread: h.thread, frame: h.frame, ref: v.Ref, size: v.Len, path: path})
 	}
 
 	return body, nil
@@ -725,49 +771,42 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 		a.ThreadID = 0
 	}
 
-	switch r.Command {
-	case "continue":
-		if a.ThreadID == 0 {
-			s.forgetAll()
-			d.ContinueAll()
+	if r.Command == "continue" && a.ThreadID == 0 {
+		s.forgetAll()
+		d.ContinueAll()
 
-			return map[string]any{"allThreadsContinued": true}, nil
-		}
-
-		if err := d.Continue(t); err != nil {
-			return nil, err
-		}
-
-		s.forget(t)
-
-		return map[string]any{"allThreadsContinued": false}, nil
-	case "next":
-		if err := d.Step(t, cfdebug.StepOver); err != nil {
-			return nil, err
-		}
-
-		s.forget(t)
-
-		return nil, nil
-	case "stepIn":
-		if err := d.Step(t, cfdebug.StepInto); err != nil {
-			return nil, err
-		}
-
-		s.forget(t)
-
-		return nil, nil
-	case "stepOut":
-		if err := d.Step(t, cfdebug.StepOut); err != nil {
-			return nil, err
-		}
-
-		s.forget(t)
-
-		return nil, nil
+		return map[string]any{"allThreadsContinued": true}, nil
 	}
 
-	return nil, fmt.Errorf("unsupported request %q", r.Command)
+	// What the thread's ids stood for goes before it runs: it can stop again,
+	// and be asked about, before this returns.
+	undo := s.forget(t)
+
+	var (
+		body any
+		err  error
+	)
+
+	switch r.Command {
+	case "continue":
+		body, err = map[string]any{"allThreadsContinued": false}, d.Continue(t)
+	case "next":
+		err = d.Step(t, cfdebug.StepOver)
+	case "stepIn":
+		err = d.Step(t, cfdebug.StepInto)
+	case "stepOut":
+		err = d.Step(t, cfdebug.StepOut)
+	default:
+		err = fmt.Errorf("unsupported request %q", r.Command)
+	}
+
+	if err != nil {
+		undo()
+
+		return nil, err
+	}
+
+	return body, nil
 }
 
 // onEvent turns a session event into a DAP event.

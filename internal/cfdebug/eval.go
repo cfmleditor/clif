@@ -84,8 +84,9 @@ func parseBracket(expr string, i int) (segment, int, error) {
 		q := expr[j]
 		k := j + 1
 
-		for k < len(expr) && expr[k] != q {
-			if q == '"' && expr[k] == '\\' && k+1 < len(expr) {
+		// As in any CFML string, a doubled quote is one and a backslash is itself.
+		for k < len(expr) && (expr[k] != q || k+1 < len(expr) && expr[k+1] == q) {
+			if expr[k] == q {
 				k++
 			}
 
@@ -96,14 +97,7 @@ func parseBracket(expr string, i int) (segment, int, error) {
 			return segment{}, 0, fmt.Errorf("unclosed quote in %q", expr)
 		}
 
-		raw := expr[j : k+1]
-		name := expr[j+1 : k]
-
-		if q == '"' {
-			if u, err := strconv.Unquote(raw); err == nil {
-				name = u
-			}
-		}
+		name := unquoteCFML(expr[j : k+1])
 
 		end := k + 1
 		for end < len(expr) && (expr[end] == ' ' || expr[end] == '\t') {
@@ -786,8 +780,8 @@ func (s *Session) slotVariables(th jdwp.ThreadID, f *jdwp.Frame, reqs []jdwp.Slo
 }
 
 // SetValue assigns a value to a variable: a struct key (`variables.x`,
-// `url["id"]`) or an array element. An unscoped name is set in VARIABLES,
-// as CFML does. The value is read as a CFML literal: 5 is a number, true a
+// `url["id"]`) or an array element, whose index may be computed (`items[i]`).
+// An unscoped name is set where CFML would set it (see container). The value is read as a CFML literal: 5 is a number, true a
 // boolean, "5" (quoted) a string, and bare text a string (see literalValue).
 func (s *Session) SetValue(t ThreadID, frame int, expr, value string) error {
 	s.mu.Lock()
@@ -798,25 +792,61 @@ func (s *Session) SetValue(t ThreadID, frame int, expr, value string) error {
 		return err
 	}
 
-	segs, err := parsePath(expr)
+	e, err := parseExpr(expr)
 	if err != nil {
 		return err
 	}
 
-	if len(segs) == 1 {
-		if IsScope(segs[0].name) {
-			return errors.New("cannot replace a whole scope")
+	if e.kind != exPath {
+		return errors.New("only a variable can be set, such as variables.total or user.roles[2]")
+	}
+
+	if len(e.parts) == 1 && IsScope(e.parts[0].seg.name) {
+		return errors.New("cannot replace a whole scope")
+	}
+
+	parent, last, err := s.evaluator(st.thread, frame).container(e)
+	if err != nil {
+		return err
+	}
+
+	return s.assign(st.thread, parent, last, value)
+}
+
+// container finds what holds the variable a path names, and its key or index
+// there. A name with no scope is where assigning to it would put it: the
+// function's local or arguments scope when that has it, else VARIABLES.
+func (ev *evaluator) container(e *expr) (jdwp.Value, segment, error) {
+	last := e.parts[len(e.parts)-1]
+	seg := last.seg
+
+	if last.dyn != nil {
+		var err error
+		if seg, err = ev.dynamicSegment(last.dyn); err != nil {
+			return jdwp.Value{}, segment{}, err
+		}
+	}
+
+	if len(e.parts) > 1 {
+		parent, err := ev.path(&expr{kind: exPath, parts: e.parts[:len(e.parts)-1]})
+
+		return parent, seg, err
+	}
+
+	for _, name := range []string{"LOCAL", "ARGUMENTS"} {
+		scope, err := ev.s.scope(ev.th, ev.frame, name)
+		if err != nil || scope.IsNull() {
+			continue
 		}
 
-		segs = append([]segment{{name: "VARIABLES"}}, segs...)
+		if _, found, err := ev.s.lookupKey(ev.th, scope, seg.name); err == nil && found {
+			return scope, seg, nil
+		}
 	}
 
-	parent, err := s.evalSegs(st.thread, frame, segs[:len(segs)-1])
-	if err != nil {
-		return err
-	}
+	parent, err := ev.s.scope(ev.th, ev.frame, "VARIABLES")
 
-	return s.assign(st.thread, parent, segs[len(segs)-1], value)
+	return parent, seg, err
 }
 
 func (s *Session) assign(th jdwp.ThreadID, parent jdwp.Value, last segment, value string) error {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ type mcpDebug struct {
 	stopSig chan struct{}
 	root    string
 	notes   []string
+	missed  int // the notes dropped since they were last read
 	mu      sync.Mutex
 	thread  cfdebug.ThreadID
 	frame   int
@@ -111,6 +113,9 @@ func (d *mcpDebug) call(raw json.RawMessage) (any, error) {
 	return d.act(s, &a)
 }
 
+// maxNotes is how many events are kept for the next status or wait.
+const maxNotes = 100
+
 func (d *mcpDebug) onEvent(e cfdebug.Event) {
 	switch e.Kind {
 	case cfdebug.EventStopped:
@@ -124,9 +129,14 @@ func (d *mcpDebug) onEvent(e cfdebug.Event) {
 		}
 	case cfdebug.EventBreakpointResolved, cfdebug.EventExited, cfdebug.EventMessage:
 		d.mu.Lock()
-		if len(d.notes) < 40 {
-			d.notes = append(d.notes, e.Message)
+		// The latest are kept: the last lines a logpoint wrote, or the server
+		// going away, say more than the first.
+		if len(d.notes) >= maxNotes {
+			d.notes = append(d.notes[:0], d.notes[1:]...)
+			d.missed++
 		}
+
+		d.notes = append(d.notes, e.Message)
 		d.mu.Unlock()
 	}
 }
@@ -229,7 +239,7 @@ func (d *mcpDebug) attach(a *debugArgs) (any, error) {
 		return nil, errors.New("already attached: detach first")
 	}
 
-	d.s, d.thread, d.frame, d.notes = s, 0, 0, nil
+	d.s, d.thread, d.frame, d.notes, d.missed = s, 0, 0, nil, 0
 	d.mu.Unlock()
 
 	return map[string]any{"attached": true, "server": s.VM(), "address": addr, "engine": engineName(engine)}, nil
@@ -355,7 +365,11 @@ func (d *mcpDebug) drainNotes() []string {
 	defer d.mu.Unlock()
 
 	n := d.notes
-	d.notes = nil
+	if d.missed > 0 {
+		n = append([]string{fmt.Sprintf("(%d earlier events dropped)", d.missed)}, n...)
+	}
+
+	d.notes, d.missed = nil, 0
 
 	return n
 }
@@ -554,9 +568,32 @@ func (d *mcpDebug) threads(s cfdebug.Debugger) (any, error) {
 	return map[string]any{"threads": out}, nil
 }
 
+// followStop moves to the latest stop when the thread last reported has gone on
+// while others wait.
+func (d *mcpDebug) followStop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.s == nil {
+		return
+	}
+
+	stops := d.s.Stopped()
+	if len(stops) == 0 || slices.ContainsFunc(stops, func(st cfdebug.Stop) bool { return st.Thread == d.thread }) {
+		return
+	}
+
+	last := &stops[len(stops)-1]
+	d.thread, d.frame = last.Thread, last.Frame
+}
+
 // cur is the thread and frame an action means: those it names, else the stop
 // last reported.
 func (d *mcpDebug) cur(a *debugArgs) (cfdebug.ThreadID, int) {
+	if a.Action != "pause" {
+		d.followStop()
+	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -775,6 +812,10 @@ func value(s cfdebug.Debugger, t cfdebug.ThreadID, frame int, expr string, depth
 	}
 
 	res["children"] = items
+
+	if v.Len > len(kids) {
+		res["more"] = v.Len - len(kids)
+	}
 
 	return res, nil
 }
