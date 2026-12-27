@@ -303,7 +303,7 @@ func (s *Server) readConfigFile(path string) *config.JSON {
 		return nil
 	}
 
-	for _, problem := range config.Problems(data) {
+	for _, problem := range config.Problems(data, filepath.Dir(path)) {
 		s.log.Warn("config problem: "+problem, cflog.String("path", path))
 	}
 
@@ -385,7 +385,7 @@ func (s *Server) applyConfig(r *config.Resolved) {
 		s.Routes = r.Routes
 	}
 
-	if len(r.CodeMap.Entry)+len(r.CodeMap.Utility) > 0 && len(s.CodeMap.Entry)+len(s.CodeMap.Utility) == 0 {
+	if r.CodeMap.Set() && !s.CodeMap.Set() {
 		s.CodeMap = r.CodeMap
 	}
 

@@ -1424,11 +1424,11 @@ The `formatting` object controls the built-in formatter invoked via `textDocumen
 | `queryCommaPosition` | `"preserve"` | Comma placement in SQL SELECT lists. Values: `"preserve"` (keep original position), `"after"` (trailing), `"before"` (leading). |
 | `lineWidth` | `100` | Soft column limit — attributes expand to separate lines when a tag exceeds this width. |
 | `paramBreakThreshold` | `0` | Number of parameters above which a function declaration's parameter list is expanded onto separate lines. `0` expands every list that has parameters, which is what the formatter has always done; raise it to keep short signatures on one line. A list at or below the threshold still expands when it would run past `lineWidth`, or when it holds a comment or a trailing comma. |
-| `attrBreakThreshold` | `4` | Number of attributes above which they are always expanded onto separate lines. |
-| `indentWidth` | `4` | Spaces per indentation level. Overridden by editor `tabSize` when provided. |
+| `attrBreakThreshold` | `4` | Number of attributes above which they are always expanded onto separate lines; at least `1`. |
+| `indentWidth` | `4` | Spaces per indentation level. When the config does not set it, the editor's `tabSize` is used; `clif format` uses 4. |
 | `debug` | `false` | Enable formatter debug checks. |
 
-Note: `useTabs` and `tabSize` are taken from the editor's formatting options (sent with each formatting request), not from this config.
+Note: whether to indent with tabs is taken from the editor's formatting options (sent with each formatting request), not from this config.
 
 The editor's `insertFinalNewline` and `trimFinalNewlines` (LSP 3.15) are honoured too. The
 formatter rebuilds the document rather than editing it, so left to itself it always ends its
@@ -2042,7 +2042,7 @@ The `check` block says what runs and what fails it, every key optional:
 
 | Key | Default | |
 |---|---|---|
-| `checks` | `["lint"]` | The checks to run. `--checks` replaces it. |
+| `checks` | `["lint"]` | The checks to run. `--checks` replaces it. An empty list is an error. |
 | `<check>.maxFindings` | `0` | How many findings the check may have and still pass. |
 | `<check>.baseline` | the generated reports | `lint` and `unresolved`: a known-issues file, relative to the config, whose entries are not counted. Without one, the reports the config's `knownIssues` entries generate for that check (what `clif lint --write` and `clif unresolved --write` keep current) are the baseline, so committing them gates CI on new findings only. `"none"`, or `--no-baseline`, counts everything. A finding matches an entry by file and message, not line, and not by the size in the message of a function or component that is too long or too complex. |
 | `lint.minSeverity` | `linting.minSeverity` | The least severe lint level counted. `--min-severity` replaces it. |

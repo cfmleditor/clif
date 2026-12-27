@@ -235,6 +235,11 @@ func cmdCheck(args []string) {
 		checkFailf("no check named %s (known: %s)\n", strings.Join(unknown, ", "), strings.Join(config.KnownChecks(), ", "))
 	}
 
+	// A run that checks nothing would pass whatever the code holds.
+	if len(checks) == 0 {
+		checkFailf("\"check.checks\" is empty, so there is nothing to check: name one of %s, or leave it out\n", strings.Join(config.KnownChecks(), ", "))
+	}
+
 	results := make([]checkResult, 0, len(checks))
 	for _, name := range checks {
 		results = append(results, env.run(name))

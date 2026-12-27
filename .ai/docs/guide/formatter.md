@@ -43,7 +43,8 @@ formats byte-identically with all three in place.
 
 `UseTabs` is the one setting with no config key: the LSP derives it from the editor's
 `insertSpaces`, and the CLI keeps the `formatter.DefaultOptions()` value (tabs). A workspace
-`indentWidth` outranks the editor's `tabSize`.
+`indentWidth` outranks the editor's `tabSize`, which is used when the config states none
+(`IndentWidthSet`; the resolved width is 4 either way, so it cannot say).
 
 The `-w` write path (`writeFileInPlace`) writes a sibling temp file, fsyncs, restores the
 replaced file's permission bits, re-checks that the file on disk still matches what was read,

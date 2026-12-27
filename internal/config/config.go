@@ -41,6 +41,9 @@ type CodeMap struct {
 	HideUtility bool `json:"hideUtility,omitempty"`
 }
 
+// Set reports whether the block sets anything.
+func (c *CodeMap) Set() bool { return len(c.Entry)+len(c.Utility) > 0 || c.HideUtility }
+
 // JSON is the on-disk shape of .clif.json.
 type JSON struct {
 	// CallerInferenceLimits optionally bounds batch caller-based argument inference.
@@ -990,6 +993,9 @@ type ResolvedFormatting struct {
 	ParamBreakThreshold    int
 	AttrBreakThreshold     int
 	IndentWidth            int
+	// IndentWidthSet says the config states indentWidth, which then outranks
+	// the editor's tabSize.
+	IndentWidthSet bool
 }
 
 // Resolve takes a parsed JSON config and its directory, returning a fully resolved config.
@@ -1029,7 +1035,7 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 		r.Routes = fr
 	}
 
-	if len(cfg.CodeMap.Entry)+len(cfg.CodeMap.Utility) > 0 || cfg.CodeMap.HideUtility {
+	if cfg.CodeMap.Set() {
 		r.CodeMap = cfg.CodeMap
 	}
 
@@ -1127,6 +1133,7 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 			ParamBreakThreshold:    IntDefault(f.ParamBreakThreshold, 0),
 			AttrBreakThreshold:     IntDefault(f.AttrBreakThreshold, 4),
 			IndentWidth:            IntDefault(f.IndentWidth, 4),
+			IndentWidthSet:         IntDefault(f.IndentWidth, 0) > 0,
 		}
 	}
 
@@ -1188,6 +1195,7 @@ func resolveIndexGlobs(globs, folders []string) []string {
 	out := make([]string, 0, len(globs))
 
 	for _, g := range globs {
+		g = strings.TrimPrefix(strings.ReplaceAll(g, "\\", "/"), "./")
 		first, rest, hasRest := strings.Cut(g, "/")
 
 		folder, ok := byName[first]
@@ -1326,7 +1334,7 @@ func Merge(base, over *JSON) *JSON {
 	// Taken whole for the same reason: the globs are a description of one
 	// codebase, and interleaving two projects' lists describes neither.
 	out.CodeMap = base.CodeMap
-	if len(over.CodeMap.Entry)+len(over.CodeMap.Utility) > 0 || over.CodeMap.HideUtility {
+	if over.CodeMap.Set() {
 		out.CodeMap = over.CodeMap
 	}
 

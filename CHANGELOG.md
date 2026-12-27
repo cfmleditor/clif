@@ -16,6 +16,14 @@
 
 ### Fixed
 
+- **A project setting that does nothing says so.** The warnings about unknown keys in `.clif.json` now cover values too:
+  - a folder in `mappings`, `beanPaths`, `workspacePaths` or `customTagPaths` that is not there, and a `workspaceIndexGlobs` pattern that starts with no workspace folder's name (with none left, the editor indexed everything)
+  - a `componentResolvers`, `propertyResolvers` or `routes` rule missing a part it needs, using a `$2` its `match` does not capture, or holding a regular expression or `${…}` that cannot be read
+  - unknown words in `knownIssues`, unknown `frameworks` names (from every command, not only `unresolved`), and `formatting` numbers that are out of range
+- **`clif check` fails when `check.checks` is empty,** where it checked nothing and passed.
+- **The editor's tab size is used when `indentWidth` is not set,** as documented. Formatting always used 4.
+- `${1}` works in `componentResolvers` and `propertyResolvers`, as it does in `routes`, and `${1:lower}` in `propertyResolvers`. They were left in the path as written.
+- `"codemap": {"hideUtility": true}` on its own works from the editor.
 - **The linter finds a mistake wherever CFML allows the code.** Several rules looked in script but not in tags, or the other way round:
   - `QUERYPARAM_REQ`, `SQL_SELECT_STAR`, `PATH_TRAVERSAL_FILE_OP` and `WEAK_CRYPTO_HASH` read `<cfset>`, `<cfif>`, `<cfreturn>`, tag attributes and `#…#` in text, where `<cfset q = queryExecute( "… = '#x#'" )>` passed unseen.
   - `QUERYPARAM_REQ` also reads `queryExecute( sql = "…" )` and a value joined with `&`.

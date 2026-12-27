@@ -13,6 +13,7 @@ package parser
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -406,6 +407,31 @@ func placeholderSpans(pattern string) [][2]int {
 		if j > i+1 {
 			out = append(out, [2]int{i, j})
 			i = j - 1
+		}
+	}
+
+	return out
+}
+
+// PlaceholdersIn are the numbers of the placeholders in pattern, `$1` or
+// `${1:lower}`, in order.
+func PlaceholdersIn(pattern string) []int {
+	var out []int
+
+	for i := range len(pattern) {
+		if pattern[i] != '$' {
+			continue
+		}
+
+		digits := strings.TrimPrefix(pattern[i+1:], "{")
+
+		end := 0
+		for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' {
+			end++
+		}
+
+		if n, err := strconv.Atoi(digits[:end]); err == nil {
+			out = append(out, n)
 		}
 	}
 

@@ -118,6 +118,11 @@ func TestCheckSelection(t *testing.T) {
 	if out, code := runClif(t, dir, "check", "--checks", "bogus", dir); code != exitCheckError || !strings.Contains(out, "no check named bogus") {
 		t.Errorf("an unknown check: exit %d, want %d naming it; output:\n%s", code, exitCheckError, out)
 	}
+
+	empty, _ := checkProject(t, `{"check": {"checks": []}}`, cleanPage)
+	if out, code := runClif(t, empty, "check", empty); code != exitCheckError || !strings.Contains(out, "nothing to check") {
+		t.Errorf("an empty checks list: exit %d, want %d; output:\n%s", code, exitCheckError, out)
+	}
 }
 
 // TestCheckThresholds: scan fails on a parse error unless maxFindings allows
