@@ -396,6 +396,12 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
 - **`$/setTrace` / `$/logTrace`** (`editor_trace.go`): the level from initialize's `trace` and
   `$/setTrace`; each handled message is reported with its server-side time, and the result or
   error at `verbose`. `TestTheServerTracesAtTheEditorsLevel`.
+- **File and folder renames** (`will_rename_files.go`, `workspace/willRenameFiles`): a folder is every
+  CFML file in it. A name is rewritten by as little of its end as says where the file went, so a
+  mapping's own name is kept; when the mapping's folder is what moved, the includes through it are left,
+  as the mapping is what has to change. A name with a `-` is written only inside quotes.
+- **Hierarchy items** name a bundled stub by `shownURI`, and come back through `shownFile`: a path under
+  `frameworkapi.Root` is on no disk.
 - **File operations** (`fileoperations.go`): didCreate/didDelete/didRenameFiles become watched-file
   events through `applyWatchedFileChanges` (same gate, same invalidation), a folder expanded to
   its CFML files (on disk when created, from the index when deleted). Advertised only when the

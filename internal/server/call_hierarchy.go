@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -67,11 +68,18 @@ func (s *Server) handlePrepareCallHierarchy(_ context.Context, rawParams []byte)
 		}
 
 		word := content[wStart:wEnd]
-		if qual := qualifierBeforeOffset(content, wStart); qual != "" {
+		called := strings.HasPrefix(strings.TrimLeft(content[wEnd:], " \t\r\n"), "(")
+
+		if call, found := s.callAt(docURI, content, wStart); called && call != nil {
+			// What the outgoing calls of the function around it list.
+			if def := s.resolveOutgoingCallee(call, found, docURI, cfpath.FromURI(string(docURI)), filepath.Dir(cfpath.FromURI(string(docURI)))); def != nil {
+				return []protocol.CallHierarchyItem{s.callHierarchyItemForFunc(def, nil)}, nil
+			}
+		} else if qual := qualifierBeforeOffset(content, wStart); qual != "" {
 			if def := s.resolveUserFunc(qual, word, docURI, params.Position.Line); def != nil {
 				return []protocol.CallHierarchyItem{s.callHierarchyItemForFunc(def, nil)}, nil
 			}
-		} else if def, inFile, total := s.index.LookupPreferred(word, docURI); def != nil && (inFile || total == 1) {
+		} else if def := s.index.FunctionInFile(docURI, word); called && def != nil {
 			return []protocol.CallHierarchyItem{s.callHierarchyItemForFunc(def, nil)}, nil
 		}
 	}
@@ -99,7 +107,7 @@ func (s *Server) handleCallHierarchyIncomingCalls(ctx context.Context, rawParams
 		return []protocol.CallHierarchyIncomingCall{}, nil
 	}
 
-	sourceFile := cfpath.FromURI(string(params.Item.URI))
+	sourceFile := s.shownFile(params.Item.URI)
 	also := map[string][]string{strings.ToLower(name): s.relatedSources(sourceFile, name)}
 	// Nothing below reads a document's cached parse (callHierarchyItemForFunc
 	// parses the text), so the editor may go on, and cancel, meanwhile.
@@ -205,11 +213,14 @@ func (s *Server) handleCallHierarchyOutgoingCalls(_ context.Context, rawParams [
 		return nil, err
 	}
 
-	docURI := params.Item.URI
-	file := cfpath.FromURI(string(docURI))
-
+	file := s.shownFile(params.Item.URI)
 	if file == "" {
 		return []protocol.CallHierarchyOutgoingCall{}, nil
+	}
+
+	docURI := params.Item.URI
+	if frameworkapi.IsStub(file) {
+		docURI = cfpath.ToURI(file)
 	}
 
 	defer s.lockDoc(docURI)()
@@ -321,6 +332,11 @@ func (s *Server) resolveOutgoingCallee(c *parser.CallSite, pr *parser.ParseResul
 		}
 	}
 
+	// `createObject( "java", "X" ).init()` is not this file's init.
+	if c.Component != "" {
+		return nil
+	}
+
 	if c.Variable != "" {
 		if def := s.resolveUserFunc(c.Variable, c.FuncName, docURI, c.Line); def != nil {
 			return def
@@ -393,7 +409,7 @@ func (s *Server) callHierarchyItemForFunc(def *parser.FunctionDef, pr *parser.Pa
 		Name:           def.Name,
 		Kind:           kind,
 		Detail:         detail,
-		URI:            def.URI,
+		URI:            s.shownURI(def.URI),
 		Range:          full,
 		SelectionRange: sel,
 	}

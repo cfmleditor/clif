@@ -62,6 +62,43 @@ func (s *Server) isMaterializedStubURI(u uri.URI) bool {
 	return strings.HasPrefix(filepath.Clean(p), root)
 }
 
+// shownURI is u as an editor can open it: a stub's as stubLocations names it,
+// any other as it is.
+func (s *Server) shownURI(u uri.URI) uri.URI {
+	if !frameworkapi.IsStubURI(string(u)) {
+		return u
+	}
+
+	rewrite := s.materializeStubURI
+	if s.stubContent {
+		rewrite = stubContentURI
+	}
+
+	if shown, ok := rewrite(u); ok {
+		return shown
+	}
+
+	return u
+}
+
+// shownFile is the file a URI shownURI gave stands for, as a hierarchy's item
+// comes back from the editor with it.
+func (s *Server) shownFile(u uri.URI) string {
+	if p, ok := frameworkapi.ContentPath(string(u)); ok {
+		return p
+	}
+
+	file := cfpath.FromURI(string(u))
+
+	if s.isMaterializedStubURI(u) {
+		if rel, ok := cfpath.Under(file, s.stubCacheRoot()); ok {
+			return filepath.Join(frameworkapi.Root, filepath.FromSlash(rel))
+		}
+	}
+
+	return file
+}
+
 // stubContentURI is the clif-stub URI of a stub's file URI.
 func stubContentURI(u uri.URI) (uri.URI, bool) {
 	c, ok := frameworkapi.ContentURI(cfpath.FromURI(string(u)))
