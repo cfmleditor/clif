@@ -302,7 +302,7 @@ func (s *Server) inlineCfinvoke(at *inlineAt) string {
 		def = s.getResolver().ResolveFunc(component, method, filepath.Dir(fileuri.Path(at.docURI)))
 	}
 
-	if def == nil {
+	if def == nil || !s.passedByChildTags(at, start, passed) {
 		return ""
 	}
 
@@ -326,6 +326,40 @@ func (s *Server) inlineCfinvoke(at *inlineAt) string {
 	}
 
 	return b.String()
+}
+
+// passedByChildTags adds to passed the arguments the <cfinvokeargument> tags
+// inside the cfinvoke at tagStart of the cursor's line pass. It is false for a
+// tag in a comment, which calls nothing.
+func (s *Server) passedByChildTags(at *inlineAt, tagStart int, passed map[string]string) bool {
+	line := parser.PositionToOffset(at.content, int(at.line), 0)
+	text := parser.BlankCFMLComments(at.content)
+
+	if text[line+tagStart] != '<' {
+		return false
+	}
+
+	body := text[line+len(at.prefix):]
+
+	end := lex.IndexFold(body, "</cfinvoke>")
+	if end < 0 {
+		return true
+	}
+
+	const child = "<cfinvokeargument"
+
+	for body = body[:end]; ; {
+		next := lex.IndexFold(body, "<cfinvoke")
+		// Another cfinvoke before the closing tag: that one's, not this one's.
+		if next < 0 || !lex.HasPrefixFold(body[next:], child) {
+			return true
+		}
+
+		body = body[next+len(child):]
+		if name := parser.TagAttributes(body[:max(0, strings.IndexByte(body, '>'))])["name"]; name != "" {
+			passed[strings.ToLower(name)] = ""
+		}
+	}
 }
 
 // methodBeforeCursor is the method a tag's attributes end with, as

@@ -6,6 +6,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
+	"go.lsp.dev/protocol"
 )
 
 // utf16Columns turns byte offsets of one text into LSP columns, which count
@@ -48,6 +49,13 @@ func (c *utf16Columns) lineLength(line int) uint32 {
 	c.lineLen[line] = n
 
 	return n
+}
+
+// position is byte offset off as a line and column.
+func (c *utf16Columns) position(off int) protocol.Position {
+	line := c.lines.LineOf(off)
+
+	return protocol.Position{Line: conv.Uint32(line), Character: conv.Uint32(c.column(line, off))}
 }
 
 // column is the column of byte offset off, which lies on line.

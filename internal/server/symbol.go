@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.lsp.dev/protocol"
@@ -60,6 +61,11 @@ func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, 
 	columns := newUTF16Columns(content, lines)
 	header, isComp := parser.ComponentOutline(content)
 
+	// A page may show a component's code, and is none.
+	if strings.EqualFold(filepath.Ext(cfpath.FromURI(string(docURI))), ".cfm") {
+		header, isComp = parser.ComponentHeader{}, false
+	}
+
 	ctorName := "init"
 	if header.InitMethod != "" {
 		ctorName = header.InitMethod
@@ -70,7 +76,7 @@ func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, 
 
 	for i := range pr.Funcs {
 		d := &pr.Funcs[i]
-		if d.Generated {
+		if d.Generated || strings.TrimSpace(d.Name) == "" {
 			continue
 		}
 
@@ -95,6 +101,10 @@ func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, 
 			SelectionRange: selRange,
 		})
 	}
+
+	exactSharedLines(pr, columns, methods, offsetRange(content, lines, header.Start, header.End), isComp)
+
+	methods = nestSymbols(methods)
 
 	if !isComp {
 		if extras := frameworkDocumentSymbols(docURI, pr, lines, frameworks); len(extras) > 0 {
@@ -160,6 +170,79 @@ func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, 
 	}
 
 	return roots
+}
+
+// exactSharedLines replaces the ranges of functions that share a line with
+// another, or with the component around them, by where each is written. A
+// range is otherwise whole lines, which no two functions on one line can have.
+func exactSharedLines(pr *parser.ParseResult, columns *utf16Columns, methods []protocol.DocumentSymbol, component protocol.Range, isComp bool) {
+	shared := false
+	lastLine := uint32(0)
+
+	for i := range methods {
+		r := &methods[i].Range
+		if i > 0 && r.Start.Line == lastLine || isComp && (r.Start.Line == component.Start.Line || r.End.Line == component.End.Line) {
+			shared = true
+		}
+
+		lastLine = max(lastLine, r.End.Line)
+	}
+
+	if !shared {
+		return
+	}
+
+	type key struct {
+		line int
+		name string
+	}
+
+	spans := map[key][]protocol.Range{}
+
+	written := pr.FunctionSpans()
+	for i := range written {
+		sp := &written[i]
+		k := key{sp.Line, strings.ToLower(sp.Name)}
+		spans[k] = append(spans[k], protocol.Range{Start: columns.position(sp.Start), End: columns.position(sp.End)})
+	}
+
+	for i := range methods {
+		m := &methods[i]
+
+		k := key{int(m.Range.Start.Line), strings.ToLower(m.Name)}
+
+		// Both lists are in the order written, so a span is looked at once.
+		for list := spans[k]; len(list) > 0; list = spans[k] {
+			spans[k] = list[1:]
+
+			if rangeContains(list[0], m.SelectionRange) {
+				m.Range = list[0]
+
+				break
+			}
+		}
+	}
+}
+
+// nestSymbols puts a function written inside another's body under it.
+func nestSymbols(flat []protocol.DocumentSymbol) []protocol.DocumentSymbol {
+	out := flat[:0:0]
+
+	for i := range flat {
+		if last := len(out) - 1; last >= 0 && out[last].Range != flat[i].Range && rangeContains(out[last].Range, flat[i].Range) {
+			out[last].Children = append(out[last].Children, flat[i])
+		} else {
+			out = append(out, flat[i])
+		}
+	}
+
+	for i := range out {
+		if len(out[i].Children) > 1 {
+			out[i].Children = nestSymbols(out[i].Children)
+		}
+	}
+
+	return out
 }
 
 func componentSymbolName(docURI uri.URI, isInterface bool) string {
@@ -373,6 +456,8 @@ func (s *Server) handleWorkspaceSymbol(_ context.Context, rawParams []byte) (any
 			symbols[i].Name = d.Name
 			symbols[i].Kind = protocol.SymbolKindFunction
 			symbols[i].Location = &locs[i]
+			symbols[i].ContainerName = strPtr(componentSymbolName(d.URI, false))
+			symbols[i].Data = protocol.LSPAny(strconv.FormatUint(uint64(d.Line), 10))
 		}
 
 		return symbols, nil
@@ -382,8 +467,9 @@ func (s *Server) handleWorkspaceSymbol(_ context.Context, rawParams []byte) (any
 
 	for _, d := range defs {
 		symbols = append(symbols, protocol.SymbolInformation{
-			Name: d.Name,
-			Kind: protocol.SymbolKindFunction,
+			Name:          d.Name,
+			Kind:          protocol.SymbolKindFunction,
+			ContainerName: strPtr(componentSymbolName(d.URI, false)),
 			Location: protocol.Location{
 				URI:   d.URI,
 				Range: funcDefRange(d),
@@ -415,13 +501,25 @@ func (s *Server) handleWorkspaceSymbolResolve(_ context.Context, rawParams []byt
 		return sym, nil
 	}
 
-	for _, d := range s.index.FunctionsForFile(docURI) {
-		if strings.EqualFold(d.Name, sym.Name) {
-			loc := funcDefLocation(d)
-			sym.Location = &loc
+	// A file may declare a name twice: the one asked for is the nearest to
+	// the line it was listed on, which an edit since may have moved.
+	line, _ := strconv.ParseInt(string(sym.Data), 10, 64)
 
-			return sym, nil
+	var found *parser.FunctionDef
+
+	away := func(d *parser.FunctionDef) int64 { return max(int64(d.Line)-line, line-int64(d.Line)) }
+
+	for _, d := range s.index.FunctionsForFile(docURI) {
+		if strings.EqualFold(d.Name, sym.Name) && (found == nil || away(d) < away(found)) {
+			found = d
 		}
+	}
+
+	if found != nil {
+		loc := funcDefLocation(found)
+		sym.Location = &loc
+
+		return sym, nil
 	}
 
 	sym.Location = &protocol.Location{URI: docURI}

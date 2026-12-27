@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,4 +104,37 @@ func TestWorkflowWorkspaceSymbolResolve(t *testing.T) {
 			t.Errorf("range = %+v, want %+v", symbols[0].Location.Range, wantRange)
 		}
 	})
+}
+
+// TestWorkspaceSymbolOpensTheOneListed: a file may declare a name twice, and
+// each entry names the component it is in.
+func TestWorkspaceSymbolOpensTheOneListed(t *testing.T) {
+	root := t.TempDir()
+	client := startWorkflowWithCapabilities(t, root, map[string]any{
+		"workspace": map[string]any{"symbol": map[string]any{"resolveSupport": map[string]any{"properties": []string{"location.range"}}}},
+	})
+
+	client.open(filepath.Join(root, "Two.cfc"), "component {\n\tfunction render() {}\n}\ncomponent name=\"Inner\" {\n\tfunction render() {}\n}\n")
+
+	var symbols []protocol.WorkspaceSymbol
+	client.call(protocol.MethodWorkspaceSymbol, protocol.WorkspaceSymbolParams{Query: "render"}, &symbols)
+
+	var lines []uint32
+
+	for _, sym := range symbols {
+		if sym.ContainerName == nil || *sym.ContainerName != "Two" {
+			t.Errorf("container = %v, want Two", sym.ContainerName)
+		}
+
+		var resolved protocol.WorkspaceSymbol
+		client.call(protocol.MethodWorkspaceSymbolResolve, sym, &resolved)
+
+		if loc, ok := resolved.Location.(*protocol.Location); ok {
+			lines = append(lines, loc.Range.Start.Line)
+		}
+	}
+
+	if !slices.Equal(lines, []uint32{1, 4}) {
+		t.Errorf("the two open on lines %v, want 1 and 4", lines)
+	}
 }

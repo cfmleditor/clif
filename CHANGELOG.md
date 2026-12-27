@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- **The outline and symbol search.**
+  - a blank route or setting name (`route( "" )`) made VS Code refuse the whole outline; it is now shown as `/`
+  - a function inside another, or inside a `describe()` block, is listed under it, and functions on one line each have their own range
+  - ColdBox's `addRoute()` and `settings[ "name" ]` are listed; a `.cfm` page that shows a component's code is no longer read as one
+  - symbol search names the component each function is in, and opens the right one when a file declares the name twice
+- **Suggested `cfinvoke` arguments leave out those a `<cfinvokeargument>` passes,** and none are offered in a comment.
 - **`Application.cfc` is read in the forms projects write it.**
   - FW/1's bean folders are read from `variables.framework = { diLocations = … }`, an array, or `new framework.one( { … } )`; clif looked in `model` and `controllers` instead
   - mappings set by `structAppend`, `structInsert`, `this.mappings.append()`, `this["mappings"]`, a computed key or Lucee's `{ physical: … }`, and custom tag paths appended to an array
