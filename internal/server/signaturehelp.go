@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/protocol"
 )
 
@@ -39,8 +42,20 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		return nil, nil
 	}
 
+	component, isNew := constructed(content, &call)
+	if isNew {
+		if def := s.getResolver().ResolveFunc(component, "init", filepath.Dir(cfpath.FromURI(string(docURI)))); def != nil {
+			return userSignatureHelp(def, &call), nil
+		}
+	}
+
 	if def := s.calledAround(docURI, content, &call, line); def != nil {
 		return userSignatureHelp(def, &call), nil
+	}
+
+	// `new Env( e )` is no call of a function named env.
+	if isNew {
+		return nil, nil
 	}
 
 	// A variable that holds a function, not one of its name elsewhere.
@@ -93,6 +108,30 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 	}
 
 	return userSignatureHelp(def, &call), nil
+}
+
+// constructed is the component whose constructor call is, `new models.User( … )`,
+// and whether it is one.
+func constructed(content string, call *parser.SignatureCall) (component string, ok bool) {
+	start, component := call.NameStart, call.Name
+
+	if call.Qualifier != "" {
+		component = call.Qualifier + "." + call.Name
+		start -= len(call.Qualifier) + 1
+
+		if start < 0 || !strings.HasPrefix(content[start:], component) {
+			return "", false
+		}
+	}
+
+	before := strings.TrimRight(content[:start], " \t\r\n")
+	word := len(before) - len("new")
+
+	if len(before) == start || word < 0 || !strings.EqualFold(before[word:], "new") {
+		return "", false
+	}
+
+	return component, word == 0 || before[word-1] != '.' && !lex.IsIdent(before[word-1])
 }
 
 func userSignatureHelp(def *parser.FunctionDef, call *parser.SignatureCall) *protocol.SignatureHelp {

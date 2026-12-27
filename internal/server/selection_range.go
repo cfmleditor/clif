@@ -41,7 +41,7 @@ func (s *Server) handleSelectionRange(_ context.Context, rawParams []byte) (any,
 
 	lines := parser.NewLineTable(content)
 	columns := newUTF16Columns(content, lines)
-	docSpans := collectSelectionSpans(content)
+	docSpans := collectSelectionSpans(regionsOf(s.parseResultOf(docURI), content))
 
 	out := make([]protocol.SelectionRange, len(params.Positions))
 	for i, pos := range params.Positions {
@@ -239,10 +239,10 @@ func wordSpanAt(content string, off int) (start, end int, ok bool) {
 	return start, end, end > start
 }
 
-func collectSelectionSpans(content string) []byteSpan {
+func collectSelectionSpans(regions []parser.Region) []byteSpan {
 	var spans []byteSpan
 
-	for _, r := range parser.ClassifyRegions(content) {
+	for _, r := range regions {
 		switch r.Kind {
 		case parser.RegionScript:
 			spans = appendScriptSelectionSpans(spans, r.Text, r.Offset)
@@ -328,175 +328,80 @@ func matchingOpenKind(closeKind parser.TokenKind) parser.TokenKind {
 }
 
 func appendTagSelectionSpans(spans []byteSpan, text string, baseOffset int) []byteSpan {
-	type openTag struct {
-		name      string
-		openStart int
-		openEnd   int
-	}
-
-	var stack []openTag
+	var stack []pageTag
 
 	openCount := make(map[string]int)
 
 	spans = appendInterpolationSpans(spans, text, baseOffset)
 
-	for i := 0; i < len(text); {
-		lt := strings.IndexByte(text[i:], '<')
-		if lt < 0 {
-			break
-		}
-
-		tagStart := i + lt
-		if strings.HasPrefix(text[tagStart:], "<!---") {
-			if end := strings.Index(text[tagStart+5:], "--->"); end >= 0 {
-				closeEnd := tagStart + 5 + end + 4
-				spans = append(spans, byteSpan{start: baseOffset + tagStart, end: baseOffset + closeEnd})
-				i = closeEnd
-
-				continue
-			}
-
-			break
-		}
-
-		if strings.HasPrefix(text[tagStart:], "<!--") {
-			if end := strings.Index(text[tagStart+4:], "-->"); end >= 0 {
-				closeEnd := tagStart + 4 + end + 3
-				spans = append(spans, byteSpan{start: baseOffset + tagStart, end: baseOffset + closeEnd})
-				i = closeEnd
-
-				continue
-			}
-
-			break
-		}
-
-		tagEnd := findExprTagClose(text, tagStart+1)
-		if tagEnd < 0 {
-			break
-		}
-
-		raw := text[tagStart+1 : tagEnd]
-		trimmed := strings.TrimSpace(raw)
-
-		if trimmed == "" {
-			i = tagEnd + 1
-
-			continue
-		}
-
-		fullStart := baseOffset + tagStart
-		fullEnd := baseOffset + tagEnd + 1
-		spans = append(spans, byteSpan{start: fullStart, end: fullEnd})
-
-		if trimmed[0] == '/' {
-			name := strings.ToLower(tagIdent(trimmed[1:]))
-			if name != "" && openCount[name] > 0 {
-				for idx, op := range slices.Backward(stack) {
-					openCount[op.name]--
-					if op.name == name {
-						spans = append(spans, byteSpan{start: op.openStart, end: fullEnd})
-
-						if fullStart > op.openEnd {
-							spans = append(spans, byteSpan{start: op.openEnd, end: fullStart})
-						}
-
-						stack = stack[:idx]
-
-						break
-					}
-				}
-			}
-		} else if trimmed[0] != '!' && !strings.HasSuffix(trimmed, "/") {
-			name := strings.ToLower(tagIdent(trimmed))
-			if name != "" && !isVoidSelectionTag(name) {
-				stack = append(stack, openTag{name: name, openStart: fullStart, openEnd: fullEnd})
-				openCount[name]++
-			}
-		}
-
-		i = tagEnd + 1
+	add := func(start, end int) {
+		spans = append(spans, byteSpan{start: baseOffset + start, end: baseOffset + end})
 	}
+
+	walkPageTags(text, add, func(t *pageTag) bool {
+		add(t.start, t.end)
+
+		if !t.closing {
+			if !t.selfClosed && !isVoidSelectionTag(t.name) {
+				stack = append(stack, *t)
+				openCount[t.name]++
+			}
+
+			return true
+		}
+
+		if openCount[t.name] == 0 {
+			return true
+		}
+
+		for idx := len(stack) - 1; idx >= 0; idx-- {
+			op := &stack[idx]
+			openCount[op.name]--
+
+			if op.name == t.name {
+				add(op.start, t.end)
+
+				if t.start > op.end {
+					add(op.end, t.start)
+				}
+
+				stack = stack[:idx]
+
+				break
+			}
+		}
+
+		return true
+	})
 
 	return spans
 }
 
+// appendInterpolationSpans adds each `#expr#` of text, with its hashes and
+// without them.
 func appendInterpolationSpans(spans []byteSpan, text string, baseOffset int) []byteSpan {
 	for i := 0; i < len(text); i++ {
-		if text[i] != '#' {
+		next := strings.IndexByte(text[i:], '#')
+		if next < 0 {
+			break
+		}
+
+		i += next
+
+		end, ok := parser.WholeHashExpr(text, i)
+		if !ok {
 			continue
 		}
 
-		if i+1 < len(text) && text[i+1] == '#' {
-			i++
-
-			continue
+		if end > i+1 {
+			start, stop := baseOffset+i, baseOffset+end+1
+			spans = append(spans, byteSpan{start: start, end: stop}, byteSpan{start: start + 1, end: stop - 1})
 		}
 
-		// Find matching closing `#` on the same line, respecting quoted strings.
-		var quote byte
-
-		closeIdx := -1
-
-		for j := i + 1; j < len(text); j++ {
-			c := text[j]
-			if c == '\n' || c == '\r' {
-				break
-			}
-
-			if quote != 0 {
-				if c == quote {
-					if j+1 < len(text) && text[j+1] == quote {
-						j++
-
-						continue
-					}
-
-					quote = 0
-				}
-
-				continue
-			}
-
-			switch c {
-			case '"', '\'':
-				quote = c
-			case '#':
-				closeIdx = j
-			}
-
-			if closeIdx >= 0 {
-				break
-			}
-		}
-
-		if closeIdx > i+1 {
-			s := baseOffset + i
-			e := baseOffset + closeIdx + 1
-			spans = append(spans, byteSpan{start: s, end: e}, byteSpan{start: s + 1, end: e - 1})
-			i = closeIdx
-		}
+		i = end
 	}
 
 	return spans
-}
-
-func tagIdent(s string) string {
-	s = strings.TrimLeft(s, " \t\r\n")
-	end := 0
-
-	for end < len(s) {
-		c := s[end]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ':' {
-			end++
-
-			continue
-		}
-
-		break
-	}
-
-	return s[:end]
 }
 
 func isVoidSelectionTag(name string) bool {

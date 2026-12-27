@@ -112,7 +112,8 @@ func (s *Server) handleDocumentLinkResolve(_ context.Context, rawParams []byte) 
 		return link, nil
 	}
 
-	filePath := data["path"]
+	// The page of href="list.cfm?page=2".
+	filePath, _, _ := strings.Cut(data["path"], "?")
 	docURI := data["uri"]
 
 	if filePath == "" || docURI == "" {
@@ -128,13 +129,21 @@ func (s *Server) handleDocumentLinkResolve(_ context.Context, rawParams []byte) 
 	return link, nil
 }
 
+// isFile reports whether path is there and is not a directory: href="./" names
+// a page, and an editor cannot open the folder.
+func (s *Server) isFile(path string) bool {
+	info, err := s.FS.Stat(path)
+
+	return err == nil && !info.IsDir()
+}
+
 // resolveTemplatePath shares the search order for navigation and document links.
 func (s *Server) resolveTemplatePath(filePath string, docURI uri.URI) string {
 	baseDir := filepath.Dir(cfpath.FromURI(string(docURI)))
 
 	// Try relative to current file
 	candidate := filepath.Join(baseDir, filePath)
-	if _, err := s.FS.Stat(candidate); err == nil {
+	if s.isFile(candidate) {
 		return candidate
 	}
 
@@ -142,7 +151,7 @@ func (s *Server) resolveTemplatePath(filePath string, docURI uri.URI) string {
 	resolver := s.getResolver()
 	if appDir := resolver.FindApplicationRoot(baseDir); appDir != "" {
 		candidate = filepath.Join(appDir, filePath)
-		if _, err := s.FS.Stat(candidate); err == nil {
+		if s.isFile(candidate) {
 			return candidate
 		}
 	}
@@ -155,7 +164,7 @@ func (s *Server) resolveTemplatePath(filePath string, docURI uri.URI) string {
 			for key, dir := range mappings {
 				if strings.EqualFold(seg, key) {
 					candidate = filepath.Join(dir, rest)
-					if _, err := s.FS.Stat(candidate); err == nil {
+					if s.isFile(candidate) {
 						return candidate
 					}
 				}
@@ -167,7 +176,7 @@ func (s *Server) resolveTemplatePath(filePath string, docURI uri.URI) string {
 	roots := s.searchRoots()
 	for _, root := range roots {
 		candidate = filepath.Join(root, filePath)
-		if _, err := s.FS.Stat(candidate); err == nil {
+		if s.isFile(candidate) {
 			return candidate
 		}
 	}
@@ -175,7 +184,7 @@ func (s *Server) resolveTemplatePath(filePath string, docURI uri.URI) string {
 	// Last, a workspace folder named by the first segment, which is the
 	// mapping a folder implies (resolve's inFolderNamed).
 	for _, candidate := range cfpath.InFolderNamed(roots, filePath) {
-		if _, err := s.FS.Stat(candidate); err == nil {
+		if s.isFile(candidate) {
 			return candidate
 		}
 	}
