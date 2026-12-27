@@ -3,6 +3,7 @@ package cfdebug
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -38,9 +39,12 @@ type watch struct {
 	expr   string
 	// last is the value as shown the last time it was read, and has says it
 	// existed.
-	last   string
-	hitSrc string
-	reqs   []int32
+	last string
+	// lastObj is the struct, array or object it held: one put in place of
+	// another can look the same ("struct [3 keys]").
+	lastObj jdwp.ObjectID
+	hitSrc  string
+	reqs    []int32
 	// varObj is the key's coldfusion.runtime.Variable, once it exists and the
 	// container has one to give (a scope).
 	varObj jdwp.ObjectID
@@ -162,32 +166,17 @@ func (s *Session) SetWatch(t ThreadID, frame int, expr string, o BreakpointOptio
 
 // newWatch finds the container and key a path names and reads the value now.
 func (s *Session) newWatch(th jdwp.ThreadID, frame int, e *expr, o BreakpointOptions) (*watch, error) {
-	parts := e.parts
-	if len(parts) == 1 && !IsScope(parts[0].seg.name) {
-		parts = append([]pathPart{{seg: segment{name: "VARIABLES"}}}, parts...)
-	}
-
-	if len(parts) < 2 {
+	if len(e.parts) == 1 && IsScope(e.parts[0].seg.name) {
 		return nil, errors.New("watch a variable inside the scope, such as variables.total, not the whole scope")
 	}
 
-	ev := s.evaluator(th, frame)
-
-	parent, err := ev.path(&expr{kind: exPath, parts: parts[:len(parts)-1]})
+	parent, seg, err := s.evaluator(th, frame).container(e)
 	if err != nil {
 		return nil, err
 	}
 
 	if parent.IsNull() || !parent.IsObject() || parent.Tag == jdwp.TagString {
 		return nil, errors.New("a data breakpoint watches a key of a struct or an element of an array")
-	}
-
-	seg := parts[len(parts)-1].seg
-
-	if dyn := parts[len(parts)-1].dyn; dyn != nil {
-		if seg, err = ev.dynamicSegment(dyn); err != nil {
-			return nil, err
-		}
 	}
 
 	w := &watch{parent: parent.Obj, seg: seg}
@@ -201,7 +190,7 @@ func (s *Session) newWatch(th jdwp.ThreadID, frame int, e *expr, o BreakpointOpt
 	}
 
 	w.hitSrc = o.HitCondition
-	w.last, w.has = s.readWatched(th, w)
+	w.last, w.lastObj, w.has = s.readWatched(th, w)
 
 	return w, nil
 }
@@ -221,23 +210,26 @@ func (ev *evaluator) dynamicSegment(dyn *expr) (segment, error) {
 		return segment{}, err
 	}
 
-	if k.kind == cfNum {
-		return segment{index: floatToInt(k.n), isIndex: true}, nil
+	if k.kind == cfNum && k.n == math.Trunc(k.n) && math.Abs(k.n) < 1e9 {
+		return segment{index: int(k.n), isIndex: true}, nil
 	}
 
 	return segment{name: ev.text(k), quoted: true}, nil
 }
 
 // readWatched reads the watched key from its container, as it would be
-// shown, and whether it exists. It reads the container itself, never a path,
+// shown, the object it is when that is one that can be expanded, and whether
+// it exists. It reads the container itself, never a path,
 // so which frame the thread stopped in does not matter.
-func (s *Session) readWatched(th jdwp.ThreadID, w *watch) (string, bool) {
+func (s *Session) readWatched(th jdwp.ThreadID, w *watch) (string, jdwp.ObjectID, bool) {
 	v, err := s.member(th, jdwp.ObjectValue(jdwp.TagObject, w.parent), w.seg)
 	if err != nil {
-		return "", false
+		return "", 0, false
 	}
 
-	return s.describe(th, "", v).Value, true
+	d := s.describe(th, "", v)
+
+	return d.Value, jdwp.ObjectID(d.Ref), true
 }
 
 // installWatch pins the container and puts the entry breakpoints on it.
@@ -503,26 +495,37 @@ func (s *Session) watchStep(es *jdwp.EventSet, h *hit) (*watch, string) {
 }
 
 // watchChanged re-reads every watch and returns the first whose value changed
-// and whose condition holds, with what it saw. It also records the new values,
-// so a later change is reported against them. The caller holds mu.
+// and whose condition holds, with what it saw, and what any other that changed
+// with it saw. Every watch is read each time and its new value recorded: one
+// left for later would be reported at a line that did not change it. The
+// caller holds mu.
 func (s *Session) watchChanged(th jdwp.ThreadID) (*watch, string) {
+	var (
+		first   *watch
+		details []string
+	)
+
 	for _, w := range s.watches {
 		s.watchVariable(th, w)
 
-		cur, has := s.readWatched(th, w)
-		if has == w.has && cur == w.last {
+		cur, obj, has := s.readWatched(th, w)
+		if has == w.has && cur == w.last && obj == w.lastObj {
 			continue
 		}
 
 		was, hadValue := w.last, w.has
-		w.last, w.has = cur, has
+		w.last, w.lastObj, w.has = cur, obj, has
 
 		if s.watchTriggers(th, w) {
-			return w, describeChange(w.expr, was, hadValue, cur, has)
+			if first == nil {
+				first = w
+			}
+
+			details = append(details, describeChange(w.expr, was, hadValue, cur, has))
 		}
 	}
 
-	return nil, ""
+	return first, strings.Join(details, "; ")
 }
 
 // watchTriggers applies a watch's condition and hit condition to a change.
@@ -544,6 +547,8 @@ func describeChange(expr, was string, hadValue bool, cur string, has bool) strin
 		return fmt.Sprintf("%s was set to %s", expr, cur)
 	case !has:
 		return fmt.Sprintf("%s was removed (it was %s)", expr, was)
+	case was == cur:
+		return fmt.Sprintf("%s was replaced by another %s", expr, cur)
 	}
 
 	return fmt.Sprintf("%s changed from %s to %s", expr, was, cur)

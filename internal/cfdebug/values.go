@@ -167,7 +167,7 @@ func (s *Session) describe(th jdwp.ObjectID, name string, v jdwp.Value) Variable
 		return out
 	case v.Tag == jdwp.TagString:
 		text, err := s.conn.StringValue(v.Obj)
-		out.Type, out.Value = "string", strconv.Quote(text)
+		out.Type, out.Value = "string", QuoteCFML(text)
 
 		if err != nil {
 			out.Value = "<" + err.Error() + ">"
@@ -597,6 +597,12 @@ func (s *Session) literalValue(th jdwp.ThreadID, text string) (jdwp.Value, error
 	}
 
 	return s.newString(th, text)
+}
+
+// QuoteCFML writes text as a CFML string literal: a quote inside it is doubled
+// and nothing else changes, so what is shown can be edited and set again.
+func QuoteCFML(text string) string {
+	return `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
 }
 
 // unquoteCFML strips the quotes of a CFML string literal and un-doubles a

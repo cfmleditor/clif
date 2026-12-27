@@ -183,9 +183,9 @@ running):
 
 - **`initialized` follows `attach`**, not `initialize`: breakpoints can only be set once
   the class scan is done, and the scan is part of attaching.
-- **Breakpoints** are replaced per file, as `setBreakpoints` demands (the file's earlier
-  ids are deleted first). The editor's local path is mapped to the server's through
-  `pathMappings`, else made relative to a `sourceRoots` entry, else sent whole. A template
+- **Breakpoints** are replaced per file, as `setBreakpoints` demands, but one asked for again with the
+  same line and options is kept (`keepBreakpoints`), with the hits it has counted. The editor's local path is mapped to the server's through
+  `pathMappings` (the most specific that matches, `SpecificFirst`), else made relative to a `sourceRoots` entry, else sent whole. A template
   the server has not compiled yet comes back `verified: false`, and a `breakpoint` event
   flips it when it resolves. Conditions, hit conditions and log messages are the same as the REPL's (see
   "Expressions, hit counts and logpoints" below); `setFunctionBreakpoints` and `setDataBreakpoints`
@@ -194,7 +194,8 @@ running):
   `throwable` (every `Throwable`, noisy) and `class`, whose condition is a Java class.
 - **Scopes** are the CF scopes (`variables`, `local`, `url`, ...), each read when expanded.
   A scope the frame lacks comes back empty. Variable ids (`variablesReference`, `frameId`)
-  die when their thread resumes, as the session's `Ref`s do; a stale one is an error.
+  die when their thread resumes, as the session's `Ref`s do; a stale one is an error. They are dropped
+  *before* the thread is told to run: it can stop again before `Step` returns.
   `evaluate` and `setVariable` take the same paths as the REPL's `print` and `set`.
 - **Threads:** the stopped threads and the busy pool workers (request, scheduler and
   executor threads, `isWorker`) are listed, not the hundreds a server holds, unless
@@ -301,6 +302,13 @@ is not an expression but was one before (`name eq Ada Lovelace`) is still read a
   instance: a `variables` watch stops firing when its request ends, but keeps that scope pinned in the
   server until `unwatch` or detach (so at most 16 are held), and a `session` or `application` one lasts as
   long as the server keeps that struct. A key that does not exist yet stops when it is set. Adobe only.
+- **A step that lands on a breakpoint** gets both events in one set, in either order. `handleStop` lets the
+  breakpoint count its hit and write its message, and stops there even when the step itself would go on
+  (`breakpointStops`).
+- **An unscoped name** is set, and watched, where assigning to it would put it: the function's `local` or
+  `arguments` scope when that has it, else `variables` (`evaluator.container`; `unscoped` for Lucee).
+- **A string is shown as a CFML literal** (`QuoteCFML`: a quote doubled, a backslash as it is), so what is
+  shown can be edited and set again. The prompt escapes other control characters as it prints.
 - **`set`** reads its value as a CFML literal: `5` becomes a `Double` (what ColdFusion stores a number as; only a number that prints back as typed, so
   `007`, `+5` and `1e5` stay strings),
   `true` a `Boolean`, `"5"` (quoted) or bare text a `String`. It used to store a string for everything.

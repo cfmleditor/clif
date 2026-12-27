@@ -134,8 +134,7 @@ func (s *Session) SetValue(t cfdebug.ThreadID, frame int, expr, value string) er
 
 		segs = segs[1:]
 	default:
-		// An unscoped name is set in VARIABLES, as CFML does.
-		if cont, err = s.Scope(t, frame, "variables"); err != nil {
+		if cont, err = s.unscoped(t, frame, segs[0]); err != nil {
 			return err
 		}
 	}
@@ -157,6 +156,23 @@ func (s *Session) SetValue(t cfdebug.ThreadID, frame int, expr, value string) er
 	return s.call(context.Background(), "setVariable", map[string]any{
 		"variablesReference": cont.Ref, "name": segs[len(segs)-1], "value": cfmlLiteral(value),
 	}, nil)
+}
+
+// unscoped finds the scope an unscoped name is set in: the function's local or
+// arguments scope when that has it, as in CFML, else VARIABLES.
+func (s *Session) unscoped(t cfdebug.ThreadID, frame int, name string) (cfdebug.Variable, error) {
+	for _, scope := range []string{"local", "arguments"} {
+		sc, err := s.Scope(t, frame, scope)
+		if err != nil || sc.Ref == 0 {
+			continue
+		}
+
+		if kids, err := s.Children(t, sc.Ref, 0); err == nil && findChild(kids, name) != nil {
+			return sc, nil
+		}
+	}
+
+	return s.Scope(t, frame, "variables")
 }
 
 // cfmlLiteral makes a typed value something Lucee's debugger can assign: it
@@ -191,7 +207,8 @@ func findChild(kids []cfdebug.Variable, name string) *cfdebug.Variable {
 	return nil
 }
 
-// splitPath splits `a.b[1].c` into a, b, [1], c.
+// splitPath splits `a.b[1].c` into a, b, [1], c, and `form["first-name"]` into
+// form, first-name.
 func splitPath(expr string) []string {
 	var segs []string
 
@@ -204,21 +221,71 @@ func splitPath(expr string) []string {
 		}
 	}
 
-	for _, r := range strings.TrimSpace(expr) {
-		switch r {
+	expr = strings.TrimSpace(expr)
+
+	for i := 0; i < len(expr); i++ {
+		if key, end, ok := quotedKey(expr, i); ok {
+			flush()
+
+			segs, i = append(segs, key), end
+
+			continue
+		}
+
+		switch c := expr[i]; c {
 		case '.':
 			flush()
 		case '[':
 			flush()
-			cur.WriteRune(r)
+			cur.WriteByte(c)
 		default:
-			cur.WriteRune(r)
+			cur.WriteByte(c)
 		}
 	}
 
 	flush()
 
 	return segs
+}
+
+// quotedKey reads a ["key"] that starts at i: the key, with a doubled quote as
+// one, and where its ] is.
+func quotedKey(expr string, i int) (key string, end int, ok bool) {
+	if expr[i] != '[' {
+		return "", 0, false
+	}
+
+	rest := strings.TrimLeft(expr[i+1:], " \t")
+	if rest == "" || rest[0] != '"' && rest[0] != '\'' {
+		return "", 0, false
+	}
+
+	var b strings.Builder
+
+	for j := 1; j < len(rest); j++ {
+		if rest[j] != rest[0] {
+			b.WriteByte(rest[j])
+
+			continue
+		}
+
+		if j+1 < len(rest) && rest[j+1] == rest[0] {
+			b.WriteByte(rest[0])
+
+			j++
+
+			continue
+		}
+
+		after := strings.TrimLeft(rest[j+1:], " \t")
+		if !strings.HasPrefix(after, "]") {
+			return "", 0, false
+		}
+
+		return b.String(), len(expr) - len(after), true
+	}
+
+	return "", 0, false
 }
 
 const (

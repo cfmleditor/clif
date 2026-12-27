@@ -74,9 +74,9 @@ type Server struct {
 	// remote-to-local mapping for breakpoints, from the attach arguments.
 	maps     []cfdebug.PathMap
 	roots    []string
-	bpFiles  map[string][]int // DAP source path -> breakpoint ids
-	fnBPs    []int            // the function breakpoints
-	watchIDs map[string]int   // the data breakpoints, by dataId and options
+	bpFiles  map[string][]setBP // DAP source path -> its breakpoints
+	fnBPs    []int              // the function breakpoints
+	watchIDs map[string]int     // the data breakpoints, by dataId and options
 	seq      int
 	next     int
 	mu       sync.Mutex // guards seq, handles, frameHandles, next, bpFiles, dbg
@@ -106,6 +106,7 @@ type handle struct {
 	path   string // evaluate/set path of the container
 	thread cfdebug.ThreadID
 	ref    uint64 // hObject
+	size   int    // hObject: how many it holds, -1 when unknown
 	frame  int
 	kind   handleKind
 }
@@ -122,7 +123,7 @@ func New(out io.Writer) *Server {
 		out:          out,
 		handles:      map[int]*handle{},
 		frameHandles: map[frameKey]int{},
-		bpFiles:      map[string][]int{},
+		bpFiles:      map[string][]setBP{},
 		next:         1,
 		trace:        newTracer(),
 	}
@@ -553,7 +554,7 @@ func (s *Server) toRemote(p string) string {
 	slash := path.Clean(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
 	pSegs := splitCleanSegs(slash)
 
-	for _, m := range maps {
+	for _, m := range cfdebug.SpecificFirst(maps, func(m cfdebug.PathMap) string { return m.Local }) {
 		localClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(m.Local), "\\", "/"))
 		if localClean == "." || localClean == "" {
 			continue
@@ -661,10 +662,6 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 	delete(s.bpFiles, key)
 	s.mu.Unlock()
 
-	for _, id := range old {
-		d.DeleteBreakpoint(id)
-	}
-
 	var wants []want
 	for _, b := range a.Breakpoints {
 		wants = append(wants, want{line: b.Line, opts: cfdebug.BreakpointOptions{Condition: b.Condition, HitCondition: b.HitCondition, LogMessage: b.LogMessage}})
@@ -676,12 +673,36 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 		}
 	}
 
+	// The request names every breakpoint of the file, so adding one sends the
+	// others again. Those stay as they are: set afresh they would lose the hits
+	// they have counted.
+	kept, gone := keepBreakpoints(old, wants)
+	for _, b := range gone {
+		d.DeleteBreakpoint(b.id)
+	}
+
+	infos := map[int]cfdebug.BreakpointInfo{}
+
+	if len(kept) > 0 {
+		bps := d.Breakpoints()
+		for i := range bps {
+			infos[bps[i].ID] = bps[i]
+		}
+	}
+
 	remote := s.toRemote(file)
 	out := make([]bpJSON, 0, len(wants))
 
-	var ids []int
+	var set []setBP
 
-	for _, w := range wants {
+	for i, w := range wants {
+		if bi, ok := infos[kept[i]]; ok {
+			set = append(set, setBP{want: w, id: bi.ID})
+			out = append(out, bpJSON{ID: bi.ID, Line: bi.ActualLine, Verify: len(bi.Sources) > 0, Message: pendingNote(&bi)})
+
+			continue
+		}
+
 		bi, err := d.SetBreakpointWith(remote, w.line, w.opts)
 		if err != nil {
 			out = append(out, bpJSON{Line: w.line, Message: err.Error()})
@@ -689,12 +710,12 @@ func (s *Server) setBreakpoints(d debugger, r *request) (any, error) {
 			continue
 		}
 
-		ids = append(ids, bi.ID)
+		set = append(set, setBP{want: w, id: bi.ID})
 		out = append(out, bpJSON{ID: bi.ID, Line: bi.ActualLine, Verify: len(bi.Sources) > 0, Message: pendingNote(&bi)})
 	}
 
 	s.mu.Lock()
-	s.bpFiles[key] = ids
+	s.bpFiles[key] = set
 	s.mu.Unlock()
 
 	return map[string]any{"breakpoints": out}, nil
@@ -758,4 +779,37 @@ func pendingNote(bi *cfdebug.BreakpointInfo) string {
 type want struct {
 	opts cfdebug.BreakpointOptions
 	line int
+}
+
+// setBP is a breakpoint as the editor asked for it, and its id.
+type setBP struct {
+	want
+	id int
+}
+
+// keepBreakpoints matches the breakpoints a file has with those wanted now:
+// kept maps a wanted one's index to the id of the same breakpoint already set,
+// and gone lists the ones no longer wanted.
+func keepBreakpoints(old []setBP, wants []want) (kept map[int]int, gone []setBP) {
+	kept = map[int]int{}
+
+	for _, b := range old {
+		same := -1
+
+		for i, w := range wants {
+			if _, taken := kept[i]; !taken && w == b.want {
+				same = i
+
+				break
+			}
+		}
+
+		if same < 0 {
+			gone = append(gone, b)
+		} else {
+			kept[same] = b.id
+		}
+	}
+
+	return kept, gone
 }

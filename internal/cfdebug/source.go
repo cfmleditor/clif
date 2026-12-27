@@ -38,7 +38,7 @@ func localPath(src string, maps []PathMap, roots []string) string {
 		return ""
 	}
 
-	for _, m := range maps {
+	for _, m := range SpecificFirst(maps, func(m PathMap) string { return m.Remote }) {
 		remClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(m.Remote), "\\", "/"))
 		if remClean == "." || remClean == "" {
 			continue
@@ -70,6 +70,20 @@ func localPath(src string, maps []PathMap, roots []string) string {
 	}
 
 	return ""
+}
+
+// SpecificFirst orders path maps so that, of two whose side matches a path, the
+// longer comes first: a folder mapped on its own inside a mapped root is found
+// by its own mapping, whichever was written first. Equals keep their order.
+func SpecificFirst(maps []PathMap, side func(PathMap) string) []PathMap {
+	depth := func(m PathMap) int {
+		return len(splitPathSegs(path.Clean(strings.ReplaceAll(strings.TrimSpace(side(m)), "\\", "/"))))
+	}
+
+	out := slices.Clone(maps)
+	slices.SortStableFunc(out, func(a, b PathMap) int { return depth(b) - depth(a) })
+
+	return out
 }
 
 func splitPathSegs(clean string) []string {

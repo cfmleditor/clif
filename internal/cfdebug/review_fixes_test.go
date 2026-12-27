@@ -81,7 +81,7 @@ func TestParseConditionValidatesSingleTokenPath(t *testing.T) {
 }
 
 func TestParseBracketHandlesQuotedSpecialChars(t *testing.T) {
-	segs, err := parsePath(`form["a]b\"c"]`)
+	segs, err := parsePath(`form["a]b""c"]`)
 	if err != nil {
 		t.Fatalf("parsePath failed: %v", err)
 	}

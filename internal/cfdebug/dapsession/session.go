@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -595,9 +596,13 @@ func (s *Session) SetBreakpointWith(file string, line int, o cfdebug.BreakpointO
 		return cfdebug.BreakpointInfo{}, errors.New("a breakpoint needs a template and a line number")
 	}
 
+	// The adapter runs in the server, with a working directory of its own: a file
+	// found from this one is named in full.
 	path := s.LocalPath(file)
 	if path == "" {
 		path = file
+	} else if full, err := filepath.Abs(path); err == nil {
+		path = full
 	}
 
 	s.mu.Lock()

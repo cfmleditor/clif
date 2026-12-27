@@ -731,16 +731,12 @@ func (ev *evaluator) path(e *expr) (jdwp.Value, error) {
 			return jdwp.Value{}, errors.New("an expression cannot start with [")
 		}
 
-		k, err := ev.eval(p.dyn)
+		seg, err := ev.dynamicSegment(p.dyn)
 		if err != nil {
 			return jdwp.Value{}, err
 		}
 
-		if k.kind == cfNum && k.n == math.Trunc(k.n) && math.Abs(k.n) < 1e9 {
-			segs = append(segs, segment{index: int(k.n), isIndex: true})
-		} else {
-			segs = append(segs, segment{name: ev.text(k), quoted: true})
-		}
+		segs = append(segs, seg)
 	}
 
 	return ev.s.evalSegs(ev.th, ev.frame, segs)
@@ -1389,7 +1385,7 @@ func (ev *evaluator) variable(name string, v cfVal) Variable {
 	case cfStr:
 	}
 
-	return Variable{Name: name, Type: "string", Value: strconv.Quote(v.s), Len: -1}
+	return Variable{Name: name, Type: "string", Value: QuoteCFML(v.s), Len: -1}
 }
 
 // interpolate fills the {expressions} of a log message from the frame. An
