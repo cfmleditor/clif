@@ -71,12 +71,7 @@ func (idx *Index) ImplementersByName() map[string][]Implementer {
 		seen := map[string]bool{}
 
 		for _, n := range names {
-			last := n
-			if _, after, found := strings.CutLast(n, "."); found {
-				last = after
-			}
-
-			last = strings.ToLower(last)
+			last := strings.ToLower(lastName(n))
 			if seen[last] {
 				continue
 			}

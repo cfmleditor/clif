@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
@@ -27,8 +28,8 @@ type fileRenamePlan struct {
 
 // handleWillRenameFiles answers workspace/willRenameFiles (LSP 3.16/3.17).
 //
-// Before the client renames or moves one or more .cfc/.cfm/.cfml files, we scan
-// workspace CFML files and return a WorkspaceEdit updating:
+// Before the client renames or moves .cfc/.cfm/.cfml files, or folders that hold
+// them, we scan workspace CFML files and return a WorkspaceEdit updating:
 //   - Component names, as parser.ComponentNames finds them
 //   - Template include paths: <cfinclude template="..."> and script include "..."
 func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any, error) {
@@ -41,37 +42,9 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		return nil, nil
 	}
 
-	var plans []fileRenamePlan
-
 	roots := s.searchRoots()
-	moves := make(map[string]string)
 
-	for _, f := range params.Files {
-		oldPath := cfpath.FromURI(f.OldURI)
-
-		newPath := cfpath.FromURI(f.NewURI)
-		if oldPath == "" || newPath == "" || oldPath == newPath {
-			continue
-		}
-
-		if !cfpath.IsCFMLFile(oldPath) && !cfpath.IsCFMLFile(newPath) {
-			continue
-		}
-
-		plan := fileRenamePlan{
-			oldPath: filepath.Clean(oldPath),
-			newPath: filepath.Clean(newPath),
-			isCFC:   strings.EqualFold(filepath.Ext(oldPath), ".cfc") && strings.EqualFold(filepath.Ext(newPath), ".cfc"),
-		}
-		if plan.isCFC {
-			plan.oldDotPath = renamePackage(plan.oldPath, roots)
-			plan.newDotPath = renamePackage(plan.newPath, roots)
-		}
-
-		moves[plan.oldPath] = plan.newPath
-		plans = append(plans, plan)
-	}
-
+	plans, moves := s.renamePlans(params.Files, roots)
 	if len(plans) == 0 {
 		return nil, nil
 	}
@@ -80,6 +53,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	visited := make(map[string]bool)
 
 	renames := newComponentRenames(plans, roots)
+	res := s.getResolver()
 
 	processFile := func(filePath, content string) {
 		filePath = filepath.Clean(filePath)
@@ -93,7 +67,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 
 		root := renameRoot(filePath, roots)
 		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, renames)
-		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, root, moves)...)
+		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, []string{root, res.FindApplicationRoot(filepath.Dir(filePath))}, moves, res.IncludePath)...)
 	}
 
 	// Scan open documents first (unsaved buffer contents win over disk).
@@ -123,6 +97,77 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	}
 
 	return s.buildFileRenameWorkspaceEdit(editsByURI), nil
+}
+
+// renamePlans is what is to move: each file, and each CFML file in a folder.
+func (s *Server) renamePlans(files []protocol.FileRename, roots []string) ([]fileRenamePlan, *pathMoves) {
+	var plans []fileRenamePlan
+
+	moves := &pathMoves{files: map[string]string{}}
+
+	add := func(oldPath, newPath string) {
+		plan := fileRenamePlan{oldPath: oldPath, newPath: newPath, isCFC: cfpath.IsCFCFile(oldPath) && cfpath.IsCFCFile(newPath)}
+		if plan.isCFC {
+			plan.oldDotPath = renamePackage(plan.oldPath, roots)
+			plan.newDotPath = renamePackage(plan.newPath, roots)
+		}
+
+		moves.files[strings.ToLower(oldPath)] = newPath
+
+		plans = append(plans, plan)
+	}
+
+	for _, f := range files {
+		oldPath, newPath := cfpath.FromURI(f.OldURI), cfpath.FromURI(f.NewURI)
+		if oldPath == "" || newPath == "" || oldPath == newPath {
+			continue
+		}
+
+		oldPath, newPath = filepath.Clean(oldPath), filepath.Clean(newPath)
+
+		if info, err := s.FS.Stat(oldPath); err == nil && info.IsDir() {
+			held := cfpath.CollectCFML(s.FS, []string{oldPath})
+			if len(held) > 0 {
+				moves.dirs = append(moves.dirs, [2]string{oldPath, newPath})
+			}
+
+			for _, p := range held {
+				if rel, ok := cfpath.Under(p, oldPath); ok {
+					add(filepath.Clean(p), filepath.Join(newPath, filepath.FromSlash(rel)))
+				}
+			}
+
+			continue
+		}
+
+		if cfpath.IsCFMLFile(oldPath) || cfpath.IsCFMLFile(newPath) {
+			add(oldPath, newPath)
+		}
+	}
+
+	return plans, moves
+}
+
+// pathMoves is where files and folders go.
+type pathMoves struct {
+	files map[string]string // by lowercased old path
+	dirs  [][2]string       // old, new
+}
+
+// of is where path ends up, itself when it does not move.
+func (m *pathMoves) of(path string) (dest string, moved bool) {
+	if dest, ok := m.files[strings.ToLower(path)]; ok {
+		return dest, true
+	}
+
+	// A file in a folder that moves goes with it, CFML or not.
+	for _, d := range m.dirs {
+		if rel, ok := cfpath.Under(path, d[0]); ok {
+			return filepath.Join(d[1], filepath.FromSlash(rel)), true
+		}
+	}
+
+	return path, false
 }
 
 func (s *Server) buildFileRenameWorkspaceEdit(editsByURI map[uri.URI][]protocol.TextEdit) *protocol.WorkspaceEdit {
@@ -209,7 +254,7 @@ func renameRoot(file string, roots []string) string {
 	return best
 }
 
-func findIncludePathEdits(content, file, root string, moves map[string]string) []protocol.TextEdit {
+func findIncludePathEdits(content, file string, roots []string, moves *pathMoves, resolve func(raw, file string) string) []protocol.TextEdit {
 	var edits []protocol.TextEdit
 
 	links := parser.StaticIncludeLinks(content)
@@ -220,7 +265,7 @@ func findIncludePathEdits(content, file, root string, moves map[string]string) [
 	var lineTab parser.LineTable
 
 	for _, link := range links {
-		updated := movedInclude(link.Path, file, root, moves)
+		updated := movedInclude(link.Path, file, roots, moves, resolve)
 		if updated == "" || updated == link.Path {
 			continue
 		}
@@ -243,44 +288,83 @@ func findIncludePathEdits(content, file, root string, moves map[string]string) [
 	return edits
 }
 
-// Resolve in the original tree, then express the destination relative to the
-// caller's final directory. Each move in a batch applies exactly once.
-func movedInclude(raw, file, root string, moves map[string]string) string {
+// movedInclude is what the include of raw in file is to be written as after the
+// moves, or "" to leave it. roots are the folders a `/` can stand for: the
+// workspace root, then the application's. resolve finds a template as the tree
+// stands before the moves; one it does not find is taken to be where raw says.
+func movedInclude(raw, file string, roots []string, moves *pathMoves, resolve func(raw, file string) string) string {
 	base := filepath.Dir(file)
-	finalBase := base
-	prefix := ""
+	newFile, _ := moves.of(file)
+	newBase := filepath.Dir(newFile)
 
-	if strings.HasPrefix(raw, "/") {
-		if root == "" {
+	rooted := strings.HasPrefix(raw, "/")
+	rel := filepath.FromSlash(strings.TrimPrefix(raw, "/"))
+	beside := filepath.Join(base, rel)
+
+	target := resolve(raw, file)
+
+	switch {
+	case target != "":
+	case !rooted:
+		target = beside
+	case roots[0] == "":
+		return ""
+	default:
+		target = filepath.Join(roots[0], rel)
+	}
+
+	dest, moved := moves.of(filepath.Clean(target))
+
+	if !rooted && cfpath.SamePath(target, beside) {
+		if base == newBase && !moved || base != newBase && cfpath.SamePath(filepath.Join(newBase, rel), dest) {
 			return ""
 		}
 
-		base, finalBase, prefix = root, root, "/"
-	} else if dest, ok := moves[file]; ok {
-		finalBase = filepath.Dir(dest)
-	}
-
-	target := filepath.Join(base, filepath.FromSlash(strings.TrimPrefix(raw, "/")))
-
-	dest, ok := moves[target]
-	if !ok {
-		if base == finalBase {
+		updated, err := filepath.Rel(newBase, dest)
+		if err != nil {
 			return ""
 		}
 
-		dest = target
+		return filepath.ToSlash(updated)
 	}
 
-	if cfpath.SamePath(filepath.Join(finalBase, filepath.FromSlash(strings.TrimPrefix(raw, "/"))), dest) && base != finalBase {
+	if !moved {
 		return ""
 	}
 
-	rel, err := filepath.Rel(finalBase, dest)
-	if err != nil || (prefix != "" && strings.HasPrefix(filepath.ToSlash(rel), "../")) {
-		return ""
+	return movedTemplatePath(raw, target, dest, roots)
+}
+
+// movedTemplatePath rewrites as little of the end of raw, a path found from the
+// root of the site or through a mapping, as says where target went, as
+// renameUnderPrefix does a component's name. A mapping's own name is kept: when
+// its folder is what moved, the mapping is what has to change.
+func movedTemplatePath(raw, target, dest string, roots []string) string {
+	segs := strings.Split(strings.TrimPrefix(raw, "/"), "/")
+	above := target
+
+	for k, seg := range slices.Backward(segs) {
+		if !strings.EqualFold(filepath.Base(above), seg) {
+			return ""
+		}
+
+		above = filepath.Dir(above)
+
+		if k == 0 && !slices.Contains(roots, above) {
+			return ""
+		}
+
+		if rel, ok := cfpath.Under(dest, above); ok {
+			updated := strings.Join(append(segs[:k:k], rel), "/")
+			if strings.HasPrefix(raw, "/") {
+				return "/" + updated
+			}
+
+			return updated
+		}
 	}
 
-	return prefix + filepath.ToSlash(rel)
+	return ""
 }
 
 // findComponentPathEdits rewrites every component name content refers to that
@@ -291,12 +375,23 @@ func findComponentPathEdits(content string, rename func(name string) string) []p
 	lines := parser.NewLineTable(content)
 
 	for _, n := range parser.ComponentNames(content) {
-		if updated := rename(n.Name); updated != "" {
+		if updated := rename(n.Name); updated != "" && (lex.IsWordIdent(strings.ReplaceAll(updated, ".", "")) || quotedName(content, n.Start)) {
 			edits = append(edits, protocol.TextEdit{Range: offsetRange(content, lines, n.Start, n.Start+len(n.Name)), NewText: updated})
 		}
 	}
 
 	return edits
+}
+
+// quotedName reports whether the name at start is in a string, alone or in a
+// list of them. Only there can it hold a `-`, as the name of a folder may:
+// `new starter-app.User()` is a subtraction.
+func quotedName(content string, start int) bool {
+	before := strings.TrimRightFunc(content[:start], func(c rune) bool {
+		return c == '.' || c == ',' || c == '-' || c == '/' || c == '_' || unicode.IsLetter(c) || unicode.IsDigit(c) || unicode.IsSpace(c)
+	})
+
+	return strings.HasSuffix(before, `"`) || strings.HasSuffix(before, "'")
 }
 
 // componentRenames is a set of component moves, as the references to them are
@@ -352,7 +447,7 @@ func (s *Server) componentRenameEdits(filePath, content string, r *componentRena
 	answers := make(map[string]string)
 
 	return findComponentPathEdits(content, func(name string) string {
-		if stays && !r.byName[strings.ToLower(name[strings.LastIndexByte(name, '.')+1:])] {
+		if stays && !r.byName[strings.ToLower(name[strings.LastIndexAny(name, "./")+1:])] {
 			return ""
 		}
 
@@ -372,6 +467,11 @@ func (s *Server) componentRenameEdits(filePath, content string, r *componentRena
 
 // mayName reports whether content holds the base name of any component moved.
 func (r *componentRenames) mayName(content string) bool {
+	// A folder's worth of names is quicker looked up name by name.
+	if len(r.byName) > 16 {
+		return true
+	}
+
 	for name := range r.byName {
 		if parser.IndexFold(content, name) >= 0 {
 			return true
@@ -405,6 +505,10 @@ func (r *componentRenames) rename(name, dir, newDir string, resolve func(name, d
 		dest = plan.newPath
 	}
 
+	if strings.Contains(name, "/") {
+		return renameSlashed(name, target, dest, dir, newDir)
+	}
+
 	relative := cfpath.SamePath(filepath.Join(dir, strings.ReplaceAll(name, ".", string(filepath.Separator)))+".cfc", target)
 
 	if dest == target {
@@ -415,8 +519,8 @@ func (r *componentRenames) rename(name, dir, newDir string, resolve func(name, d
 	}
 
 	if relative {
-		if rel, ok := cfpath.Under(dest, newDir); ok {
-			return dotted(rel)
+		if updated := componentName(dest, newDir); updated != "" {
+			return updated
 		}
 	} else if updated := renameUnderPrefix(name, target, dest); updated != "" {
 		return updated
@@ -429,7 +533,38 @@ func (r *componentRenames) rename(name, dir, newDir string, resolve func(name, d
 		return ""
 	}
 
-	return renamePackage(dest, r.roots)
+	return componentName(dest, root)
+}
+
+// renameSlashed is rename for a component named by a path, as CommandBox's
+// commands are: `extends="../base"`.
+func renameSlashed(name, target, dest, dir, newDir string) string {
+	if !cfpath.SamePath(filepath.Join(dir, filepath.FromSlash(name))+".cfc", target) {
+		return ""
+	}
+
+	rel, err := filepath.Rel(newDir, strings.TrimSuffix(dest, filepath.Ext(dest)))
+	if err != nil {
+		return ""
+	}
+
+	rel = filepath.ToSlash(rel)
+	if !strings.HasPrefix(rel, "../") && (strings.HasPrefix(name, "./") || !strings.Contains(rel, "/")) {
+		return "./" + rel
+	}
+
+	return rel
+}
+
+// componentName is file named from the folder dir, "" when no dotted name can
+// say where it is: outside dir, or in a folder with a dot in its name.
+func componentName(file, dir string) string {
+	rel, ok := cfpath.Under(file, dir)
+	if !ok || strings.Contains(strings.TrimSuffix(rel, filepath.Ext(rel)), ".") {
+		return ""
+	}
+
+	return dotted(rel)
 }
 
 // renameUnderPrefix rewrites as little of the end of name as says where target
@@ -446,8 +581,8 @@ func renameUnderPrefix(name, target, dest string) string {
 
 		above = filepath.Dir(above)
 
-		if rel, ok := cfpath.Under(dest, above); ok {
-			return strings.Join(segs[:k], ".") + "." + dotted(rel)
+		if rel := componentName(dest, above); rel != "" {
+			return strings.Join(segs[:k], ".") + "." + rel
 		}
 	}
 

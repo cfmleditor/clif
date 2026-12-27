@@ -99,6 +99,14 @@ func (d *docCalls) around(at int) *scopeCalls {
 	return found
 }
 
+// callAt is the call whose name starts at byte at of content, and the parse it
+// is from; nil where the parse found none.
+func (s *Server) callAt(docURI uri.URI, content string, at int) (*parser.CallSite, *parser.ParseResult) {
+	found := s.callsOf(docURI, content).around(at)
+
+	return found.calls[at], found.pr
+}
+
 // outside is the calls outside any function when byte at is in a function's
 // parameters: a default's calls are not the function's own. None otherwise.
 func (d *docCalls) outside(at int) *scopeCalls {

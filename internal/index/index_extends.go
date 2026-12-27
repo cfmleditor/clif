@@ -90,12 +90,7 @@ func (idx *Index) FilesExtendingName(name string) []string {
 	var out []string
 
 	for key, ext := range idx.extends {
-		last := ext
-		if _, after, ok := strings.CutLast(ext, "."); ok {
-			last = after
-		}
-
-		if ext != "" && strings.EqualFold(last, name) {
+		if ext != "" && strings.EqualFold(lastName(ext), name) {
 			if u, ok := idx.fileURIs[key]; ok {
 				out = append(out, string(u))
 			}
@@ -105,6 +100,12 @@ func (idx *Index) FilesExtendingName(name string) []string {
 	slices.Sort(out)
 
 	return out
+}
+
+// lastName is the component's own name in one written with its package, or by a
+// path, as CommandBox's commands name theirs: `models.Base`, `../Base`.
+func lastName(component string) string {
+	return component[strings.LastIndexAny(component, "./")+1:]
 }
 
 // Extender is a file and what it extends, as the index records it.
@@ -142,13 +143,8 @@ func (idx *Index) ExtendersByName() map[string][]Extender {
 			continue
 		}
 
-		last := ext
-		if _, after, ok := strings.CutLast(ext, "."); ok {
-			last = after
-		}
-
 		if u, ok := idx.fileURIs[key]; ok {
-			name := strings.ToLower(last)
+			name := strings.ToLower(lastName(ext))
 			out[name] = append(out[name], Extender{URI: string(u), Extends: ext})
 		}
 	}

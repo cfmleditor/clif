@@ -210,6 +210,10 @@ func docFunctionArguments(after string) []string {
 
 	if found {
 		decl := strings.TrimRight(after[:end], "{;") + "{}"
+		if closed, ok := closedParameters(after); ok {
+			decl = closed + "{}"
+		}
+
 		content = "component {\n" + decl + "\n}"
 	} else if name, ok := docCFTagStart(after); ok && strings.EqualFold(name, "function") {
 		content = "<cfcomponent>\n" + after + "\n</cfcomponent>"
@@ -229,6 +233,37 @@ func docFunctionArguments(after string) []string {
 	}
 
 	return out
+}
+
+// closedParameters is the header that begins s, up to the `)` that closes its
+// parameters, whatever a default holds: `x = '{"a":1}'`, `x = "^.{8,}$"`. There
+// is none while they are being written.
+func closedParameters(s string) (header string, ok bool) {
+	open := strings.IndexByte(s, '(')
+	if open < 0 {
+		return "", false
+	}
+
+	sc := parser.NewSourceScanner(s[open:])
+
+	for depth := 0; ; {
+		t := sc.NextSkipComments()
+		if t.Kind == parser.TokEOF {
+			return "", false
+		}
+
+		if t.Kind == parser.TokLParen {
+			depth++
+		}
+
+		if t.Kind == parser.TokRParen {
+			depth--
+		}
+
+		if depth == 0 {
+			return s[:open+t.Offset+1], true
+		}
+	}
 }
 
 // docTagItems offers the tags and sub-keys of a doc block the cursor is in.

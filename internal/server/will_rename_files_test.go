@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -279,7 +280,7 @@ func TestRenameNestedWorkspace(t *testing.T) {
 func TestRenameOnlyStaticIncludes(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "old", "index.cfm")
-	moves := map[string]string{file: filepath.Join(root, "new", "index.cfm")}
+	moves := &pathMoves{files: map[string]string{strings.ToLower(file): filepath.Join(root, "new", "index.cfm")}}
 
 	for _, src := range []string{
 		`<cfscript>include "header.cfm" & suffix;</cfscript>`,
@@ -289,7 +290,7 @@ func TestRenameOnlyStaticIncludes(t *testing.T) {
 		`<cfinclude template="a
 b.cfm">`,
 	} {
-		edits := findIncludePathEdits(src+"\n"+`<cfinclude template="header.cfm">`, file, root, moves)
+		edits := findIncludePathEdits(src+"\n"+`<cfinclude template="header.cfm">`, file, []string{root}, moves, func(string, string) string { return "" })
 		if len(edits) != 1 || edits[0].NewText != "../old/header.cfm" || edits[0].Range.Start.Line == 0 {
 			t.Errorf("%s: expected only the final literal, got %+v", src, edits)
 		}

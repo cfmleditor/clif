@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- **Renaming or moving a folder updates what names the files in it**: components, and the templates included. Only a file renamed on its own did.
+- **Renaming or moving a file writes names that work, in more places.** An include through a mapping, or found from the application's folder, is updated, as is a component named by a path (`extends="../base"`). An unquoted name is no longer rewritten to one CFML cannot read, `new starter-app.User()`, and no name is written through a folder with a dot in its name.
+- **The type hierarchy, "go to implementation" and usage counts include components that name their base by a path**, `extends="../base"`, as CommandBox commands do. A class with the word "interface" in its declaration is no longer shown as an interface.
+- **"Show call hierarchy" on a word that is no call shows the function around it.** A word in a comment, a query or a string opened an unrelated function of that name. A call to an inherited function now opens that function, and `createObject( "java", … ).init()` is no longer listed as a call to the component's own `init`.
+- **The call and type hierarchies open a framework's or Java's bundled functions**, which they gave a path that does not exist.
+- **`/**` above a function lists every argument** when a default holds a brace, `a = '{"x":1}'`.
 - **Editing a tag's name renames its partner in many more places, and the right one.** A CF tag among another tag's attributes, `<li <cfif first>class="first"</cfif>>`, HTML written in a string, `#field( before="<div>" )#`, and a comment inside a comment all threw the pairing off, and a page without a CF tag had none at all. "Expand selection" had the same faults, and stopped at a `#…#` written over several lines.
 - **Signature help for `new Env( … )` shows that component's constructor.** It showed a function called `env` in the same file.
 - **Links open files only.** `javascript:void(0)`, `mailto:` and `//host/…` were underlined as files, `href="./"` opened a folder, and `href="list.cfm?page=2"` opened nothing.

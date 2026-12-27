@@ -475,6 +475,10 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 								Matches: protocol.FileOperationPatternKindFile,
 							},
 						},
+						{
+							Scheme:  &fileScheme,
+							Pattern: protocol.FileOperationPattern{Glob: "**/*", Matches: protocol.FileOperationPatternKindFolder},
+						},
 					},
 				},
 			},

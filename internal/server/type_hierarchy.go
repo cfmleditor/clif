@@ -68,7 +68,7 @@ func (s *Server) handleTypeHierarchySupertypes(_ context.Context, rawParams []by
 		return nil, err
 	}
 
-	file := cfpath.FromURI(string(params.Item.URI))
+	file := s.shownFile(params.Item.URI)
 	if file == "" {
 		return []protocol.TypeHierarchyItem{}, nil
 	}
@@ -112,7 +112,7 @@ func (s *Server) handleTypeHierarchySubtypes(_ context.Context, rawParams []byte
 		return nil, err
 	}
 
-	file := cfpath.FromURI(string(params.Item.URI))
+	file := s.shownFile(params.Item.URI)
 	if file == "" {
 		return []protocol.TypeHierarchyItem{}, nil
 	}
@@ -260,8 +260,7 @@ func (s *Server) typeHierarchyItemForFile(file string) (protocol.TypeHierarchyIt
 				End:   protocol.Position{Line: conv.Uint32(line), Character: conv.Uint32(endCol)},
 			}
 
-			header := strings.ToLower(content[lineStart:end])
-			if strings.Contains(header, "interface") {
+			if header, ok := parser.ComponentOutline(content); ok && header.IsInterface {
 				kind = protocol.SymbolKindInterface
 			}
 		}
@@ -276,7 +275,7 @@ func (s *Server) typeHierarchyItemForFile(file string) (protocol.TypeHierarchyIt
 		Name:           name,
 		Kind:           kind,
 		Detail:         detail,
-		URI:            docURI,
+		URI:            s.shownURI(docURI),
 		Range:          declRange,
 		SelectionRange: declRange,
 	}, true
