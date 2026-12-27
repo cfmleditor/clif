@@ -2,13 +2,15 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
+	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/daemon"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -17,7 +19,7 @@ import (
 // get_type_hierarchy, resolve_route).
 //
 // Building the index lazily keeps MCP startup instantaneous; refreshing only
-// files whose mtime changed (or rebuilding if .clif.json changed) keeps
+// files whose mtime changed (or rebuilding if a .clif.json changed) keeps
 // subsequent calls fast while staying accurate as files are edited on disk.
 type mcpWorkspace struct {
 	root string
@@ -26,7 +28,8 @@ type mcpWorkspace struct {
 	env                *explainEnv
 	cfg                *daemon.Config
 	cfgPath            string
-	cfgModTime         time.Time
+	cfgStamp           fileStamp
+	projects           map[string]fileStamp // the config files below the workspace folders
 	fileModTime        map[string]fileStamp
 	invalidateChildren func()
 }
@@ -47,22 +50,20 @@ func (w *mcpWorkspace) get() (*explainEnv, *daemon.Config, error) {
 	cfg, _ := daemon.FindConfig(absRoot)
 
 	var (
-		cfgPath string
-		cfgMod  time.Time
+		cfgPath  string
+		cfgStamp fileStamp
 	)
 
 	if cfg != nil && cfg.Path != "" {
 		cfgPath = cfg.Path
 		if info, statErr := os.Stat(cfgPath); statErr == nil {
-			cfgMod = info.ModTime()
+			cfgStamp = stampOf(info)
 		}
 	}
 
-	if w.env == nil || cfgPath != w.cfgPath || !cfgMod.Equal(w.cfgModTime) {
-		return w.rebuildLocked(absRoot, cfg, cfgPath, cfgMod)
+	if w.env == nil || cfgPath != w.cfgPath || !cfgStamp.same(w.cfgStamp) || !w.refreshLocked() {
+		return w.rebuildLocked(absRoot, cfg, cfgPath, cfgStamp)
 	}
-
-	w.refreshLocked()
 
 	return w.env, w.cfg, nil
 }
@@ -80,7 +81,7 @@ func (w *mcpWorkspace) files() []string {
 	return out
 }
 
-func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath string, cfgMod time.Time) (*explainEnv, *daemon.Config, error) {
+func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath string, cfgStamp fileStamp) (*explainEnv, *daemon.Config, error) {
 	fsys := vfs.OS{}
 	env := newExplainEnv(absRoot, true, &unresolvedFlags{})
 
@@ -97,19 +98,50 @@ func (w *mcpWorkspace) rebuildLocked(absRoot string, cfg *daemon.Config, cfgPath
 	mtimes := make(map[string]fileStamp)
 
 	cfpath.WalkCFML(fsys, env.opt.WorkspaceFolders, func(path string, info os.FileInfo) {
-		mtimes[path] = fileStamp{size: info.Size(), modTime: info.ModTime()}
+		mtimes[path] = stampOf(info)
 	})
 
 	w.env = env
 	w.cfg = cfg
 	w.cfgPath = cfgPath
-	w.cfgModTime = cfgMod
+	w.cfgStamp = cfgStamp
 	w.fileModTime = mtimes
+	w.projects = projectConfigs(w.env.opt.WorkspaceFolders, w.fileModTime)
 
 	return w.env, w.cfg, nil
 }
 
-func (w *mcpWorkspace) refreshLocked() {
+// projectConfigs is the config files of the projects in folders: those in a
+// directory that holds one of files, or in one above it.
+func projectConfigs(folders []string, files map[string]fileStamp) map[string]fileStamp {
+	out := make(map[string]fileStamp)
+	seen := make(map[string]bool)
+
+	for _, folder := range folders {
+		seen[filepath.Dir(filepath.Clean(folder))] = true
+	}
+
+	for f := range files {
+		for dir := filepath.Dir(f); !seen[dir]; dir = filepath.Dir(dir) {
+			seen[dir] = true
+
+			config.TrustedCandidates(dir, func(path string) (os.FileInfo, error) {
+				info, err := os.Stat(path)
+				if err == nil {
+					out[path] = stampOf(info)
+				}
+
+				return info, err
+			}, func(string, string) {})
+		}
+	}
+
+	return out
+}
+
+// refreshLocked reads what changed on disk, and reports whether that was
+// enough: a project's settings are read once, so changed ones need a rebuild.
+func (w *mcpWorkspace) refreshLocked() bool {
 	fsys := vfs.OS{}
 	seen := make(map[string]struct{}, len(w.fileModTime))
 
@@ -120,8 +152,8 @@ func (w *mcpWorkspace) refreshLocked() {
 
 		// The size too: two writes within one tick of a coarse clock leave the
 		// time as it was.
-		now := fileStamp{size: info.Size(), modTime: info.ModTime()}
-		if prev, ok := w.fileModTime[f]; !ok || now.size != prev.size || !now.modTime.Equal(prev.modTime) {
+		now := stampOf(info)
+		if prev, ok := w.fileModTime[f]; !ok || !now.same(prev) {
 			changed = append(changed, f)
 			w.fileModTime[f] = now
 		}
@@ -138,6 +170,10 @@ func (w *mcpWorkspace) refreshLocked() {
 		}
 	}
 
+	if !maps.EqualFunc(w.projects, projectConfigs(w.env.opt.WorkspaceFolders, w.fileModTime), fileStamp.same) {
+		return false
+	}
+
 	if len(changed) > 0 || removed {
 		w.env.resolver.InvalidatePaths()
 
@@ -147,10 +183,17 @@ func (w *mcpWorkspace) refreshLocked() {
 	}
 
 	if len(changed) > 0 {
-		w.env.resolver.IndexFiles(changed, nil)
+		// As the first index was made: each file under its own project.
+		resolve.IndexFilesUnder(changed, w.env.resolverFor, nil)
 
 		for _, f := range changed {
 			w.env.resolver.CallerFileChanged(f)
+
+			if own := w.env.resolverFor(f); own != w.env.resolver {
+				own.CallerFileChanged(f)
+			}
 		}
 	}
+
+	return true
 }

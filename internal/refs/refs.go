@@ -81,6 +81,10 @@ type Options struct {
 	// question differently.
 	Resolver *resolve.Resolver
 
+	// ResolverFor, when set, gives the resolver a file is read with, for a
+	// search over several projects, each with settings of its own.
+	ResolverFor func(file string) *resolve.Resolver
+
 	// Explain gives a call that did not resolve the reason it did not, from the
 	// same resolution `unresolved` runs.
 	Explain bool
@@ -89,6 +93,21 @@ type Options struct {
 	// was found so far is returned. The language server closes it when the
 	// editor cancels the request. Nil never stops.
 	Done <-chan struct{}
+}
+
+// forFile is the options file f is searched under: its own project's resolver
+// in place of the workspace's.
+func (o *Options) forFile(f string) *Options {
+	if o.ResolverFor == nil {
+		return o
+	}
+
+	own := *o
+	if r := o.ResolverFor(f); r != nil {
+		own.Resolver = r
+	}
+
+	return &own
 }
 
 // stopped reports whether done has been closed; a nil done never is.
@@ -131,10 +150,24 @@ func FindCalls(fsys vfs.FS, roots []string, funcName string, r *resolve.Resolver
 // It returns the entries and the number of files searched, as [FindCounted]
 // defines it.
 func FindComponentRefs(fsys vfs.FS, roots []string, component string, r *resolve.Resolver) ([]Entry, int) {
-	opts := &Options{Component: component, Resolver: r}
+	return findComponent(fsys, roots, component, &Options{Resolver: r})
+}
+
+// inRoot is the file component names from root, a file or directory searched.
+func (o *Options) inRoot(component, root string) string {
+	if cfpath.IsCFMLFile(root) {
+		root = filepath.Dir(root)
+	}
+
+	return o.forFile(filepath.Join(root, "x.cfm")).Resolver.ComponentPath(component, root)
+}
+
+// findComponent is FindComponentRefs with the resolvers opts holds.
+func findComponent(fsys vfs.FS, roots []string, component string, opts *Options) ([]Entry, int) {
+	opts.Component = component
 
 	for _, root := range roots {
-		if opts.ComponentFile = r.ComponentPath(component, root); opts.ComponentFile != "" {
+		if opts.ComponentFile = opts.inRoot(component, root); opts.ComponentFile != "" {
 			break
 		}
 	}
@@ -145,24 +178,32 @@ func FindComponentRefs(fsys vfs.FS, roots []string, component string, r *resolve
 // FindTarget finds the references to what target names: a component's dot-path, or a
 // function. A name with no dot that is no function's in the workspace, and is
 // one component's, is that component.
-func FindTarget(fsys vfs.FS, roots []string, target string, r *resolve.Resolver) ([]Entry, int) {
+//
+// resolverFor, unless nil, gives each file's own resolver ([Options.ResolverFor]).
+func FindTarget(fsys vfs.FS, roots []string, target string, r *resolve.Resolver, resolverFor func(file string) *resolve.Resolver) ([]Entry, int) {
+	opts := Options{Resolver: r, ResolverFor: resolverFor}
+
 	if strings.Contains(target, ".") {
-		return FindComponentRefs(fsys, roots, target, r)
+		return findComponent(fsys, roots, target, &opts)
 	}
 
 	if len(r.Index.Lookup(target)) == 0 {
 		for _, root := range roots {
-			if r.ComponentPath(target, root) != "" {
-				return FindComponentRefs(fsys, roots, target, r)
+			if opts.inRoot(target, root) != "" {
+				return findComponent(fsys, roots, target, &opts)
 			}
 		}
 
 		if files := ComponentsNamed(r, target); len(files) == 1 {
-			return FindCounted(fsys, roots, &Options{Component: target, ComponentFile: files[0], Resolver: r})
+			opts.Component, opts.ComponentFile = target, files[0]
+
+			return FindCounted(fsys, roots, &opts)
 		}
 	}
 
-	return FindCalls(fsys, roots, target, r)
+	opts.FuncName = target
+
+	return FindCounted(fsys, roots, &opts)
 }
 
 // ComponentsNamed is the indexed components whose file is called name, in path
@@ -353,7 +394,7 @@ func findInFileRecovered(fsys vfs.FS, f string, opts *Options) (entries []Entry)
 		}
 	}()
 
-	return findInFile(fsys, f, opts)
+	return findInFile(fsys, f, opts.forFile(f))
 }
 
 // findInFile is findInFiles for one file.

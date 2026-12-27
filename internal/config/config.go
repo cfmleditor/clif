@@ -1012,7 +1012,7 @@ func Resolve(cfg *JSON, dir string) *Resolved {
 	}
 
 	if len(cfg.Mappings) > 0 {
-		r.Mappings = ResolvePaths(cfg.Mappings, dir)
+		r.Mappings = ResolveMappings(cfg.Mappings, dir)
 	}
 
 	if len(cfg.ExpressionMappings) > 0 {
@@ -1232,6 +1232,28 @@ func ResolvePaths(raw map[string]string, baseDir string) map[string]string {
 	}
 
 	return out
+}
+
+// ResolveMappings is ResolvePaths for mappings, each named as a dot-path starts:
+// CFML writes a mapping "/models", and one written so here was matched by no
+// component path. Of two spellings of one name the plain one is kept.
+func ResolveMappings(raw map[string]string, baseDir string) map[string]string {
+	resolved := ResolvePaths(raw, baseDir)
+
+	for _, k := range slices.Sorted(maps.Keys(resolved)) {
+		name := strings.Trim(strings.ReplaceAll(k, "\\", "/"), "/")
+		if name == k {
+			continue
+		}
+
+		if _, taken := resolved[name]; !taken {
+			resolved[name] = resolved[k]
+		}
+
+		delete(resolved, k)
+	}
+
+	return resolved
 }
 
 // Merge overlays over onto base and returns the combination. Any field over

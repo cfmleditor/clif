@@ -73,7 +73,7 @@ func TestFindTargetFindsAComponentWithNoDot(t *testing.T) {
 	r := testResolver(dir)
 
 	for target, want := range map[string]int{"ibase": 2, "save": 1, "nosuch": 0} {
-		if entries, _ := FindTarget(vfs.OS{}, []string{dir}, target, r); len(entries) != want {
+		if entries, _ := FindTarget(vfs.OS{}, []string{dir}, target, r, nil); len(entries) != want {
 			t.Errorf("%s: %+v, want %d", target, entries, want)
 		}
 	}

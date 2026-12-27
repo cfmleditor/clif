@@ -36,6 +36,7 @@ type outlineFunc struct {
 	Line       uint32       `json:"line"`
 	ReturnType string       `json:"returnType,omitempty"`
 	Arguments  []outlineArg `json:"arguments,omitempty"`
+	Private    bool         `json:"private,omitempty"`
 	Generated  bool         `json:"generated,omitempty"`
 }
 
@@ -45,17 +46,32 @@ type outlineProp struct {
 	Line uint32 `json:"line"`
 }
 
-func mcpOutline(root, file string) (any, error) {
-	absList, err := absPaths(root, []string{file})
+// readCFML is the absolute path and text of a CFML file a tool was given.
+func readCFML(root, file string) (abs, text string, err error) {
+	list, err := absPaths(root, []string{file})
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
 
-	abs := absList[0]
+	abs = list[0]
 
-	text, err := (vfs.OS{}).ReadFileString(abs)
+	data, err := (vfs.OS{}).ReadFileString(abs)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", file, err)
+		return "", "", fmt.Errorf("reading %s: %w", file, err)
+	}
+
+	text, isText := cfpath.AsTextString(data)
+	if !isText || !cfpath.IsCFMLFile(abs) {
+		return "", "", fmt.Errorf("%s is not a CFML file", file)
+	}
+
+	return abs, text, nil
+}
+
+func mcpOutline(root, file string) (any, error) {
+	abs, text, err := readCFML(root, file)
+	if err != nil {
+		return nil, err
 	}
 
 	pr := parser.Parse(uri.File(abs), text)
@@ -89,6 +105,7 @@ func mcpOutline(root, file string) (any, error) {
 			Line:       fn.Line + 1,
 			ReturnType: fn.ReturnType,
 			Arguments:  args,
+			Private:    fn.Private,
 			Generated:  fn.Generated,
 		})
 	}
@@ -124,25 +141,20 @@ type hierarchyNode struct {
 }
 
 func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
-	absList, err := absPaths(root, []string{file})
+	abs, text, err := readCFML(root, file)
 	if err != nil {
 		return nil, err
 	}
-
-	abs := absList[0]
 
 	env, _, err := ws.get()
 	if err != nil {
 		return nil, err
 	}
 
-	text, err := (vfs.OS{}).ReadFileString(abs)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", file, err)
-	}
-
 	pr := parser.Parse(uri.File(abs), text)
 	compName := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
+
+	own := env.resolverFor(abs)
 
 	// Walk supertype chain with cycle guard.
 	supertypes := make([]hierarchyNode, 0, 4)
@@ -151,7 +163,7 @@ func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
 	curExtends := pr.Extends
 
 	for curExtends != "" {
-		parentPath := env.resolver.ComponentPath(curExtends, curDir)
+		parentPath := own.ComponentPath(curExtends, curDir)
 		if parentPath == "" {
 			supertypes = append(supertypes, hierarchyNode{Name: curExtends})
 
@@ -190,13 +202,12 @@ func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
 
 	for _, c := range candidates {
 		childPath := cfpath.FromURI(c.URI)
-		if strings.EqualFold(childPath, abs) {
+		if cfpath.SamePath(childPath, abs) {
 			continue
 		}
 
-		// Verify the child's extends actually resolves to this file when possible.
-		resolvedParent := env.resolver.ComponentPath(c.Extends, filepath.Dir(childPath))
-		if resolvedParent != "" && !strings.EqualFold(resolvedParent, abs) {
+		// Another component of the same name may be the one it extends.
+		if !cfpath.SamePath(env.resolverFor(childPath).ComponentPath(c.Extends, filepath.Dir(childPath)), abs) {
 			continue
 		}
 
@@ -211,7 +222,7 @@ func mcpTypeHierarchy(ws *mcpWorkspace, root, file string) (any, error) {
 		childPath := cfpath.FromURI(c.URI)
 
 		if slices.ContainsFunc(c.Interfaces, func(iface string) bool {
-			parent := env.resolver.ComponentPath(iface, filepath.Dir(childPath))
+			parent := env.resolverFor(childPath).ComponentPath(iface, filepath.Dir(childPath))
 
 			return parent != "" && cfpath.SamePath(parent, abs)
 		}) {
@@ -254,16 +265,16 @@ func mcpLookupDocs(name, query, kind string, limit int) (any, error) {
 	query = strings.TrimSpace(query)
 	kind = strings.ToLower(strings.TrimSpace(kind))
 
+	if kind != "" && kind != "function" && kind != "tag" && kind != "member" {
+		return nil, fmt.Errorf("unknown kind %q: use function, tag or member", kind)
+	}
+
 	if name != "" {
-		if entry, ok := lookupExactDoc(name); ok {
+		if entry, ok := lookupExactDoc(name, kind); ok {
 			return map[string]any{"found": true, "entry": entry}, nil
 		}
 
 		return map[string]any{"found": false, "name": name}, nil
-	}
-
-	if kind != "" && kind != "function" && kind != "tag" && kind != "member" {
-		return nil, fmt.Errorf("unknown kind %q: use function, tag or member", kind)
 	}
 
 	q := strings.ToLower(query)
@@ -303,30 +314,39 @@ func mcpLookupDocs(name, query, kind string, limit int) (any, error) {
 	}
 
 	slices.SortFunc(hits, func(a, b docSearchHit) int {
-		aExact := strings.EqualFold(a.Name, query)
-		bExact := strings.EqualFold(b.Name, query)
+		an, bn := strings.ToLower(a.Name), strings.ToLower(b.Name)
 
-		if aExact != bExact {
-			if aExact {
-				return -1
-			}
-
-			return 1
-		}
-
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		return cmp.Or(cmp.Compare(docRank(an, q), docRank(bn, q)), strings.Compare(an, bn))
 	})
 
 	return mcp.Limited("results", hits, limit), nil
 }
 
-func lookupExactDoc(name string) (*docs.Entry, bool) {
-	if e, ok := docs.LookupFunction(name); ok {
-		return e, true
+// lookupExactDoc is the entry of a name, written as a name or as code writes
+// it (<cfquery>, arrayMap()), of kind when that is given.
+func lookupExactDoc(name, kind string) (*docs.Entry, bool) {
+	if tag, isTag := strings.CutPrefix(name, "<"); isTag {
+		name, kind = strings.TrimSpace(strings.TrimRight(strings.TrimPrefix(tag, "/"), "/>")), cmp.Or(kind, "tag")
 	}
 
-	if e, ok := docs.LookupTag(name); ok {
-		return e, true
+	name = strings.TrimSpace(strings.TrimSuffix(name, "()"))
+
+	if kind == "" || kind == "function" {
+		if e, ok := docs.LookupFunction(name); ok {
+			return e, true
+		}
+	}
+
+	if kind == "" || kind == "tag" {
+		for _, tag := range []string{name, "cf" + name} {
+			if e, ok := docs.LookupTag(tag); ok {
+				return e, true
+			}
+		}
+	}
+
+	if kind == "function" || kind == "tag" {
+		return nil, false
 	}
 
 	// Support "type.member" (e.g. "array.map" or "struct.each").
@@ -339,6 +359,19 @@ func lookupExactDoc(name string) (*docs.Entry, bool) {
 	}
 
 	return nil, false
+}
+
+// docRank orders search results: the name asked for (a tag's with or without
+// its cf), then names that hold it, then entries that only mention it.
+func docRank(name, q string) int {
+	switch {
+	case name == q, name == "cf"+q:
+		return 0
+	case strings.Contains(name, q):
+		return 1
+	default:
+		return 2
+	}
 }
 
 func docMatches(name, desc, q string) bool {
@@ -365,11 +398,21 @@ func mcpCheckStructure(root string, paths []string, limit int) (any, error) {
 		return nil, errors.New("no CFML files under the paths given")
 	}
 
-	var problems []structureProblem
+	var (
+		problems []structureProblem
+		unread   []error
+	)
 
 	for _, f := range files {
 		content, rerr := (vfs.OS{}).ReadFileString(f)
 		if rerr != nil {
+			unread = append(unread, fmt.Errorf("reading %s: %w", f, rerr))
+
+			continue
+		}
+
+		content, isText := cfpath.AsTextString(content)
+		if !isText {
 			continue
 		}
 
@@ -409,8 +452,13 @@ func mcpCheckStructure(root string, paths []string, limit int) (any, error) {
 		}
 	}
 
+	if len(unread) == len(files) {
+		return nil, errors.Join(unread...)
+	}
+
 	out := mcp.Limited("problems", problems, limit)
-	out["filesChecked"] = len(files)
+	out["filesChecked"] = len(files) - len(unread)
+	addUnread(out, errors.Join(unread...))
 
 	return out, nil
 }
@@ -429,25 +477,10 @@ func mcpResolveRoute(ws *mcpWorkspace, root, routeStr, file string) (any, error)
 		return nil, err
 	}
 
-	if cfg == nil {
-		return map[string]any{
-			"route":      routeStr,
-			"configured": false,
-			"targets":    []routeTargetResult{},
-			"note":       "No routes block is configured in .clif.json for " + root + ".",
-		}, nil
-	}
+	resolver := env.resolver
+	project := root
 
-	rr := routeResolver(vfs.OS{}, env.resolver, cfg)
-	if rr == nil || !rr.Config.Enabled() {
-		return map[string]any{
-			"route":      routeStr,
-			"configured": false,
-			"targets":    []routeTargetResult{},
-			"note":       "No routes block is configured in .clif.json for " + root + ".",
-		}, nil
-	}
-
+	// A file is read by its own project's routes, and by its own module's.
 	if file != "" {
 		abs, err := absPaths(root, []string{file})
 		if err != nil {
@@ -455,6 +488,27 @@ func mcpResolveRoute(ws *mcpWorkspace, root, routeStr, file string) (any, error)
 		}
 
 		file = abs[0]
+		project, cfg = governingConfig(abs)
+		resolver = env.resolverFor(filepath.Join(project, "x.cfm"))
+	}
+
+	if cfg == nil {
+		return map[string]any{
+			"route":      routeStr,
+			"configured": false,
+			"targets":    []routeTargetResult{},
+			"note":       "No .clif.json governs " + project + ".",
+		}, nil
+	}
+
+	rr := routeResolver(vfs.OS{}, resolver, cfg)
+	if rr == nil || !rr.Config.Enabled() {
+		return map[string]any{
+			"route":      routeStr,
+			"configured": false,
+			"targets":    []routeTargetResult{},
+			"note":       "No routes block is configured in " + cfg.Path + ".",
+		}, nil
 	}
 
 	rawTargets := rr.ResolveFrom(file, &route.Ref{Value: strings.TrimSpace(routeStr)})
@@ -786,10 +840,21 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 			return nil, err
 		}
 
-		entries, scanned := refs.FindCounted(vfs.OS{}, []string{root}, &refs.Options{Component: query, ComponentFile: components[0], Resolver: env.resolver})
+		entries, scanned := refs.FindCounted(vfs.OS{}, []string{root}, &refs.Options{Component: query, ComponentFile: components[0], Resolver: env.resolver, ResolverFor: env.resolverFor})
 		out["references"] = referencesResult(entries, scanned, query, 30)
 
 		return out, nil
+	}
+
+	var refsRes any
+
+	if method, name := methodNamed(env.resolver, root, query); len(defs) == 0 && method != nil {
+		defs, components = []*parser.FunctionDef{method}, nil
+
+		entries, scanned := refs.FindCounted(vfs.OS{}, []string{root}, &refs.Options{FuncName: name, SourceFile: cfpath.FromURI(string(method.URI)), Resolver: env.resolver, ResolverFor: env.resolverFor})
+		refsRes = referencesResult(entries, scanned, query, 30)
+	} else {
+		refsRes, _ = mcpFindRefsWithResolver(env.resolver, env.resolverFor, root, query, []string{root}, 30)
 	}
 
 	defResults := make([]map[string]any, 0, min(len(defs), 5))
@@ -816,8 +881,6 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 		defResults = append(defResults, entry)
 	}
 
-	refsRes, _ := mcpFindRefsWithResolver(env.resolver, root, query, []string{root}, 30)
-
 	out := map[string]any{
 		"query":       query,
 		"mode":        "live-symbol",
@@ -838,6 +901,43 @@ func mcpLiveExplore(ws *mcpWorkspace, root, query string, includeSource bool) (a
 	}
 
 	return out, nil
+}
+
+// methodNamed is the function a query names with its component (User.save,
+// models.User.save) or its file (models/User.cfc::save), and its plain name.
+func methodNamed(r *resolve.Resolver, root, query string) (*parser.FunctionDef, string) {
+	query = strings.TrimSuffix(strings.TrimSpace(query), "()")
+
+	var files []string
+
+	owner, name, inFile := strings.Cut(query, "::")
+	if inFile {
+		if !filepath.IsAbs(owner) {
+			owner = filepath.Join(root, filepath.FromSlash(owner))
+		}
+
+		files = []string{owner}
+	} else {
+		at := strings.LastIndexByte(query, '.')
+		if at < 0 {
+			return nil, ""
+		}
+
+		name = query[at+1:]
+		files = componentsNamed(r, root, query[:at])
+	}
+
+	if len(files) != 1 {
+		return nil, ""
+	}
+
+	for _, d := range definitionsOnDisk(r, name) {
+		if cfpath.SamePath(cfpath.FromURI(string(d.URI)), files[0]) {
+			return d, name
+		}
+	}
+
+	return nil, ""
 }
 
 // definitionsOnDisk is every function of a name, in file order: the index

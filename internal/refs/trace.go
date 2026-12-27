@@ -152,7 +152,7 @@ func findTraceHopInFileRecovered(fsys vfs.FS, f string, uniqueNames []string, by
 		}
 	}()
 
-	return findTraceHopInFile(fsys, f, uniqueNames, byName, baseOpts)
+	return findTraceHopInFile(fsys, f, uniqueNames, byName, baseOpts.forFile(f))
 }
 
 func findTraceHopInFile(fsys vfs.FS, f string, uniqueNames []string, byName map[string][]traceFuncRef, baseOpts *Options) []Entry {

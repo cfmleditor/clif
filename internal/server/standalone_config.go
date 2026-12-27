@@ -70,7 +70,7 @@ func (s *Server) configureSession(editorCfg *config.JSON) {
 	// no longer share a base directory — resolve each against its own before
 	// combining. ResolvePaths passes absolute values through untouched.
 	if editorCfg != nil {
-		editorCfg.Mappings = config.ResolvePaths(editorCfg.Mappings, baseDir)
+		editorCfg.Mappings = config.ResolveMappings(editorCfg.Mappings, baseDir)
 		editorCfg.StartupFiles = config.ResolvePathList(editorCfg.StartupFiles, baseDir)
 		editorCfg.BeanPaths = config.ResolvePaths(editorCfg.BeanPaths, baseDir)
 		editorCfg.CustomTagPaths = config.ResolveCustomTagPaths(editorCfg.CustomTagPaths, baseDir)
@@ -86,7 +86,7 @@ func (s *Server) configureSession(editorCfg *config.JSON) {
 		}
 
 		dir = filepath.Dir(path)
-		fileCfg.Mappings = config.ResolvePaths(fileCfg.Mappings, dir)
+		fileCfg.Mappings = config.ResolveMappings(fileCfg.Mappings, dir)
 		fileCfg.StartupFiles = config.ResolvePathList(fileCfg.StartupFiles, dir)
 		fileCfg.BeanPaths = config.ResolvePaths(fileCfg.BeanPaths, dir)
 		fileCfg.CustomTagPaths = config.ResolveCustomTagPaths(fileCfg.CustomTagPaths, dir)

@@ -73,7 +73,7 @@ func cmdDeps(args []string) {
 		os.Exit(1)
 	}
 
-	resolver := workspaceResolver(args, files)
+	resolver, resolverFor := workspaceResolver(args, files)
 	idx := resolver.Index
 
 	var (
@@ -84,10 +84,10 @@ func cmdDeps(args []string) {
 	// Every path as the one it was given as.
 	typed := typedNames(files)
 
-	read := depsReader(resolver)
+	read := depsReader(resolverFor)
 
 	for _, f := range files {
-		for _, e := range depsForFile(f, resolver, idx, read) {
+		for _, e := range depsForFile(f, resolverFor, idx, read) {
 			key := f + "\x00" + e.From + "\x00" + e.To + "\x00" + e.FromFile + "\x00" + e.ToFile
 			if seen[key] {
 				continue
@@ -127,7 +127,7 @@ func cmdDeps(args []string) {
 
 // depsReader parses the files a run's graphs reach, keeping the last few hundred:
 // the graphs of one project keep walking through the same components.
-func depsReader(resolver *resolve.Resolver) func(uri.URI) *parser.ParseResult {
+func depsReader(resolverFor func(string) *resolve.Resolver) func(uri.URI) *parser.ParseResult {
 	const kept = 512
 
 	parsed := make(map[uri.URI]*parser.ParseResult, kept)
@@ -146,7 +146,7 @@ func depsReader(resolver *resolve.Resolver) func(uri.URI) *parser.ParseResult {
 		file := fileuri.Path(fileURI)
 		if text, err := (vfs.OS{}).ReadFileString(file); err == nil {
 			if text, isText := cfpath.AsTextString(text); isText {
-				pr = resolver.ParseFile(file, text, resolve.DepsSpec())
+				pr = resolverFor(file).ParseFile(file, text, resolve.DepsSpec())
 			}
 		}
 
@@ -160,7 +160,7 @@ func depsReader(resolver *resolve.Resolver) func(uri.URI) *parser.ParseResult {
 // clif.exportDeps does for a whole document (deps.BuildDocument) — so the CLI and
 // the editor command answer with the same graph rather than each having their
 // own idea of what a dependency is.
-func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index, read func(uri.URI) *parser.ParseResult) []graph.Edge {
+func depsForFile(path string, resolverFor func(string) *resolve.Resolver, idx *index.Index, read func(uri.URI) *parser.ParseResult) []graph.Edge {
 	abs, _ := filepath.Abs(path)
 	docURI := fileuri.To(abs)
 
@@ -168,6 +168,8 @@ func depsForFile(path string, resolver *resolve.Resolver, idx *index.Index, read
 	if pr == nil {
 		return nil
 	}
+
+	resolver := resolverFor(abs)
 
 	result := deps.BuildDocument(&deps.Document{
 		URI:       string(docURI),

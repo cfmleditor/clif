@@ -1016,7 +1016,7 @@ The same settings can also be supplied by your editor as LSP `initializationOpti
 | `workspaceName` | Yes | Project name. The daemon's socket is derived from it and the config file's location, so neither two projects nor two checkouts of one share a daemon. |
 | `workspacePaths` | No | Relative paths to folders the LSP should treat as workspace roots. Resolved relative to the config file location. |
 | `workspaceIndexGlobs` | No | Glob patterns to filter which `.cfc` files are indexed. |
-| `mappings` | No | Component path mappings. Keys are the first segment of a dot-path, values are directory paths (absolute or relative to config). A workspace folder already implies a mapping of its own name; see [Mappings](#mappings). |
+| `mappings` | No | Component path mappings. Keys are the first segment of a dot-path, with or without a leading slash (`"models"` or `"/models"`), values are directory paths (absolute or relative to config). A workspace folder already implies a mapping of its own name; see [Mappings](#mappings). |
 | `startupFiles` | No | Templates that set up shared-scope variables for the whole workspace. See [Startup files](#startup-files). |
 | `customTagPaths` | No | Directories the server searches for custom tags, as an administrator's custom tag paths are, and tag library prefixes. See [Custom tags](#custom-tags). |
 | `componentResolvers` | No | Custom patterns for resolving method calls to component paths. See below. |

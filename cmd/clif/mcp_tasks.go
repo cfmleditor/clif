@@ -164,7 +164,8 @@ func mcpUnresolvedWithWorkspace(ws *mcpWorkspace, root string, paths []string, g
 		rep, cfg, searchDir = scanUnresolved(abs, &unresolvedFlags{globalDefs: globalDefs})
 	}
 
-	if rep.Err != nil {
+	// What could not be read is said beside what was found, unless it was all.
+	if rep.Err != nil && rep.Scanned <= rep.Skipped {
 		return nil, rep.Err
 	}
 
@@ -181,7 +182,8 @@ func mcpUnresolvedWithWorkspace(ws *mcpWorkspace, root string, paths []string, g
 
 	out := mcp.Limited("calls", calls, limit)
 	out["resolved"] = rep.Resolved
-	out["filesScanned"] = rep.Scanned
+	out["filesScanned"] = rep.Scanned - rep.Skipped
+	addUnread(out, rep.Err)
 
 	if cfg != nil {
 		out["config"] = cfg.Path
@@ -209,6 +211,37 @@ func mcpUnresolvedWithWorkspace(ws *mcpWorkspace, root string, paths []string, g
 	return out, nil
 }
 
+// addUnread names in out the files err says could not be read. One of them
+// used to be the whole answer.
+func addUnread(out map[string]any, err error) {
+	if err == nil {
+		return
+	}
+
+	var messages []string
+
+	var each func(error)
+
+	each = func(err error) {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range joined.Unwrap() {
+				each(e)
+			}
+
+			return
+		}
+
+		messages = append(messages, err.Error())
+	}
+
+	each(err)
+
+	const shown = 20
+
+	out["filesUnread"] = len(messages)
+	out["unread"] = messages[:min(len(messages), shown)]
+}
+
 // reference is refs.Entry with a 1-based line.
 type reference struct {
 	File      string `json:"file"`
@@ -222,21 +255,24 @@ type reference struct {
 }
 
 func mcpFindRefsWithWorkspace(ws *mcpWorkspace, root, target string, paths []string, limit int) (any, error) {
-	var resolver *resolve.Resolver
+	var (
+		resolver    *resolve.Resolver
+		resolverFor func(string) *resolve.Resolver
+	)
 
 	// A path under another project's config is read by that config's mappings.
 	if abs, err := absPaths(root, paths); ws != nil && err == nil && len(abs) > 0 {
 		_, cfg := governingConfig(abs)
 
 		if env, wsCfg, wsErr := ws.get(); wsErr == nil && env != nil && sameConfigPath(wsCfg, cfg) {
-			resolver = env.resolver
+			resolver, resolverFor = env.resolver, env.resolverFor
 		}
 	}
 
-	return mcpFindRefsWithResolver(resolver, root, target, paths, limit)
+	return mcpFindRefsWithResolver(resolver, resolverFor, root, target, paths, limit)
 }
 
-func mcpFindRefsWithResolver(resolver *resolve.Resolver, root, target string, paths []string, limit int) (any, error) {
+func mcpFindRefsWithResolver(resolver *resolve.Resolver, resolverFor func(string) *resolve.Resolver, root, target string, paths []string, limit int) (any, error) {
 	abs, err := absPaths(root, paths)
 	if err != nil {
 		return nil, err
@@ -246,10 +282,10 @@ func mcpFindRefsWithResolver(resolver *resolve.Resolver, root, target string, pa
 	fsys := vfs.OS{}
 
 	if resolver == nil {
-		resolver = workspaceResolver(abs, cfpath.CollectCFML(fsys, abs))
+		resolver, resolverFor = workspaceResolver(abs, cfpath.CollectCFML(fsys, abs))
 	}
 
-	entries, scanned := refs.FindTarget(fsys, abs, target, resolver)
+	entries, scanned := refs.FindTarget(fsys, abs, target, resolver, resolverFor)
 
 	return referencesResult(entries, scanned, target, limit), nil
 }
@@ -418,6 +454,8 @@ func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
 
 		found := map[string][]protocol.Diagnostic{}
 
+		var unread []error
+
 		for i := range projects {
 			if len(projects[i].files) == 0 {
 				continue
@@ -428,16 +466,23 @@ func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
 				return nil, err
 			}
 
-			own, err := r.ScanFiles(context.Background(), projects[i].files)
-			if err != nil {
+			run, err := r.Lint(context.Background(), projects[i].files)
+			if part, ok := errors.AsType[*report.UnreadError](err); ok && run != nil {
+				unread = append(unread, part.Errs...)
+			} else if err != nil {
 				return nil, fmt.Errorf("lint failed: %w", err)
 			}
 
-			maps.Copy(found, own)
+			maps.Copy(found, run.Diagnostics())
+		}
+
+		if len(unread) == len(files) {
+			return nil, fmt.Errorf("lint failed: %w", errors.Join(unread...))
 		}
 
 		out := mcp.Limited("findings", report.Findings(found), limit)
-		out["filesLinted"] = len(files)
+		out["filesLinted"] = len(files) - len(unread)
+		addUnread(out, errors.Join(unread...))
 
 		return out, nil
 	}

@@ -36,7 +36,10 @@ func batchSettings(fsys vfs.FS, cfg *daemon.Config, folders []string) (resolve.S
 // assumed to be, through batchSettings, and the components indexed as a scan
 // indexes them. refs read a config of its own, one directory up and no further,
 // and ran with its resolvers alone.
-func workspaceResolver(args, files []string) *resolve.Resolver {
+//
+// The second answer is the resolver a file is read with, its own project's: a
+// folder of several projects was read with the settings of the first path's.
+func workspaceResolver(args, files []string) (*resolve.Resolver, func(file string) *resolve.Resolver) {
 	fsys := vfs.OS{}
 
 	searchDir := "."
@@ -57,7 +60,10 @@ func workspaceResolver(args, files []string) *resolve.Resolver {
 	// The index keys a file by its URI, which a relative path has none of: under
 	// one, `deps .` and `refs x .` found no function a call could resolve to and
 	// left out part of their answer.
-	resolver.IndexFiles(absolutePaths(files), nil)
+	own := perFileResolver(cfg)
+	resolverFor := func(file string) *resolve.Resolver { return own(resolver, file) }
 
-	return resolver
+	resolve.IndexFilesUnder(absolutePaths(files), resolverFor, nil)
+
+	return resolver, resolverFor
 }
