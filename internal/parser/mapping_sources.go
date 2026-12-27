@@ -303,16 +303,55 @@ func (s *mappingSourceState) content(content, file string, depth int) {
 		cursor := *sc
 		cursor.Restore(ScannerState{pos: t.Offset, line: int(t.Line)})
 
-		target, key, ok := mappingSourceTarget(&cursor)
-		if !ok || cursor.NextSkipComments().Kind != TokEquals || cursor.PeekSkipComments().Kind == TokEquals {
+		dir := filepath.Dir(file)
+
+		if text, ok := mappingCallText(&cursor); ok {
+			s.call(text, dir)
+
 			continue
 		}
 
-		expression := mappingSourceExpression(&cursor)
+		target, key, expression, ok := s.assigned(&cursor)
+		if !ok {
+			continue
+		}
+
 		*sc = cursor
 
-		s.assignment(target, key, expression, filepath.Dir(file))
+		s.assignment(target, key, expression, dir)
 	}
+}
+
+// assigned is the assignment the scanner is at: what target takes, and the
+// value `root &= "lib/"` leaves in it, written out.
+func (s *mappingSourceState) assigned(sc *Scanner) (target, key, expression string, ok bool) {
+	target, key, ok = s.target(sc)
+	if !ok {
+		return "", "", "", false
+	}
+
+	operator := sc.NextSkipComments().Kind
+
+	joined := operator == TokAmpersand && sc.PeekSkipComments().Kind == TokEquals
+	if joined {
+		operator = sc.NextSkipComments().Kind
+	}
+
+	if operator != TokEquals || sc.PeekSkipComments().Kind == TokEquals {
+		return "", "", "", false
+	}
+
+	expression = mappingSourceExpression(sc)
+
+	switch {
+	case !joined:
+	case key == "":
+		expression = target + " & " + expression
+	default:
+		expression = target + `["` + key + `"] & ` + expression
+	}
+
+	return target, key, expression, true
 }
 
 // literalIncludeSites is the includes of content that name one template
@@ -335,7 +374,10 @@ func literalIncludeSites(content string) []IncludeSite {
 	return out
 }
 
-func mappingSourceTarget(sc *Scanner) (target, key string, ok bool) {
+// target is the variable the scanner is at, and the key of its last bracket:
+// this.mappings and "/x" for `this.mappings["/x"]`. A bracket naming a member
+// of this or variables is that member: `this["mappings"]["/x"]`.
+func (s *mappingSourceState) target(sc *Scanner) (target, key string, ok bool) {
 	t := sc.NextSkipComments()
 	if t.Kind != TokIdent {
 		return "", "", false
@@ -365,21 +407,173 @@ func mappingSourceTarget(sc *Scanner) (target, key string, ok bool) {
 
 	target = path.String()
 
-	if sc.PeekSkipComments().Kind == TokLBracket {
-		sc.NextSkipComments()
+	if sc.PeekSkipComments().Kind != TokLBracket {
+		return target, "", true
+	}
 
-		t = sc.NextSkipComments()
-		if t.Kind != TokString {
-			return "", "", false
-		}
+	if key, ok = s.key(sc); !ok {
+		return "", "", false
+	}
 
-		key = strings.Trim(t.Value, `"'`)
-		if strings.Contains(key, "#") || sc.NextSkipComments().Kind != TokRBracket {
-			return "", "", false
+	if (strings.EqualFold(target, "this") || strings.EqualFold(target, "variables")) && isDottedName(key) {
+		target += "." + key
+		key = ""
+
+		if sc.PeekSkipComments().Kind == TokLBracket {
+			if key, ok = s.key(sc); !ok {
+				return "", "", false
+			}
 		}
 	}
 
 	return target, key, true
+}
+
+// key is the value of the bracket the scanner is at, when the file states it:
+// `["/x"]`, `["/#name#"]`, `["/" & name]`.
+func (s *mappingSourceState) key(sc *Scanner) (string, bool) {
+	sc.NextSkipComments()
+
+	start, depth := sc.PeekSkipComments().Offset, 0
+
+	for {
+		t := sc.NextSkipComments()
+
+		switch t.Kind {
+		case TokEOF, TokSemicolon:
+			return "", false
+		case TokLBracket, TokLParen, TokLBrace:
+			depth++
+		case TokRParen, TokRBrace:
+			depth--
+		case TokRBracket:
+			if depth == 0 {
+				return evalPathExpr(strings.TrimSpace(sc.src[start:t.Offset]), s.env, "")
+			}
+
+			depth--
+		default:
+		}
+	}
+}
+
+// mappingCalls are the functions that change a struct or an array they are
+// given, and so this.mappings or this.customTagPaths.
+var mappingCalls = []string{"structAppend", "structInsert", "structDelete", "arrayAppend"}
+
+// mappingMembers are the member functions that do the same, after `this`.
+var mappingMembers = []string{".mappings.append", ".mappings.insert", ".mappings.delete", ".customtagpaths.append"}
+
+// mappingCallText is the statement the scanner is at, when it is a call that
+// may change this.mappings or this.customTagPaths: one of mappingCalls, or
+// `this.mappings.append( … )`.
+func mappingCallText(at *Scanner) (string, bool) {
+	sc, start := *at, *at
+	name := sc.NextSkipComments()
+
+	switch {
+	case identEq(name.Value, "this"):
+		member := strings.ToLower(dottedRest(&sc, ""))
+		if !slices.Contains(mappingMembers, member) {
+			return "", false
+		}
+	case !lex.ContainsFold(mappingCalls, name.Value):
+		return "", false
+	}
+
+	if sc.PeekSkipComments().Kind != TokLParen {
+		return "", false
+	}
+
+	return mappingSourceExpression(&start), true
+}
+
+// call applies a statement mappingCallText read.
+func (s *mappingSourceState) call(text, dir string) {
+	var (
+		parts []string
+		name  string
+	)
+
+	for _, fn := range mappingCalls {
+		if args, ok := callArg(text, fn); ok {
+			name, parts = strings.ToLower(fn), splitTopLevel(args)
+		}
+	}
+
+	if name == "" {
+		target, rest, _ := strings.Cut(text, "(")
+		at := strings.LastIndexByte(target, '.')
+
+		args, ok := callArg(text[at+1:], strings.TrimSpace(target[at+1:]))
+		if !ok || rest == "" {
+			return
+		}
+
+		target = strings.TrimSpace(target[:at])
+
+		name = "struct" + strings.ToLower(strings.TrimSpace(text[at+1:at+1+len("append")]))
+		if strings.EqualFold(target, "this.customTagPaths") {
+			name = "arrayappend"
+		}
+
+		parts = append([]string{target}, splitTopLevel(args)...)
+	}
+
+	if len(parts) < 2 {
+		return
+	}
+
+	target := strings.ReplaceAll(strings.ToLower(parts[0]), " ", "")
+
+	switch {
+	case target == "this.customtagpaths" && name == "arrayappend":
+		if v, ok := s.directory(parts[1], dir); ok && strings.TrimSpace(v) != "" {
+			s.customTags = append(s.customTags, cleanMappingPath(strings.TrimSpace(v), dir))
+			s.env[customTagPathsVar] = strings.Trim(s.env[customTagPathsVar]+","+strings.TrimSpace(v), ",")
+		}
+	case target != "this.mappings":
+	case name == "structappend":
+		entries, _ := mappingLiteral(parts[1])
+		keep := len(parts) > 2 && lex.ContainsFold([]string{"false", "no", "0"}, strings.Trim(parts[2], `"'`))
+
+		for key, expr := range entries {
+			if _, held := s.mappings[strings.ToLower(strings.Trim(key, "/"))]; !held || !keep {
+				s.mapping(key, expr, dir)
+			}
+		}
+	case name == "structinsert" && len(parts) > 2:
+		if key, ok := evalPathExpr(parts[1], s.env, dir); ok {
+			s.mapping(key, parts[2], dir)
+		}
+	case name == "structdelete":
+		if key, ok := evalPathExpr(parts[1], s.env, dir); ok {
+			key = strings.ToLower(strings.Trim(key, "/"))
+			delete(s.mappings, key)
+			delete(s.env, "mapping:"+key)
+		}
+	}
+}
+
+// directory is the directory expr names: a path, or Lucee's struct of a
+// mapping's settings, `{ physical: expandPath( "lib" ), primary: "physical" }`.
+func (s *mappingSourceState) directory(expr, dir string) (string, bool) {
+	if !strings.HasPrefix(strings.TrimSpace(expr), "{") {
+		return evalPathExpr(expr, s.env, dir)
+	}
+
+	settings, ok := mappingLiteral(expr)
+	if !ok {
+		return "", false
+	}
+
+	for name, value := range settings {
+		if strings.EqualFold(name, "physical") {
+			return evalPathExpr(value, s.env, dir)
+		}
+	}
+
+	return "", false
 }
 
 // mappingSourceExpression is the assigned expression the scanner is at, its
@@ -444,7 +638,7 @@ func (s *mappingSourceState) assignment(target, key, expr, dir string) {
 		unknownRoot := false
 
 		for k, expression := range entries {
-			if value, ok := evalPathExpr(expression, s.env, dir); ok && k != "" {
+			if value, ok := s.directory(expression, dir); ok && k != "" {
 				values[strings.ToLower(strings.Trim(k, "/"))] = value
 			} else if k == "/" {
 				unknownRoot = true
@@ -502,7 +696,7 @@ func (s *mappingSourceState) mapping(key, expr, dir string) {
 
 	key = strings.ToLower(strings.Trim(key, "/"))
 
-	value, ok := evalPathExpr(expr, s.env, dir)
+	value, ok := s.directory(expr, dir)
 	if !ok {
 		delete(s.mappings, key)
 
@@ -747,6 +941,100 @@ func replacedMappingPath(term string, env map[string]string, dir string) (string
 	return "", false
 }
 
+// editedMappingPath evaluates the string functions a path is tidied with:
+// trim, replace of literals (the `\` of a Windows path by `/`) and
+// listDeleteAt, which older code finds the parent directory with.
+func editedMappingPath(term string, env map[string]string, dir string) (string, bool) {
+	if arg, ok := callArg(term, "trim"); ok {
+		value, ok := evalPathExpr(arg, env, dir)
+
+		return strings.TrimSpace(value), ok
+	}
+
+	for _, fn := range []string{"replace", "replaceNoCase"} {
+		args, ok := callArg(term, fn)
+		if !ok {
+			continue
+		}
+
+		parts := splitTopLevel(args)
+		if len(parts) != 3 && len(parts) != 4 {
+			return "", false
+		}
+
+		value, ok := evalPathExpr(parts[0], env, dir)
+		from, isText := stringLiteral(parts[1])
+		to, isText2 := stringLiteral(parts[2])
+
+		if !ok || !isText || !isText2 || from == "" {
+			return "", false
+		}
+
+		all := false
+
+		if len(parts) == 4 {
+			scope, ok := stringLiteral(parts[3])
+			if all = strings.EqualFold(scope, "all"); !ok || !all && !strings.EqualFold(scope, "one") {
+				return "", false
+			}
+		}
+
+		return replacedText(value, from, to, all, fn == "replaceNoCase"), true
+	}
+
+	args, ok := callArg(term, "listDeleteAt")
+	if !ok {
+		return "", false
+	}
+
+	parts := splitTopLevel(args)
+	if len(parts) != 3 {
+		return "", false
+	}
+
+	value, ok := evalPathExpr(parts[0], env, dir)
+	delims, isText := stringLiteral(parts[2])
+	count, isCount := callArg(parts[1], "listLen")
+
+	// Only the last element, `listLen( path, "/" )`, is a directory's name.
+	if !ok || !isText || !isCount || delims == "" {
+		return "", false
+	}
+
+	if counted := splitTopLevel(count); len(counted) != 2 || !strings.EqualFold(counted[0], parts[0]) || strings.Trim(counted[1], `"'`) != delims {
+		return "", false
+	}
+
+	value = strings.TrimRight(value, delims)
+	at := strings.LastIndexAny(value, delims)
+
+	return value[:at+1], at >= 0
+}
+
+func replacedText(value, from, to string, all, anyCase bool) string {
+	var b strings.Builder
+
+	for {
+		at := strings.Index(value, from)
+		if anyCase {
+			at = lex.IndexFold(value, from)
+		}
+
+		if at < 0 {
+			break
+		}
+
+		b.WriteString(value[:at] + to)
+		value = value[at+len(from):]
+
+		if !all {
+			break
+		}
+	}
+
+	return b.String() + value
+}
+
 // customTagPathsVar is where the walk keeps this.customTagPaths' value, as a
 // list, so a later `this.customTagPaths & ",x"` or listAppend reads it.
 const customTagPathsVar = "this.customtagpaths"
@@ -768,7 +1056,7 @@ func (s *mappingSourceState) customTagPaths(expr, dir string) {
 
 		for _, e := range elems {
 			// An array element is one directory: only a list is split.
-			if v, ok := evalPathExpr(e, s.env, dir); ok && strings.TrimSpace(v) != "" {
+			if v, ok := s.directory(e, dir); ok && strings.TrimSpace(v) != "" {
 				raw = append(raw, strings.TrimSpace(v))
 			}
 		}

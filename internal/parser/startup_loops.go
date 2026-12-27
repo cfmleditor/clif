@@ -71,7 +71,7 @@ func StartupBeanBindings(content string) []StartupBeanBinding {
 		cursor := *sc
 		cursor.Restore(ScannerState{pos: t.Offset, line: int(t.Line)})
 
-		target, key, ok := mappingSourceTarget(&cursor)
+		target, key, ok := (&mappingSourceState{}).target(&cursor)
 		if !ok || key != "" || cursor.NextSkipComments().Kind != TokEquals || cursor.PeekSkipComments().Kind == TokEquals {
 			continue
 		}
@@ -135,7 +135,7 @@ func serviceLoopBody(body, iterator string, values []string) ([]StartupBeanBindi
 		cursor := *sc
 		cursor.Restore(ScannerState{pos: t.Offset, line: int(t.Line)})
 
-		if target, _, ok := mappingSourceTarget(&cursor); ok && strings.EqualFold(target, iterator) && serviceIteratorMutation(&cursor) {
+		if target, _, ok := (&mappingSourceState{}).target(&cursor); ok && strings.EqualFold(target, iterator) && serviceIteratorMutation(&cursor) {
 			return nil, false
 		}
 

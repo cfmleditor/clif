@@ -88,7 +88,7 @@ func decodeServerFacts(appDir string) *serverFacts {
 
 		key = strings.ToLower(strings.Trim(key, "/"))
 
-		if !staticConfigPath(physical) {
+		if !staticConfigPath(physical) || strings.ContainsAny(physical, "{}") {
 			continue
 		}
 

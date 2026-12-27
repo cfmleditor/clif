@@ -195,50 +195,6 @@ func beanPathAssignments(content string) []beanPathAssignment {
 	return out
 }
 
-// diLocations is the value of the first [variables.]framework.diLocations =
-// "a,b" in content.
-func diLocations(content string) (string, bool) {
-	var value string
-
-	found := firstFolded(content, "framework.diLocations", func(c *textCursor, _ int) bool {
-		c.spaces()
-
-		if !c.byte('=') {
-			return false
-		}
-
-		c.spaces()
-
-		v, ok := c.quoted("", 1)
-		value = v
-
-		return ok
-	})
-
-	return value, found
-}
-
-// extendsFW1 reports whether content says extends="framework.one".
-func extendsFW1(content string) bool {
-	return firstFolded(content, "extends", func(c *textCursor, _ int) bool {
-		c.spaces()
-
-		if !c.byte('=') {
-			return false
-		}
-
-		c.spaces()
-
-		if c.i >= len(c.s) || !lex.IsQuote(c.s[c.i]) {
-			return false
-		}
-
-		c.i++
-
-		return c.fold("framework.one") && c.i < len(c.s) && lex.IsQuote(c.s[c.i])
-	})
-}
-
 // mappingTargetKey is the key of term when term is this.mappings["/key"],
 // alone, in any case and either quote.
 func mappingTargetKey(term string) (string, bool) {

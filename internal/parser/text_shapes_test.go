@@ -14,8 +14,6 @@ import (
 // replacement is held to.
 var (
 	oracleBeanPath       = regexp.MustCompile(`(?i)this\.beanPaths\[\s*["']([^"']*)["']\s*\]\s*=\s*(?:expandPath\(\s*["']([^"']+)["']\s*\)|["']([^"']+)["'])`)
-	oracleDILocations    = regexp.MustCompile(`(?i)(?:variables\.)?framework\.diLocations\s*=\s*["']([^"']+)["']`)
-	oracleFW1App         = regexp.MustCompile(`(?i)extends\s*=\s*["']framework\.one["']`)
 	oracleMappingTarget  = regexp.MustCompile(`(?i)^this\.mappings\[\s*["']([^"']+)["']\s*\]$`)
 	oracleServiceProp    = regexp.MustCompile(`@serviceproperty\s+([A-Za-z_][A-Za-z0-9_.\[\]]*)\s+([A-Za-z]+)\|(\S+)`)
 	oracleMockClassName  = regexp.MustCompile(`(?i)\bclassName\s*[=:]\s*["']([^"'#]+)["']`)
@@ -87,22 +85,6 @@ var shapeChecks = map[string]func(s string) (got, want string){
 		}
 
 		return fmt.Sprint(got), fmt.Sprint(want)
-	},
-	"diLocations": func(s string) (string, string) {
-		want := "none"
-		if m := oracleDILocations.FindStringSubmatch(s); m != nil {
-			want = m[1]
-		}
-
-		got := "none"
-		if v, ok := diLocations(s); ok {
-			got = v
-		}
-
-		return got, want
-	},
-	"extendsFW1": func(s string) (string, string) {
-		return strconv.FormatBool(extendsFW1(s)), strconv.FormatBool(oracleFW1App.MatchString(s))
 	},
 	"mappingTargetKey": func(s string) (string, string) {
 		want := "none"
