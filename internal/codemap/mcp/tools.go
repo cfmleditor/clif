@@ -330,7 +330,7 @@ func (s *Server) taskTools() []tool {
 			InputSchema: obj(map[string]any{
 				"name":  str("Exact tag, function, or type.member name to look up."),
 				"query": str("Substring to search across built-in tag, function, and member names/descriptions."),
-				"kind":  map[string]any{"type": "string", "enum": []string{"function", "tag", "member"}, "description": "Restrict search results to one kind."},
+				"kind":  map[string]any{"type": "string", "enum": []string{"function", "tag", "member"}, "description": "Restrict the answer to one kind."},
 				"limit": num("Maximum search results (default 25)."),
 			}),
 			Annotations: readOnly,

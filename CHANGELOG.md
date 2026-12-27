@@ -16,6 +16,13 @@
 
 ### Fixed
 
+- **A mapping in `.clif.json` may start with a slash, as CFML writes it.** With `"/models"` in place of `"models"`, includes were found and components were not, with no message, in the editor and on the command line.
+- **`clif refs`, `clif deps` and the MCP tools read each file by its own project's settings.** In a folder of several projects, `find_references`, `get_type_hierarchy` and `resolve_route` went by one `.clif.json`, so a call or a base component that another project's mappings name was missing.
+- **The MCP server notices an edit to any project's `.clif.json`.** Only the workspace's own was watched; another's counted after a restart. `clif mcp --watch` rebuilds the map for them too.
+- **One file that cannot be read no longer hides the rest from an assistant.** `find_unresolved_calls` and `lint` answered with that error alone, and `check_structure` counted the file as checked. They now answer for the others and name it.
+- **`get_type_hierarchy` lists only the components that extend the one asked about**, not those whose base of the same name was not found.
+- **`explore` finds a method by its component**: `User.save` or `models/User.cfc::save`, without a saved map.
+- **`lookup_docs` keeps to the `kind` asked for when given a name**, takes `<cfquery>` and `arrayMap()`, and lists matching names before entries that only mention the word. `get_outline` marks private functions, and refuses a file that is not CFML.
 - **`clif deps`, and the editor's dependency export, have everything a file needs.** They drew only the calls made inside functions, so a page had no dependencies, and a component's base, the templates it includes, its custom tags and a component it creates without calling were missing. On MasaCMS 738 files have dependencies, where 344 had. `toFile` is written as `fromFile` is, relative when the folder given was.
 - **The MCP map tools say when they do not know a name.** Asked for the callers of a mistyped function, `get_callers`, `get_callees` and `find_path` answered that there were none. An id is now taken in any letter case, and with a `./` or absolute path.
 - **`invoke( new Svc(), "save" )` is a resolved reference to `save`** in find references, `clif refs` and the code map.

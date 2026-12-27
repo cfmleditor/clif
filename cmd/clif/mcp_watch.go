@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,15 @@ import (
 type fileStamp struct {
 	size    int64
 	modTime time.Time
+}
+
+func stampOf(info os.FileInfo) fileStamp {
+	return fileStamp{size: info.Size(), modTime: info.ModTime()}
+}
+
+// same compares the times as instants: == also compares how they are held.
+func (s fileStamp) same(other fileStamp) bool {
+	return s.size == other.size && s.modTime.Equal(other.modTime)
 }
 
 // mcpMapWatcher watches a workspace for CFML file edits and incrementally
@@ -334,11 +344,13 @@ func snapshotCFMLStamps(cfgPath string, roots ...string) map[string]fileStamp {
 	out := make(map[string]fileStamp)
 
 	cfpath.WalkCFML(vfs.OS{}, roots, func(path string, info os.FileInfo) {
-		out[path] = fileStamp{size: info.Size(), modTime: info.ModTime()}
+		out[path] = stampOf(info)
 	})
 
+	maps.Copy(out, projectConfigs(roots, out))
+
 	if info, err := os.Stat(cfgPath); err == nil {
-		out[cfgPath] = fileStamp{size: info.Size(), modTime: info.ModTime()}
+		out[cfgPath] = stampOf(info)
 	}
 
 	return out
@@ -348,7 +360,7 @@ func diffStamps(prev, curr map[string]fileStamp) []string {
 	var changed []string
 
 	for f, st := range curr {
-		if old, ok := prev[f]; !ok || old.size != st.size || !old.modTime.Equal(st.modTime) {
+		if old, ok := prev[f]; !ok || !old.same(st) {
 			changed = append(changed, f)
 		}
 	}

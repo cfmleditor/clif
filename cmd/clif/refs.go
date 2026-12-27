@@ -65,11 +65,11 @@ func cmdRefs(args []string) {
 		os.Exit(1)
 	}
 
-	resolver := workspaceResolver(dirs, files)
+	resolver, resolverFor := workspaceResolver(dirs, files)
 
 	// Searched by absolute path, as the index holds them, and reported as the
 	// directories were typed.
-	entries, scanned := refs.FindTarget(fsys, absolutePaths(dirs), target, resolver)
+	entries, scanned := refs.FindTarget(fsys, absolutePaths(dirs), target, resolver, resolverFor)
 
 	typed := typedNames(files)
 

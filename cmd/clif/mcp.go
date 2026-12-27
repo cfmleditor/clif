@@ -15,6 +15,7 @@ import (
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/daemon"
 	cflog "github.com/cfmleditor/clif/internal/log"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
@@ -549,6 +550,8 @@ func explainAt(root string, env *explainEnv, file string, line int, match string
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", file, err)
 	}
+
+	text, _ = cfpath.AsTextString(text)
 
 	var b strings.Builder
 

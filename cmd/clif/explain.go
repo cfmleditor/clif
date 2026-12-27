@@ -106,6 +106,17 @@ type explainEnv struct {
 	resolver *resolve.Resolver
 }
 
+// resolverFor is the resolver file is read with: that of its own project.
+func (e *explainEnv) resolverFor(file string) *resolve.Resolver {
+	if e.opt.ResolverFor != nil {
+		if own := e.opt.ResolverFor(e.resolver, file); own != nil {
+			return own
+		}
+	}
+
+	return e.resolver
+}
+
 // newExplainEnv takes the flags the unresolved report was run with, so a trace
 // can be made under the same ones; the MCP tool passes none.
 func newExplainEnv(searchDir string, quiet bool, fl *unresolvedFlags) *explainEnv {
@@ -138,13 +149,7 @@ func newExplainEnv(searchDir string, quiet bool, fl *unresolvedFlags) *explainEn
 // shared with clif.explainCall, so the server's answer reads exactly as this
 // one does.
 func (e *explainEnv) explain(w io.Writer, file, content string, line int, filter string) bool {
-	r := e.resolver
-	if e.opt.ResolverFor != nil {
-		if own := e.opt.ResolverFor(r, file); own != nil {
-			r = own
-		}
-	}
-
+	r := e.resolverFor(file)
 	pr := unresolved.Parse(r, file, content)
 
 	matches := resolve.CallsOnLine(pr, line-1, filter)

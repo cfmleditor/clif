@@ -398,3 +398,22 @@ func toSlash(paths []string) []string {
 
 	return out
 }
+
+// CFML writes a mapping "/models"; one written so in .clif.json was matched by
+// no component path.
+func TestAMappingMayStartWithASlash(t *testing.T) {
+	dir := t.TempDir()
+
+	got := Resolve(&JSON{Mappings: map[string]string{"/models": "a", "lib/": "b", "/": "c", "/both": "d", "both": "e", "/deep/er": "f"}}, dir).Mappings
+	want := map[string]string{"models": "a", "lib": "b", "": "c", "both": "e", "deep/er": "f"}
+
+	if len(got) != len(want) {
+		t.Errorf("mappings = %v", got)
+	}
+
+	for name, sub := range want {
+		if got[name] != filepath.Join(dir, sub) {
+			t.Errorf("mapping %q = %q, want %s", name, got[name], sub)
+		}
+	}
+}

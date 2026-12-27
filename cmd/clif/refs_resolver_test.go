@@ -34,7 +34,7 @@ func TestRefsVerifiesAHitAgainstItsComponent(t *testing.T) {
 	}
 
 	fsys := vfs.OS{}
-	resolver := workspaceResolver([]string{dir}, cfpath.CollectCFML(fsys, []string{dir}))
+	resolver, _ := workspaceResolver([]string{dir}, cfpath.CollectCFML(fsys, []string{dir}))
 
 	entries, _ := refs.FindCalls(fsys, []string{dir}, "save", resolver)
 
