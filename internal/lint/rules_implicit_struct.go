@@ -325,6 +325,8 @@ func recordParamRoot(raw string, dst map[string]bool) {
 func scanImplicitStructScript(fc *FileContext, text string, baseOffset int, funcName string, initialized, reported map[string]bool) []report.Issue {
 	toks := fc.tokens.of(text)
 
+	collectBoundNames(toks, initialized)
+
 	var out []report.Issue
 
 	for i := 0; i < len(toks); i++ {
@@ -352,7 +354,14 @@ func scanImplicitStructScript(fc *FileContext, text string, baseOffset int, func
 			continue
 		}
 
-		// 2. `local.name ...` or `variables.name ...`
+		// 2. `local.name ...`, `variables.name ...` or `arguments.name = ...`
+		if low == "arguments" && i+2 < len(toks) && toks[i+1].Kind == parser.TokDot && isDirectAssignLHS(toks, i+2) {
+			initialized[strings.ToLower(toks[i+2].Value)] = true
+			i += 2
+
+			continue
+		}
+
 		if (low == "local" || low == "variables") && i+2 < len(toks) &&
 			toks[i+1].Kind == parser.TokDot && toks[i+2].Kind == parser.TokIdent {
 			memberTok := toks[i+2]
@@ -396,6 +405,84 @@ func scanImplicitStructScript(fc *FileContext, text string, baseOffset int, func
 	}
 
 	return out
+}
+
+// collectBoundNames adds to dst the names toks bind other than by assignment: a
+// closure's parameters, a catch's variable, a for-in loop's, and the one a tag
+// written as a call or a statement sets (`cfhttp(result="res")`).
+func collectBoundNames(toks []parser.Token, dst map[string]bool) {
+	arrows := findArrowParamLParens(toks)
+
+	for i := range toks {
+		prev2, prev, next := neighborTokens(toks, i)
+
+		if toks[i].Kind == parser.TokLParen {
+			switch {
+			case arrows[i], strings.EqualFold(prev.Value, "function"), strings.EqualFold(prev2.Value, "function"):
+				collectClosureParamNames(toks, i, dst)
+			case strings.EqualFold(prev.Value, "catch"):
+				collectCatchVarName(toks, i, dst)
+			case strings.EqualFold(prev.Value, "for") && next.Kind == parser.TokIdent && strings.EqualFold(tokAt(toks, i+2).Value, "in"):
+				dst[strings.ToLower(next.Value)] = true
+			}
+
+			continue
+		}
+
+		if toks[i].Kind != parser.TokIdent || prev.Kind == parser.TokDot || next.Kind != parser.TokEquals {
+			if toks[i].Kind == parser.TokIdent && prev.Kind != parser.TokDot {
+				collectScriptTagOutput(toks, i, dst)
+			}
+
+			continue
+		}
+
+		if arrow := tokAt(toks, i+2); arrow.Kind == parser.TokGT && arrow.Offset == next.Offset+1 {
+			dst[strings.ToLower(toks[i].Value)] = true
+		}
+	}
+}
+
+// collectScriptTagOutput adds to dst the names set by the tag that toks[at]
+// writes in script, as a call or as a statement.
+func collectScriptTagOutput(toks []parser.Token, at int, dst map[string]bool) {
+	attrs := scriptTagOutputAttrs["cf"+strings.TrimPrefix(strings.ToLower(toks[at].Value), "cf")]
+	if attrs == nil {
+		return
+	}
+
+	next := tokAt(toks, at+1)
+	call := next.Kind == parser.TokLParen
+
+	if !call && (next.Kind != parser.TokIdent || tokAt(toks, at+2).Kind != parser.TokEquals) {
+		return
+	}
+
+	depth := 0
+
+	for i := at + 1; i < len(toks); i++ {
+		switch toks[i].Kind {
+		case parser.TokLParen, parser.TokLBracket:
+			depth++
+		case parser.TokRParen, parser.TokRBracket:
+			depth--
+
+			if depth <= 0 && call {
+				return
+			}
+		case parser.TokSemicolon:
+			return
+		case parser.TokLBrace:
+			if !call {
+				return
+			}
+		case parser.TokIdent:
+			if attrs[strings.ToLower(toks[i].Value)] && tokAt(toks, i+1).Kind == parser.TokEquals && tokAt(toks, i+2).Kind == parser.TokString {
+				recordTagInitName(unquoteCFMLString(toks[i+2].Value), dst)
+			}
+		default:
+		}
+	}
 }
 
 // isMemberAssignLHS reports whether toks[idx] is the root of a dotted or indexed

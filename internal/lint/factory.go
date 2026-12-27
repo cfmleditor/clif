@@ -157,8 +157,9 @@ func WorkspaceResolver(r *config.Resolved, folders, includes []string) *resolve.
 
 // IndexIncludes records each CFML file's includes under folders in the
 // resolver's index, so a rule can ask which templates include a file
-// (IMPLICIT_SCOPE reads the names they set). Only the include lists are
-// recorded: a byte scan, not a parse, of each file.
+// (IMPLICIT_SCOPE reads the names they set), and notes the name each component
+// extends, for UNUSED_PRIVATE_METHOD to find a base's subclasses. Both are a
+// byte scan, not a parse, of each file.
 func IndexIncludes(res *resolve.Resolver, folders []string) {
 	IndexIncludesFiles(res, cfpath.CollectCFML(res.FS, folders))
 }
@@ -170,6 +171,8 @@ func IndexIncludesFiles(res *resolve.Resolver, files []string) {
 		wg   sync.WaitGroup
 		next atomic.Int64
 	)
+
+	extenders := extendersOf(res)
 
 	for range runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
@@ -185,8 +188,13 @@ func IndexIncludesFiles(res *resolve.Resolver, files []string) {
 				}
 
 				recovering("include scan panic", files[i], func() {
-					if incs := parser.ExtractIncludes(string(content)); len(incs) > 0 {
+					text := string(content)
+					if incs := parser.ExtractIncludes(text); len(incs) > 0 {
 						res.Index.SetIncludes(cfpath.ToURI(files[i]), incs)
+					}
+
+					if cfpath.IsCFCFile(files[i]) {
+						extenders.add(files[i], text)
 					}
 				})
 			}

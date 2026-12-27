@@ -736,6 +736,33 @@ func namesIslandTag(prev2, prev, cur parser.Token, low string) bool {
 	return opens && isScriptTagStatement(name)
 }
 
+// recordCatchIdent handles a name in a catch's parentheses, `catch (e)` or
+// `catch (NotFound e)`, and reports whether it was one: the variable is
+// declared, and the type is no variable.
+func recordCatchIdent(prev2, prev, next parser.Token, low string, a *funcScopeAnalysis) bool {
+	if prev.Kind == parser.TokLParen && prev2.Kind == parser.TokIdent && strings.EqualFold(prev2.Value, "catch") {
+		switch next.Kind {
+		case parser.TokIdent:
+			return true
+		case parser.TokRParen:
+			a.catchVars[low] = true
+
+			return true
+		default:
+			return false
+		}
+	}
+
+	// `catch (any e)`: prev is `any`, and this is `e`.
+	if prev.Kind == parser.TokIdent && next.Kind == parser.TokRParen && prev2.Kind == parser.TokLParen {
+		a.catchVars[low] = true
+
+		return true
+	}
+
+	return false
+}
+
 func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, inStructLit, inClosure bool, topParen parenFrame, tagStmtName string, a *funcScopeAnalysis) {
 	if recordScopedMemberIdent(toks, idx, baseOffset, prev2, prev, cur, a) {
 		return
@@ -744,7 +771,8 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 	// Skip member accesses (`.foo`), numeric struct key continuations (`.1.title`),
 	// function calls (`foo(`), struct keys (`foo:`), `new pkg.Component(...)`,
 	// and keywords/scopes.
-	if prev.Kind == parser.TokDot || next.Kind == parser.TokLParen || next.Kind == parser.TokColon {
+	if prev.Kind == parser.TokDot || next.Kind == parser.TokLParen ||
+		next.Kind == parser.TokColon && namesBeforeColon(prev.Kind) {
 		return
 	}
 
@@ -765,17 +793,7 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 		return
 	}
 
-	// `catch (any e)` or `catch (e)`: record catch variable.
-	if prev.Kind == parser.TokLParen && prev2.Kind == parser.TokIdent && strings.EqualFold(prev2.Value, "catch") && next.Kind == parser.TokRParen {
-		a.catchVars[low] = true
-
-		return
-	}
-
-	if prev.Kind == parser.TokIdent && next.Kind == parser.TokRParen && prev2.Kind == parser.TokLParen {
-		// e.g. `catch (any e)` -> `prev` is `any`, `cur` is `e`.
-		a.catchVars[low] = true
-
+	if recordCatchIdent(prev2, prev, next, low, a) {
 		return
 	}
 

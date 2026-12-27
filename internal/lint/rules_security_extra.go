@@ -446,7 +446,7 @@ func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
 			expr += " " + strings.Join(hashed, " ")
 		}
 
-		if ref := findTaintedRef(fc, offset, expr, taintGeneric); ref != "" {
+		if ref := findTaintedCode(fc, offset, expr, taintGeneric); ref != "" {
 			msg := fmt.Sprintf("Remote code execution risk: %s() evaluates untrusted input %s.", name, ref)
 			out = append(out, fc.IssueAt(offset, msg, name))
 
@@ -470,7 +470,7 @@ func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
 		}
 
 		if tmpl, ok := tag.Attr("template"); ok {
-			if ref := findTaintedRef(fc, tag.Start, tmpl, taintGeneric); ref != "" {
+			if ref := findTaintedAttr(fc, tag.Start, tmpl, taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Remote/local file inclusion risk: <cfinclude template> references untrusted input %s.", ref)
 				out = append(out, fc.IssueAt(tag.Start, msg, ref))
 			}
@@ -752,22 +752,26 @@ func checkInsecureCookie(fc *FileContext) []report.Issue {
 			continue
 		}
 
+		// What attributeCollection="#attrs#" sets is not known here: only an
+		// attribute written on the tag can be judged.
+		_, collection := tag.Attr("attributecollection")
+
 		httpOnly, hasHTTPOnly := tag.Attr("httponly")
-		if !hasHTTPOnly || strings.EqualFold(strings.TrimSpace(httpOnly), "false") || strings.TrimSpace(httpOnly) == "0" {
+		if !hasHTTPOnly && !collection || strings.EqualFold(strings.TrimSpace(httpOnly), "false") || strings.TrimSpace(httpOnly) == "0" {
 			out = append(out, fc.IssueAt(tag.Start,
 				"Insecure cookie: <cfcookie> should set httpOnly=\"true\" to prevent client-side script access.",
 				"cfcookie"))
 		}
 
 		secure, hasSecure := tag.Attr("secure")
-		if !hasSecure || strings.EqualFold(strings.TrimSpace(secure), "false") || strings.TrimSpace(secure) == "0" {
+		if !hasSecure && !collection || strings.EqualFold(strings.TrimSpace(secure), "false") || strings.TrimSpace(secure) == "0" {
 			out = append(out, fc.IssueAt(tag.Start,
 				"Insecure cookie: <cfcookie> should set secure=\"true\" so it is only sent over HTTPS.",
 				"cfcookie"))
 		}
 
 		sameSite, hasSameSite := tag.Attr("samesite")
-		if !hasSameSite || strings.TrimSpace(sameSite) == "" {
+		if !collection && (!hasSameSite || strings.TrimSpace(sameSite) == "") {
 			out = append(out, fc.IssueAt(tag.Start,
 				"Insecure cookie: <cfcookie> should set sameSite (e.g. \"Lax\" or \"Strict\") to mitigate CSRF.",
 				"cfcookie"))
@@ -1357,12 +1361,22 @@ func looksLikeSecretName(target string) bool {
 
 	lower := strings.ToLower(seg)
 	for _, hint := range secretNameHints {
-		if strings.Contains(lower, hint) {
+		if at := strings.LastIndex(lower, hint); at >= 0 && !describesSecret(lower[at+len(hint):]) {
 			return true
 		}
 	}
 
 	return false
+}
+
+// describesSecret reports whether rest, what a name has after the word for a
+// secret, makes it something about one: passwordRegex, forgotPasswordFormClass.
+func describesSecret(rest string) bool {
+	return slices.ContainsFunc([]string{
+		"regex", "regexp", "pattern", "class", "label", "field", "fieldname", "message", "hint",
+		"placeholder", "length", "policy", "title", "url", "link", "page", "view", "template",
+		"type", "format", "algorithm",
+	}, func(word string) bool { return strings.HasSuffix(rest, word) })
 }
 
 func isHardcodedSecretValue(val string) bool {
@@ -1372,7 +1386,7 @@ func isHardcodedSecretValue(val string) bool {
 	}
 
 	lower := strings.ToLower(s)
-	if secretPlaceholders[lower] {
+	if secretPlaceholders[lower] || lower == "true" || lower == "false" {
 		return false
 	}
 

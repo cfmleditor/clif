@@ -140,7 +140,7 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 			}
 
 			// Only the sanitised calls are safe, not whatever sits beside them.
-			live := unsanitised(rhs)
+			live := maskSafeWrapperCalls(codeOfExpr(unsanitised(rhs)), universalTaintSanitizers)
 
 			if src, xssSafe, pathSafe := rhsTaintSource(live, fnName, a.Line, m.vars); src != "" {
 				if s, safe, _ := rhsTaintSource(maskSafeWrapperCalls(live, xssSafeWrappers), fnName, a.Line, m.vars); s == "" || safe {
@@ -626,11 +626,87 @@ func extractIdentRefs(expr string) []string {
 	return out
 }
 
+// findTaintedAttr is findTaintedRef for the value of a tag's attribute, where
+// only what #...# holds is code: `template="form.cfm"` names a file.
+func findTaintedAttr(fc *FileContext, offset int, val string, kind taintSinkKind) string {
+	return findTaintedRef(fc, offset, codeOfText(val), kind)
+}
+
+// codeOfExpr returns expr with the text of its string literals blanked, and
+// what they interpolate kept, at the same offsets: `"form.cfm?x=#a#"` reads a
+// and nothing called form.
+func codeOfExpr(expr string) string {
+	var buf []byte
+
+	sc := parser.NewSourceScanner(expr)
+
+	for tok := sc.NextSkipComments(); tok.Kind != parser.TokEOF; tok = sc.NextSkipComments() {
+		if tok.Kind != parser.TokString {
+			continue
+		}
+
+		if buf == nil {
+			buf = []byte(expr)
+		}
+
+		blankBytes(buf[tok.Offset : tok.Offset+len(tok.Value)])
+		forEachStringHashExpr(tok, func(inner string, off int) {
+			copy(buf[tok.Offset+off:], codeOfExpr(inner))
+		})
+	}
+
+	if buf == nil {
+		return expr
+	}
+
+	return string(buf)
+}
+
+// codeOfText is codeOfExpr for text that is not quoted, an attribute's value.
+func codeOfText(text string) string {
+	buf := []byte(text)
+	blankBytes(buf)
+
+	for i := 0; i < len(text); i++ {
+		if text[i] != '#' {
+			continue
+		}
+
+		if i+1 < len(text) && text[i+1] == '#' {
+			i++
+
+			continue
+		}
+
+		end := hashExprEnd(text, i+1)
+		if end < 0 {
+			break
+		}
+
+		copy(buf[i+1:], codeOfExpr(text[i+1:end]))
+		i = end
+	}
+
+	return string(buf)
+}
+
+func blankBytes(b []byte) {
+	for i := range b {
+		b[i] = ' '
+	}
+}
+
 // findTaintedRef returns either a direct untrusted scope reference in expr
 // (e.g. "url.name") or a tainted local variable in the enclosing scope
 // (e.g. "q (tainted by url.q)"), returning "" if expr is clean or sanitized
-// for kind.
+// for kind. A string's text is not code; only what it interpolates is.
 func findTaintedRef(fc *FileContext, offset int, expr string, kind taintSinkKind) string {
+	return findTaintedCode(fc, offset, codeOfExpr(expr), kind)
+}
+
+// findTaintedCode is findTaintedRef where a string's text is code too, as it is
+// to evaluate("url.x").
+func findTaintedCode(fc *FileContext, offset int, expr string, kind taintSinkKind) string {
 	if ref := findUntrustedScopeRef(expr); ref != "" {
 		return ref
 	}
