@@ -16,6 +16,15 @@
 
 ### Fixed
 
+- **The linter no longer reports many kinds of correct code.** On six open-source projects about 370 findings were wrong, and following some would have broken the code:
+  - `UNUSED_PRIVATE_METHOD`: a method a subclass calls, or one named in a string, as in `filters( through="requireAuth" )` and `invoke( this, "save" )`.
+  - `UNUSED_LOCAL_VARIABLE`: a variable read by `return local` or `argumentCollection=local`, chosen by `a ? x : y`, or named in `isDefined( "x" )`.
+  - `IMPLICIT_STRUCT_CREATION`: a closure's parameters, a caught error, a `for … in` variable, and a tag's `result`.
+  - `FUNCTION_NAME_COLLISION`: lifecycle methods such as `onSessionStart`.
+  - `QUERYNEW_DATATYPE`: `queryNew( "" )` and `queryNew( [ { … } ] )`.
+  - `IMPLICIT_SCOPE`: the type in `catch ( NotFound e )`.
+- **The security rules tell text from code.** `<cfinclude template="form.cfm">` and `rb.key( 'form.title' )` were reported as using form input. A cookie whose attributes come from `attributeCollection`, and names such as `passwordRegex`, are no longer reported. Input written inside a string, `"a #form.x#"`, is now followed where it was missed.
+- **`INVALID_EXTENDS_TARGET` points at the declaration**, not at the word "extends" in a comment above it.
 - **The debugger sets an unscoped variable where the function has it.** `set total = 5` in a function with a `local.total` or an argument of that name made a new variable in `variables` and left the function's own as it was. A data breakpoint on such a name watched the wrong scope in the same way.
 - **A string edited in the debugger is saved as shown.** Backslashes, quotes and new lines were shown escaped and read back as typed, so editing `C:\temp` doubled its backslashes. Keys with a quote or a backslash can be read, set and watched too, and `set items[i] = 3` works.
 - **Stepping no longer passes over a breakpoint.** One on a function's declaration line was missed when stepping in, and stepping onto a logpoint wrote nothing.

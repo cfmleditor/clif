@@ -168,7 +168,7 @@ func checkFunctionNameCollision(fc *FileContext) []report.Issue {
 	spans := fc.ParseResult().FunctionSpans()
 	for i := range spans {
 		sp := &spans[i]
-		if sp.Name == "" {
+		if sp.Name == "" || specialPrivateMethods[strings.ToLower(sp.Name)] {
 			continue
 		}
 
@@ -505,7 +505,7 @@ func checkQueryNewDatatype(fc *FileContext) []report.Issue {
 
 			if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, "querynew") &&
 				prev.Kind != parser.TokDot && next.Kind == parser.TokLParen {
-				if off := baseOffset + cur.Offset; !hasSecondCallArg(sc) && !seen[off] {
+				if off := baseOffset + cur.Offset; queryNewLacksTypes(sc) && !seen[off] {
 					seen[off] = true
 					out = append(out, fc.IssueAt(off, "QueryNew() should specify column data types as a second argument.", "queryNew"))
 				}
@@ -549,14 +549,29 @@ func checkQueryNewDatatype(fc *FileContext) []report.Issue {
 	return out
 }
 
-func hasSecondCallArg(sc *parser.Scanner) bool {
+// queryNewLacksTypes reads the arguments of a queryNew( call and reports
+// whether it names columns without their types. `queryNew("")` has no columns,
+// and `queryNew([{id: 1}])` takes them from its rows.
+func queryNewLacksTypes(sc *parser.Scanner) bool {
 	depth := 1
 	hasFirst := false
 
 	for depth > 0 {
 		tok := sc.NextSkipComments()
 		if tok.Kind == parser.TokEOF {
-			return false
+			return true
+		}
+
+		if !hasFirst {
+			switch tok.Kind {
+			case parser.TokLBracket, parser.TokLBrace:
+				return false
+			case parser.TokString:
+				if strings.TrimSpace(unquoteCFMLString(tok.Value)) == "" {
+					return false
+				}
+			default:
+			}
 		}
 
 		switch tok.Kind {
@@ -571,14 +586,14 @@ func hasSecondCallArg(sc *parser.Scanner) bool {
 			}
 		case parser.TokComma:
 			if depth == 1 && hasFirst {
-				return true
+				return false
 			}
 		default:
 			hasFirst = true
 		}
 	}
 
-	return false
+	return true
 }
 
 // checkCFTagPreferredCase flags CFML tags whose case does not match

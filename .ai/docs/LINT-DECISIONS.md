@@ -207,7 +207,7 @@ missed.
 **Test:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`, whose lines
 are CFLint's for the same file.
 
-## UNUSED_PRIVATE_METHOD: overrides and mixins are used
+## UNUSED_PRIVATE_METHOD: overrides, mixins, subclasses and names in strings are used
 
 **Decision:** a private method is not reported when (`rules_workspace.go`):
 
@@ -218,6 +218,15 @@ are CFLint's for the same file.
 2. **A template the component includes names it.** A mixin's code runs as
    the component's, so `<cfinclude template="svc-extra.cfm">` calling
    `helper()` uses it. Only the component's direct includes are read.
+3. **A subclass names it.** CFML's `private` is open to subclasses. The
+   pre-read that notes each file's includes also notes, by a byte scan, the
+   last name of what it extends (`subclasses.go`); the files so found are
+   parsed, and count only when their `extends` resolves to this component.
+   They are read only when a method would otherwise be reported. A base with
+   over 200 of them is taken to be used.
+4. **A string names it**, alone or in a comma-separated list:
+   `filters(through="requireAuth")`, `invoke(this, "save")`. A word in a
+   sentence does not count.
 
 **CFLint:** judges each file alone, so it reports both. clif departs from it
 here on purpose: these were 7 findings on the reviewed codebase, all wrong,
@@ -228,7 +237,7 @@ reviewed codebase, such as API controllers' `callFunction`). The call cannot
 work at runtime unless something unusual is going on, so the finding points
 at a real question, even if "unused" is the wrong word for it.
 
-**Test:** `TestUnusedPrivateMethodSeesOverridesAndMixins`.
+**Tests:** `TestUnusedPrivateMethodSeesOverridesAndMixins`, `TestAPrivateMethodASubclassUsesIsUsed`, `TestCorrectCodeIsNotReported`.
 
 ## IMPLICIT_SCOPE and NO_DEFAULT_INSIDE_SWITCH use CFLint's messages
 
@@ -732,3 +741,38 @@ tag functions (`span.Params < 0`).
 - `CSRF_MISSING_FORM_TOKEN` flags HTML `<form>` and `<cfform>` tags with an explicit mutating `method` (`POST`/`PUT`/`PATCH`/`DELETE`) whose body contains no CSRF token helper (`csrfGenerateToken()`, `csrf()`, `csrfField()`, `csrfToken()`, `authenticityTokenField()`, or `CSRFChecker.formHelpers`) and no CSRF-named `<input>`.
 
 **Tests:** `TestCSRFMissingToken_ColdBoxAllowedMethods`, `TestCSRFMissingToken_WheelsController`, `TestCSRFMissingToken_RemoteFunctionsAndCustomVerifier`, `TestCSRFMissingToken_MutatingCFM`, `TestCSRFMissingFormToken`.
+
+## Names bound without an assignment, and names only read in odd places
+
+**Rules:** `IMPLICIT_STRUCT_CREATION`, `UNUSED_LOCAL_VARIABLE`, `IMPLICIT_SCOPE`.
+
+**Decision:**
+- A closure's or arrow's parameters, a catch's variable, a `for (x in y)` variable, `arguments.x = …` and the output of a tag written in script (`cfhttp(result="res")`) all make a name (`collectBoundNames`).
+- Reading the `local` scope as a whole (`return local`, `argumentCollection=local`, `local[key]`) reads every local in the function. `local.x` reads one.
+- `ok ? x : 0` and `case x:` read `x`; `{ x : 0 }` and `f(x : 0)` do not (`namesBeforeColon`).
+- The strings given to `isDefined`, `evaluate`, `precisionEvaluate`, `iif` and `de` are read as expressions. Other strings are not.
+- The first name in `catch (NotFound e)` is a type.
+
+**CFLint:** reports most of these; clif departs on purpose, as nothing in the code needs changing.
+
+**Left as they are:** names a framework injects (`rc`, `prc`) are still implicit, and unused arguments of lifecycle methods are still reported.
+
+**Tests:** `TestCorrectCodeIsNotReported`, `TestACatchTypeIsNotAVariable`.
+
+## FUNCTION_NAME_COLLISION and QUERYNEW_DATATYPE: what is not a mistake
+
+**Decision:** the engine calls `onSessionStart`, `onError` and the other lifecycle methods by name, so declaring one is not a collision (`specialPrivateMethods`). `queryNew("")` has no columns to give types to, and `queryNew([{…}])` takes them from its rows. A column list in a variable is still reported.
+
+**Test:** `TestCorrectCodeIsNotReported`.
+
+## Security rules: a string's text is not code
+
+**Decision:**
+- Only code can read untrusted input: an attribute's or a string's plain text is blanked before looking for `form.x`, and what is between `#…#` is kept (`codeOfExpr`, `codeOfText`, `findTaintedAttr`). `<cfinclude template="form.cfm">` is quiet and `template="#form.page#"` is not.
+- `evaluate`, `iif` and `de` run their strings, so for them the text counts as well (`findTaintedCode`).
+- `INSECURE_COOKIE` does not call an attribute missing when the tag has an `attributeCollection`. One written on the tag and turned off is still reported.
+- `HARDCODED_SECRET` skips a name that says something about a secret (`passwordRegex`, `forgotPasswordFormClass`; `describesSecret`) and the values `true` and `false`.
+
+**Left as they are:** `form["x"]` is not seen as untrusted input.
+
+**Test:** `TestCorrectCodeIsNotReported`.

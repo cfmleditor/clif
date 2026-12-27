@@ -39,6 +39,9 @@ func registerWorkspaceRules(reg *Registry) {
 	})
 }
 
+// specialPrivateMethods are the methods the engine itself calls: a constructor
+// and the events. The docs list the events as functions, but none is one a
+// method of that name could hide.
 var specialPrivateMethods = map[string]bool{
 	"init":               true,
 	"onmissingmethod":    true,
@@ -53,6 +56,8 @@ var specialPrivateMethods = map[string]bool{
 	"oncfcrequest":       true,
 	"onerror":            true,
 	"onmissingtemplate":  true,
+	"onserverstart":      true,
+	"onabort":            true,
 }
 
 // checkUnusedPrivateMethod flags `private` methods in a .cfc that are never
@@ -106,6 +111,10 @@ func checkUnusedPrivateMethod(fc *FileContext) []report.Issue {
 	// Collect every identifier occurrence across the file outside private method headers.
 	referenced := collectPrivateMethodRefs(fc, privateSet, privates)
 	privateRefsInIncludes(fc, privateSet, referenced)
+
+	if !allNamed(privateSet, referenced) {
+		privateRefsInSubclasses(fc, privateSet, referenced)
+	}
 
 	pr := fc.ParseResult()
 	baseDir := filepath.Dir(fc.Path)
@@ -256,7 +265,9 @@ func collectPrivateMethodRefs[T interface {
 			}
 
 			if tok.Kind == parser.TokString {
-				scanHashForTargets(unquoteCFMLString(tok.Value), targets, used)
+				text := unquoteCFMLString(tok.Value)
+				scanHashForTargets(text, targets, used)
+				namedInList(text, targets, used)
 
 				continue
 			}
@@ -280,9 +291,13 @@ func collectPrivateMethodRefs[T interface {
 		if r.Kind == parser.RegionScript {
 			scanScript(r.Text, r.Offset)
 		} else {
-			scanHashForTargets(r.Text, targets, used)
+			forEachMarkupPart(r.Text, func(part string, _ int) {
+				scanHashForTargets(part, targets, used)
+			})
 		}
 	}
+
+	forEachLoopCondition(fc.Tags("cfloop"), scanScript)
 
 	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn", "cfinvoke") {
 		if tag.Close {
@@ -310,6 +325,17 @@ func collectPrivateMethodRefs[T interface {
 	}
 
 	return used
+}
+
+// namedInList marks as used each target that text, a string in code, names: on
+// its own or in a list. Frameworks are told by name which method to call, as
+// `filters(through="requireAuth")` and `invoke(this, "save")` do.
+func namedInList(text string, targets, used map[string]bool) {
+	for name := range strings.SplitSeq(text, ",") {
+		if low := strings.ToLower(strings.TrimSpace(name)); targets[low] {
+			used[low] = true
+		}
+	}
 }
 
 func scanHashForTargets(text string, targets, used map[string]bool) {
@@ -342,7 +368,24 @@ func isBuiltinBaseComponent(target string) bool {
 		strings.HasPrefix(low, "cfide.")
 }
 
+// componentHeaderAttrOffset is where the component's declaration writes attr. A
+// comment above it may use the same word (`This component extends ...`).
 func componentHeaderAttrOffset(src, attr string) int {
+	if header, ok := parser.ComponentOutline(src); ok {
+		sc := parser.NewScriptScanner(src[header.Start:])
+
+		for {
+			tok := sc.NextSkipComments()
+			if tok.Kind == parser.TokEOF || tok.Kind == parser.TokLBrace || tok.Kind == parser.TokGT {
+				break
+			}
+
+			if tok.Kind == parser.TokIdent && strings.EqualFold(tok.Value, attr) && sc.PeekSkipComments().Kind == parser.TokEquals {
+				return header.Start + tok.Offset
+			}
+		}
+	}
+
 	if off := parser.IndexFold(src, attr); off >= 0 {
 		return off
 	}
@@ -481,14 +524,9 @@ func checkMissingInterfaceMethod(fc *FileContext) []report.Issue {
 }
 
 func isInterfaceFile(src string) bool {
-	if parser.IndexFold(src, "<cfinterface") >= 0 {
-		return true
-	}
+	header, ok := parser.ComponentOutline(src)
 
-	sc := parser.NewSourceScanner(src)
-	tok := sc.NextSkipComments()
-
-	return tok.Kind == parser.TokIdent && strings.EqualFold(tok.Value, "interface")
+	return ok && header.IsInterface
 }
 
 func collectInterfaceMethods(fc *FileContext, ifacePath string) []string {

@@ -41,14 +41,22 @@ type unusedFuncAnalysis struct {
 	localSeen   map[string]bool
 	used        map[string]bool
 	usesAllArgs bool
-	paramNames  map[string]bool
-	tokens      *tokenCache // nil reads each text itself
+	// usesAllLocals is set where the local scope is read as a whole:
+	// `return local`, `foo(argumentCollection=local)`, `local[key]`.
+	usesAllLocals bool
+
+	paramNames map[string]bool
+	tokens     *tokenCache // nil reads each text itself
 }
 
 func checkUnusedLocalVariable(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	for _, a := range fc.unusedAnalyses() {
+		if a.usesAllLocals {
+			continue
+		}
+
 		for _, d := range a.locals {
 			low := strings.ToLower(d.name)
 			if low == "local" || a.used[low] {
@@ -162,7 +170,38 @@ func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) 
 		scanScriptForUnused(txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, a)
 	}
 
+	forEachLoopCondition(parser.CFTags(code.tags, "cfloop"), func(cond string, at int) {
+		scanScriptForUnused(cond, sp.Body+at, a)
+	})
+
 	return a
+}
+
+// forEachLoopCondition gives fn the condition of each <cfloop condition="..."> in
+// tags, with where its tag starts: an expression written without #...#.
+func forEachLoopCondition(tags []parser.CFTag, fn func(cond string, at int)) {
+	for i := range tags {
+		if cond, ok := tags[i].Attr("condition"); ok && !tags[i].Close {
+			fn(cond, tags[i].Start)
+		}
+	}
+}
+
+// evaluatesString are the functions that read a string as an expression.
+var evaluatesString = map[string]bool{
+	"isdefined": true, "evaluate": true, "precisionevaluate": true, "iif": true, "de": true,
+}
+
+// namesBeforeColon reports whether a name followed by a colon is a key or a
+// named argument (`{a: 1}`, `f(a: 1)`), going by the token before it, rather
+// than a value read there (`ok ? a : 0`, `case a:`).
+func namesBeforeColon(prev parser.TokenKind) bool {
+	switch prev {
+	case parser.TokLBrace, parser.TokLBracket, parser.TokLParen, parser.TokComma, parser.TokEOF:
+		return true
+	default:
+		return false
+	}
 }
 
 func collectUnusedScriptParams(paramsText string, baseOffset int, a *unusedFuncAnalysis) {
@@ -385,6 +424,8 @@ func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnaly
 			continue
 		}
 
+		scanIndirectReads(toks, i, low, baseOffset, a)
+
 		// 3. `arguments.name` or bare `arguments`
 		if low == "arguments" && prevKind != parser.TokDot {
 			if i+2 < len(toks) && toks[i+1].Kind == parser.TokDot && toks[i+2].Kind == parser.TokIdent {
@@ -415,12 +456,41 @@ func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnaly
 		}
 
 		// 7. Struct literal key `key:` is not a variable read.
-		if i+1 < len(toks) && toks[i+1].Kind == parser.TokColon {
+		if i+1 < len(toks) && toks[i+1].Kind == parser.TokColon && namesBeforeColon(prevKind) {
 			continue
 		}
 
 		a.used[low] = true
 	}
+}
+
+// scanIndirectReads records the locals that toks[idx], called low, reads
+// without naming them there: the local scope as a whole, or a string run as an
+// expression.
+func scanIndirectReads(toks []parser.Token, idx int, low string, baseOffset int, a *unusedFuncAnalysis) {
+	if idx > 0 && toks[idx-1].Kind == parser.TokDot {
+		return
+	}
+
+	if low == "local" && readsScope(toks, idx) {
+		a.usesAllLocals = true
+	}
+
+	if evaluatesString[low] && tokAt(toks, idx+1).Kind == parser.TokLParen && tokAt(toks, idx+2).Kind == parser.TokString {
+		text := tokAt(toks, idx+2)
+		scanTokensForUnused(a.tokens.of(unquoteCFMLString(text.Value)), baseOffset+text.Offset, a)
+	}
+}
+
+// readsScope reports whether toks[idx], a scope's name, is read as a whole or
+// under a key it does not say, rather than assigned (`local = {}`,
+// `local[k] = 1`) or named as a key.
+func readsScope(toks []parser.Token, idx int) bool {
+	if isDirectAssignLHS(toks, idx) || isMemberAssignLHS(toks, idx) {
+		return false
+	}
+
+	return idx+1 >= len(toks) || toks[idx+1].Kind != parser.TokColon
 }
 
 // isDirectAssignLHS reports whether toks[idx] is directly followed by `=` (and not
@@ -464,14 +534,14 @@ func scanScriptTagCallForUnused(toks []parser.Token, startIdx, baseOffset int, a
 }
 
 // forEachMarkupPart gives fn the markup in text in parts, comments blanked,
-// each starting at a tag whose body the engine reads #...# in, or at its end.
+// each starting at a CF tag, or its end: no expression runs across one.
 // A # is only a character elsewhere (`<a href="#top">`), and in a comment, so
 // one there must not pair with the first # of an expression further on.
 func forEachMarkupPart(text string, fn func(part string, off int)) {
 	text = parser.BlankCFMLComments(text)
 	start := 0
 
-	for _, tag := range parser.CFTags(text, "cfoutput", "cfquery", "cfmail") {
+	for _, tag := range parser.CFTags(text) {
 		fn(text[start:tag.Start], start)
 		start = tag.Start
 	}
@@ -507,6 +577,10 @@ func scanHashInterpolationsForUnused(text string, a *unusedFuncAnalysis) {
 					prev2, prev = consumeHashArgumentsUse(tok, sc, a)
 
 					continue
+				}
+
+				if low == "local" && prev.Kind != parser.TokDot && sc.PeekSkipComments().Kind != parser.TokDot {
+					a.usesAllLocals = true
 				}
 
 				a.used[low] = true
