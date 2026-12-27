@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -27,10 +28,11 @@ func BuildBeanMap(beanPaths map[string]string, fsys vfs.FS) map[string]string {
 	bareOwner := make(map[string]string)
 	bareAmbiguous := make(map[string]bool)
 
-	for ns, root := range beanPaths {
-		_ = fsys.Walk(root, func(path string, info os.FileInfo, err error) error {
+	// In a fixed order: which bean has an alias two of them would is the first's.
+	for _, ns := range slices.Sorted(maps.Keys(beanPaths)) {
+		_ = fsys.Walk(beanPaths[ns], func(path string, info os.FileInfo, err error) error {
 			if err != nil {
-				return err
+				return nil //nolint:nilerr // a folder that cannot be read hides only its own beans
 			}
 
 			if info.IsDir() {

@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- **`Application.cfc` is read in the forms projects write it.**
+  - FW/1's bean folders are read from `variables.framework = { diLocations = … }`, an array, or `new framework.one( { … } )`; clif looked in `model` and `controllers` instead
+  - mappings set by `structAppend`, `structInsert`, `this.mappings.append()`, `this["mappings"]`, a computed key or Lucee's `{ physical: … }`, and custom tag paths appended to an array
+  - a path built with `&=`, `replace`, `trim` or `listDeleteAt`; `&=` left the path without what it added
+  - `expandPath( "/lib" )` is under the site, not at the root of the disk
+  - an unreadable folder no longer hides the beans after it, and two beans with one alias resolve the same way every time
 - **Typing aids act on what is being written.**
   - typing the `>` of a tag inside another (`<option <cfif x> selected</cfif>`) no longer removes the outer tag's `>`, nor does the `>` of `=>` in a `<cfset>`
   - `/**` no longer expands in a string (`"src/**"`), in page text or on a doc block already written, and knows `abstract component`, `final property` and `struct[] function`

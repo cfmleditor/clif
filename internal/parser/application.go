@@ -55,6 +55,34 @@ func evalPathExpr(expr string, env map[string]string, appDir string) (string, bo
 	return b.String(), b.Len() > 0
 }
 
+// sitePath is the file system path expandPath gives p. A path that starts at a
+// separator is the site's, whose root is taken to be the directory of the
+// application being read (base), unless it is a full path already: one under
+// the same top directory as appDir.
+func sitePath(p, base, appDir string) string {
+	p = filepath.FromSlash(p)
+	if !abspath.Rooted(p) || filepath.VolumeName(p) != "" {
+		return abspath.From(appDir, p)
+	}
+
+	top := func(path string) string {
+		path = strings.TrimLeft(filepath.ToSlash(path[len(filepath.VolumeName(path)):]), `/\`)
+		first, _, _ := strings.Cut(path, "/")
+
+		return first
+	}
+
+	if first := top(p); first == "" || strings.EqualFold(first, top(appDir)) {
+		return abspath.From(appDir, p)
+	}
+
+	if base != "" {
+		appDir = filepath.Dir(base)
+	}
+
+	return filepath.Join(appDir, p)
+}
+
 func evalPathTerm(term string, env map[string]string, appDir string) (string, bool) {
 	term = strings.TrimSpace(term)
 
@@ -74,7 +102,7 @@ func evalPathTerm(term string, env map[string]string, appDir string) (string, bo
 
 		// expandPath resolves against the template's directory and keeps a
 		// trailing separator, which the next & usually relies on.
-		abs := abspath.From(appDir, filepath.FromSlash(v))
+		abs := sitePath(v, env["@baseTemplate"], appDir)
 
 		if strings.HasSuffix(v, "/") || strings.HasSuffix(v, "\\") {
 			abs += string(filepath.Separator)
@@ -112,6 +140,17 @@ func evalPathTerm(term string, env map[string]string, appDir string) (string, bo
 
 	if value, ok := replacedMappingPath(term, env, appDir); ok {
 		return value, true
+	}
+
+	if value, ok := editedMappingPath(term, env, appDir); ok {
+		return value, true
+	}
+
+	// variables["root"]
+	if scope, name, ok := strings.Cut(term, "["); ok && isDottedName(scope) && strings.HasSuffix(name, "]") {
+		if name, ok := stringLiteral(strings.TrimSpace(strings.TrimSuffix(name, "]"))); ok && isDottedName(name) {
+			term = scope + "." + name
+		}
 	}
 
 	if key, ok := mappingTargetKey(term); ok {
@@ -269,27 +308,24 @@ func ParseAppBeanPaths(content string, appDir string) map[string]string {
 
 	// An FW/1 application that names no diLocations has DI/1 search
 	// "model,controllers" (framework/one.cfc's default).
-	locations := ""
-	if v, ok := diLocations(content); ok {
-		locations = v
-	} else if extendsFW1(content) {
-		locations = "model,controllers"
+	locations, ok := diLocations(content)
+	if !ok && isFW1(content) {
+		locations = []string{"model", "controllers"}
 	}
 
-	if len(out) == 0 && locations != "" {
-		for p := range strings.SplitSeq(locations, ",") {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
+	if len(out) == 0 {
+		for _, p := range locations {
+			abs := filepath.Clean(sitePath(p, "", appDir))
+
+			ns := ""
+			if len(locations) > 1 {
+				// Two folders may share a name: /admin/model, /shop/model.
+				if ns = filepath.Base(abs); out[ns] != "" {
+					ns = filepath.ToSlash(p)
+				}
 			}
 
-			abs := abspath.From(appDir, p)
-
-			if strings.Contains(locations, ",") {
-				out[filepath.Base(abs)] = filepath.Clean(abs)
-			} else {
-				out[""] = filepath.Clean(abs)
-			}
+			out[ns] = abs
 		}
 	}
 
