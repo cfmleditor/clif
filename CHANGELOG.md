@@ -16,6 +16,13 @@
 
 ### Fixed
 
+- **The linter finds a mistake wherever CFML allows the code.** Several rules looked in script but not in tags, or the other way round:
+  - `QUERYPARAM_REQ`, `SQL_SELECT_STAR`, `PATH_TRAVERSAL_FILE_OP` and `WEAK_CRYPTO_HASH` read `<cfset>`, `<cfif>`, `<cfreturn>`, tag attributes and `#…#` in text, where `<cfset q = queryExecute( "… = '#x#'" )>` passed unseen.
+  - `QUERYPARAM_REQ` also reads `queryExecute( sql = "…" )` and a value joined with `&`.
+  - The security rules see tags written in script, `cfexecute( name = form.x )`, `location url=url.next;`, `cookie name="a" value="b";`, and the path rule `<cfcontent>`, `<cfmodule>`, `<cfdirectory>`, `fileOpen()` and `directoryList()`.
+  - `form["x"]`, `url[ key ]` and `cgi["http_referer"]` are request data, as `form.x` is, and Lucee's `echo()` writes to the page as `writeOutput()` does.
+  - `HARDCODED_SECRET` reads struct keys and named arguments, `{ password : "…" }`.
+  - The rules against `isDate()`, `structNew()` and the like read `"#…#"` in script strings.
 - **The linter no longer reports many kinds of correct code.** On six open-source projects about 370 findings were wrong, and following some would have broken the code:
   - `UNUSED_PRIVATE_METHOD`: a method a subclass calls, or one named in a string, as in `filters( through="requireAuth" )` and `invoke( this, "save" )`.
   - `UNUSED_LOCAL_VARIABLE`: a variable read by `return local` or `argumentCollection=local`, chosen by `a ? x : y`, or named in `isDefined( "x" )`.

@@ -649,6 +649,12 @@ func codeOfExpr(expr string) string {
 			buf = []byte(expr)
 		}
 
+		// A plain word names nothing but a key, `form["name"]`, which is
+		// worth keeping for the message.
+		if isPlainWord(unquoteCFMLString(tok.Value)) {
+			continue
+		}
+
 		blankBytes(buf[tok.Offset : tok.Offset+len(tok.Value)])
 		forEachStringHashExpr(tok, func(inner string, off int) {
 			copy(buf[tok.Offset+off:], codeOfExpr(inner))
@@ -688,6 +694,16 @@ func codeOfText(text string) string {
 	}
 
 	return string(buf)
+}
+
+func isPlainWord(s string) bool {
+	for i := range len(s) {
+		if !lex.IsWord(s[i]) {
+			return false
+		}
+	}
+
+	return s != ""
 }
 
 func blankBytes(b []byte) {

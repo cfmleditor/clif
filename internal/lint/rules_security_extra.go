@@ -88,15 +88,15 @@ func forEachCodeCall(fc *FileContext, allowMember bool, fn func(name string, off
 	}
 }
 
-// collectCodeCalls scans CFScript regions, tag expressions (<cfset>, <cfif>,
-// <cfelseif>, <cfreturn>), and #...# interpolations inside <cfoutput> blocks
-// once per file.
+// collectCodeCalls reads the file's calls (CodeCall) once per file.
 func collectCodeCalls(fc *FileContext) []CodeCall {
 	src := fc.Text()
 
 	var out []CodeCall
 
-	scanChunk := func(code string, baseOffset int) {
+	var scanChunk func(code string, baseOffset int)
+
+	scanChunk = func(code string, baseOffset int) {
 		sc := parser.NewScriptScanner(code)
 		prev := parser.Token{Kind: parser.TokEOF}
 
@@ -110,12 +110,19 @@ func collectCodeCalls(fc *FileContext) []CodeCall {
 			if tok.Kind == parser.TokIdent && peekCode(sc).Kind == parser.TokLParen {
 				if argsText, ok := readBalancedParenText(code, tok.Offset+len(tok.Value)); ok {
 					out = append(out, CodeCall{
-						Name:     tok.Value,
-						Offset:   baseOffset + tok.Offset,
-						ArgsText: argsText,
-						IsMember: isMember,
+						Name:      tok.Value,
+						Offset:    baseOffset + tok.Offset,
+						ArgsText:  argsText,
+						ArgsStart: baseOffset + peekCode(sc).Offset + 1,
+						IsMember:  isMember,
 					})
 				}
+			}
+
+			if tok.Kind == parser.TokString {
+				forEachStringHashExpr(tok, func(expr string, off int) {
+					scanChunk(expr, baseOffset+tok.Offset+off)
+				})
 			}
 
 			prev = tok
@@ -130,26 +137,25 @@ func collectCodeCalls(fc *FileContext) []CodeCall {
 		scanChunk(reg.Text, reg.Offset)
 	}
 
-	cfoutputDepth := 0
-	cfoutputStart := -1
+	textDepth := 0
+	textStart := -1
 
 	for _, tag := range fc.Tags() {
-		if tag.Name == "cfoutput" {
-			if !tag.Close {
-				if cfoutputDepth == 0 {
-					cfoutputStart = tag.End
+		// The tags whose text is read for #...#.
+		if tag.Name == "cfoutput" || tag.Name == "cfquery" || tag.Name == "cfmail" {
+			switch {
+			case !tag.Close && !strings.HasSuffix(tag.Text(), "/>"):
+				if textDepth == 0 {
+					textStart = tag.End
 				}
 
-				cfoutputDepth++
-			} else if cfoutputDepth > 0 {
-				cfoutputDepth--
-				if cfoutputDepth == 0 && cfoutputStart >= 0 && tag.Start > cfoutputStart {
-					scanPoundExprs(src[cfoutputStart:tag.Start], cfoutputStart, scanChunk)
-					cfoutputStart = -1
+				textDepth++
+			case tag.Close && textDepth > 0:
+				textDepth--
+				if textDepth == 0 && tag.Start > textStart {
+					scanPoundExprs(src[textStart:tag.Start], textStart, scanChunk)
 				}
 			}
-
-			continue
 		}
 
 		if tag.Close {
@@ -168,10 +174,22 @@ func collectCodeCalls(fc *FileContext) []CodeCall {
 			if exprEnd > exprStart && exprEnd <= len(src) {
 				scanChunk(src[exprStart:exprEnd], exprStart)
 			}
+		default:
+			forEachHashExprOnce(src[tag.Start:min(tag.End, len(src))], func(expr string, off int) {
+				scanChunk(expr, tag.Start+off)
+			})
 		}
 	}
 
-	return out
+	// A tag in a block's text can be read with the text too.
+	seen := make(map[int]bool, len(out))
+
+	return slices.DeleteFunc(out, func(c CodeCall) bool {
+		again := seen[c.Offset]
+		seen[c.Offset] = true
+
+		return again
+	})
 }
 
 // scanPoundExprs scans `#expr#` interpolations inside a <cfoutput> body
@@ -308,11 +326,7 @@ func checkInsecureFileUpload(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	// A. <cffile action="upload|uploadAll">
-	for _, tag := range fc.Tags() {
-		if tag.Close || tag.Name != "cffile" {
-			continue
-		}
-
+	for _, tag := range tagUses(fc, "cffile") {
 		action, ok := tag.Attr("action")
 		if !ok {
 			continue
@@ -463,15 +477,11 @@ func checkUnsafeDynamicEval(fc *FileContext) []report.Issue {
 		}
 	})
 
-	// B. <cfinclude template="..."> with untrusted input
-	for _, tag := range fc.Tags() {
-		if tag.Close || tag.Name != "cfinclude" {
-			continue
-		}
-
+	// B. <cfinclude template="..."> and <cfmodule> with untrusted input
+	for _, tag := range tagUses(fc, "cfinclude", "cfmodule") {
 		if tmpl, ok := tag.Attr("template"); ok {
 			if ref := findTaintedAttr(fc, tag.Start, tmpl, taintGeneric); ref != "" {
-				msg := fmt.Sprintf("Remote/local file inclusion risk: <cfinclude template> references untrusted input %s.", ref)
+				msg := fmt.Sprintf("Remote/local file inclusion risk: <%s template> references untrusted input %s.", tag.Name, ref)
 				out = append(out, fc.IssueAt(tag.Start, msg, ref))
 			}
 		}
@@ -599,6 +609,16 @@ func scanSSRFCHttp(fc *FileContext, publicArgFallback bool) []report.Issue {
 
 		if urlVal, ok := tag.Attr("url"); ok {
 			inspectURL(tag.Start, urlVal, true, "<cfhttp url>")
+		}
+	}
+
+	for _, tag := range fc.scriptTagUses() {
+		if tag.Name != "cfhttp" || tag.call {
+			continue
+		}
+
+		if urlVal, ok := tag.Attr("url"); ok {
+			inspectURL(tag.Start, urlVal, true, "http url")
 		}
 	}
 
@@ -742,19 +762,21 @@ func matchPathWild(pattern, s string) bool {
 func checkInsecureCookie(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
-	for _, tag := range fc.Tags() {
-		if tag.Close || tag.Name != "cfcookie" {
-			continue
-		}
-
-		// Deleting a cookie (expires="now") does not expose a secret value.
-		if exp, ok := tag.Attr("expires"); ok && strings.EqualFold(strings.TrimSpace(exp), "now") {
-			continue
+	for _, tag := range tagUses(fc, "cfcookie") {
+		// Deleting a cookie does not expose a secret value.
+		if exp, ok := tag.Attr("expires"); ok {
+			switch strings.ToLower(strings.ReplaceAll(exp, " ", "")) {
+			case "now", "#now()#":
+				continue
+			}
 		}
 
 		// What attributeCollection="#attrs#" sets is not known here: only an
 		// attribute written on the tag can be judged.
 		_, collection := tag.Attr("attributecollection")
+		if _, ok := tag.Attr("argumentcollection"); ok {
+			collection = true
+		}
 
 		httpOnly, hasHTTPOnly := tag.Attr("httponly")
 		if !hasHTTPOnly && !collection || strings.EqualFold(strings.TrimSpace(httpOnly), "false") || strings.TrimSpace(httpOnly) == "0" {
@@ -1293,40 +1315,23 @@ func checkHardcodedSecret(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	// A. <cfhttp|cfmail|cfldap|cfftp password="...">
-	for _, tag := range fc.Tags() {
-		if tag.Close {
-			continue
-		}
+	reported := map[int]bool{} // where the calls start whose password is
 
-		switch tag.Name {
-		case "cfhttp", "cfmail", "cfldap", "cfftp":
-			if pw, ok := tag.Attr("password"); ok && isHardcodedSecretValue(pw) {
-				msg := fmt.Sprintf("Potential hardcoded credential in <%s password=\"...\">; load secrets from environment variables or a secret store.", tag.Name)
-				out = append(out, fc.IssueAt(tag.Start, msg, "password"))
-			}
+	for _, tag := range tagUses(fc, "cfhttp", "cfmail", "cfldap", "cfftp") {
+		if pw, ok := tag.Attr("password"); ok && isHardcodedSecretValue(pw) {
+			msg := fmt.Sprintf("Potential hardcoded credential in <%s password=\"...\">; load secrets from environment variables or a secret store.", tag.Name)
+			out = append(out, fc.IssueAt(tag.Start, msg, "password"))
+			reported[tag.Start] = true
 		}
 	}
 
-	// The same tags written as script calls.
-	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
-		switch strings.ToLower(name) {
-		case "cfhttp", "cfmail", "cfldap", "cfftp":
-		default:
-			return
-		}
+	var spans [][2]int
 
-		for _, a := range splitArgs(argsText) {
-			k, v, ok := splitNamedArg(a)
-			if !ok || !strings.EqualFold(k, "password") {
-				continue
-			}
-
-			if lit, isLit := unquoteSimpleLiteral(v); isLit && isHardcodedSecretValue(lit) {
-				msg := fmt.Sprintf("Potential hardcoded credential in %s(password=...); load secrets from environment variables or a secret store.", name)
-				out = append(out, fc.IssueAt(offset, msg, "password"))
-			}
+	for _, c := range fc.CodeCalls() {
+		if reported[c.Offset] {
+			spans = append(spans, [2]int{c.ArgsStart, c.ArgsStart + len(c.ArgsText)})
 		}
-	})
+	}
 
 	// B. Variable/property assignments to secret-like names with non-empty literal values.
 	if pr := fc.ParseResult(); pr != nil {
@@ -1344,8 +1349,78 @@ func checkHardcodedSecret(fc *FileContext) []report.Issue {
 				continue
 			}
 
-			msg := fmt.Sprintf("Potential hardcoded secret assigned to %q; load secrets from environment variables or a secret store.", a.Target)
-			out = append(out, fc.IssueAt(a.At, msg, a.Target))
+			out = append(out, hardcodedSecretIssue(fc, a.At, a.Target))
+		}
+	}
+
+	for _, issue := range namedSecrets(fc) {
+		at := issue.Locations[0].Offset
+		if !slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] <= at && at < s[1] }) {
+			out = append(out, issue)
+		}
+	}
+
+	return out
+}
+
+func hardcodedSecretIssue(fc *FileContext, offset int, name string) report.Issue {
+	msg := fmt.Sprintf("Potential hardcoded secret assigned to %q; load secrets from environment variables or a secret store.", name)
+
+	return fc.IssueAt(offset, msg, name)
+}
+
+// namedSecrets are the literal secrets given to a struct's key or a named
+// argument: `{ password : "..." }`, `connect( password = "..." )`. A value of
+// several words is a label or a message kept under such a key.
+func namedSecrets(fc *FileContext) []report.Issue {
+	var out []report.Issue
+
+	scan := func(code string, base int) {
+		toks := fc.tokens.of(code)
+
+		for i := 1; i+3 < len(toks); i++ {
+			key, sep, val := toks[i], toks[i+1], toks[i+2]
+
+			switch toks[i-1].Kind {
+			case parser.TokLBrace, parser.TokLParen, parser.TokComma, parser.TokLBracket:
+			default:
+				continue
+			}
+
+			switch toks[i+3].Kind {
+			case parser.TokRBrace, parser.TokRParen, parser.TokComma, parser.TokRBracket:
+			default:
+				continue
+			}
+
+			if sep.Kind != parser.TokColon && sep.Kind != parser.TokEquals || val.Kind != parser.TokString {
+				continue
+			}
+
+			name := key.Value
+			if key.Kind == parser.TokString {
+				name = unquoteCFMLString(name)
+			} else if key.Kind != parser.TokIdent {
+				continue
+			}
+
+			text := unquoteCFMLString(val.Value)
+			if looksLikeSecretName(name) && isHardcodedSecretValue(text) && !strings.ContainsAny(strings.TrimSpace(text), " \t\r\n") {
+				out = append(out, hardcodedSecretIssue(fc, base+key.Offset, name))
+			}
+		}
+	}
+
+	for _, r := range fc.Regions() {
+		if r.Kind == parser.RegionScript {
+			scan(r.Text, r.Offset)
+		}
+	}
+
+	for _, tag := range fc.Tags("cfset", "cfreturn") {
+		start := 1 + len(tag.Name)
+		if text := tag.Text(); !tag.Close && len(text) > start {
+			scan(text[start:], tag.Start+start)
 		}
 	}
 
@@ -1382,6 +1457,11 @@ func describesSecret(rest string) bool {
 func isHardcodedSecretValue(val string) bool {
 	s := strings.TrimSpace(val)
 	if len(s) < 4 || strings.Contains(s, "#") {
+		return false
+	}
+
+	// What a build or a deployment fills in: @password@, ${DB_PASSWORD}.
+	if s[0] == '@' && s[len(s)-1] == '@' || strings.HasPrefix(s, "${") && s[len(s)-1] == '}' {
 		return false
 	}
 

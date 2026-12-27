@@ -694,23 +694,16 @@ func checkSQLSelectStar(fc *FileContext) []report.Issue {
 		}
 	}
 
-	// Script form: string literals inside queryExecute("SELECT * ...")
-	for _, r := range fc.Regions() {
-		if r.Kind != parser.RegionScript || parser.IndexFold(r.Text, "queryExecute") < 0 {
+	// queryExecute( "SELECT * ..." )
+	calls := fc.CodeCalls()
+	for i := range calls {
+		if !strings.EqualFold(calls[i].Name, "queryExecute") {
 			continue
 		}
 
-		sc := parser.NewSourceScanner(r.Text)
-
-		for cur := sc.NextSkipComments(); cur.Kind != parser.TokEOF; cur = sc.NextSkipComments() {
-			if cur.Kind == parser.TokIdent && strings.EqualFold(cur.Value, "queryExecute") {
-				if lp := sc.NextSkipComments(); lp.Kind == parser.TokLParen {
-					if str := sc.NextSkipComments(); str.Kind == parser.TokString {
-						if off := findSQLSelectStar(str.Value); off >= 0 {
-							out = append(out, fc.IssueAt(r.Offset+str.Offset+off, "Avoid using SELECT * in queries.", "*"))
-						}
-					}
-				}
+		for _, part := range sqlOperands(&calls[i]) {
+			if off := findSQLSelectStar(part.text); part.literal && off >= 0 {
+				out = append(out, fc.IssueAt(part.offset+off, "Avoid using SELECT * in queries.", "*"))
 			}
 		}
 	}

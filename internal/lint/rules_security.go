@@ -2,6 +2,7 @@ package lint
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -64,6 +65,41 @@ var xssSafeWrappers = []string{
 // pathSafeWrappers neutralize directory traversal segments.
 var pathSafeWrappers = []string{"getfilefrompath", "canonicalize", "expandpath"}
 
+// bracketRef is the first `scope["key"]` or `scope[ expr ]` in expr, lower being
+// expr lowercased. fields, when given, are the only keys of scope that count,
+// written with a dot.
+func bracketRef(expr, lower, scope string, fields []string) string {
+	for pos := 0; ; {
+		idx := strings.Index(lower[pos:], scope)
+		if idx < 0 {
+			return ""
+		}
+
+		at := pos + idx
+		pos = at + len(scope)
+
+		open := lex.SkipSpace(expr, pos)
+		if open >= len(expr) || expr[open] != '[' || at > 0 && (lex.IsIdent(expr[at-1]) || expr[at-1] == '.') {
+			continue
+		}
+
+		length := strings.IndexByte(expr[open:], ']')
+		if length < 0 {
+			continue
+		}
+
+		key := scope + "." + strings.Trim(lower[open+1:open+length], " \t\r\n\"'")
+		if fields == nil || slices.ContainsFunc(fields, func(f string) bool { return strings.HasPrefix(key, f) }) {
+			// A key that is no plain word was blanked with the strings.
+			if strings.TrimSpace(expr[open+1:open+length]) == "" {
+				return expr[at:pos] + "[...]"
+			}
+
+			return expr[at : open+length+1]
+		}
+	}
+}
+
 // findUntrustedScopeRef returns the first untrusted scope reference (e.g.
 // "url.name", "form.id", "cgi.http_referer") in expr, or "" if none.
 func findUntrustedScopeRef(expr string) string {
@@ -93,6 +129,14 @@ func findUntrustedScopeRef(expr string) string {
 				return expr[abs:end]
 			}
 		}
+
+		if ref := bracketRef(expr, lower, strings.TrimSuffix(prefix, "."), nil); ref != "" {
+			return ref
+		}
+	}
+
+	if ref := bracketRef(expr, lower, "cgi", untrustedCGIFields); ref != "" {
+		return ref
 	}
 
 	for _, cgiPrefix := range untrustedCGIFields {
@@ -269,21 +313,14 @@ func checkXSSUnescapedOutput(fc *FileContext) []report.Issue {
 		}
 	}
 
-	// B. Script writeOutput(...) calls.
-	if parser.IndexFold(src, "writeoutput") >= 0 {
-		for _, reg := range fc.Regions() {
-			if reg.Kind != parser.RegionScript {
-				continue
-			}
-
-			base := reg.Offset
-			out = append(out, scanScriptCallUntrusted(fc, reg.Text, base, "writeoutput", xssSafeWrappers, func(ref string) string {
-				return fmt.Sprintf("Potential XSS: unescaped %s passed to writeOutput(). Wrap with encodeForHTML() or an appropriate ESAPI encoder.", ref)
-			})...)
+	// B. writeOutput(...) and Lucee's echo(...).
+	return append(out, untrustedCalls(fc, []string{"writeoutput", "echo"}, xssSafeWrappers, taintXSS, func(name, ref string) string {
+		if name == "writeoutput" {
+			name = "writeOutput"
 		}
-	}
 
-	return out
+		return fmt.Sprintf("Potential XSS: unescaped %s passed to %s(). Wrap with encodeForHTML() or an appropriate ESAPI encoder.", ref, name)
+	})...)
 }
 
 func scanHashXSS(fc *FileContext, body string, baseOffset int) []report.Issue {
@@ -331,16 +368,10 @@ func scanHashXSS(fc *FileContext, body string, baseOffset int) []report.Issue {
 // ---------------------------------------------------------------------------
 
 func checkOpenRedirectCFLocation(fc *FileContext) []report.Issue {
-	src := fc.Text()
-
 	var out []report.Issue
 
 	// A. <cflocation url="...">
-	for _, tag := range fc.Tags() {
-		if tag.Close || tag.Name != "cflocation" {
-			continue
-		}
-
+	for _, tag := range tagUses(fc, "cflocation") {
 		if val, ok := tag.Attr("url"); ok {
 			if ref := findTaintedAttr(fc, tag.Start, val, taintGeneric); ref != "" {
 				msg := fmt.Sprintf("Potential open redirect: <cflocation> url references untrusted input %s. Validate against an allowlist of destinations.", ref)
@@ -349,21 +380,10 @@ func checkOpenRedirectCFLocation(fc *FileContext) []report.Issue {
 		}
 	}
 
-	// B. Script location(...)
-	if parser.IndexFold(src, "location") >= 0 {
-		for _, reg := range fc.Regions() {
-			if reg.Kind != parser.RegionScript {
-				continue
-			}
-
-			base := reg.Offset
-			out = append(out, scanScriptCallUntrusted(fc, reg.Text, base, "location", nil, func(ref string) string {
-				return fmt.Sprintf("Potential open redirect: location() references untrusted input %s. Validate against an allowlist of destinations.", ref)
-			})...)
-		}
-	}
-
-	return out
+	// B. location(...)
+	return append(out, untrustedCalls(fc, []string{"location"}, nil, taintGeneric, func(_, ref string) string {
+		return fmt.Sprintf("Potential open redirect: location() references untrusted input %s. Validate against an allowlist of destinations.", ref)
+	})...)
 }
 
 // ---------------------------------------------------------------------------
@@ -373,11 +393,7 @@ func checkOpenRedirectCFLocation(fc *FileContext) []report.Issue {
 func checkCommandInjectionCFExecute(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
-	for _, tag := range fc.Tags() {
-		if tag.Close || tag.Name != "cfexecute" {
-			continue
-		}
-
+	for _, tag := range tagUses(fc, "cfexecute") {
 		for _, attr := range []string{"name", "arguments"} {
 			if val, ok := tag.Attr(attr); ok {
 				if ref := findTaintedAttr(fc, tag.Start, val, taintGeneric); ref != "" {
@@ -397,29 +413,26 @@ func checkCommandInjectionCFExecute(fc *FileContext) []report.Issue {
 // 4. PATH_TRAVERSAL_FILE_OP
 // ---------------------------------------------------------------------------
 
-var fileOpFuncs = []string{"fileread", "filereadbinary", "filewrite", "filedelete", "filecopy", "filemove", "fileappend"}
+var fileOpFuncs = []string{
+	"fileread", "filereadbinary", "filewrite", "filedelete", "filecopy", "filemove", "fileappend",
+	"fileopen", "directorylist", "directorydelete", "directorycreate",
+}
+
+// pathAttrs are the attributes that name a file or a folder.
+var pathAttrs = map[string][]string{
+	"cffile":      {"file", "source", "destination"},
+	"cfinclude":   {"template"},
+	"cfmodule":    {"template"},
+	"cfcontent":   {"file"},
+	"cfdirectory": {"directory", "newdirectory"},
+}
 
 func checkPathTraversalFileOp(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
-	// A. <cffile> and <cfinclude> tags
-	for _, tag := range fc.Tags() {
-		if tag.Close {
-			continue
-		}
-
-		var attrs []string
-
-		switch tag.Name {
-		case "cffile":
-			attrs = []string{"file", "source", "destination"}
-		case "cfinclude":
-			attrs = []string{"template"}
-		default:
-			continue
-		}
-
-		for _, attr := range attrs {
+	// A. The tags that take a path.
+	for _, tag := range tagUses(fc, "cffile", "cfinclude", "cfmodule", "cfcontent", "cfdirectory") {
+		for _, attr := range pathAttrs[tag.Name] {
 			if val, ok := tag.Attr(attr); ok {
 				if ref := findTaintedRef(fc, tag.Start, maskSafeWrapperCalls(codeOfText(val), pathSafeWrappers), taintPath); ref != "" {
 					msg := fmt.Sprintf("Potential path traversal: <%s %s> references untrusted input %s. Sanitize with getFileFromPath() or validate against an allowlist.", tag.Name, attr, ref)
@@ -431,26 +444,10 @@ func checkPathTraversalFileOp(fc *FileContext) []report.Issue {
 		}
 	}
 
-	// B. Script fileRead/fileWrite/fileDelete/fileCopy/fileMove/fileAppend calls
-	for _, reg := range fc.Regions() {
-		if reg.Kind != parser.RegionScript {
-			continue
-		}
-
-		base := reg.Offset
-		for _, fn := range fileOpFuncs {
-			if parser.IndexFold(reg.Text, fn) < 0 {
-				continue
-			}
-
-			fnName := fn
-			out = append(out, scanScriptCallUntrusted(fc, reg.Text, base, fnName, pathSafeWrappers, func(ref string) string {
-				return fmt.Sprintf("Potential path traversal: %s() references untrusted input %s. Sanitize with getFileFromPath() or validate against an allowlist.", fnName, ref)
-			})...)
-		}
-	}
-
-	return out
+	// B. fileRead(...) and the rest.
+	return append(out, untrustedCalls(fc, fileOpFuncs, pathSafeWrappers, taintPath, func(name, ref string) string {
+		return fmt.Sprintf("Potential path traversal: %s() references untrusted input %s. Sanitize with getFileFromPath() or validate against an allowlist.", name, ref)
+	})...)
 }
 
 // ---------------------------------------------------------------------------
@@ -468,59 +465,24 @@ func checkWeakCryptoHash(fc *FileContext) []report.Issue {
 
 	var out []report.Issue
 
-	for _, reg := range fc.Regions() {
-		if reg.Kind != parser.RegionScript {
-			continue
-		}
-
-		base := reg.Offset
-		out = append(out, scanWeakCryptoInScript(fc, reg.Text, base)...)
-	}
+	forEachCodeCall(fc, false, func(name string, offset int, argsText string, _ bool) {
+		out = appendWeakCryptoCall(fc, out, name, offset, argsText)
+	})
 
 	return out
 }
 
-func scanWeakCryptoInScript(fc *FileContext, code string, baseOffset int) []report.Issue {
-	var out []report.Issue
-
-	sc := parser.NewScriptScanner(code)
-	prev := parser.Token{Kind: parser.TokEOF}
-
-	for {
-		tok := nextCode(sc)
-		if tok.Kind == parser.TokEOF {
-			return out
-		}
-
-		if tok.Kind == parser.TokIdent && prev.Kind != parser.TokDot {
-			out = appendWeakCryptoCall(fc, out, code, baseOffset, tok, sc)
-		}
-
-		prev = tok
-	}
-}
-
-func appendWeakCryptoCall(fc *FileContext, out []report.Issue, code string, baseOffset int, tok parser.Token, sc *parser.Scanner) []report.Issue {
-	lower := strings.ToLower(tok.Value)
-	if (lower != "hash" && lower != "encrypt") || peekCode(sc).Kind != parser.TokLParen {
-		return out
-	}
-
-	argsText, ok := readBalancedParenText(code, tok.Offset+len(tok.Value))
-	if !ok {
-		return out
-	}
-
-	switch lower {
+func appendWeakCryptoCall(fc *FileContext, out []report.Issue, name string, offset int, argsText string) []report.Issue {
+	switch strings.ToLower(name) {
 	case "hash":
 		if alg := findWeakHashAlg(argsText); alg != "" {
 			msg := fmt.Sprintf("Weak cryptographic hash algorithm %q in hash(). Prefer SHA-256 or SHA-512 (or bcrypt/argon2 for passwords).", alg)
-			out = append(out, fc.IssueAt(baseOffset+tok.Offset, msg, alg))
+			out = append(out, fc.IssueAt(offset, msg, alg))
 		}
 	case "encrypt":
 		if containsQuotedFold(argsText, "cfmx_compat") {
 			msg := "Weak legacy cipher \"CFMX_COMPAT\" in encrypt(). Prefer AES/GCM or AES/CBC."
-			out = append(out, fc.IssueAt(baseOffset+tok.Offset, msg, "CFMX_COMPAT"))
+			out = append(out, fc.IssueAt(offset, msg, "CFMX_COMPAT"))
 		}
 	}
 
@@ -561,46 +523,6 @@ func containsQuotedFold(s, want string) bool {
 // ---------------------------------------------------------------------------
 // Shared script call scanner helpers
 // ---------------------------------------------------------------------------
-
-func scanScriptCallUntrusted(
-	fc *FileContext,
-	code string,
-	baseOffset int,
-	fnLower string,
-	safeWrappers []string,
-	msgFn func(ref string) string,
-) []report.Issue {
-	var out []report.Issue
-
-	kind := taintGeneric
-	if len(safeWrappers) > 0 && &safeWrappers[0] == &xssSafeWrappers[0] {
-		kind = taintXSS
-	} else if len(safeWrappers) > 0 && &safeWrappers[0] == &pathSafeWrappers[0] {
-		kind = taintPath
-	}
-
-	sc := parser.NewScriptScanner(code)
-	prev := parser.Token{Kind: parser.TokEOF}
-
-	for {
-		tok := nextCode(sc)
-		if tok.Kind == parser.TokEOF {
-			return out
-		}
-
-		if tok.Kind == parser.TokIdent && prev.Kind != parser.TokDot &&
-			strings.EqualFold(tok.Value, fnLower) && peekCode(sc).Kind == parser.TokLParen {
-			if argsText, ok := readBalancedParenText(code, tok.Offset+len(tok.Value)); ok {
-				masked := maskSafeWrapperCalls(codeOfExpr(argsText), safeWrappers)
-				if ref := findTaintedRef(fc, baseOffset+tok.Offset, masked, kind); ref != "" {
-					out = append(out, fc.IssueAt(baseOffset+tok.Offset, msgFn(ref), ref))
-				}
-			}
-		}
-
-		prev = tok
-	}
-}
 
 // readBalancedParenText is the text between the parentheses opening at or after
 // the spaces from s[from].
