@@ -16,6 +16,7 @@ import (
 
 	"go.lsp.dev/protocol"
 
+	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
@@ -79,6 +80,10 @@ func (n *NativeRunner) SetAudit(codes []string, noSuppress bool) {
 // lint rules (INVALID_EXTENDS_TARGET, INVALID_IMPLEMENTS_TARGET,
 // MISSING_INTERFACE_METHOD) can resolve component and interface targets.
 func (n *NativeRunner) SetResolver(r *resolve.Resolver) {
+	if r == nil {
+		return
+	}
+
 	n.resolver = func() *resolve.Resolver { return r }
 }
 
@@ -95,10 +100,12 @@ func (n *NativeRunner) SetRuleOverrides(overrides map[string]string) {
 }
 
 // SetCFMLEngine records the CFML engine the project runs on (.clif.json's
-// cfmlEngine, normalized: "adobe", "lucee" or ""), for the rules about one
-// engine's behaviour.
+// cfmlEngine, in any case; "" or an unknown value leaves it unset), for the
+// rules about one engine's behaviour.
 func (n *NativeRunner) SetCFMLEngine(engine string) {
-	n.cfmlEngine = engine
+	if name, ok := config.NormalizeCFMLEngine(engine); ok {
+		n.cfmlEngine = name
+	}
 }
 
 // SetConfigOverrides configures .clif.json linting.* overrides (includes, rules,

@@ -205,10 +205,10 @@ func (c *Config) KnownIssues() []config.KnownIssues { return c.Resolved().KnownI
 // ResolvedCheck returns what `clif check` runs, with its defaults applied.
 func (c *Config) ResolvedCheck() config.ResolvedCheck { return c.Resolved().Check }
 
-// LintMinSeverity returns the configured CFLint severity floor, or "" for none.
+// LintMinSeverity returns the configured lint severity floor, or "" for none.
 func (c *Config) LintMinSeverity() string { return c.Resolved().LintMinSeverity }
 
-// LintEngine returns the configured lint backend ("cflint", "native", "hybrid", or "").
+// LintEngine returns linting.engine as configured, or "".
 func (c *Config) LintEngine() string { return c.Resolved().LintEngine }
 
 // ComponentResolvers returns the configured component resolvers, then the Java

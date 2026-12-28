@@ -40,9 +40,7 @@ With --db, the code map "graph --db" built:
   search_symbols, get_symbol, get_callers, get_callees, find_path,
   impact_analysis, list_islands, list_orphans, get_stats
 With --allow-lint:
-  lint                    what "lint" reports. It reads every file it is given,
-                          and starts a CFLint process only where the config's
-                          linting.engine asks for one
+  lint                    what "lint" reports. It reads every file it is given
 With --allow-debug:
   debug                   step-debug a running server (Adobe ColdFusion, or Lucee
                           through its own debugger): attach, breakpoints, wait for

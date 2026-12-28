@@ -131,7 +131,7 @@ type lintRun struct {
 	minSeverity func(configured string) string
 	unresolved  lint.UnresolvedChecker
 	logf        func(string, ...any)
-	// rules and noSuppress make the run an audit (lint.AttachAudit).
+	// rules and noSuppress make the run an audit (NativeRunner.SetAudit).
 	rules      []string
 	noSuppress bool
 }
@@ -220,7 +220,7 @@ func (r *lintRun) lintOne(p *lintProject, content map[string]report.Source) (*re
 }
 
 // runner is the engine p's settings ask for, with its warnings about them said.
-func (r *lintRun) runner(p *lintProject) (lint.Engine, error) {
+func (r *lintRun) runner(p *lintProject) (*lint.NativeRunner, error) {
 	var (
 		overrides  lint.ConfigOverrides
 		resolved   *config.Resolved
@@ -241,29 +241,29 @@ func (r *lintRun) runner(p *lintProject) (lint.Engine, error) {
 
 	engineName = r.engine(engineName)
 
-	warnLintConfig(p.cfg, engineName, overrides, p.files)
+	warnLintConfig(p.cfg, overrides, p.files)
 
 	for _, sh := range lint.ShadowedIncludes(p.files, overrides.Includes, configPath) {
 		r.logf("warning: %s\n", sh)
 	}
 
-	runner, err := lint.NewEngine(context.Background(), engineName, r.minSeverity(severity), version)
+	runner, err := lint.NewEngine(engineName, r.minSeverity(severity), version)
 	if err != nil {
 		return nil, fmt.Errorf("linter unavailable: %w", err)
 	}
 
-	lint.AttachConfigOverrides(runner, overrides)
+	runner.SetConfigOverrides(overrides)
 
 	if resolved != nil {
-		lint.AttachCFMLEngine(runner, resolved.CFMLEngine)
+		runner.SetCFMLEngine(resolved.CFMLEngine)
 	}
 
 	if len(r.rules) > 0 || r.noSuppress {
-		lint.AttachAudit(runner, r.rules, r.noSuppress)
+		runner.SetAudit(r.rules, r.noSuppress)
 	}
 
-	lint.AttachResolver(runner, lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, p.cfg, p.roots), lintIncludeRoots(wsFolders, p.roots)))
-	lint.AttachUnresolvedChecker(runner, r.unresolved)
+	runner.SetResolver(lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, p.cfg, p.roots), lintIncludeRoots(wsFolders, p.roots)))
+	runner.SetUnresolvedChecker(r.unresolved)
 
 	return runner, nil
 }
@@ -286,10 +286,10 @@ func findLintConfig(dir string) *daemon.Config {
 // warnLintConfig says on stderr, --quiet or not, what the config's linting
 // block names that lint does not know (lint.ConfigProblems), and what the
 // .cflintrc files of the files linted do (lint.RCProblems).
-func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides, files []string) {
+func warnLintConfig(cfg *daemon.Config, o lint.ConfigOverrides, files []string) {
 	// linting.includes replaces every .cflintrc's.
 	if len(o.Includes) == 0 {
-		for _, p := range lint.RCProblems(files, engine) {
+		for _, p := range lint.RCProblems(files) {
 			fmt.Fprintf(os.Stderr, "clif: warning: %s\n", p)
 		}
 	}
@@ -298,7 +298,7 @@ func warnLintConfig(cfg *daemon.Config, engine string, o lint.ConfigOverrides, f
 		return
 	}
 
-	for _, p := range lint.ConfigProblems(engine, cfg.LintMinSeverity(), o) {
+	for _, p := range lint.ConfigProblems(cfg.LintMinSeverity(), o) {
 		fmt.Fprintf(os.Stderr, "clif: warning: %s: %s\n", cfg.Path, p)
 	}
 }

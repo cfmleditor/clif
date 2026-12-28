@@ -216,13 +216,13 @@ func (s *Server) unresolvedReports(files, targets []string) ([]report, int, erro
 	return out, len(rest), nil
 }
 
-// cflintReports runs the configured lint engine over files and splits its
+// cflintReports runs the lint rules over files and splits its
 // findings across targets. It builds a dedicated engine with a batch
 // InferArgs-enabled unresolved checker (matching `clif lint --write` and
 // `clif.exportUnresolved`), built lazily on first UNRESOLVED check so projects
 // that do not enable UNRESOLVED pay no extra indexing cost.
 func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]report, int, error) {
-	runner, err := lint.NewEngine(ctx, s.LintEngine, s.LintMinSeverity, s.Version)
+	runner, err := lint.NewEngine(s.LintEngine, s.LintMinSeverity, s.Version)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -232,23 +232,22 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 		lint.IndexIncludes(res, s.WorkspaceFolders)
 	}
 
-	lint.AttachResolver(runner, res)
-	lint.AttachUnresolvedChecker(runner, s.batchUnresolvedChecker(files))
-	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
+	runner.SetResolver(res)
+	runner.SetUnresolvedChecker(s.batchUnresolvedChecker(files))
+	runner.SetConfigOverrides(lint.ConfigOverrides{
 		Includes:     s.LintIncludes,
 		Rules:        s.LintRules,
 		Parameters:   s.LintParameters,
 		ExcludeFiles: s.LintExcludeFiles,
 	})
-	lint.AttachCFMLEngine(runner, s.CFMLEngine)
+	runner.SetCFMLEngine(s.CFMLEngine)
 
 	found, err := runner.ScanFiles(ctx, files)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	engine, _ := config.NormalizeLintEngine(s.LintEngine)
-	reports, left := lintreport.Reports(found, targets, s.Version, engine)
+	reports, left := lintreport.Reports(found, targets, s.Version, config.LintEngineNative)
 
 	out := make([]report, 0, len(reports))
 	for _, r := range reports {

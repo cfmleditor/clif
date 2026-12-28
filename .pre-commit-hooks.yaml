@@ -12,7 +12,7 @@
 # clif-lint's old name.
 - id: clif-cflint
   name: CFLint (clif)
-  description: Run CFLint over the staged .cfm and .cfc files; every CFLint level fails the commit.
+  description: Lint the staged .cfm and .cfc files; every lint level fails the commit.
   entry: clif cflint --strict -q
   language: system
   files: \.(cfm|cfc)$

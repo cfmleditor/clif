@@ -61,16 +61,6 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # Releases no longer embed CFLint, but -tags cflint_embed stays the
-      # documented way to build an offline clif for the cflint and hybrid
-      # engines; compile that path against a stand-in archive so it keeps
-      # building.
-      - name: Vet the CFLint-embedding build
-        run: |
-          touch internal/cflint/embedded/cflint.archive
-          go vet -tags cflint_embed ./internal/cflint/ ./cmd/clif/
-          go test -short -tags cflint_embed ./internal/cflint/
-
       - name: Check formatting
         run: |
           unformatted=$(gofmt -l .)

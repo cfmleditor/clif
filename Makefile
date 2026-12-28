@@ -150,7 +150,6 @@ update-d3:
 	@echo "Rebuilt $(VENDOR)/d3.bundle.js ($$(wc -c < $(VENDOR)/d3.bundle.js) bytes) - commit it"
 
 # Built from the committed docs (no fetch; `make generate` refreshes them).
-# Uses the native pure-Go lint engine by default; no embedded CFLint binary.
 build:
 	@mkdir -p target/release
 	go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(OUT) ./cmd/clif
@@ -285,20 +284,12 @@ lint: $(GOLANGCI_BIN)
 	$(GOLANGCI_BIN) run $(GOLANGCI_FLAGS) ./...
 
 # Every check CI runs on a pull request, in one command, to run before pushing:
-# build, vet (plain and with CFLint embedded: the opt-in offline build the
-# README documents, no longer what releases ship), gofmt, the tests under the race
-# detector (which fail on everything a plain run would), the scan-passes guard
-# (built with its counters), lint and govulncheck.
-# The CFLint-embedding build is vetted against an empty stand-in archive, as CI
-# does, unless a real one is there; a stand-in made here is removed afterwards,
-# interrupted or not.
+# build, vet, gofmt, the tests under the race detector (which fail on everything
+# a plain run would), the scan-passes guard (built with its counters), lint and
+# govulncheck.
 check: $(GOLANGCI_BIN)
 	go build ./...
 	go vet ./...
-	@archive=internal/cflint/embedded/cflint.archive; \
-	if [ ! -e $$archive ]; then touch $$archive; trap 'rm -f '$$archive EXIT; trap 'exit 130' INT TERM; fi; \
-	go vet -tags cflint_embed ./internal/cflint/ ./cmd/clif/ \
-		&& go test -short -tags cflint_embed ./internal/cflint/
 	@bash scripts/check-go-format.sh
 	go test -short -race ./...
 	go test -tags passcount -run TestABatchScanReadsEachFileFewTimes ./cmd/clif/

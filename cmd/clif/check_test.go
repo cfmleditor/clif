@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,113 +13,66 @@ import (
 	"github.com/cfmleditor/clif/internal/vfs"
 )
 
-// checkProject writes a project with one page and, when cfg is not empty, a
-// .clif.json holding it, and returns its directory and the page's path.
-func checkProject(t *testing.T, cfg, page string) (dir, file string) {
+// checkProject writes a project with one page, page.cfm, and, when cfg is not
+// empty, a .clif.json holding it, and returns its directory.
+func checkProject(t *testing.T, cfg, page string) string {
 	t.Helper()
 
-	dir = t.TempDir()
-	file = filepath.Join(dir, "page.cfm")
+	dir := t.TempDir()
 
-	if err := os.WriteFile(file, []byte(page), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, filepath.Join(dir, "page.cfm"), page)
 
 	if cfg != "" {
-		if err := os.WriteFile(filepath.Join(dir, ".clif.json"), []byte(cfg), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, filepath.Join(dir, ".clif.json"), cfg)
 	}
 
-	return dir, file
+	return dir
 }
 
-// fakeCFLint writes a CFLint stand-in that prints a JSON report holding one
-// issue in file per entry of rules, or none, and returns the environment that
-// makes clif run it.
-func fakeCFLint(t *testing.T, file string, rules ...string) []string {
-	t.Helper()
+const cleanPage = "<cfset total = 1 />\n"
 
-	issues := make([]map[string]any, 0, len(rules))
-	for _, r := range rules {
-		issues = append(issues, map[string]any{
-			"severity": "WARNING",
-			"id":       r,
-			"message":  r,
-			"locations": []map[string]any{{
-				"file": file, "line": 1, "column": 1, "message": r + " here",
-			}},
-		})
-	}
+// dumpPage is a page with one lint finding, on its first line.
+const dumpPage = "<cfdump var=\"#now()#\">\n"
 
-	report, err := json.Marshal(map[string]any{"version": "fake", "issues": issues, "counts": map[string]int{"totalFiles": 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
+// TestCheckLintsByDefault: with no check block, lint is the check, a finding
+// fails it with 1, and none passes.
+func TestCheckLintsByDefault(t *testing.T) {
+	dir := checkProject(t, `{"workspaceName": "w"}`, dumpPage)
 
-	bin := t.TempDir()
-	out := filepath.Join(bin, "report.json")
-
-	if err := os.WriteFile(out, report, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	script, body := filepath.Join(bin, "cflint"), "#!/bin/sh\ncat '"+out+"'\n"
-	if runtime.GOOS == "windows" {
-		script, body = filepath.Join(bin, "cflint.cmd"), "@type \""+out+"\"\r\n"
-	}
-
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	return []string{"CLIF_CFLINT=" + script}
-}
-
-const cleanPage = "<cfset x = 1 />\n"
-
-// cflintEngine is a config that picks the CFLint engine, for the tests that
-// drive a fakeCFLint: native is the default and never runs it.
-const cflintEngine = `{"workspaceName": "w", "linting": {"engine": "cflint"}}`
-
-// TestCheckRunsCFLintByDefault: with no check block, lint is the check, a
-// finding fails it with 1, and none passes.
-func TestCheckRunsCFLintByDefault(t *testing.T) {
-	dir, file := checkProject(t, cflintEngine, cleanPage)
-
-	out, code := runClifEnv(t, dir, fakeCFLint(t, file, "MISSING_VAR"), "check", dir)
-	if code != exitCheckFailed || !strings.Contains(out, "[lint MISSING_VAR]") || !strings.Contains(out, "lint        FAIL") {
+	out, code := runClif(t, dir, "check", dir)
+	if code != exitCheckFailed || !strings.Contains(out, "[lint AVOID_USING_CFDUMP_TAG]") || !strings.Contains(out, "lint        FAIL") {
 		t.Errorf("a lint finding: exit %d, want %d naming it; output:\n%s", code, exitCheckFailed, out)
 	}
 
-	out, code = runClifEnv(t, dir, fakeCFLint(t, file), "check", dir)
+	dir = checkProject(t, `{"workspaceName": "w"}`, cleanPage)
+
+	out, code = runClif(t, dir, "check", dir)
 	if code != 0 || !strings.Contains(out, "check passed") {
 		t.Errorf("no lint findings: exit %d, want 0; output:\n%s", code, out)
 	}
 }
 
 // TestCheckSelection: the config's checks list replaces the default, so lint
-// (which would fail here, being unavailable) does not run, and --checks
+// (which cannot run here, its engine misspelt) does not run, and --checks
 // replaces the config's list.
 func TestCheckSelection(t *testing.T) {
-	dir, _ := checkProject(t, `{"workspaceName": "w", "linting": {"engine": "cflint"}, "check": {"checks": ["scan"]}}`, cleanPage)
-	noCFLint := []string{"CLIF_CFLINT=" + filepath.Join(dir, "missing")}
+	dir := checkProject(t, `{"workspaceName": "w", "linting": {"engine": "natve"}, "check": {"checks": ["scan"]}}`, cleanPage)
 
-	out, code := runClifEnv(t, dir, noCFLint, "check", dir)
+	out, code := runClif(t, dir, "check", dir)
 	if code != 0 || !strings.Contains(out, "scan ") || strings.Contains(out, "lint ") {
 		t.Errorf("checks [scan]: exit %d, want 0 with only scan run; output:\n%s", code, out)
 	}
 
-	out, code = runClifEnv(t, dir, noCFLint, "check", "--checks", "scan,cflint", dir)
+	out, code = runClif(t, dir, "check", "--checks", "scan,cflint", dir)
 	if code != exitCheckError || !strings.Contains(out, "lint        ERROR") {
-		t.Errorf("--checks scan,cflint (legacy alias) with linter missing: exit %d, want %d; output:\n%s", code, exitCheckError, out)
+		t.Errorf("--checks scan,cflint (legacy alias) with an unknown engine: exit %d, want %d; output:\n%s", code, exitCheckError, out)
 	}
 
 	if out, code := runClif(t, dir, "check", "--checks", "bogus", dir); code != exitCheckError || !strings.Contains(out, "no check named bogus") {
 		t.Errorf("an unknown check: exit %d, want %d naming it; output:\n%s", code, exitCheckError, out)
 	}
 
-	empty, _ := checkProject(t, `{"check": {"checks": []}}`, cleanPage)
+	empty := checkProject(t, `{"check": {"checks": []}}`, cleanPage)
 	if out, code := runClif(t, empty, "check", empty); code != exitCheckError || !strings.Contains(out, "nothing to check") {
 		t.Errorf("an empty checks list: exit %d, want %d; output:\n%s", code, exitCheckError, out)
 	}
@@ -131,22 +83,22 @@ func TestCheckSelection(t *testing.T) {
 func TestCheckThresholds(t *testing.T) {
 	broken := "<cfif x>\n<cfset y = >\n"
 
-	dir, _ := checkProject(t, `{"workspaceName": "w"}`, broken)
+	dir := checkProject(t, `{"workspaceName": "w"}`, broken)
 	if out, code := runClif(t, dir, "check", "--checks", "scan", dir); code != exitCheckFailed || !strings.Contains(out, "[scan cfml]") {
 		t.Errorf("a parse error: exit %d, want %d; output:\n%s", code, exitCheckFailed, out)
 	}
 
-	dir, _ = checkProject(t, `{"workspaceName": "w", "check": {"scan": {"maxFindings": 100}}}`, broken)
+	dir = checkProject(t, `{"workspaceName": "w", "check": {"scan": {"maxFindings": 100}}}`, broken)
 	if out, code := runClif(t, dir, "check", "--checks", "scan", dir); code != 0 {
 		t.Errorf("a parse error under maxFindings: exit %d, want 0; output:\n%s", code, out)
 	}
 
-	dir, _ = checkProject(t, `{"workspaceName": "w"}`, "<CFSET x = 1>\n")
+	dir = checkProject(t, `{"workspaceName": "w"}`, "<CFSET x = 1>\n")
 	if out, code := runClif(t, dir, "check", "--checks", "format", dir); code != exitCheckFailed || !strings.Contains(out, "page.cfm:1: [format] would be reformatted") {
 		t.Errorf("an unformatted file: exit %d, want %d; output:\n%s", code, exitCheckFailed, out)
 	}
 
-	dir, _ = checkProject(t, `{"workspaceName": "w"}`, cleanPage)
+	dir = checkProject(t, `{"workspaceName": "w"}`, cleanPage)
 	if out, code := runClif(t, dir, "check", "--checks", "format", dir); code != 0 {
 		t.Errorf("a formatted file: exit %d, want 0; output:\n%s", code, out)
 	}
@@ -155,7 +107,7 @@ func TestCheckThresholds(t *testing.T) {
 // Read failures make a scan untrustworthy, even when its findings fit the
 // threshold. Keep inspecting other files so their findings are still reported.
 func TestCheckScanReadFailureIsAnError(t *testing.T) {
-	dir, _ := checkProject(t, `{"check":{"scan":{"maxFindings":100}}}`, "<cfif x>\n<cfset y = >\n")
+	dir := checkProject(t, `{"check":{"scan":{"maxFindings":100}}}`, "<cfif x>\n<cfset y = >\n")
 	large := filepath.Join(dir, "a-large.cfm")
 
 	f, err := os.Create(large)
@@ -204,7 +156,7 @@ func TestCheckScanReadFailureIsAnError(t *testing.T) {
 // A directory the scan cannot enumerate must not disappear from coverage and
 // leave a passing result, even when the files it can read are clean.
 func TestCheckScanWalkFailureIsAnError(t *testing.T) {
-	dir, _ := checkProject(t, "", cleanPage)
+	dir := checkProject(t, "", cleanPage)
 
 	blocked := filepath.Join(dir, "blocked")
 	if err := os.Mkdir(blocked, 0o700); err != nil {
@@ -249,41 +201,38 @@ func TestCheckScanWalkFailureIsAnError(t *testing.T) {
 	}
 }
 
-// TestCheckCFLintBaseline: a finding the generated CFLint report lists is not
+// TestCheckLintBaseline: a finding the generated lint report lists is not
 // counted; --no-baseline and "baseline": "none" count it; a named baseline
 // that does not exist is an error.
-func TestCheckCFLintBaseline(t *testing.T) {
-	cfg := `{"workspaceName": "w", "linting": {"engine": "cflint"}, "knownIssues": {"files": [{"file": "cflint.txt", "generate": "cflint"}]}}`
-	dir, file := checkProject(t, cfg, cleanPage)
-	env := fakeCFLint(t, file, "MISSING_VAR")
+func TestCheckLintBaseline(t *testing.T) {
+	cfg := `{"workspaceName": "w", "knownIssues": {"files": [{"file": "lint.txt", "generate": "lint"}]}}`
+	dir := checkProject(t, cfg, dumpPage)
 
-	if err := os.WriteFile(filepath.Join(dir, "cflint.txt"), []byte("page.cfm:1:1: [warning MISSING_VAR] MISSING_VAR here\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if out, code := runClif(t, dir, "lint", "--write", dir); code != 0 {
+		t.Fatalf("lint --write: exit %d; output:\n%s", code, out)
 	}
 
-	out, code := runClifEnv(t, dir, env, "check", dir)
-	if code != 0 || !strings.Contains(out, "1 more in the baseline") {
+	out, code := runClif(t, dir, "check", dir)
+	if code != 0 || !strings.Contains(out, "1 more in the baseline") || strings.Contains(out, "written by the") {
 		t.Errorf("a baselined finding: exit %d, want 0; output:\n%s", code, out)
 	}
 
-	if out, code := runClifEnv(t, dir, env, "check", "--no-baseline", dir); code != exitCheckFailed {
+	if out, code := runClif(t, dir, "check", "--no-baseline", dir); code != exitCheckFailed {
 		t.Errorf("--no-baseline: exit %d, want %d; output:\n%s", code, exitCheckFailed, out)
 	}
 
-	dir, file = checkProject(t, `{"workspaceName": "w", "linting": {"engine": "cflint"}, "check": {"cflint": {"baseline": "missing.txt"}}}`, cleanPage)
-	if out, code := runClifEnv(t, dir, fakeCFLint(t, file), "check", dir); code != exitCheckError || !strings.Contains(out, "baseline") {
+	// The key's old name is still read.
+	dir = checkProject(t, `{"workspaceName": "w", "check": {"cflint": {"baseline": "missing.txt"}}}`, cleanPage)
+	if out, code := runClif(t, dir, "check", dir); code != exitCheckError || !strings.Contains(out, "baseline") {
 		t.Errorf("a missing baseline: exit %d, want %d; output:\n%s", code, exitCheckError, out)
 	}
 }
 
-// TestCheckFollowsTheBaselineEngine: a config that names no engine lints
-// with native, unless its lint baseline was written by CFLint (a report from
-// before engines were recorded): then check lints with CFLint, so findings
-// match the baseline's wording, and warns how to move to native.
-func TestCheckFollowsTheBaselineEngine(t *testing.T) {
-	cfg := `{"workspaceName": "w", "knownIssues": {"files": [{"file": "lint.txt", "generate": "lint"}]}}`
-	dir, file := checkProject(t, cfg, cleanPage)
-	env := fakeCFLint(t, file, "MISSING_VAR")
+// A baseline CFLint wrote (a report from before engines were recorded) is
+// still read, with a warning that clif may word a finding differently.
+func TestCheckWarnsOfABaselineCFLintWrote(t *testing.T) {
+	cfg := `{"workspaceName": "w", "linting": {"engine": "cflint"}, "knownIssues": {"files": [{"file": "lint.txt", "generate": "lint"}]}}`
+	dir := checkProject(t, cfg, cleanPage)
 
 	legacy := "# CFLint issues across the project, one per line: path:line:col: [severity RULE] message.\n" +
 		"page.cfm:1:1: [warning MISSING_VAR] MISSING_VAR here\n"
@@ -291,30 +240,18 @@ func TestCheckFollowsTheBaselineEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, code := runClifEnv(t, dir, env, "check", dir)
-	if code != 0 || !strings.Contains(out, "1 more in the baseline") || !strings.Contains(out, "written by the cflint engine") {
-		t.Errorf("a CFLint baseline, no engine configured: exit %d, want 0 linting with cflint and a warning; output:\n%s", code, out)
-	}
-
-	native := strings.Replace(legacy, "message.\n", "message.\n# Lint engine: native.\n", 1)
-	if err := os.WriteFile(filepath.Join(dir, "lint.txt"), []byte(native), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Native ignores the fake CFLint, and its own finding on this page is
-	// not the baselined one.
-	out, _ = runClifEnv(t, dir, env, "check", dir)
-	if strings.Contains(out, "written by the") || strings.Contains(out, "MISSING_VAR") {
-		t.Errorf("a native baseline: want native with no warning; output:\n%s", out)
+	out, code := runClif(t, dir, "check", dir)
+	if code != 0 || strings.Count(out, "written by the cflint engine") != 1 || strings.Count(out, "the cflint lint engine was removed") != 1 {
+		t.Errorf("a CFLint baseline: exit %d, want 0 and each warning once; output:\n%s", code, out)
 	}
 }
 
 // TestCheckJSONOutput: --format json is one document saying whether the run
 // passed, with each check's findings.
 func TestCheckJSONOutput(t *testing.T) {
-	dir, file := checkProject(t, cflintEngine, cleanPage)
+	dir := checkProject(t, `{"workspaceName": "w"}`, dumpPage+dumpPage)
 
-	out, code := runClifEnv(t, dir, fakeCFLint(t, file, "A", "B"), "check", "-q", "--format", "json", dir)
+	out, code := runClif(t, dir, "check", "-q", "--format", "json", dir)
 	if code != exitCheckFailed {
 		t.Fatalf("exit %d, want %d; output:\n%s", code, exitCheckFailed, out)
 	}
@@ -335,7 +272,7 @@ func TestCheckJSONOutput(t *testing.T) {
 	}
 
 	if doc.Passed || len(doc.Checks) != 1 || doc.Checks[0].Status != checkFail || len(doc.Checks[0].Findings) != 2 {
-		t.Errorf("doc = %+v, want cflint failed with two findings", doc)
+		t.Errorf("doc = %+v, want lint failed with two findings", doc)
 	}
 }
 

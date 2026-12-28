@@ -119,7 +119,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   push, or, in a session whose client pulls *and* takes `workspace/diagnostic/refresh`
   (`clientPullsDiagnostics`), a debounced refresh (100 ms) and no push, since an editor keeps
   pushed and pulled sets apart and would show both. Without the refresh a source that finishes
-  after the pull (CFLint, the structure timer, a known-issues reload) would not be seen, so a
+  after the pull (lint, the structure timer, a known-issues reload) would not be seen, so a
   client that pulls without it is pushed to. `textDocument/diagnostic` answers `diagnosticsFor`;
   `workspace/diagnostic` answers the closed files the store holds diagnostics for, an empty
   report for each previous id the store no longer has, and leaves open files to document pulls.
@@ -392,7 +392,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   (Async's release token) and gives WithCancel nothing to watch.
   `TestACancelledReferencesSearchStops` (over a pipe with a deadline, so a handler that never
   releases fails rather than hangs), `TestTheCancelButtonStopsTheWork` for
-  `window/workDoneProgress/cancel` (`startProgress`'s cancel; only CFLint's scan takes one).
+  `window/workDoneProgress/cancel` (`startProgress`'s cancel; nothing passes one now).
 - **`$/setTrace` / `$/logTrace`** (`editor_trace.go`): the level from initialize's `trace` and
   `$/setTrace`; each handled message is reported with its server-side time, and the result or
   error at `verbose`. `TestTheServerTracesAtTheEditorsLevel`.
@@ -466,33 +466,17 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   `s.builtinFuncItems()`, not `getBuiltinFuncItems()`, anywhere a list goes to
   a client. `TestResolvedItemsMatchTheFullOnes` resolves every deferred item and
   compares it with the full one.
-- Diagnostics come from CFLint when `"linting": {"enabled": true}`. `ensureBinary` takes
-  the file `CLIF_CFLINT` names first (an error if missing), then a `cflint` on PATH, then the CFLint a release build embeds (`embedded.go`, behind
-  `-tags cflint_embed`; the release workflow writes `internal/cflint/embedded/cflint.archive`
-  with `scripts/fetch-cflint.sh`, which pins the version and checksums), unpacked once into
-  the cache under `pinnedVersion`, then a download of that same version from
-  `cfmleditor/CFLint` releases. A plain `go build` embeds nothing (`embed_off.go`).
-  `CLIF_CFLINT_DIR` replaces the cache directory, for machines that will not run programs
-  from it. `pinnedVersion` equals the script's pin (`TestPinnedVersionIsTheEmbeddedVersion`).
-
-  **A download is the pinned version, checked, or nothing.** It used to follow
-  `releases/latest` and run whatever came back, so whoever could publish a CFLint release
-  could run code on every source-built clif with linting on. `executableSums` holds the
-  sha256 of each platform's executable (the raw asset's digest, which is also what each
-  archive holds), `installAsset` hashes what it writes and refuses a mismatch before the
-  rename, and a cached file without the sum is downloaded again rather than run, since an
-  older clif filled the same directory unchecked. `TestFetchAssetRefusesTheWrongChecksum`
-  and `TestTheDownloadIsThePinnedVersionChecked`.
+- Lint diagnostics come from `internal/lint`, in process, when `"linting": {"enabled": true}`.
 
   **`mapSeverity` (`internal/lint/report/severity.go`) may return only Error or Warning.** CFLint's seven levels
   (`com.cflint.Levels`: FATAL, CRITICAL, ERROR, WARNING, CAUTION, INFO, COSMETIC,
   plus UNKNOWN) fold onto the LSP's four, and an editor shows neither Hint nor
   Information by default — VS Code draws a Hint as a faint underline and keeps it
   out of the Problems panel, and hides Information behind its "Show Infos" filter.
-  A level mapped to either is published, counted in the `cflint scan complete` log
+  A level mapped to either is published, counted in the lint log
   line, and then invisible, which reads as a diagnostic that was never produced.
   That is exactly how CRITICAL and CAUTION went missing: both were absent from the
-  switch, so the second-most-severe level CFLint has was reported more quietly than
+  switch, so the second-most-severe level was reported more quietly than
   COSMETIC. `TestEveryCFLintLevelIsVisible` states the enum in full and fails on a
   level that maps to Hint or Information; the default arm returns Warning for the
   same reason, so a level added upstream surfaces rather than disappearing.
@@ -555,7 +539,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   N" when the cursor's line holds a call; the find/export actions for the word under the
   cursor; then, wherever the cursor is, "Export dependency graph for <file>" (`.exportDeps`
   with the URI alone, the whole-file graph) and the workspace actions, "Scan workspace for
-  parse errors", "Export unresolved calls report for the workspace" and "Export CFLint report
+  parse errors", "Export unresolved calls report for the workspace" and "Export lint report
   for the workspace".
 
   The server's views and housekeeping are **source actions** (kind `source.clif`,

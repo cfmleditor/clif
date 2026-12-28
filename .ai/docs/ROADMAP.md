@@ -38,22 +38,10 @@ later populates.
 
 ## Maintenance and deprecations
 
-1. **Remove legacy `cflint` and `hybrid` lint engines** —
-   [`CFLINT-REMOVAL.md`](CFLINT-REMOVAL.md)
-   - Both engines are deprecated and emit a one-time warning
-     (`config.LintEngineDeprecation`).
-   - **Prerequisite:** ship at least one release carrying the deprecation
-     warning before removal.
-   - `CheckConfigs` (`.cflintrc` validation) already moved into `internal/lint`
-     (PR #713), leaving only `internal/lint/factory.go` and `--compare` in
-     `cmd/clif/cflint.go` importing `internal/cflint`.
-   - Removal deletes `internal/cflint`, `internal/lint/hybrid.go`, `--compare`,
-     `CLIF_CFLINT`/`CLIF_CFLINT_DIR`, `scripts/fetch-cflint.sh`, and the
-     `cflint_embed` build tag / CI steps. `.cflintrc` and `@CFLintIgnore` stay.
-2. **Go linter upkeep (Stage 6)** — [`LINT-PLAN.md`](LINT-PLAN.md)
+1. **Go linter upkeep (Stage 6)** — [`LINT-PLAN.md`](LINT-PLAN.md)
    - Stages 1–5 and follow-ups are complete. Review newly added rules whenever
      `GOLANGCI` is bumped in `Makefile`.
-3. **Framework stubs and module helpers** —
+2. **Framework stubs and module helpers** —
    [`RESOLUTION-OUTSTANDING.md`](RESOLUTION-OUTSTANDING.md)
    - Generate `moduleHelpers` (`internal/resolve/modules.go`) instead of
      maintaining it by hand, and consider versioned framework stubs when a

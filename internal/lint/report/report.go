@@ -15,9 +15,8 @@ import (
 const RegenerateHint = "clif lint --write <project>, or the editor's clif.exportLint command"
 
 // engineHeader opens the report header line naming the lint engine that wrote
-// it. clif check reads it back (EngineOf) so a baseline is compared with
-// findings from the engine that produced it: native and CFLint word some
-// findings differently, and entries match by exact message.
+// it. clif check reads it back (EngineOf) to warn of a baseline CFLint wrote,
+// since native and CFLint word some findings differently.
 const engineHeader = "Lint engine: "
 
 // legacyHeader is the first header line every CFLint known-issues report has

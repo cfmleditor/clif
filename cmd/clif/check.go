@@ -462,38 +462,20 @@ func firstDifferentLine(a, b []byte) int {
 	return line
 }
 
-// lintEngineFor picks the engine check lints with. A config that names one
-// gets it. One that names none gets the default (native), unless its baseline
-// was written by another engine: entries match by exact message, and native
-// and CFLint word some findings differently, so comparing a CFLint baseline
-// with native findings would report unchanged code as new. Check then lints
-// with the baseline's engine and says how to move the baseline to native.
+// lintEngineFor is the engine check lints with, said once when it is one that
+// was removed. A baseline CFLint wrote is warned of: entries match by exact
+// message, and clif words some findings differently.
 func (env *checkEnv) lintEngineFor(rule *config.ResolvedCheckRule, configured string) string {
-	if strings.TrimSpace(configured) != "" {
-		if be := env.baselineLintEngine(rule); be != "" {
-			if n, ok := config.NormalizeLintEngine(configured); ok && n != be {
-				env.warnf("lint: the baseline was written by the %s engine but linting.engine is %s; "+
-					"findings worded differently will show as new until it is regenerated (%s)\n",
-					be, n, report.RegenerateHint)
-			}
-		}
-
-		if notice := config.LintEngineDeprecation(configured); notice != "" {
-			env.warnf("lint: %s\n", notice)
-		}
-
-		return configured
+	if notice := config.LintEngineRemoved(configured); notice != "" {
+		env.warnf("lint: %s\n", notice)
 	}
 
-	be := env.baselineLintEngine(rule)
-	if be == "" || be == config.LintEngineNative {
-		return config.LintEngineNative
+	if be := env.baselineLintEngine(rule); be != "" && be != config.LintEngineNative {
+		env.warnf("lint: the baseline was written by the %s engine, which was removed; "+
+			"findings worded differently will show as new until it is regenerated (%s)\n", be, report.RegenerateHint)
 	}
 
-	env.warnf("lint: the baseline was written by the %s engine, so check lints with %s to match it; "+
-		"that engine is deprecated, so regenerate the baseline (%s) to move to the native default\n", be, be, report.RegenerateHint)
-
-	return be
+	return configured
 }
 
 func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule) error {
@@ -575,7 +557,7 @@ func (env *checkEnv) runCFLint(res *checkResult, rule *config.ResolvedCheckRule)
 	return walkErr
 }
 
-// firstLocation is where a CFLint issue is reported.
+// firstLocation is where a lint issue is reported.
 func firstLocation(issue *report.Issue) report.Location {
 	if len(issue.Locations) == 0 {
 		return report.Location{Message: issue.Message}

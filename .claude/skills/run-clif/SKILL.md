@@ -20,7 +20,7 @@ make build
 # → target/release/clif   (the only artifact)
 ```
 
-`make build` compiles the committed docs (`internal/docs/generated_docs.go`) and fetches no docs; it does try to fetch CFLint to embed, and builds without it when it can't. To skip that too, build directly:
+`make build` compiles the committed docs (`internal/docs/generated_docs.go`) and fetches nothing. To build only the binary:
 
 ```bash
 go build -o target/release/clif ./cmd/clif
@@ -48,7 +48,7 @@ Exits 0 if all 7 checks pass, 1 on any failure. Covers:
 - LSP `initialize` — server returns capabilities JSON over stdio
 - LSP `shutdown` — server responds with `{"result":null}` and exits 0
 
-The script starts with `make build`, which needs no network for the docs (above); a CFLint download it cannot make is a warning, not a smoke-test failure.
+The script starts with `make build`, which needs no network for the docs (above).
 
 **A smoke run leaves the generated docs alone.** `make build` no longer regenerates them; only `make generate` does, and it refuses (writing nothing) when a source could not be fetched or an entry would be lost. If you did run `make generate` and want the committed docs back, restore both generated files together: `git checkout -- internal/docs/generated_docs.go internal/docs/generated_sources.txt`.
 

@@ -5,17 +5,23 @@ import (
 	"testing"
 )
 
-// TestOnlyTheEnginesThatRunCFLintAreDeprecated: the notice names the engine
-// asked for, however it is spelled, and the default is never warned about. An
-// unknown name is an error elsewhere, not a deprecated one.
-func TestOnlyTheEnginesThatRunCFLintAreDeprecated(t *testing.T) {
+// The engines that ran CFLint are gone, and a config still naming one lints
+// with native and is told so; a misspelt name is refused.
+func TestARemovedEngineLintsWithNative(t *testing.T) {
 	for name, want := range map[string]string{
-		"cflint": "the cflint lint engine is deprecated", "HYBRID": "the hybrid lint engine is deprecated",
-		"native": "", "": "", "cflnt": "",
+		"cflint": "the cflint lint engine was removed", "HYBRID": "the hybrid lint engine was removed",
+		"native": "", "": "",
 	} {
-		got := LintEngineDeprecation(name)
-		if (got == "") != (want == "") || !strings.HasPrefix(got, want) {
-			t.Errorf("%q: notice %q, want it to start %q", name, got, want)
+		if n, ok := NormalizeLintEngine(name); !ok || n != LintEngineNative {
+			t.Errorf("NormalizeLintEngine(%q) = %q, %v, want native", name, n, ok)
 		}
+
+		if got := LintEngineRemoved(name); (want == "") != (got == "") || !strings.HasPrefix(got, want) {
+			t.Errorf("LintEngineRemoved(%q) = %q, want %q", name, got, want)
+		}
+	}
+
+	if _, ok := NormalizeLintEngine("natve"); ok || LintEngineRemoved("natve") != "" {
+		t.Error("a misspelt engine was accepted")
 	}
 }

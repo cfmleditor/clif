@@ -11,9 +11,8 @@ For sandbox proxy failures, follow the execution-context retry guidance in
 `AGENTS.md` before diagnosing an outage.
 
 ```bash
-make build          # build target/release/clif from the committed docs, as releases are (no CFLint
-                    # inside; the native lint engine is the default)
-make check          # everything CI runs on a PR: build, vet (incl. the opt-in -tags cflint_embed),
+make build          # build target/release/clif from the committed docs, as releases are
+make check          # everything CI runs on a PR: build, vet,
                     # gofmt, go test -short -race, lint, vuln
 make test           # go test ./...
 make lint           # golangci-lint run ./... (pinned scanner, built from source)
@@ -69,8 +68,7 @@ go test ./internal/parser/ -bench . -run '^$'
 ```
 
 **Only `make generate` fetches docs.** `make build` compiles the committed
-`internal/docs/generated_docs.go`, as CI and the release workflow do, so it works offline (it does
-fetch CFLint, and builds without it when it can't). `make generate` runs `docs`, which git-clones
+`internal/docs/generated_docs.go`, as CI and the release workflow do, so it works offline. `make generate` runs `docs`, which git-clones
 the pinned cfdocs commit into the gitignored `docs/src/` (Lucee's docs are committed), then
 regenerates. Plain `go build ./cmd/clif`, `go test ./...` and `make lint` never fetch docs. (`make
 lint`'s first run needs the network once, to fetch and build the pinned linter; after that it is
@@ -237,12 +235,12 @@ The binary is an LSP server by default; `os.Args[1]` selects a subcommand
 | `scan` | `scan <file-or-dir> [...]` — report parse errors |
 | `format` | `format [-w] [--allow-non-whitespace] [--root <dir>] [--follow-symlinks] <file> [...]` — format to stdout, or in place with `-w`. Reads `formatting` from each file's governing `.clif.json`, or from `--root`'s |
 | `unresolved` | `unresolved [--json] [--verbose] [--global-defs] <dir> [...]` — batch scan for unresolvable component/method calls |
-| `check` | `check [--checks lint,unresolved,scan,format] [--format text\|json\|github] [--min-severity <l>] [--no-baseline] <path> [...]` — run the checks the `check` config block names (lint by default; `cflint` is its old name, still accepted) and exit 1 when one finds more than its `maxFindings`, 2 when one cannot run. Each check reuses its subcommand's code (`cflint.Runner`, `scanUnresolved`, `parseErrors`, `formatFile`); lint and unresolved default to the known-issues reports the config generates as baselines (`cmd/clif/check.go`, `config.ResolvedCheck`) |
+| `check` | `check [--checks lint,unresolved,scan,format] [--format text\|json\|github] [--min-severity <l>] [--no-baseline] <path> [...]` — run the checks the `check` config block names (lint by default; `cflint` is its old name, still accepted) and exit 1 when one finds more than its `maxFindings`, 2 when one cannot run. Each check reuses its subcommand's code (`lintRun`, `scanUnresolved`, `parseErrors`, `formatFile`); lint and unresolved default to the known-issues reports the config generates as baselines (`cmd/clif/check.go`, `config.ResolvedCheck`) |
 | `refs` | `refs [--mermaid] <component-or-function> <dir> [...]` — find references |
 | `deps` | `deps [--mermaid] <dir-or-file> [...]` — transitive dependency graph, built through `deps.Build` so the CLI and `clif.exportDeps` answer alike |
 | `graph` | `graph [--level function\|call\|file\|package] [--format text\|json\|jsonl\|dot\|mermaid\|html] [--db <file>] [--out <f>] [--live\|--detached\|--from <id>] [--under <p>] <dir> [...]` — whole-project code map |
-| `mcp` | `mcp [--db <file>] [--root <dir>] [--allow-lint] [--allow-debug] [--map-only] [--no-explain]` — serve the workspace over MCP on stdio: unresolved, refs and explain from source, the map's tools with `--db`, CFLint with `--allow-lint`, a step debugger for a running server with `--allow-debug`. Writes nothing: the map is opened read-only (`store.OpenReadOnly`), and every path a tool is given must lie under `--root` (or the map's root, or the working directory) after symlinks |
-| `lint` | `lint [options] <path> [...]` or `lint --staged \| --changed <ref> [--changed-lines]` — lint with the engine `linting.engine` names (native by default; `--engine cflint\|native\|hybrid`), honouring `.cflintrc` and `@CFLintIgnore`. `--format report\|text\|json\|sarif\|sonar`, `--write` the config's known-issues reports, `--compare` native against CFLint (CFLint one file at a time) |
+| `mcp` | `mcp [--db <file>] [--root <dir>] [--allow-lint] [--allow-debug] [--map-only] [--no-explain]` — serve the workspace over MCP on stdio: unresolved, refs and explain from source, the map's tools with `--db`, lint with `--allow-lint`, a step debugger for a running server with `--allow-debug`. Writes nothing: the map is opened read-only (`store.OpenReadOnly`), and every path a tool is given must lie under `--root` (or the map's root, or the working directory) after symlinks |
+| `lint` | `lint [options] <path> [...]` or `lint --staged \| --changed <ref> [--changed-lines]` — lint with clif's rules, honouring `.cflintrc` and `@CFLintIgnore`. `--format report\|text\|json\|sarif\|sonar`, `--write` the config's known-issues reports. `--engine cflint` and `hybrid`, removed, warn and lint the same way |
 | `suppressions` | `suppressions [--format text\|json] [--baseline <file> [--update-baseline]] <path> [...]` — count `@CFLintIgnore` and `// cflint ignore:` suppressions by rule, and fail when they rise above a baseline |
 | `hook` | `hook install\|uninstall\|check`, `hook run pre-commit` — the git pre-commit hook that lints what is staged |
 | `routes` | `routes [options] <dir> [...]` — the framework routes in a workspace and what each resolves to, to check a `routes` config block against the code |
@@ -341,9 +339,8 @@ Editor document change
 | `internal/docs` | Built-in CFML function/tag signatures and return types (**generated — do not hand-edit**) |
 | `internal/docs/sources` | The docs generator's shared checks, used by `cmd/docpipe` and the docs tests: parsing `generated_sources.txt` (shared with the `internal/docs` tests, so they agree on a valid line), entry names, removals, fallbacks to a lower source, per-entry precedence (`Pick`), `DOCS_ALLOW_REMOVALS`, and the names in a `generated_docs.go`. Imports nothing from `internal/docs`, so a broken generated file cannot stop the generator |
 | `internal/flock` | Exclusive, non-blocking OS file lock (`flock` on Unix, `LockFileEx` on Windows), released however its holder ends; stop-signal helpers for `cmd/docpipe`, the only docs writer |
-| `internal/cflint` | CFLint itself: finds, unpacks (`embedded.go`) or downloads the pinned binary, runs it (`Runner`: `Scan`, `ScanFiles`, `Lint`, `LintContent`), decodes its JSON report into a `report.Run`, and checks the `.cflintrc` files it reads (`CheckConfigs`, `ConfigFile`) |
-| `internal/lint/report` | Engine-neutral lint results and output, used by the native engine (`internal/lint`) and CFLint alike: `Run`/`RunIssue`/`Issue`/`Location`/`Source`, the severity scale (`MinSeverityRank`, `MeetsFloor`, `mapSeverity`, `EachDiagnostic`), the writers (`WriteText`, `WriteJSON`, `WriteSARIF`, `WriteSonar`), the known-issues reports (`Reports`, `EngineOf`), `Findings`, the scope rules (`ScanRoots`, `WriteTargets`, `Within`) and `@CFLintIgnore`/baseline counting (`suppressions.go`, `Run.Subtract`). Imports neither engine: `internal/cflint` and `internal/lint` import it |
-| `internal/lint` | The native lint engine (`linting.engine`, `native` by default): the `Engine` interface every backend meets (`*cflint.Runner` included), the rule `Registry` and `FileContext` (`engine.go`), `NewEngine` (`factory.go`), the in-process runner (`NativeRunner`, `native.go`), the hybrid runner that falls back to CFLint for rules not implemented natively (`hybrid.go`), `.cflintrc` loading (`rc.go`), `@CFLintIgnore` matching (`suppress.go`), the includes-shadowing warning (`shadow.go`), the `clif lint --compare` harness (`compare.go`), and the rules by family (`rules_*.go`). It agrees with CFLint on the vendored fixtures (`testdata/cflint`), not finding for finding on real code: `clif lint --compare` measures a project |
+| `internal/lint/report` | A lint run's results, in CFLint's schema, and everything written from them: `Run`/`RunIssue`/`Issue`/`Location`/`Source`, the severity scale (`MinSeverityRank`, `MeetsFloor`, `mapSeverity`, `EachDiagnostic`), the writers (`WriteText`, `WriteJSON`, `WriteSARIF`, `WriteSonar`), the known-issues reports (`Reports`, `EngineOf`), `Findings`, the scope rules (`ScanRoots`, `WriteTargets`, `Within`) and `@CFLintIgnore`/baseline counting (`suppressions.go`, `Run.Subtract`). Does not import `internal/lint`, which imports it |
+| `internal/lint` | The linter: the rule `Registry` and `FileContext` (`engine.go`), `NewEngine` (`factory.go`), the runner (`NativeRunner`, `native.go`), `.cflintrc` loading (`rc.go`) and its parameters (`params.go`), `@CFLintIgnore` matching (`suppress.go`), the includes-shadowing warning (`shadow.go`), and the rules by family (`rules_*.go`). It agrees with CFLint on the vendored fixtures (`testdata/cflint`), not finding for finding on real code: a rule reports what is right for CFML, and `.ai/docs/LINT-DECISIONS.md` records each deliberate difference |
 | `internal/knownissues` | Reads a known-issues file (`path:line[:col]: [severity CODE] message`, the format `clif unresolved --known-issues` and `clif lint --write` produce) into editor diagnostics |
 | `internal/supervise` | Keeps the editor's session alive across a server crash: the supervisor process relays the session to the server as a child, remembers what a new one needs (initialize, configuration, folders, open documents) and replays it after a restart |
 | `internal/lspdoc` | Applies an LSP `didChange` to a document's text, shared by the server and the supervisor so both hold the same bytes |
@@ -415,9 +412,9 @@ the user-facing view and all `formatting` defaults.
 | `customTagPaths` | Custom tag roots and tag library prefixes (`config.CustomTagPath`: a directory string, or `{directory, prefix, recursive}`). `parser.CustomTagCalls` reads every call syntax; `resolve.CustomTagTemplate` finds the template, after `this.customTagPaths` (`parser.ApplicationSources`, the same walk as the mappings) and before the CFConfig's `customTagMappings` (`cfpath.ServerCustomTagRoots`) |
 | `javaStubsPath` | Auto-synthesizes a `createObject("java", "X")` → `<javaStubsPath>.X` resolver |
 | `formatting` | Formatter options |
-| `linting.enabled` | Enable CFLint diagnostics |
-| `linting.engine` | Lint backend: `native` (default, in process, `internal/lint`), `cflint` (the CFLint binary) or `hybrid` (native, falling back to CFLint for rules a `.cflintrc` enables that native lacks). `config.NormalizeLintEngine` is every reader's one definition; an unknown name is an error, not CFLint |
-| `linting.minSeverity` | Least severe CFLint level reported, on CFLint's own scale (`FATAL`…`COSMETIC`); unset reports everything. See `mapSeverity` and `MeetsFloor` (`internal/lint/report`) in [`lsp.md`](.ai/docs/guide/lsp.md) |
+| `linting.enabled` | Enable lint diagnostics |
+| `linting.engine` | `native`, the only engine. `cflint` and `hybrid` ran the CFLint binary, were removed, and now warn and lint with native (`config.LintEngineRemoved`), so an old config keeps linting. `config.NormalizeLintEngine` is every reader's one definition; an unknown name is an error |
+| `linting.minSeverity` | Least severe level reported, on CFLint's scale (`FATAL`…`COSMETIC`); unset reports everything. See `mapSeverity` and `MeetsFloor` (`internal/lint/report`) in [`lsp.md`](.ai/docs/guide/lsp.md) |
 | `check` | What `clif check` runs (`checks`, default `["lint"]`) and, per check, `maxFindings`, `baseline` and (lint) `minSeverity`. Merged key by key (`mergeCheck`); `config.ResolveCheck` |
 | `references.enabled` | Answer `textDocument/references` (off by default; see [`lsp.md`](.ai/docs/guide/lsp.md)) |
 | `features` | Per-capability switches: Every switch defaults **on** (`documentHighlight`, `watchedFiles`, `rangeFormatting`, `folding`, `typeDefinition`, `structureDiagnostics`, `inlayHints`, `rename`, `renameCrossFile`, `semanticTokens`, …) and is an opt-out, for when one misbehaves; `references` is the capability that is still off unless asked for. See "`features`" in [`lsp.md`](.ai/docs/guide/lsp.md) |

@@ -495,35 +495,29 @@ func NormalizeCFMLEngine(name string) (string, bool) {
 	}
 }
 
-// Supported linting.engine values.
-const (
-	LintEngineCFLint = "cflint"
-	LintEngineNative = "native"
-	LintEngineHybrid = "hybrid"
-)
+// LintEngineNative is the lint engine, the only one: the rules clif runs in
+// process.
+const LintEngineNative = "native"
 
-// NormalizeLintEngine lowercases and trims a linting.engine value, maps the
-// empty string to the default (native), and reports whether the result is one
-// of the supported engines. Every reader of the value goes through it, so the
-// server, clif lint, clif check and MCP agree on what a name means.
+// NormalizeLintEngine lowercases and trims a linting.engine value and reports
+// whether lint runs under it: native, "" for the default, or one of the
+// engines that ran CFLint, which native has replaced (LintEngineRemoved).
 func NormalizeLintEngine(name string) (string, bool) {
 	switch n := strings.ToLower(strings.TrimSpace(name)); n {
-	case "":
+	case "", LintEngineNative, "cflint", "hybrid":
 		return LintEngineNative, true
-	case LintEngineNative, LintEngineHybrid, LintEngineCFLint:
-		return n, true
 	default:
 		return n, false
 	}
 }
 
-// LintEngineDeprecation is the notice for a linting.engine value that still
-// works but is going away, or "" for one that stays. Native covers every rule
-// CFLint has, so the engines that run CFLint are to be removed.
-func LintEngineDeprecation(name string) string {
-	switch n, _ := NormalizeLintEngine(name); n {
-	case LintEngineCFLint, LintEngineHybrid:
-		return fmt.Sprintf("the %s lint engine is deprecated and will be removed in a later release; use %s, the default, which reads the same .cflintrc files", n, LintEngineNative)
+// LintEngineRemoved is the warning for a linting.engine value naming an engine
+// that ran CFLint, or "" for any other. Such a config lints with native, which
+// has every rule CFLint had.
+func LintEngineRemoved(name string) string {
+	switch n := strings.ToLower(strings.TrimSpace(name)); n {
+	case "cflint", "hybrid":
+		return fmt.Sprintf("the %s lint engine was removed: linting with clif's own rules, which read the same .cflintrc files; drop the setting", n)
 	default:
 		return ""
 	}
@@ -551,8 +545,8 @@ type Linting struct {
 	// than merely making them quiet.
 	MinSeverity string `json:"minSeverity"`
 
-	// Engine selects the lint backend: "native" (default, pure-Go in-process),
-	// "hybrid" (native rules with CFLint fallback), or "cflint" (legacy subprocess).
+	// Engine named the lint engine when there were several. "native" is the
+	// only one; see NormalizeLintEngine.
 	Engine string `json:"engine"`
 
 	// Includes specifies an explicit rule allowlist (replacing .cflintrc includes

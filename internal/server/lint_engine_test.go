@@ -37,7 +37,7 @@ func TestInitLinterNativeEngine(t *testing.T) {
 	srv.mu.RUnlock()
 
 	if linter == nil {
-		t.Fatal("expected initLinter with native engine to set srv.linter without CFLint")
+		t.Fatal("expected initLinter to set srv.linter")
 	}
 
 	diags, err := linter.Scan(context.Background(), file)
@@ -63,14 +63,9 @@ func TestInitLinterNativeEngine(t *testing.T) {
 	}
 
 	// Verify in-memory ScanContent lints unsaved editor buffers directly.
-	cs, ok := linter.(contentLintScanner)
-	if !ok {
-		t.Fatal("expected native linter to implement contentLintScanner")
-	}
-
 	unsaved := []byte("component {\n\tfunction run() {\n\t\tvar x = 1;\n\t}\n}\n")
 
-	liveDiags, err := cs.ScanContent(context.Background(), file, unsaved)
+	liveDiags, err := linter.ScanContent(context.Background(), file, unsaved)
 	if err != nil {
 		t.Fatalf("ScanContent: %v", err)
 	}

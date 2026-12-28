@@ -1,11 +1,7 @@
 // Package report holds a lint run's results and everything written from them,
-// whichever engine produced them: the native rules in internal/lint or the
-// CFLint binary internal/cflint runs. A run's issues keep CFLint's JSON schema,
-// which both engines report in, and the writers here (text, JSON, SARIF,
-// Sonar, the known-issues reports) read only that, so the output is the same
-// whichever engine ran.
-//
-// It imports neither engine: internal/cflint and internal/lint import it.
+// for internal/lint, which imports it. A run's issues keep CFLint's JSON
+// schema, and the writers here (text, JSON, SARIF, Sonar, the known-issues
+// reports) read only that.
 package report
 
 import (
@@ -53,11 +49,10 @@ type Location struct {
 	Offset     int    `json:"offset"`
 }
 
-// Run is a whole lint run's result, as CFLint reports it, merged across the
-// several CFLint processes one run takes: the issues at or above the runner's
+// Run is a whole lint run's result: the issues at or above the runner's
 // severity floor, and the totals CFLint's own reports print.
 type Run struct {
-	// Version is CFLint's, as its JSON report gives it.
+	// Version is clif's, as the JSON report gives it.
 	Version string
 	// Issues hold one location each, ordered by file, line, column and rule,
 	// so the same project gives the same report.
