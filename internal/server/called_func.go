@@ -21,7 +21,9 @@ type calledParse struct {
 	docURI     uri.URI
 	content    string
 	generation uint64
+	resolver   *resolve.Resolver // what typed it, where a change of it matters
 	pr         *parser.ParseResult
+	found      bool // the call asked about, by callIn's parse of the whole file
 }
 
 // calledFunc is the function the call whose name starts at byte at of content

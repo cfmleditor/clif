@@ -230,6 +230,7 @@ type Server struct {
 	docLocks         map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
 	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
 	lastCalled       calledParse                     // the last parse for a call's target (calledFunc)
+	lastFinished     [2]calledParse                  // the last parses of a document with a line finished, by finishedAs
 	baseParses       map[string]*baseFile            // the components open ones extend, by path; see baseFiles
 	lastResolveKey   string                          // dedup key for hover/definition (uri:line:char)
 	lastResolveDef   *parser.FunctionDef             // cached result
@@ -295,6 +296,7 @@ func (s *Server) Close() {
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
 	s.lastCalled = calledParse{}
+	s.lastFinished = [2]calledParse{}
 	s.baseParses = nil
 	s.mu.Unlock()
 
@@ -575,8 +577,12 @@ func (s *Server) ensureFuncRefsIndexed(docURI uri.URI, line int) {
 			// These are read off the document itself, so the parse kept for its
 			// calls stands, unless something else was written meanwhile.
 			s.mu.Lock()
-			if s.lastCalled.generation == before && s.index.Generation() == before+1 {
-				s.lastCalled.generation++
+			if s.index.Generation() == before+1 {
+				for _, kept := range []*calledParse{&s.lastCalled, &s.lastFinished[asOpen], &s.lastFinished[asClosed]} {
+					if kept.generation == before {
+						kept.generation++
+					}
+				}
 			}
 			s.mu.Unlock()
 
@@ -899,6 +905,7 @@ func (s *Server) invalidateResolver() {
 
 	s.mu.Lock()
 	clear(s.inheritedCache)
+	s.lastFinished = [2]calledParse{}
 	s.mu.Unlock()
 
 	s.resolverMu.Lock()

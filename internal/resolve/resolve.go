@@ -160,6 +160,7 @@ type pathCaches struct {
 	computedIncludes    map[string]computedIncludeFile        // file → its computed includes (computedIncludesOf)
 	argCache            map[string]string                     // an argument → what its callers pass (argumentFromCallers)
 	requestWriterIdx    map[string][]string                   // request key → files writing it (requestWriters)
+	requestWriterOnce   sync.Once                             // builds requestWriterIdx
 	ownedKeys           map[string]string                     // file and function → what its owned-key factory returns (ownedKeyReturn)
 	keyPrefixes         map[string]string                     // literal key prefix → what every factory spelling it stores, "" when they differ (prefixComponent)
 	handlerCache        map[string]*parser.ParseResult        // handler path → its parse (handlerParse)

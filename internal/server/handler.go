@@ -907,6 +907,12 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 		s.lastCalled = calledParse{}
 	}
 
+	for i := range s.lastFinished {
+		if s.lastFinished[i].docURI == docURI {
+			s.lastFinished[i] = calledParse{}
+		}
+	}
+
 	s.mu.Unlock()
 
 	// s.docLocks deliberately keeps its entry. Stop() reports false for a timer
