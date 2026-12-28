@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- **Hover documents a tag's attributes and tags written in script:** `method` in `<cfhttp method="get">` and `cfhttp( method="get" )`, and `lock`, `transaction` or `param` with their attributes. They showed nothing.
+- **"Add `var` declaration" is offered for a loop's variable**, `for ( key in items )` and `for ( i = 1; … )`, and for a name that starts with `$`.
 - **Completion offers component names wherever one is written:** after `new`, in a script component's `extends` and `implements`, as the type of an argument or a function's result, and in `isInstanceOf`. There it offered built-in functions, or the methods of arrays and strings. Names through `Application.cfc` mappings are included, and `User` for a component beside the file.
 - **Completion offers the values a tag's attribute takes** for 267 more attributes: `<cfhttp method="">`, `<cffunction access="">`, `<cfqueryparam cfsqltype="">`.
 - **Completion in a tag fits what is written:** a closing tag is offered while its name is typed, `</cf`, attributes the tag has are left out, and changing an attribute's name no longer adds a second `=""`.

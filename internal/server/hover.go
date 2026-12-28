@@ -41,6 +41,11 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		return nil, nil
 	}
 
+	// The name of an attribute, whatever function or tag has it too.
+	if h := tagAttributeHover(content, line, char); h != nil {
+		return h, nil
+	}
+
 	// A call that is followed to its declaration, before a built-in of its name.
 	docURI := params.TextDocument.URI
 	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
@@ -54,15 +59,17 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 
 	// Builtin tag
 	if e, ok := docs.LookupTag(word); ok {
-		return &protocol.Hover{
-			Contents: &protocol.MarkupContent{
-				Kind:  protocol.MarkupKindMarkdown,
-				Value: fmt.Sprintf("```cfml\n<%s>\n```\n\n%s", e.Name, e.Doc()),
-			},
-		}, nil
+		return tagHover(e), nil
 	}
 
 	call := isCallAt(content, line, char)
+
+	// A tag written in script, or one of its attributes.
+	if !call {
+		if h := scriptTagHover(content, line, char); h != nil {
+			return h, nil
+		}
+	}
 
 	// User-defined function via qualifier (e.g. service.getMethod)
 	qualifier := parser.QualifierBeforeWord(content, line, char)

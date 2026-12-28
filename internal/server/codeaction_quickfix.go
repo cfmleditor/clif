@@ -281,24 +281,26 @@ func namesVariable(d *protocol.Diagnostic, text string) bool {
 // in either a CFScript assignment (`foo = ...`) or a `<cfset foo = ...>` tag,
 // returning false if the variable is already `var`-declared or scoped.
 func missingVarInsertOffset(lineText string) (int, bool) {
-	i := 0
-	for i < len(lineText) && (lineText[i] == ' ' || lineText[i] == '\t') {
-		i++
-	}
-
+	i := skipBlanks(lineText, 0)
 	if i >= len(lineText) {
 		return 0, false
 	}
 
 	// Tag form: `<cfset foo = ...>`.
 	if lex.HasPrefixFold(lineText[i:], "<cfset") && i+6 < len(lineText) && isTagWhitespace(lineText[i+6]) {
-		i += 6
-		for i < len(lineText) && (lineText[i] == ' ' || lineText[i] == '\t') {
-			i++
+		i = skipBlanks(lineText, i+6)
+	}
+
+	// A loop's own variable: `for ( key in items )`, `for ( i = 1; … )`.
+	loop := false
+
+	if lex.HasPrefixFold(lineText[i:], "for") {
+		if open := skipBlanks(lineText, i+len("for")); open < len(lineText) && lineText[open] == '(' {
+			i, loop = skipBlanks(lineText, open+1), true
 		}
 	}
 
-	if i >= len(lineText) || !lex.IsWordStart(lineText[i]) {
+	if i >= len(lineText) || !lex.IsWordStart(lineText[i]) && lineText[i] != '$' {
 		return 0, false
 	}
 
@@ -313,9 +315,10 @@ func missingVarInsertOffset(lineText string) (int, bool) {
 	}
 
 	// Skip whitespace after identifier; must be followed by `=` (not `.`, `==`, `(`).
-	j := i
-	for j < len(lineText) && (lineText[j] == ' ' || lineText[j] == '\t') {
-		j++
+	j := skipBlanks(lineText, i)
+
+	if loop && j > i && lex.HasPrefixFold(lineText[j:], "in") && j+2 < len(lineText) && !isSemIdentByte(lineText[j+2]) {
+		return identStart, true
 	}
 
 	if j >= len(lineText) || lineText[j] != '=' || (j+1 < len(lineText) && lineText[j+1] == '=') {
@@ -323,6 +326,16 @@ func missingVarInsertOffset(lineText string) (int, bool) {
 	}
 
 	return identStart, true
+}
+
+// skipBlanks is the index of the first byte of s at or after i that is neither
+// a space nor a tab.
+func skipBlanks(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+
+	return i
 }
 
 func isSuppressibleLintDiag(d *protocol.Diagnostic, code string) bool {
