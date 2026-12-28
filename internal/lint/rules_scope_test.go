@@ -52,3 +52,81 @@ func TestVariablesWritesMatchesTheRegexpItReplaced(t *testing.T) {
 		}
 	}
 }
+
+// variablesOf is the variables rule reports in src, in order.
+func variablesOf(t *testing.T, rule, src string) string {
+	t.Helper()
+
+	var out []string
+
+	issues := runNativeRuleIssues(t, "A.cfc", rule, src)
+	for i := range issues {
+		for j := range issues[i].Locations {
+			out = append(out, issues[i].Locations[j].Variable)
+		}
+	}
+
+	return strings.Join(out, " ")
+}
+
+// A callback stands in a call's parentheses, where `x = 1` names an argument;
+// in its own body it is a write.
+func TestAWriteInACallbackIsAWrite(t *testing.T) {
+	src := `component {
+	function f( items ) {
+		var total = 0;
+		arrayEach( items, function( i ) { a = i; total = i; i = 2; run( named=1 ); } );
+		items.each( ( i ) => { b = i; h( b ); } );
+		items.each( function( i ) { var c = 1; c = 2; local.d = 1; d = 2; } );
+		run( named=1, opts={ key=1 }, list=[ x=1 ] );
+	}
+}`
+
+	if got := variablesOf(t, "MISSING_VAR", src); got != "a b" {
+		t.Errorf("MISSING_VAR: %s", got)
+	}
+
+	if got := variablesOf(t, "IMPLICIT_SCOPE", src); got != "" {
+		t.Errorf("IMPLICIT_SCOPE: %s", got)
+	}
+}
+
+// A param in a function sets a variable, unless it names an argument.
+func TestAParamInAFunctionIsAWrite(t *testing.T) {
+	for src, want := range map[string]string{
+		`param name="a" default="1";`:                         "a",
+		`param b=1;`:                                          "b",
+		`param numeric c=1;`:                                  "c",
+		`cfparam( name="d", default=x );`:                     "d",
+		`param name="z" default="1"; param z=1;`:              "",
+		`param name="z.k" default="1";`:                       "",
+		`param name="local.e" default="1"; e = 2;`:            "",
+		`var g = {}; param name="g.k" type="any" default="";`: "",
+		`param name="variables.h" default="1";`:               "",
+	} {
+		if got := variablesOf(t, "MISSING_VAR", "component { function f( z ) { "+src+" } }"); got != want {
+			t.Errorf("%s: %q, want %q", src, got, want)
+		}
+
+		if got := variablesOf(t, "ARG_VAR_CONFLICT", "component { function f( z ) { "+src+" } }"); got != "" {
+			t.Errorf("%s: ARG_VAR_CONFLICT %q", src, got)
+		}
+	}
+
+	tag := `<cfcomponent><cffunction name="f"><cfargument name="z"><cfparam name="a" default="1"><cfparam name="z" default="1"><cfparam name="b[ 1 ]" default="1"><cfparam name="z[ 1 ]" default="1"></cffunction></cfcomponent>`
+	if got := variablesOf(t, "MISSING_VAR", tag); got != "a b" {
+		t.Errorf("tags: %s", got)
+	}
+}
+
+func TestTagsThatSetAVariable(t *testing.T) {
+	src := `<cfcomponent><cffunction name="f">
+<cffeed action="read" source="x" name="a" query="b" properties="c" xmlVar="d">
+<cfftp action="listdir" name="e" result="f"><cfcache action="get" id="1" name="g" metadata="h">
+<cfchart name="i"></cfchart><cfntauthenticate result="j"><cfexchangemail action="get" name="k">
+</cffunction></cfcomponent>`
+
+	if got := variablesOf(t, "MISSING_VAR", src); got != "a b c d e f g h i j k" {
+		t.Errorf("got %s", got)
+	}
+}

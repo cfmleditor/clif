@@ -5,6 +5,12 @@ always report what CFLint does, and sometimes that is on purpose. This file
 records each deliberate choice, so a later parity sweep does not "fix" one
 back, and so a reader can tell a known difference from a bug.
 
+**Matching CFLint is not a goal (2026-12-28).** A rule reports what is right for
+CFML. "CFLint does not report it" is no reason to leave a finding out, nor "CFLint
+does" to keep one; entries below that argue that way are history and may be
+revisited. What stays is what projects already have written down: rule codes,
+`.cflintrc` files and `@CFLintIgnore` comments.
+
 The decisions below came from a false-positive review of a large production
 CFML codebase on 2026-11-30: 1,502 native findings, of which about 1,150
 were either false positives or rules its CFLint-based CI never reports.
@@ -741,6 +747,22 @@ tag functions (`span.Params < 0`).
 - `CSRF_MISSING_FORM_TOKEN` flags HTML `<form>` and `<cfform>` tags with an explicit mutating `method` (`POST`/`PUT`/`PATCH`/`DELETE`) whose body contains no CSRF token helper (`csrfGenerateToken()`, `csrf()`, `csrfField()`, `csrfToken()`, `authenticityTokenField()`, or `CSRFChecker.formHelpers`) and no CSRF-named `<input>`.
 
 **Tests:** `TestCSRFMissingToken_ColdBoxAllowedMethods`, `TestCSRFMissingToken_WheelsController`, `TestCSRFMissingToken_RemoteFunctionsAndCustomVerifier`, `TestCSRFMissingToken_MutatingCFM`, `TestCSRFMissingFormToken`.
+
+## MISSING_VAR: callbacks, params, and more tags that set a variable
+
+**Decision:** a write in the body of a callback passed to a call is reported, as one
+in `var f = function(){ x = 1; }` already was. It was read as a named argument of the
+call. An unscoped `param` in a function is reported
+too (it sets the variables scope), unless it names an argument, and
+`scriptTagOutputAttrs` has the tags it lacked.
+
+**Effect:** over seven open-source projects, about 380 findings more (250 of them
+in Lucee's tests, most of the rest variables a BDD spec shares between its
+callbacks), and about 265 fewer `IMPLICIT_SCOPE`, which took those names for set
+nowhere.
+
+**Tests:** `TestAWriteInACallbackIsAWrite`, `TestAParamInAFunctionIsAWrite`,
+`TestTagsThatSetAVariable`.
 
 ## UNSCOPED_ARGUMENT, UNSCOPED_VARIABLE, UNSCOPED_QUERY_COLUMN, UNSCOPED_LOCAL
 
