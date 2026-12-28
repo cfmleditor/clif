@@ -287,11 +287,17 @@ func toLowerASCII(s string) string {
 	return b.String()
 }
 
-// IsClosingTagContext returns true if the cursor is right after "</".
+// IsClosingTagContext returns true if the cursor is after "</", or in the name
+// that follows it.
 func IsClosingTagContext(content string, line, char int) bool {
 	textBefore := TextBeforeCursor(content, line, char)
 
-	return strings.HasSuffix(textBefore, "</")
+	end := len(textBefore)
+	for end > 0 && (lex.IsWord(textBefore[end-1]) || textBefore[end-1] == ':') {
+		end--
+	}
+
+	return strings.HasSuffix(textBefore[:end], "</")
 }
 
 // IsInsideHashExpr returns true if the cursor is inside a #...# expression.

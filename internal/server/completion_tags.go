@@ -8,6 +8,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -74,6 +75,11 @@ func trailingGtAt(content string, line uint32, char int) (int, uint32) {
 		return -1, 0
 	}
 
+	// The rest of the name the cursor is in goes too.
+	for char < len(lineText) && (lex.IsWord(lineText[char]) || lineText[char] == ':') {
+		char++
+	}
+
 	after := lineText[char:]
 	if idx := strings.IndexByte(after, '>'); idx != -1 && strings.TrimSpace(after[:idx]) == "" {
 		gt := char + idx + 1
@@ -90,8 +96,20 @@ func (s *Server) closeTagItems(content string, hasDoc bool, docURI uri.URI, pos 
 
 	var trailingGtCol uint32 // trailingGt as an LSP character
 
+	// The name typed so far is replaced.
+	start := pos
+
 	if hasDoc {
 		trailingGt, trailingGtCol = trailingGtAt(content, pos.Line, char)
+
+		lineText := parser.LineTextAt(content, int(pos.Line))
+		name := min(char, len(lineText))
+
+		for name > 0 && (lex.IsWord(lineText[name-1]) || lineText[name-1] == ':') {
+			name--
+		}
+
+		start.Character = lineCol(lineText, name)
 	}
 
 	var items []protocol.CompletionItem
@@ -110,16 +128,23 @@ func (s *Server) closeTagItems(content string, hasDoc bool, docURI uri.URI, pos 
 
 			SortText: optStr(fmt.Sprintf("%04d", i)),
 		}
-		if trailingGt >= 0 {
+
+		switch {
+		case trailingGt >= 0:
 			item.TextEdit = &protocol.TextEdit{
 				Range: protocol.Range{
-					Start: pos,
+					Start: start,
 					End:   protocol.Position{Line: pos.Line, Character: trailingGtCol},
 				},
 				NewText: tag + ">",
 			}
-		} else {
+		case start == pos:
 			item.InsertText = optStr(tag + ">")
+		default:
+			item.TextEdit = &protocol.TextEdit{
+				Range:   protocol.Range{Start: start, End: pos},
+				NewText: tag + ">",
+			}
 		}
 
 		items = append(items, item)
@@ -129,8 +154,9 @@ func (s *Server) closeTagItems(content string, hasDoc bool, docURI uri.URI, pos 
 	return items
 }
 
-// tagAttributeItems offers the attributes of the tag the cursor is inside.
-func tagAttributeItems(tagName string) []protocol.CompletionItem {
+// tagAttributeItems offers the attributes of the tag the cursor, content[off],
+// is inside, but for those it has.
+func tagAttributeItems(content string, off int, tagName string) []protocol.CompletionItem {
 	attrs := docs.TagParams(tagName)
 	if attrs == nil {
 		attrs = docs.HTMLTagParams(tagName)
@@ -138,8 +164,48 @@ func tagAttributeItems(tagName string) []protocol.CompletionItem {
 
 	items := make([]protocol.CompletionItem, 0, len(attrs))
 
+	off = min(off, len(content))
+	from, to := off, off
+
+	for from > 0 && lex.IsWord(content[from-1]) {
+		from--
+	}
+
+	for to < len(content) && lex.IsWord(content[to]) {
+		to++
+	}
+
+	typed := content[from:to]
+	// The attribute has its value: only its name is wanted.
+	valued := strings.HasPrefix(strings.TrimLeft(content[to:], " \t\r\n"), "=")
+
+	var tag string
+
+	if open := strings.LastIndexByte(content[:off], '<'); open >= 0 {
+		// A tag being written has no end of its own yet.
+		tag = content[open:off]
+		if end := parser.CFTagEnd(content[open:]); end >= 0 && !strings.ContainsAny(content[off:open+end], "<") {
+			tag = content[open : open+end]
+		}
+	}
+
 	for i := range attrs {
 		p := &attrs[i]
+
+		if _, given := findOpenTagAttr(tag, p.Name); given && !strings.EqualFold(p.Name, typed) {
+			continue
+		}
+
+		if valued {
+			items = append(items, protocol.CompletionItem{
+				SortText: optStr(SortProperties),
+				Label:    p.Name,
+				Kind:     protocol.CompletionItemKindProperty,
+				Detail:   optStr(p.Description),
+			})
+
+			continue
+		}
 
 		items = append(items, protocol.CompletionItem{
 			SortText: optStr(SortProperties),
@@ -319,7 +385,8 @@ func closeTagCompletion(content string, line, char int) (protocol.CompletionItem
 
 		FilterText: optStr(">"),
 
-		InsertTextFormat: protocol.InsertTextFormatSnippet,
+		// Plain, for the `$` the rest of the tag may hold.
+		InsertTextFormat: protocol.InsertTextFormatPlainText,
 		TextEdit: &protocol.TextEdit{
 			Range: protocol.Range{
 				Start: protocol.Position{Line: conv.Uint32(line), Character: lineCol(lineText, char-1)},

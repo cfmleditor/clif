@@ -284,6 +284,7 @@ func parseParams(text string) []param {
 		cur    = param{defStart: -1, defEnd: -1}
 		inDef  bool
 		inAttr bool // after the name: `default="y" hint="…"`
+		words  int  // of the parameter so far, `required` left out
 	)
 
 	flush := func(end int) {
@@ -295,7 +296,7 @@ func parseParams(text string) []param {
 			out = append(out, cur)
 		}
 
-		cur, inDef, inAttr = param{defStart: -1, defEnd: -1}, false, false
+		cur, inDef, inAttr, words = param{defStart: -1, defEnd: -1}, false, false, 0
 	}
 
 	for i, t := range toks {
@@ -318,11 +319,17 @@ func parseParams(text string) []param {
 			}
 
 			// `x default="y"`: a word after the name and before an `=` is an
-			// attribute of the parameter, not its name.
-			if cur.name != "" && !paramTypes[strings.ToLower(cur.name)] && i+1 < len(toks) && toks[i+1].Kind == TokEquals && paramAttributes[strings.ToLower(t.Value)] {
+			// attribute of the parameter, not its name. So is any word after a
+			// type and a name, `numeric age restArgSource="Path"`.
+			if cur.name != "" && i+1 < len(toks) && toks[i+1].Kind == TokEquals &&
+				(words > 1 || !paramTypes[strings.ToLower(cur.name)] && paramAttributes[strings.ToLower(t.Value)]) {
 				inAttr = true
 
 				break
+			}
+
+			if !strings.EqualFold(t.Value, "required") {
+				words++
 			}
 
 			cur.name, cur.nameAt = t.Value, t.Offset

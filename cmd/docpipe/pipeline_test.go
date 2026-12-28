@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -330,5 +332,34 @@ func TestFailedSecondDirectoryRenameRestoresOldCopy(t *testing.T) {
 	b, err := readFile(filepath.Join(dir, "value"))
 	if err != nil || string(b) != "original" {
 		t.Fatalf("original not recovered: %q, %v", b, err)
+	}
+}
+
+// TestATagKeepsTheValuesOnlyALowerSourceLists: Lucee's docs outrank cfdocs and
+// list no attribute's values, so cfhttp's method had none.
+func TestATagKeepsTheValuesOnlyALowerSourceLists(t *testing.T) {
+	raw := func(vals ...string) []json.RawMessage {
+		out := make([]json.RawMessage, len(vals))
+		for i, v := range vals {
+			out[i] = json.RawMessage(`"` + v + `"`)
+		}
+
+		return out
+	}
+
+	all := []sourced{
+		{Type: "tag", Name: "cfhttp", Params: []Param{{Name: "Method", RawValues: raw("get", "(a verb)")}, {Name: "own", RawValues: raw("low")}}, source: "cfdocs"},
+		{Type: "tag", Name: "cfhttp", Params: []Param{{Name: "method", Description: "Lucee's"}, {Name: "own", RawValues: raw("high")}}, source: "lucee"},
+	}
+
+	kept := []sourced{all[1]}
+	borrowValues(kept, all)
+
+	if p := &kept[0].Params[0]; !slices.Equal(p.Values(), []string{"get"}) || p.Description != "Lucee's" {
+		t.Errorf("method is %q with %v, want Lucee's text and get", p.Description, p.Values())
+	}
+
+	if got := kept[0].Params[1].Values(); !slices.Equal(got, []string{"high"}) {
+		t.Errorf("own is %v, want the source's own value", got)
 	}
 }
