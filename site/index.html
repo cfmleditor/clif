@@ -26,6 +26,7 @@
     </a>
     <nav aria-label="Sections">
       <a href="#features">Features</a>
+      <a href="#formatting">Formatting</a>
       <a href="#editors">Editors</a>
       <a href="#install">Install</a>
       <a href="#interest">Pro &amp; development</a>
@@ -102,8 +103,8 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
       </article>
       <article>
         <h3>Formatter</h3>
-        <p>Formats tags, CFScript and, if you ask, SQL in <code>cfquery</code>. A guard rejects
-          results that change anything but whitespace, on by default.</p>
+        <p>Formats tags, CFScript and, if you ask, SQL in <code>cfquery</code>, with a guard
+          against losing code. <a href="#formatting">How it stays non-destructive</a>.</p>
       </article>
       <article>
         <h3>CI and git hooks</h3>
@@ -116,6 +117,61 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
           instead of searching text.</p>
       </article>
     </div>
+  </div>
+</section>
+
+<section id="formatting">
+  <div class="wrap">
+    <h2>Non-destructive formatting</h2>
+    <p>clif’s formatter works from the syntax tree built by
+      <a href="https://github.com/cfmleditor/tree-sitter-cfml">tree-sitter-cfml</a>, and would
+      rather leave a file alone than risk losing part of it:</p>
+    <ul>
+      <li><strong>No guessing.</strong> A file the grammar cannot parse is refused, not rewritten.</li>
+      <li><strong>Output is checked against input.</strong> With the guard on (the default), a
+        result is rejected if anything changed beyond whitespace and a few deliberate tidy-ups:
+        letter case, self-closing slashes, attribute quoting, and semicolons or braces added in
+        CFScript.</li>
+      <li><strong>SQL is left as written.</strong> <code>cfquery</code> bodies are copied
+        verbatim unless you turn query formatting on.</li>
+      <li><strong>Careful writes.</strong> <code>clif format -w</code> replaces a file only if it
+        has not changed since it was read.</li>
+    </ul>
+
+    <div class="compare">
+      <figure class="term">
+        <figcaption>Before</figcaption>
+<pre><code>&lt;CFSET x=1&gt;
+&lt;CFIF x&gt;
+&lt;br&gt;
+&lt;cfoutput&gt;&lt;p CLASS='a'&gt;#x#&lt;/p&gt;&lt;/cfoutput&gt;
+&lt;/CFIF&gt;</code></pre>
+      </figure>
+      <figure class="term">
+        <figcaption>After: clif format</figcaption>
+<pre><code>&lt;cfset x = 1 /&gt;
+
+&lt;cfif x&gt;
+
+	&lt;br /&gt;
+	&lt;cfoutput&gt;
+		&lt;p CLASS='a'&gt;#x#&lt;/p&gt;
+	&lt;/cfoutput&gt;
+
+&lt;/cfif&gt;</code></pre>
+      </figure>
+    </div>
+    <p>In an editor, formatting is off until you turn it on in <code>.clif.json</code>:</p>
+<pre><code>{
+  "formatting": { "enabled": true }
+}</code></pre>
+
+    <h3>tree-sitter-cfml</h3>
+    <p>The open-source (MIT) <a href="https://github.com/cfmleditor/tree-sitter-cfml">grammar</a>
+      behind clif and the Zed extension. It has three dialects: CFML tags and components, pure
+      CFScript (<code>.cfs</code>), and the SQL inside <code>cfquery</code>. It can be used on its
+      own from Node.js, Rust, Python or Go.
+      <a href="https://cfmleditor.github.io/tree-sitter-cfml/">Try it in your browser</a>.</p>
   </div>
 </section>
 
@@ -142,11 +198,22 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
 
       <section class="panel" data-label="Zed">
         <h3>Zed</h3>
+        <p>The <a href="https://github.com/cfmleditor/zed-cfml">zed-cfml</a> extension pairs two
+          pieces:</p>
+        <ul>
+          <li><strong>tree-sitter-cfml</strong> in the editor: syntax highlighting, outline,
+            indentation, bracket matching and text objects, with SQL, JavaScript and CSS
+            highlighted inside CFML files.</li>
+          <li><strong>clif</strong> behind it: completion, navigation, diagnostics, formatting,
+            agent tools and debugging.</li>
+        </ul>
         <ol>
           <li>Open the extensions view and install <a href="https://zed.dev/extensions/cfml">CFML</a>.
             It downloads clif for you, or uses one on your <code>PATH</code>.</li>
           <li>Optional: turn on the <code>clif</code> context server in the Agent Panel, and add a
             <code>CFML</code> debug configuration to attach to your server.</li>
+          <li>To format with clif, enable formatting in <code>.clif.json</code> (see
+            <a href="#formatting">Formatting</a>), then run <code>editor: format</code>.</li>
         </ol>
 <pre><code>// .zed/debug.json
 [

@@ -31,6 +31,7 @@ them, which service processes them and how to have them deleted.
 
 ## Keeping it true
 
-The feature list, editor instructions and install commands restate the root
-`README.md`, the editor extensions’ READMEs and
+The feature list, formatting section, editor instructions and install commands
+restate the root
+`README.md`, the tree-sitter-cfml and editor extension READMEs and
 [IntelliLucee](https://github.com/quetwo/intellilucee) (a third-party plugin). Update them together.
