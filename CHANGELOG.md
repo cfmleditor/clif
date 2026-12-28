@@ -28,6 +28,7 @@
 
 - **Completion with the cursor past the end of the file no longer fails.** It happens when the editor is a keystroke ahead of the server, and offered nothing.
 - **The outline is read again after more edits.** Writing `function` before a name inside another function, and any edit of a file whose comments or braces never pair up (`<!-- note --->`), left the outline, folding and completion behind until the next save.
+- **Rename and find references include a new file not saved yet.** Renaming a method in one changed its declaration and left the calls below it.
 - **Changing `linting.engine` to a name clif does not know no longer leaves old findings on screen** in the editor.
 - **Uses the lint rules missed.** `ARG_VAR_MIXED` reads a tag function's `<cfif>`, `<cfreturn>` and `#...#`; `UNQUOTED_STRUCT_KEY` reads `<cfreturn { total = 1 }>`; `SCOPE_ALLCAPS_NAME` reports `return THIS`; and the variable naming rules check the variable of `for( item in list )` and those tags write (`<cfparam>`, `<cfsavecontent>`, `<cfdirectory>` and others). A project may see new findings.
 - **`GLOBAL_VAR` judges each function alone.** One `request.x` in a component's body hid every function's use of `request`. The body of a tag component is now read too. A project may see new findings.

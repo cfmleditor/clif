@@ -17,12 +17,22 @@ func ChangeRangeAndText(change protocol.TextDocumentContentChangeEvent) (r proto
 	// (lex.NormalizeLineBreaks); the range is the editor's, which already
 	// counts them so.
 	case *protocol.TextDocumentContentChangePartial:
-		return c.Range, lex.NormalizeLineBreaks(c.Text), false
+		return inOrder(c.Range), lex.NormalizeLineBreaks(c.Text), false
 	case *protocol.TextDocumentContentChangeWholeDocument:
 		return protocol.Range{}, lex.NormalizeLineBreaks(c.Text), true
 	default:
 		return protocol.Range{}, "", true
 	}
+}
+
+// inOrder is r with its ends in order. The protocol has the start first; a
+// range the other way round repeated the text between them.
+func inOrder(r protocol.Range) protocol.Range {
+	if s, e := r.Start, r.End; s.Line > e.Line || s.Line == e.Line && s.Character > e.Character {
+		r.Start, r.End = e, s
+	}
+
+	return r
 }
 
 // ApplyChanges applies a didChange's changes in one pass where it can (see
