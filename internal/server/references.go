@@ -3,12 +3,16 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -460,6 +464,72 @@ func (o openDocFS) ReadFileString(path string) (string, error) {
 
 	return vfs.ReadString(o.FS, path)
 }
+
+// Walk adds to a walk the open documents not saved to disk yet: the uses in a
+// new file are uses, and renaming its method without them left its own calls.
+func (o openDocFS) Walk(root string, fn filepath.WalkFunc) error {
+	unsaved := o.srv.unsavedFiles(root)
+
+	if !slices.Contains(unsaved, root) {
+		if err := o.FS.Walk(root, fn); err != nil {
+			return err
+		}
+	}
+
+	for _, file := range unsaved {
+		if err := fn(file, unsavedFile(filepath.Base(file)), nil); err != nil {
+			if errors.Is(err, filepath.SkipDir) || errors.Is(err, filepath.SkipAll) {
+				return nil
+			}
+
+			return err
+		}
+	}
+
+	return nil
+}
+
+// unsavedFiles lists the open documents at or under root that have no file on
+// disk, in order, less those in a folder a scan leaves out.
+func (s *Server) unsavedFiles(root string) []string {
+	s.mu.RLock()
+
+	open := make([]uri.URI, 0, len(s.documents))
+	for u := range s.documents {
+		open = append(open, u)
+	}
+
+	s.mu.RUnlock()
+
+	var out []string
+
+	for _, u := range open {
+		file := fileuri.Path(u)
+
+		rel, err := filepath.Rel(root, file)
+		if file == "" || err != nil || !filepath.IsLocal(rel) || slices.ContainsFunc(strings.Split(filepath.Dir(rel), string(filepath.Separator)), cfpath.SkipScanDir) {
+			continue
+		}
+
+		if _, err := s.FS.Stat(file); errors.Is(err, fs.ErrNotExist) {
+			out = append(out, file)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
+// unsavedFile describes, by its name, a document with no file on disk.
+type unsavedFile string
+
+func (f unsavedFile) Name() string     { return string(f) }
+func (unsavedFile) Size() int64        { return 0 }
+func (unsavedFile) Mode() fs.FileMode  { return 0o600 }
+func (unsavedFile) ModTime() time.Time { return time.Time{} }
+func (unsavedFile) IsDir() bool        { return false }
+func (unsavedFile) Sys() any           { return nil }
 
 func (s *Server) refsFS() vfs.FS {
 	return openDocFS{FS: s.FS, srv: s}
