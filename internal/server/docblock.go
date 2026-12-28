@@ -383,3 +383,10 @@ func lineStartOffset(content string, line int) int {
 
 	return off
 }
+
+// cursorOffset is the byte offset of the byte column col of line, or the end
+// of content for one past it: byteCol keeps a character beyond its line, and
+// an editor can ask about text its last change has not brought here yet.
+func cursorOffset(content string, line, col int) int {
+	return min(lineStartOffset(content, line)+col, len(content))
+}

@@ -33,7 +33,7 @@ func isExpressionTag(name string) bool {
 // component's `extends` or `implements`, as the type of an argument or the
 // result of a function, and in isInstanceOf's second argument.
 func componentNameContext(content string, line, char int, script bool) componentPathCtx {
-	off := min(lineStartOffset(content, line)+char, len(content))
+	off := cursorOffset(content, line, char)
 
 	start := off
 	for start > 0 && (lex.IsWord(content[start-1]) || content[start-1] == '.') {

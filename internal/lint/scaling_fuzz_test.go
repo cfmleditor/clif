@@ -132,6 +132,7 @@ func FuzzNativeLint(f *testing.F) {
 		`component { remote function f(required string u) { cfhttp(url="#u#"); evaluate("#url.x#"); } }`,
 		`<cffile action="upload" destination="#expandPath('.')#"><cfinclude template="#url.page#">`,
 		`x = 1; // cflint ignore:MISSING_VAR`,
+		"<cfscript>\nhttp url=foo( \"x\";\n</cfscript>",
 	)
 
 	for _, s := range seeds {

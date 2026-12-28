@@ -63,6 +63,22 @@ func TestLintConfigReloadsWhenTheConfigFileChanges(t *testing.T) {
 		t.Error("the linter was rebuilt although linting did not change")
 	}
 
+	// An engine lint does not know leaves no linter, so nothing it found before
+	// may stay on screen.
+	page := uri.File(filepath.Join(dir, "page.cfm"))
+
+	srv.mu.Lock()
+	srv.documents[page] = "<cfset x = 1>"
+	srv.mu.Unlock()
+	srv.setDiagnostics(t.Context(), page, sourceLint, []protocol.Diagnostic{{}})
+
+	write(`{"linting": {"enabled": true, "engine": "natve"}}`)
+	srv.applyWatchedFileChanges(changed)
+
+	if left := srv.storeDiagnostics(page, "test", nil).Diagnostics; srv.linter != nil || len(left) > 0 {
+		t.Errorf("an unknown engine: linter %v, findings left %v", srv.linter, left)
+	}
+
 	write(`{"linting": {"enabled": false}}`)
 	srv.applyWatchedFileChanges(changed)
 

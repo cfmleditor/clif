@@ -239,7 +239,7 @@ func (s *Server) scriptTagItems(params *protocol.CompletionParams, cc *completio
 		return nil, false
 	}
 
-	at := lineStartOffset(content, int(params.Position.Line)) + cc.char
+	at := cursorOffset(content, int(params.Position.Line), cc.char)
 
 	tag, ok := parser.ScriptTagAttrAt(pr.RegionsOf(content), at)
 	if !ok {

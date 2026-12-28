@@ -170,7 +170,9 @@ func statementAttrs(sc *parser.Scanner, text string) (map[string]string, parser.
 		before := sc.Save()
 		tok := nextCode(sc)
 
-		if depth.atTop() {
+		// The end of the text ends it inside a bracket too: `http url=f( x;`,
+		// half typed, never closes one.
+		if tok.Kind == parser.TokEOF || depth.atTop() {
 			ends := false
 
 			switch tok.Kind {

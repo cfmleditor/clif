@@ -31,7 +31,7 @@ func (s *Server) inProse(params *protocol.CompletionParams, cc *completionContex
 		return false
 	}
 
-	at := lineStartOffset(content, line) + cc.char
+	at := cursorOffset(content, line, cc.char)
 
 	// A tag with a '>' before the cursor: `<cfset f = () => x.`.
 	if open := lastIndexFold(content[max(0, at-proseLookback):at], "<cf"); open >= 0 {

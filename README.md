@@ -1528,7 +1528,7 @@ against the file's full path. They add to any `excludeFiles` in a `.cflintrc`:
 
 `parameters` sets what the rules allow, and a `.cflintrc`'s `parameters` the
 same, under CFLint's names. A number may be written with quotes or without. One
-no rule reads changes nothing, and `clif lint` says so.
+no rule reads, or a value it cannot use, changes nothing, and `clif lint` says so.
 
 ```json
 {

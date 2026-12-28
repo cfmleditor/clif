@@ -99,10 +99,16 @@ func (s *Server) reloadLintConfig(ctx context.Context, fileCfg *config.JSON) {
 
 	s.initLinter()
 
+	// None either when linting.engine is a name lint does not know: what the
+	// settings before it found would otherwise stay on screen.
+	s.mu.RLock()
+	hasLinter := s.linter != nil
+	s.mu.RUnlock()
+
 	var toRelint []uri.URI
 
 	for _, u := range open {
-		if !next.Linting {
+		if !hasLinter {
 			s.setDiagnostics(ctx, u, sourceLint, []protocol.Diagnostic{})
 
 			continue
