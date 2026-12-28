@@ -2,11 +2,14 @@ package parser
 
 import (
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // outlineBytes are the characters that can move where a function, a comment or
-// a string ends.
-const outlineBytes = "{}\"'<>/*-"
+// a string ends. A `(` left open takes in what follows it, so the `)` that
+// closes it counts as much.
+const outlineBytes = "{}()\"'<>/*-"
 
 // noteOutlineEdit records whether an edit on line, inside the function idx, could have
 // changed the file's functions: where they end, how many there are, or this
@@ -19,25 +22,51 @@ func (pr *ParseResult) noteOutlineEdit(idx, line int, old string, off, removed i
 		return
 	}
 
-	if strings.ContainsAny(inserted, outlineBytes) || strings.ContainsAny(old[off:off+removed], outlineBytes) {
-		pr.outlineDue = true
+	if pr.outlineDue = pr.movesOutline(idx, line, old, off, removed, inserted); pr.outlineDue && pr.outlineBase == nil {
+		base := pairing(old)
+		pr.outlineBase = &base
+	}
+}
 
-		return
+// movesOutline is noteOutlineEdit's question.
+func (pr *ParseResult) movesOutline(idx, line int, old string, off, removed int, inserted string) bool {
+	if strings.ContainsAny(inserted, outlineBytes) || strings.ContainsAny(old[off:off+removed], outlineBytes) {
+		return true
+	}
+
+	// `function` written before a name, or taken away, whose braces were there.
+	if outlineWord(old, off, removed) || outlineWord(pr.Content, off, len(inserted)) {
+		return true
 	}
 
 	// A function written on one line with the edit moves by columns, or by a
 	// line break before it, which shifting whole lines does not follow.
 	for i := range pr.Scopes {
 		if s := &pr.Scopes[i]; i != idx && (s.Start == line || s.End == line) {
-			pr.outlineDue = true
-
-			return
+			return true
 		}
 	}
 
-	if start := posOffset(old, pr.Scopes[idx].Start, 0); start >= 0 && start < off {
-		pr.outlineDue = inArguments(old[start:off])
+	start := posOffset(old, pr.Scopes[idx].Start, 0)
+
+	return start >= 0 && start < off && inArguments(old[start:off])
+}
+
+// outlineWord reports whether the n bytes of text at off, with the rest of the
+// words they start and end in, hold a word that opens a function or its script.
+func outlineWord(text string, off, n int) bool {
+	from, to := off, off+n
+	for from > 0 && lex.IsWord(text[from-1]) {
+		from--
 	}
+
+	for to < len(text) && lex.IsWord(text[to]) {
+		to++
+	}
+
+	word := strings.ToLower(text[from:to])
+
+	return strings.Contains(word, "function") || strings.Contains(word, "cfscript")
 }
 
 // inArguments reports whether head, a function's text from its first line to an
@@ -77,27 +106,38 @@ func (pr *ParseResult) OutlineDue() bool { return pr.outlineDue }
 
 // OutlineSettled reports whether the text's braces, or its cffunction tags and
 // CFML comments, pair up. Code being typed often has one still open, and a
-// parse of it then takes the functions that follow for part of this one.
+// parse of it then takes the functions that follow for part of this one. A
+// text that did not pair up before it was edited either (`<!-- note --->`) is
+// settled once it is back to that: it would be waited for without end.
 func (pr *ParseResult) OutlineSettled() bool {
-	if !IsScriptSource(pr.Content) {
-		return countCFTag(pr.Content, "cffunction") == countCFTag(pr.Content, "/cffunction") &&
-			strings.Count(pr.Content, "<!---") == strings.Count(pr.Content, "--->")
+	now := pairing(pr.Content)
+
+	return now == [2]int{} || pr.outlineBase != nil && now == *pr.outlineBase
+}
+
+// pairing is zero for a text whose functions' ends pair up with their starts,
+// and otherwise by how much they do not: for tags, the cffunctions and the
+// comments left open; for script, the braces left open and the most closed
+// before they were opened.
+func pairing(text string) [2]int {
+	if !IsScriptSource(text) {
+		return [2]int{
+			countCFTag(text, "cffunction") - countCFTag(text, "/cffunction"),
+			strings.Count(text, "<!---") - strings.Count(text, "--->"),
+		}
 	}
 
-	sc := NewScriptScanner(pr.Content)
+	sc := NewScriptScanner(text)
 
-	for depth := 0; ; {
+	for depth, lowest := 0, 0; ; {
 		switch sc.NextSkipComments().Kind {
 		case TokEOF:
-			return depth == 0
+			return [2]int{depth, lowest}
 		case TokLBrace:
 			depth++
 		case TokRBrace:
 			depth--
-
-			if depth < 0 {
-				return false
-			}
+			lowest = min(lowest, depth)
 		default:
 		}
 	}
