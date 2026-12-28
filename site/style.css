@@ -87,6 +87,10 @@ nav a:hover { color: var(--link); }
 .term .e { color: #ff9b9b; }
 .term .w { color: #ffd479; }
 
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.compare > * { min-width: 0; display: flex; flex-direction: column; }
+.compare pre { flex: 1; tab-size: 4; }
+
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
 .cards article { background: var(--card); border: 1px solid var(--line); border-top: 3px solid var(--teal); border-radius: 8px; padding: 1.1rem 1.2rem; }
 .cards p { margin: 0; color: var(--muted); }
@@ -128,3 +132,7 @@ footer { border-top: 1px solid var(--line); padding: 1.5rem 0; color: var(--mute
   .top { position: static; }
   html { scroll-padding-top: 0; }
 }
+
+.bench tbody th { white-space: normal; font-weight: 600; }
+.bench small, .method { color: var(--muted); font-weight: 400; font-size: .85rem; }
+.bench td { white-space: nowrap; }
