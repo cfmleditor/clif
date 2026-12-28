@@ -13,7 +13,7 @@ import (
 )
 
 // The rules on a name used without its scope where the file shows which it has.
-// IMPLICIT_SCOPE, as CFLint's, reports only a name nothing in the file sets, and
+// IMPLICIT_SCOPE reports only a name nothing in the file sets, and
 // MISSING_VAR only a write. Each kind has a rule of its own, since a project
 // may want `arguments.` written out and not `local.`, and each is opt-in: most
 // code leaves some of these out.
@@ -73,7 +73,7 @@ func (fc *FileContext) unscopedUses() []unscopedUse {
 // scope: its properties and what it sets or reads there, and those of the
 // components it extends.
 func sharedVars(fc *FileContext) map[string]bool {
-	vars := collectComponentVars(fc)
+	vars := componentVars(fc)
 
 	if fc.Resolver == nil || fc.Resolver.FS == nil || !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
 		return vars
@@ -110,10 +110,30 @@ func sharedVars(fc *FileContext) map[string]bool {
 	return vars
 }
 
-// ownSharedVars is collectComponentVars without the component's functions,
+// componentVars is collectComponentVars with the names a component's body sets
+// unscoped: `instance = {}` outside any function is variables.instance.
+func componentVars(fc *FileContext) map[string]bool {
+	vars := collectComponentVars(fc)
+	if !strings.EqualFold(filepath.Ext(fc.Path), ".cfc") {
+		return vars
+	}
+
+	f := unscopedFinder{text: fc.Text(), attributes: attributeSpans(fc)}
+	bodies := fc.functionBodies()
+
+	for _, w := range analyzeCFMScope(fc).bareWrites {
+		if f.ownCode(w, bodies) && f.unqualified(w) {
+			vars[strings.ToLower(w.name)] = true
+		}
+	}
+
+	return vars
+}
+
+// ownSharedVars is componentVars without the component's functions,
 // which `variables.save()` names too.
 func ownSharedVars(fc *FileContext) map[string]bool {
-	vars := collectComponentVars(fc)
+	vars := componentVars(fc)
 
 	funcs := fc.ParseResult().Funcs
 	for i := range funcs {
@@ -186,8 +206,8 @@ func findUnscopedUses(fc *FileContext) []unscopedUse {
 		}
 	}
 
-	// The expressions in tags, which a function's own scan leaves out as
-	// CFLint's does, and the page's.
+	// The expressions in tags, which a function's own scan leaves out, and the
+	// page's.
 	readQueryBodies(fc, page)
 
 	// The page's own code knows none of the names its functions declare.
@@ -218,9 +238,14 @@ func findUnscopedUses(fc *FileContext) []unscopedUse {
 // outside files the use u of code in no function, a page's or a component's
 // body. A function's parameter list is neither.
 func (f *unscopedFinder) outside(u identUse, page *funcScopeAnalysis, bodies *spanIndex, write bool) {
-	if bodies.nameAt(u.offset) == "" && !offsetInAnyRange(u.offset, f.attributes) {
+	if f.ownCode(u, bodies) {
 		f.use(u, page, write)
 	}
+}
+
+// ownCode reports whether u is code of the page's or component's own body.
+func (f *unscopedFinder) ownCode(u identUse, bodies *spanIndex) bool {
+	return bodies.nameAt(u.offset) == "" && !offsetInAnyRange(u.offset, f.attributes)
 }
 
 // unqualified reports whether the name u stands alone at its offset: a page's
@@ -262,7 +287,7 @@ func attributeSpans(fc *FileContext) [][2]int {
 					end = blockEnd(toks, i+1)
 				}
 			case "property":
-				if prev.Kind == parser.TokSemicolon || prev.Kind == parser.TokLBrace || prev.Kind == parser.TokRBrace {
+				if i == 0 || prev.Kind == parser.TokSemicolon || prev.Kind == parser.TokLBrace || prev.Kind == parser.TokRBrace {
 					end = nextOfKind(toks, i, parser.TokSemicolon)
 				}
 			}

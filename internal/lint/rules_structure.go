@@ -3,7 +3,6 @@ package lint
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -612,6 +611,22 @@ func isStandaloneEquals(prev, tok, next parser.Token) bool {
 	return true
 }
 
+// afterExists reports whether before ends in `EXISTS (`, whose SELECT returns no
+// column, so `*` there reads none.
+func afterExists(before string) bool {
+	before = strings.TrimRight(before, " \t\r\n")
+
+	open, ok := strings.CutSuffix(before, "(")
+	if !ok {
+		return false
+	}
+
+	open = strings.TrimRight(open, " \t\r\n")
+	at := len(open) - len("exists")
+
+	return at >= 0 && lex.HasPrefixFold(open[at:], "exists") && (at == 0 || !lex.IsIdent(open[at-1]))
+}
+
 // findSQLSelectStar returns the start offset of the first `SELECT *`,
 // `SELECT DISTINCT *`, or `SELECT TOP n *` in s, or -1 if none. CFLint 1.5.17
 // reports only the first; clif reports all three on purpose, being select-stars
@@ -654,7 +669,7 @@ func findSQLSelectStar(s string) int {
 			}
 		}
 
-		if j < len(s) && s[j] == '*' {
+		if j < len(s) && s[j] == '*' && !afterExists(s[:i]) {
 			return i
 		}
 	}
@@ -737,9 +752,8 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 	isComponent := strings.EqualFold(filepath.Ext(fc.Path), ".cfc")
 
 	var (
-		out         []report.Issue
-		topReported = map[string]bool{}
-		params      = make([][2]int, 0, len(spans))
+		out    []report.Issue
+		params = make([][2]int, 0, len(spans))
 	)
 
 	// A script function's parameter list, whose defaults are the function's.
@@ -751,57 +765,23 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 
 	ownCode := func(off int) bool { return !bodies.inBody(off) && !offsetInAnyRange(off, params) }
 
-	// Scan component top-level script outside any function body. A template's
-	// own code is where url and form belong, so there only functions count.
-	for _, r := range fc.Regions() {
-		if r.Kind != parser.RegionScript || !isComponent {
-			continue
-		}
-
-		sc := parser.NewSourceScanner(r.Text)
-
-		var prev parser.Token
-
-		cur := sc.NextSkipComments()
-		for cur.Kind != parser.TokEOF {
-			next := sc.NextSkipComments()
-
-			if cur.Kind == parser.TokString {
-				absOff := r.Offset + cur.Offset
-				if ownCode(absOff) {
-					forEachStringHashExpr(cur, func(expr string, relOff int) {
-						out = append(out, scanGlobalVarScript(fc, expr, absOff+relOff, topReported)...)
-					})
-				}
-			}
-
-			if cur.Kind == parser.TokIdent && (next.Kind == parser.TokDot || next.Kind == parser.TokLBracket) && prev.Kind != parser.TokDot {
-				absOff := r.Offset + cur.Offset
-				if ownCode(absOff) {
-					low := strings.ToLower(cur.Value)
-					if globalScopes[low] && !topReported[low] {
-						topReported[low] = true
-
-						out = append(out, fc.IssueAt(absOff, fmt.Sprintf("Identifier %s is global. Referencing in a CFC or function should be avoided.", cur.Value), cur.Value))
-					}
-				}
-			}
-
-			prev = cur
-			cur = next
+	// A component's own body, script or tags. A template's own code is where url
+	// and form belong, so there only functions count.
+	if isComponent {
+		reported := map[string]bool{}
+		for _, pc := range globalVarPieces(fc.Regions()) {
+			out = append(out, scanGlobalVarScript(fc, pc.text, pc.at, reported, ownCode)...)
 		}
 	}
 
-	// Scan each function body with its own per-function dedup map (inheriting
-	// any scope already reported at component top-level, matching StackHandler's
-	// per-file component -> function stack).
+	// Each function reports a scope once, whatever the rest of the file does.
 	for i := range spans {
 		sp := &spans[i]
 
-		fnReported := maps.Clone(topReported)
+		fnReported := map[string]bool{}
 
 		if sp.Params >= 0 && sp.ParamsEnd >= sp.Params {
-			out = append(out, scanGlobalVarScript(fc, src[sp.Params:sp.ParamsEnd], sp.Params, fnReported)...)
+			out = append(out, scanGlobalVarScript(fc, src[sp.Params:sp.ParamsEnd], sp.Params, fnReported, nil)...)
 		}
 
 		body := sp.BodyText(src)
@@ -813,7 +793,7 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 		// CFLint reports it: an @CFLintIgnore above that first line then
 		// silences the function's finding.
 		for _, pc := range globalVarPieces(codeOf(sp, body, 0).regions) {
-			out = append(out, scanGlobalVarScript(fc, pc.text, sp.Body+pc.at, fnReported)...)
+			out = append(out, scanGlobalVarScript(fc, pc.text, sp.Body+pc.at, fnReported, nil)...)
 		}
 	}
 
@@ -988,7 +968,7 @@ func appendHashExprs(pieces []codePiece, text string, base int) []codePiece {
 	return pieces
 }
 
-func scanGlobalVarScript(fc *FileContext, text string, baseOffset int, reported map[string]bool) []report.Issue {
+func scanGlobalVarScript(fc *FileContext, text string, baseOffset int, reported map[string]bool, in func(int) bool) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var (
@@ -1002,13 +982,13 @@ func scanGlobalVarScript(fc *FileContext, text string, baseOffset int, reported 
 
 		if cur.Kind == parser.TokString {
 			forEachStringHashExpr(cur, func(expr string, relOff int) {
-				out = append(out, scanGlobalVarScript(fc, expr, baseOffset+cur.Offset+relOff, reported)...)
+				out = append(out, scanGlobalVarScript(fc, expr, baseOffset+cur.Offset+relOff, reported, in)...)
 			})
 		}
 
 		if cur.Kind == parser.TokIdent && (next.Kind == parser.TokDot || next.Kind == parser.TokLBracket) && prev.Kind != parser.TokDot {
 			low := strings.ToLower(cur.Value)
-			if globalScopes[low] && !reported[low] {
+			if globalScopes[low] && !reported[low] && (in == nil || in(baseOffset+cur.Offset)) {
 				reported[low] = true
 
 				out = append(out, fc.IssueAt(baseOffset+cur.Offset, fmt.Sprintf("Identifier %s is global. Referencing in a CFC or function should be avoided.", cur.Value), cur.Value))

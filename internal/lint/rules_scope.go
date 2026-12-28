@@ -3,6 +3,7 @@ package lint
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -906,8 +907,27 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 	// Matching ImplicitScopeChecker: only single-identifier reads (not dotted
 	// object/member chains like `persist.getThing(...)` or `_sqlHelper.valLeft(...)`)
 	// and non-query-loop properties are candidates for IMPLICIT_SCOPE.
-	if next.Kind != parser.TokDot && !queryLoopProperties[low] {
+	if next.Kind != parser.TokDot && !queryLoopProperties[low] && !comparisonWord(prev, cur, next) {
 		a.implicitReads = append(a.implicitReads, identUse{name: cur.Value, offset: baseOffset + cur.Offset})
+	}
+}
+
+// comparisonWord reports whether cur is a word of `GREATER THAN`, `LESS THAN OR
+// EQUAL TO` or `EQUAL`, each a variable's name elsewhere.
+func comparisonWord(prev, cur, next parser.Token) bool {
+	after := strings.ToLower(next.Value)
+
+	switch strings.ToLower(cur.Value) {
+	case "greater", "less":
+		return after == "than"
+	case "than":
+		return strings.EqualFold(prev.Value, "greater") || strings.EqualFold(prev.Value, "less")
+	case "to":
+		return strings.EqualFold(prev.Value, "equal")
+	case "equal":
+		return next.Kind == parser.TokString || next.Kind == parser.TokNumber || next.Kind == parser.TokIdent && !cfmlKeywords[after]
+	default:
+		return false
 	}
 }
 
@@ -1426,7 +1446,7 @@ func checkArgVarMixed(fc *FileContext) []report.Issue {
 }
 
 func checkImplicitScope(fc *FileContext) []report.Issue {
-	compVars := collectComponentVars(fc)
+	compVars := sharedVars(fc)
 
 	funcs := fc.ParseResult().Funcs
 	for i := range funcs {
@@ -1435,25 +1455,51 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 		}
 	}
 
-	qSpans := queryLoopSpans(fc.Text())
+	loops := queryLoops(fc)
 
 	if strings.EqualFold(filepath.Ext(fc.Path), ".cfm") {
-		return checkCFMImplicitScope(fc, compVars, qSpans)
+		return checkCFMImplicitScope(fc, compVars, loops)
 	}
 
 	var out []report.Issue
 
-	for _, a := range fc.functionScopes() {
+	page := analyzeCFMScope(fc)
+	own := len(page.bareWrites)
+
+	recordCallerWrites(fc, page)
+	recordIncludedWrites(fc, page)
+
+	for _, w := range page.bareWrites[own:] {
+		compVars[strings.ToLower(w.name)] = true
+	}
+
+	maps.Copy(compVars, collectionNames(fc))
+
+	// The expressions in a tag function's tags and text, which its own scan
+	// leaves out.
+	bodies := fc.functionBodies()
+	inTags := map[int][]identUse{}
+
+	for _, u := range page.implicitReads {
+		if at := bodies.around(u.offset); at >= 0 {
+			inTags[at] = append(inTags[at], u)
+		}
+	}
+
+	for i, a := range fc.functionScopes() {
 		reported := map[string]bool{}
 
-		// Matching ImplicitScopeChecker: bare writes establish variables/local
+		reads := slices.Concat(a.implicitReads, inTags[i])
+		slices.SortStableFunc(reads, func(x, y identUse) int { return cmp.Compare(x.offset, y.offset) })
+
+		// Bare writes establish variables/local
 		// scope in source order, so a read before the first write is still
 		// flagged as IMPLICIT_SCOPE.
 		firstWrite := firstWriteOffsets(a.bareWrites)
 
-		for _, u := range a.implicitReads {
+		for _, u := range reads {
 			low := strings.ToLower(u.name)
-			if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || offsetInAnyRange(u.offset, qSpans) {
+			if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || loops.column(u.offset, low) {
 				continue
 			}
 
@@ -1560,7 +1606,29 @@ func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 // With a workspace resolver it also counts the names a custom tag the template
 // calls sets in its caller, the names a template it includes sets (from the
 // include on), and the names a template including this one sets.
-func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][2]int) []report.Issue {
+// collectionNames are the strings in the file's attributeCollection attributes:
+// `<cfquery attributeCollection="#attrs( name='rs' )#">` may set rs.
+func collectionNames(fc *FileContext) map[string]bool {
+	names := map[string]bool{}
+
+	for _, tag := range fc.Tags(outputBindingTagNames...) {
+		value, ok := tag.Attr("attributecollection")
+		if !ok {
+			continue
+		}
+
+		sc := parser.NewSourceScanner(strings.Trim(value, "#"))
+		for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; t = sc.NextSkipComments() {
+			if t.Kind == parser.TokString {
+				names[strings.ToLower(unquoteCFMLString(t.Value))] = true
+			}
+		}
+	}
+
+	return names
+}
+
+func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, loops queryLoopSet) []report.Issue {
 	a := analyzeCFMScope(fc)
 
 	recordCallerWrites(fc, a)
@@ -1577,7 +1645,7 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, qSpans [][
 
 	for _, u := range a.implicitReads {
 		low := strings.ToLower(u.name)
-		if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || fromIncluders[low] || offsetInAnyRange(u.offset, qSpans) {
+		if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || fromIncluders[low] || loops.column(u.offset, low) {
 			continue
 		}
 

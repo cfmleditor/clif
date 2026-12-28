@@ -53,7 +53,8 @@ func TestGlobalVarReportsTheFirstReferenceInATagFunction(t *testing.T) {
 }
 
 // A script parameter's default is its function's code: it is reported once with
-// the function's own uses, and hides no other function's.
+// the function's own uses. Neither it nor the component's body hides another
+// function's use.
 func TestGlobalVarReadsScriptDefaults(t *testing.T) {
 	src := `component {
 	function a( u = request.user ) { return request.x; }
@@ -77,7 +78,33 @@ func TestGlobalVarReadsScriptDefaults(t *testing.T) {
 
 	slices.Sort(lines)
 
-	if want := []int{2, 3, 4, 5, 6, 7, 9}; !slices.Equal(lines, want) {
+	if want := []int{2, 3, 4, 5, 6, 7, 8, 9}; !slices.Equal(lines, want) {
 		t.Errorf("got lines %v, want %v", lines, want)
+	}
+}
+
+// A tag component's body is read, a page's own code is not.
+func TestGlobalVarReadsATagComponentsBody(t *testing.T) {
+	src := `<cfcomponent>
+<cfset variables.name = application.name>
+<cfif application.debug><cfset variables.at = "#server.name#"></cfif>
+<cffunction name="f"><cfreturn application.name></cffunction>
+</cfcomponent>`
+
+	for file, want := range map[string][]int{"svc.cfc": {2, 3, 4}, "page.cfm": {4}} {
+		var lines []int
+
+		issues := runNativeRuleIssues(t, file, "GLOBAL_VAR", src)
+		for i := range issues {
+			for j := range issues[i].Locations {
+				lines = append(lines, issues[i].Locations[j].Line)
+			}
+		}
+
+		slices.Sort(lines)
+
+		if !slices.Equal(lines, want) {
+			t.Errorf("%s: got lines %v, want %v", file, lines, want)
+		}
 	}
 }

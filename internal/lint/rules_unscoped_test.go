@@ -86,6 +86,7 @@ func TestUnscopedRules(t *testing.T) {
 		},
 		"a static block":                     {"A.cfc", "component {\nstatic { flag = 1; if ( flag ) { x = 1; } flag = 2; }\nflag = 3;\nstatic.y = 1;\ny = 2;\n}", "3:variables.flag 5:variables.y"},
 		"an argument the function adds":      {"A.cfc", script("arguments.extra = 1;\nh( extra );"), "7:arguments.extra"},
+		"a property first in cfscript":       {"A.cfc", "<cfcomponent><cfscript>\nproperty name=\"id\" type=\"a\";\n</cfscript></cfcomponent>", ""},
 		"a tag component's body":             {"A.cfc", "<cfcomponent>\n<cfset flag = 1>\n<cfif flag>x</cfif>\n</cfcomponent>", "2:variables.flag"},
 		"a function's own names in the page": {"p.cfm", "<cfset a = 1>\n<cfscript>\nfunction f() { var a = 2; }\n</cfscript>\n<cfoutput>#a#</cfoutput>", "5:variables.a"},
 		"page variables":                     {"p.cfm", "<cfset a = 1>\n<cfif a>x</cfif>\n<cfoutput>#a# #b#</cfoutput>", "2:variables.a"},
@@ -147,5 +148,43 @@ func TestUnscopedRulesAreOptIn(t *testing.T) {
 		if strings.HasPrefix(r.Code, "UNSCOPED_") && r.OptIn == (r.Code == "UNSCOPED_REQUEST_VARIABLE") {
 			t.Errorf("%s: OptIn = %v", r.Code, r.OptIn)
 		}
+	}
+}
+
+// IMPLICIT_SCOPE knows the names a component gets from its body, the component
+// it extends and a template it includes.
+func TestImplicitScopeKnowsWhatAComponentIsGiven(t *testing.T) {
+	dir := t.TempDir()
+
+	for name, text := range map[string]string{
+		".cflintrc": `{"inheritParent":false,"includes":[{"code":"IMPLICIT_SCOPE"}]}`,
+		"Base.cfc":  `component { property name="dao"; cfg = {}; }`,
+		"extra.cfm": `<cfset helper = 1>`,
+		"Kid.cfc": `<cfcomponent extends="Base"><cfset own = 1><cfinclude template="extra.cfm">
+<cffunction name="f"><cfreturn [ dao, cfg, own, helper, gone ]></cffunction></cfcomponent>`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runner := NewNativeRunner(DefaultRegistry, "", "test")
+	runner.SetResolver(WorkspaceResolver(nil, []string{dir}, []string{dir}))
+
+	run, err := runner.Lint(t.Context(), []string{filepath.Join(dir, "Kid.cfc")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+
+	for i := range run.Issues {
+		for j := range run.Issues[i].Locations {
+			got = append(got, run.Issues[i].Locations[j].Variable)
+		}
+	}
+
+	if want := []string{"gone"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
