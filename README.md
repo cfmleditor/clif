@@ -1563,6 +1563,27 @@ An includes list naming it turns it on too (`"linting": {"includes": [...,"UNRES
 
 It runs in the native and hybrid engines, in `clif lint`, `clif check` and the editor. On the command line the first file it checks builds the index `clif unresolved` builds, under the same `.clif.json`; a run that never reaches the rule builds none. The editor uses the workspace index it already holds and reports nothing until that has been built. From there its findings are lint's: `@CFLintIgnore UNRESOLVED` silences one (see [above](#scanning-a-project-for-unresolved-calls)), and `clif lint --write`, baselines, `--changed-lines` and `clif check` treat them as they treat any rule's.
 
+#### The UNSCOPED rules
+
+`MISSING_VAR` reports a write with no `var`, and `IMPLICIT_SCOPE` a name nothing in the file sets. Four rules of clif's own report the names whose scope the file does show, written without it:
+
+| Rule | Reports | Write |
+|---|---|---|
+| `UNSCOPED_ARGUMENT` | an argument read or set as `title` | `arguments.title` |
+| `UNSCOPED_VARIABLE` | a component's property or shared variable, its own or a parent component's, or a variable a page sets, used as `dao` | `variables.dao` |
+| `UNSCOPED_QUERY_COLUMN` | a column read as `name` inside a `<cfoutput query="rs">` or `<cfloop query="rs">` | `rs.name` |
+| `UNSCOPED_LOCAL` | a `var` variable read as `total` | `local.total` |
+
+They are off unless the lint config names them, as most code leaves some of these scopes out, and `INFO` unless it gives a severity:
+
+```json
+{
+  "linting": { "rules": { "UNSCOPED_ARGUMENT": "warning", "UNSCOPED_VARIABLE": "warning", "UNSCOPED_QUERY_COLUMN": "warning" } }
+}
+```
+
+Each name is reported once in a function, or once in a page. A name that may have either of two scopes is not reported, nor is a use inside a closure, whose `arguments` and `local` are its own. In a loop over a query whose columns clif cannot read (`SELECT *`), a name counts as a column when nothing else in sight sets it.
+
 A known-issues report written by `clif lint --write` (or the editor's
 `clif.exportLint`) records the engine that wrote it. `clif check` compares a
 baseline with findings from that same engine, since native and CFLint word

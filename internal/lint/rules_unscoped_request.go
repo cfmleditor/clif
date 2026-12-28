@@ -1471,6 +1471,7 @@ func blockSegments(fc *FileContext) (segments, []ifChain) {
 // columns of its query when the template's own <cfquery> names them all.
 type queryLoop struct {
 	span    [2]int
+	query   string          // the query as the tag names it
 	columns map[string]bool // nil: not known, so any name may be a column
 }
 
@@ -1522,7 +1523,7 @@ func queryLoops(fc *FileContext) queryLoopSet {
 				*stack = (*stack)[:n-1]
 
 				if top.query != "" && tag.Start > top.openEnd {
-					out = append(out, queryLoop{span: [2]int{top.openEnd, tag.Start}, columns: cols[top.query]})
+					out = append(out, queryLoop{span: [2]int{top.openEnd, tag.Start}, query: top.query, columns: cols[strings.ToLower(top.query)]})
 				}
 			}
 
@@ -1534,7 +1535,7 @@ func queryLoops(fc *FileContext) queryLoopSet {
 		}
 
 		q, _ := tag.Attr("query")
-		q = strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(q), "#")))
+		q = strings.TrimSpace(strings.Trim(strings.TrimSpace(q), "#"))
 		*stack = append(*stack, frame{openEnd: tag.End, query: q})
 	}
 

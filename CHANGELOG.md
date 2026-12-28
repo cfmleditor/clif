@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Lint rules for arguments, variables and query columns used without their scope.** `UNSCOPED_ARGUMENT`, `UNSCOPED_VARIABLE`, `UNSCOPED_QUERY_COLUMN` and `UNSCOPED_LOCAL` report `title` where it is `arguments.title`, `dao` where it is `variables.dao`, `name` where it is `rs.name`, and `total` where it is `local.total`. `IMPLICIT_SCOPE` only reports a name nothing sets. Each is off until `linting.rules` or an includes list names it.
+
 ### Changed
 
 - **`clif lint` and `clif check` lint each file by its own project's settings.** One run went by one `.clif.json`, the one above the first path, so another project's `linting` settings had no effect in a run over both or over a folder above them. Each file now goes by the nearest one above it, as in `clif unresolved` and `clif format`, and so it does in the MCP lint tool. A `.clif.json` further down that sets no `linting` means the defaults for its files, not the settings of one above it. One that does not parse ends the run with exit 2.
