@@ -65,6 +65,7 @@ var routeLifecycleMethods = map[string]bool{
 
 type stringCompContexts struct {
 	comp    componentPathCtx
+	tmpl    templatePathCtx
 	route   routeCompCtx
 	setting settingCompCtx
 }
@@ -84,6 +85,12 @@ func (s *Server) completionStringContexts(
 	var out stringCompContexts
 	if !cc.inHashExpr {
 		out.comp = componentPathContext(content, int(params.Position.Line), cc.char, cc)
+	}
+
+	if out.comp.kind == componentPathNone {
+		if out.tmpl = s.templatePathContext(content, params, cc); out.tmpl.ok {
+			return out
+		}
 	}
 
 	if out.comp.kind == componentPathNone && s.Features.Routes && s.Routes.Enabled() {

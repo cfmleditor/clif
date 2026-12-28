@@ -70,7 +70,7 @@ func (r *Resolver) IncludePath(raw, fromFile string) string {
 		return p
 	}
 
-	p = r.includePathUncached(raw, baseDir)
+	p = r.TemplatePath(raw, baseDir)
 
 	r.mu.Lock()
 	if r.includeCache == nil {
@@ -81,53 +81,6 @@ func (r *Resolver) IncludePath(raw, fromFile string) string {
 	r.mu.Unlock()
 
 	return p
-}
-
-// includePathUncached stats each candidate in turn. It depends only on the
-// path and the including file's directory, and a scan asks it for the same
-// include once per lookup through it, which made it a quarter of the CPU of
-// an unresolved scan; IncludePath memoises it beside resolveCache, and
-// InvalidatePaths drops both.
-func (r *Resolver) includePathUncached(raw, baseDir string) string {
-	rel := filepath.FromSlash(raw)
-
-	candidates := []string{filepath.Join(baseDir, rel)}
-
-	if appDir := r.FindApplicationRoot(baseDir); appDir != "" {
-		candidates = append(candidates, filepath.Join(appDir, rel))
-	}
-
-	trimmed := strings.TrimPrefix(raw, "/")
-	if seg, rest, ok := strings.Cut(trimmed, "/"); ok && seg != "" {
-		for key, dir := range r.EffectiveMappings(baseDir) {
-			if strings.EqualFold(strings.Trim(key, "/"), seg) {
-				candidates = append(candidates, filepath.Join(dir, filepath.FromSlash(rest)))
-			}
-		}
-
-		// A first segment naming the package a box.json above says this is,
-		// as slugRoot reads a dot-path: coldbox-platform includes
-		// "/coldbox/system/exceptions/BugReport-Public.cfm" from its own
-		// system/Bootstrap.cfc, a mapping only an installed copy has.
-		if root, _ := r.slugRoot(seg+".x", baseDir); root != "" {
-			candidates = append(candidates, filepath.Join(root, filepath.FromSlash(rest)))
-		}
-	}
-
-	for _, root := range r.WorkspaceFolders {
-		candidates = append(candidates, filepath.Join(root, filepath.FromSlash(trimmed)))
-	}
-
-	// Last, a first segment naming a workspace folder: see inFolderNamed.
-	candidates = append(candidates, cfpath.InFolderNamed(r.WorkspaceFolders, trimmed)...)
-
-	for _, c := range candidates {
-		if info, err := r.fs().Stat(c); err == nil && !info.IsDir() {
-			return c
-		}
-	}
-
-	return ""
 }
 
 // IncludeTargets is the files raw names from fromFile: IncludePath's one, or

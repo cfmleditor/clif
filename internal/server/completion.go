@@ -336,6 +336,8 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		if strCtx.comp.kind != componentPathOther {
 			items = s.componentPathItems(cfpath.FromURI(string(params.TextDocument.URI)), params.Position, content, strCtx.comp)
 		}
+	case strCtx.tmpl.ok:
+		items = s.templatePathItems(params, content, strCtx.tmpl)
 	case cc.inAttrValue && parser.IsInsideTagHash(content, int(params.Position.Line), char) && !cc.triggeredByDot:
 		// `href="#url(` over several lines.
 		items = s.expressionItems(params, content, char)

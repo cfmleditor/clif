@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- **Completion offers the templates and folders an include can name:** in `<cfinclude template="">`, `<cfmodule template="">` and `include ""`, from the page's own folder, through a mapping or from the site's root.
+- **A template path that starts with `/` is looked for from the site's root.** `/header.cfm` in `admin/page.cfm` opened `admin/header.cfm` when there was one. A mapping of two parts, `/shared/ui`, is followed too, and go to definition, links and the unresolved report now read a path by the same rules.
 - **Completion offers the attributes of a tag written in script, and their values:** in `lock name="l" …`, `cfhttp( url="…", … )` or a component's header. The ones already given are left out.
 - **`clif check`, `lint` and `unresolved` warn when the paths given hold no CFML.** A mistyped folder passed without a word.
 - **`clif refs` and `clif deps` name the files they could not read** and exit 1 once they have answered, as `clif scan` does. Those files were left out silently.
