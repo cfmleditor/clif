@@ -46,8 +46,14 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		return h, nil
 	}
 
-	// A call that is followed to its declaration, before a built-in of its name.
 	docURI := params.TextDocument.URI
+
+	// `new Log()` names a component, not the built-in log().
+	if h, ok := s.componentHover(content, line, char, docURI); ok {
+		return h, nil
+	}
+
+	// A call that is followed to its declaration, before a built-in of its name.
 
 	called := s.calledAt(docURI, content, line, char)
 	if called.def != nil {
@@ -60,8 +66,8 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 	}
 
 	// A variable that holds a function, not one of its name elsewhere.
-	if _, ok := s.calledVariable(content, line, char, docURI); ok {
-		return nil, nil
+	if held, ok := s.calledVariable(content, line, char, docURI); ok {
+		return declarationHover(content, held.Start, ""), nil
 	}
 
 	// Builtin tag
@@ -85,7 +91,12 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 			return userFuncHover(def), nil
 		}
 
-		if !call || !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
+		// `arguments.title`, `variables.log`.
+		if !call {
+			return s.nameHover(content, line, char, word, docURI), nil
+		}
+
+		if !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
 			return nil, nil
 		}
 	}
@@ -95,12 +106,7 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 	// file's own functions are named without a call: `arrayMap( rows, save )`,
 	// `method="save"`.
 	if !call {
-		def := s.index.FunctionInFile(docURI, word)
-		if def == nil || len(s.resolveVariableDef(content, line, char, word, docURI)) > 0 {
-			return nil, nil
-		}
-
-		return userFuncHover(def), nil
+		return s.nameHover(content, line, char, word, docURI), nil
 	}
 
 	// Builtin function

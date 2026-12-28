@@ -119,7 +119,7 @@ func (p *scriptParser) parseBodyScopedVar(scopeTok Token, scope Scope) {
 		return
 	}
 
-	if next := p.sc.PeekSkipComments(); next.Kind != TokEquals {
+	if next := p.sc.PeekSkipComments(); next.Kind != TokEquals || p.comparesNext() {
 		// `for ( local.row in rows )`
 		if next.Kind == TokIdent && identEq(next.Value, "in") {
 			p.declareVar(nameTok, scope)
@@ -638,7 +638,7 @@ func (p *scriptParser) checkMemberSet(identChain []string, line int) {
 		return
 	}
 
-	if first, _ := p.sc.bytesAfterPeek(); first == '=' {
+	if p.comparesNext() {
 		return
 	}
 
@@ -861,4 +861,12 @@ func (p *scriptParser) parseEntityNewRef(varName string, line int) {
 			URI: uriFromString(p.fileURI), Line: conv.Uint32(p.baseLine + line),
 		})
 	}
+}
+
+// comparesNext reports whether the `=` peeked is the first of `==`, which
+// sets nothing.
+func (p *scriptParser) comparesNext() bool {
+	first, _ := p.sc.bytesAfterPeek()
+
+	return first == '='
 }
