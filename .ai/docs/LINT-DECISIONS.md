@@ -193,9 +193,11 @@ missed.
 
 **Matched, and not matched:**
 
-- **`<cfargument>` attributes are not read.** CFLint does not report a
-  `default="#REQUEST.user.username#"`, so clif does not either. Reading them
-  added 23 findings on the reviewed codebase that CI never reports.
+- **An argument's default is read**, as code of its function:
+  `<cfargument default="#REQUEST.user.username#">` and
+  `function f( u = request.user )`. The tag form was once left out only because
+  CFLint does not report it. A script default used to count as the component
+  body's, which hid the scope's uses in every other function.
 - **A `#...#` holding double quotes inside a double-quoted attribute is
   read.** CFLint 1.5.17 misses `CGI` in
   `value="#listFindNoCase("off,on",CGI.HTTPS)#"` but reports it with single
@@ -210,8 +212,8 @@ missed.
   AVOID_USING_CREATEOBJECT: where CFLint misses a real reference because of
   how it scans, clif does not copy the miss.
 
-**Test:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`, whose lines
-are CFLint's for the same file.
+**Tests:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`,
+`TestGlobalVarReadsScriptDefaults`.
 
 ## UNUSED_PRIVATE_METHOD: overrides, mixins, subclasses and names in strings are used
 

@@ -5,11 +5,10 @@ import (
 	"testing"
 )
 
-// TestGlobalVarReportsTheFirstReferenceInATagFunction: CFLint reports a tag
-// function's first global reference, which may be in a tag attribute or a
-// <cfoutput> block. clif read only cfset-style tags and script, so it
-// reported a later line, below the @CFLintIgnore meant for the function, or
-// missed the function. Lines as CFLint 1.5.17 reports them for this file.
+// TestGlobalVarReportsTheFirstReferenceInATagFunction: a tag function's first
+// global reference may be in a tag attribute, an argument's default or a
+// <cfoutput> block. Reading only cfset-style tags and script reported a later
+// line, below the @CFLintIgnore meant for the function, or missed the function.
 func TestGlobalVarReportsTheFirstReferenceInATagFunction(t *testing.T) {
 	src := `<cfcomponent output="false">
 	<cffunction name="a1" returntype="void" output="false">
@@ -33,7 +32,9 @@ func TestGlobalVarReportsTheFirstReferenceInATagFunction(t *testing.T) {
 	</cffunction>
 	<cffunction name="a4" returntype="void" output="false">
 		<cfargument name="u" required="false" type="string" default="#REQUEST.user.username#">
+		<cfargument name="v" default="SESSION.name" hint="from SESSION.name">
 		<cflocation url="a.cfm?#CGI.query_string#" addtoken="false">
+		<cfset REQUEST.user.x = 1>
 	</cffunction>
 </cfcomponent>`
 
@@ -46,7 +47,37 @@ func TestGlobalVarReportsTheFirstReferenceInATagFunction(t *testing.T) {
 		}
 	}
 
-	if want := []int{5, 18, 23}; !slices.Equal(lines, want) {
+	if want := []int{5, 18, 22, 24}; !slices.Equal(lines, want) {
+		t.Errorf("got lines %v, want %v", lines, want)
+	}
+}
+
+// A script parameter's default is its function's code: it is reported once with
+// the function's own uses, and hides no other function's.
+func TestGlobalVarReadsScriptDefaults(t *testing.T) {
+	src := `component {
+	function a( u = request.user ) { return request.x; }
+	function b() { return request.y; }
+	public string function c( string v = "#session.z#", url = 1 ) { return session.w; }
+	function d() { return session.q; }
+	function e() { var f = function( k = url.id ) { return url.k; }; }
+	x = application.y;
+	function g( z = application.z ) { return application.z; }
+	abstract function h( z = form.z );
+}`
+
+	var lines []int
+
+	issues := runNativeRuleIssues(t, "svc.cfc", "GLOBAL_VAR", src)
+	for i := range issues {
+		for j := range issues[i].Locations {
+			lines = append(lines, issues[i].Locations[j].Line)
+		}
+	}
+
+	slices.Sort(lines)
+
+	if want := []int{2, 3, 4, 5, 6, 7, 9}; !slices.Equal(lines, want) {
 		t.Errorf("got lines %v, want %v", lines, want)
 	}
 }
