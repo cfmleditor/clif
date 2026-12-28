@@ -139,7 +139,7 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 	}
 
 	if occs == nil {
-		return nil, false
+		return s.inheritedReferences(docURI, q, scoped, scope, includeDecl)
 	}
 
 	pos := rangePositioner(content, lines)
@@ -154,6 +154,32 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 			URI:   docURI,
 			Range: protocol.Range{Start: pos(o.Start), End: pos(o.End)},
 		})
+	}
+
+	return locs, true
+}
+
+// inheritedReferences is variableReferences for a variable that a component
+// docURI extends declares.
+func (s *Server) inheritedReferences(docURI uri.URI, q *varQuery, scoped bool, scope parser.Scope, includeDecl bool) ([]protocol.Location, bool) {
+	files := s.inheritedUses(docURI, q, scoped, scope)
+	if files == nil {
+		return nil, false
+	}
+
+	var locs []protocol.Location
+
+	decl := s.inheritedVarDef(docURI, q.word, scoped, scope)
+
+	for _, f := range files {
+		pos := rangePositioner(f.content, parser.NewLineTable(f.content))
+
+		for _, use := range f.uses {
+			loc := protocol.Location{URI: f.uri, Range: protocol.Range{Start: pos(use.Start), End: pos(use.End)}}
+			if includeDecl || decl == nil || loc != *decl {
+				locs = append(locs, loc)
+			}
+		}
 	}
 
 	return locs, true
@@ -261,7 +287,8 @@ func (q *varQuery) occurrences(scoped bool, scope parser.Scope) ([]parser.VarOcc
 		shadowSpans = functionsShadowingVar(q.vars, q.spans, q.lines, q.word)
 	}
 
-	occs := q.underCursor(parser.FindVariableOccurrences(q.content, q.word, decl.Scope, funcSpan, q.spans, shadowSpans, decl.Scope == parser.ScopeArguments && !q.function))
+	occs := parser.FindVariableOccurrences(q.content, q.word, decl.Scope, funcSpan, q.spans, shadowSpans, decl.Scope == parser.ScopeArguments && !q.function)
+	occs = q.underCursor(withPropertyUse(q.vars, q.word, decl.Scope, q.content, occs))
 
 	return occs, declarationOccIndex(occs, decl, q.lines)
 }

@@ -78,6 +78,19 @@ func (s *Server) resolveVariableDef(content string, line, char int, word string,
 	vars := s.documentVars(docURI, content)
 
 	if loc := matchVarInFile(vars, word, line, scoped, scope, docURI, content); loc != nil {
+		// `save( title=1 )` names an argument of save's.
+		if !scoped && namesArgument(content, line, char) && !s.isVariableUse(content, line, char, word, docURI) {
+			return nil
+		}
+
+		return []protocol.Location{*loc}
+	}
+
+	if !scoped && namesArgument(content, line, char) {
+		return nil
+	}
+
+	if loc := s.inheritedVarDef(docURI, word, scoped, scope); loc != nil {
 		return []protocol.Location{*loc}
 	}
 
@@ -471,10 +484,10 @@ func (s *Server) documentVars(docURI uri.URI, content string) []parser.VarDef {
 	s.mu.RUnlock()
 
 	if pr != nil {
-		return pr.AllVars()
+		return withProperties(pr, content)
 	}
 
-	return parser.ParseVars(content)
+	return withProperties(parser.ParseWithOptions("", content, &parser.ParseOptions{Shallow: true, KeepVars: true}), content)
 }
 
 // isCallAt reports whether the word at the cursor is immediately followed by an
@@ -497,4 +510,35 @@ func isCallAt(content string, line, char int) bool {
 	}
 
 	return end < len(text) && text[end] == '('
+}
+
+// namesArgument reports whether the word at line and char is given a value,
+// `title=1`, as an assignment and a call's named argument both are written.
+func namesArgument(content string, line, char int) bool {
+	text := parser.LineTextAt(content, line)
+
+	end := min(char, len(text))
+	for end < len(text) && parser.IsWordChar(text[end]) {
+		end++
+	}
+
+	rest := strings.TrimLeft(text[end:], " \t")
+
+	return strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "==")
+}
+
+// isVariableUse reports whether the word at line and char is a use of a
+// variable the document declares, as references counts them.
+func (s *Server) isVariableUse(content string, line, char int, word string, docURI uri.URI) bool {
+	q, ok := s.newVarQuery(word, content, docURI, parser.NewLineTable(content), line, char)
+	if !ok {
+		return false
+	}
+
+	occs, _ := q.occurrences(false, 0)
+	if occs == nil {
+		occs, _ = q.occurrences(true, parser.ScopeArguments)
+	}
+
+	return occs != nil
 }

@@ -545,7 +545,9 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	case "VARIABLES":
 		own := s.compCache.GetFunc(docURI, "__variables__")
 
-		return appendNewItems(slices.Clone(own), s.memberItemsOf(s.basesOf(docURI), memberItems{private: true, noThis: true}))
+		items := appendNewItems(slices.Clone(own), s.inheritedVariableItems(docURI))
+
+		return appendNewItems(items, s.memberItemsOf(s.basesOf(docURI), memberItems{private: true, noThis: true}))
 	case "THIS":
 		own := s.compCache.GetFunc(docURI, "__this__")
 

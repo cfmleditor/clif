@@ -231,6 +231,7 @@ type Server struct {
 	docLocks         map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
 	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
 	lastCalled       calledParse                     // the last parse for a call's target (calledFunc)
+	baseParses       map[string]*baseFile            // the components open ones extend, by path; see baseFiles
 	lastResolveKey   string                          // dedup key for hover/definition (uri:line:char)
 	lastResolveDef   *parser.FunctionDef             // cached result
 }
@@ -295,6 +296,7 @@ func (s *Server) Close() {
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
 	s.lastCalled = calledParse{}
+	s.baseParses = nil
 	s.mu.Unlock()
 
 	// The index outlives this session when others share it, and the edits this
