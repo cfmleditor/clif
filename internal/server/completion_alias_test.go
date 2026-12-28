@@ -15,7 +15,7 @@ import (
 // in the process, so a write there outlives the request and reaches every other
 // client.
 //
-// This failed before applySnippetPolicy stopped editing in place: with
+// This failed before the snippet policy stopped editing in place: with
 // functionSnippets off, one request blanked the insert text of the shared list
 // permanently. It passed unnoticed because the edit is idempotent and the
 // setting is process-wide — which is exactly why it needs a test rather than a

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/resolve"
@@ -14,42 +15,98 @@ import (
 	"go.lsp.dev/uri"
 )
 
-// applySnippetPolicy blanks the snippet insert text of the item kinds the
-// config turned off, copying only if it has something to change.
-//
-// It used to write over items in place at the end of the handler, and items is
-// frequently a slice the server handed over rather than copied: the
-// process-wide builtin function list behind a sync.Once, or a document's
-// completion cache entry. So with functionSnippets or tagSnippets off, serving
-// one request permanently rewrote the shared list for every session in the
-// process. That was invisible because the edit is idempotent and the settings
-// are process-wide, and it is the reason the handler could not hand out the
-// cached slice without copying it first.
-//
-// Both flags default on, so the common path returns the input untouched and
-// costs nothing.
-func (s *Server) applySnippetPolicy(items []protocol.CompletionItem) []protocol.CompletionItem {
-	if s.TagSnippets && s.FunctionSnippets {
+// snippetPolicy is which completions keep their snippet, `save( ${1:user} )`,
+// and which insert their name alone.
+type snippetPolicy struct {
+	tags, functions bool
+	// plain is a client that takes no snippets at all.
+	plain bool
+	// hoisted is a list whose items are snippets unless they say otherwise.
+	hoisted bool
+}
+
+// beforeWritten turns off the snippet of what the text after the cursor has
+// already: a function's before its `(`, where accepting `getUser` gave
+// `getUser()( id )`, and a tag's before its attributes or its `>`, where
+// `<cfset` gave `<cfset> x = 1>`.
+func (p *snippetPolicy) beforeWritten(content string, line, char int, tag bool) {
+	if isCallAt(content, line, char) {
+		p.functions = false
+	}
+
+	if !tag {
+		return
+	}
+
+	at := cursorOffset(content, line, char)
+	for at < len(content) && lex.IsWord(content[at]) {
+		at++
+	}
+
+	rest := content[at:]
+	written, _, _ := strings.Cut(rest, "\n")
+
+	if i := strings.IndexAny(written, "<>"); i >= 0 && written[i] == '>' {
+		p.tags = false
+
+		return
+	}
+
+	// `<cfset rows = {`, `<cfset save(` or an attribute, which may be on the line after.
+	name := lex.SkipSpace(rest, 0)
+
+	end := name
+	for end < len(rest) && (lex.IsWord(rest[end]) || rest[end] == '.') {
+		end++
+	}
+
+	if next := lex.SkipSpace(rest, end); end > name && next < len(rest) && (rest[next] == '=' || rest[next] == '(') {
+		p.tags = false
+	}
+}
+
+// apply blanks the snippets p turns off, copying only if it has something to
+// change: items is frequently a slice the server handed over rather than
+// copied, the process-wide list of built-ins or a document's cache entry, and
+// writing over it rewrote it for every session of the process.
+func (p *snippetPolicy) apply(items []protocol.CompletionItem) []protocol.CompletionItem {
+	if p.tags && p.functions && !p.plain {
 		return items
 	}
 
 	var out []protocol.CompletionItem
 
 	for i := range items {
-		if items[i].InsertTextFormat != protocol.InsertTextFormatSnippet {
+		it := &items[i]
+		if it.InsertTextFormat != protocol.InsertTextFormatSnippet && (!p.hoisted || it.InsertTextFormat != 0) {
 			continue
 		}
 
-		isTag := items[i].Kind == protocol.CompletionItemKindKeyword
-		isFunc := items[i].Kind == protocol.CompletionItemKindFunction || items[i].Kind == protocol.CompletionItemKindMethod
+		isTag := it.Kind == protocol.CompletionItemKindKeyword
+		isFunc := it.Kind == protocol.CompletionItemKindFunction || it.Kind == protocol.CompletionItemKindMethod
 
-		if (isTag && !s.TagSnippets) || (isFunc && !s.FunctionSnippets) {
-			if out == nil {
-				out = append(make([]protocol.CompletionItem, 0, len(items)), items...)
-			}
+		nameOnly := isTag && !p.tags || isFunc && !p.functions
+		if !nameOnly && !p.plain {
+			continue
+		}
 
+		if out == nil {
+			out = slices.Clone(items)
+		}
+
+		out[i].InsertTextFormat = protocol.InsertTextFormatPlainText
+
+		edit, hasEdit := it.TextEdit.(*protocol.TextEdit)
+
+		switch {
+		case hasEdit:
+			out[i].TextEdit = &protocol.TextEdit{Range: edit.Range, NewText: plainSnippet(edit.NewText)}
+		case isTag || isFunc:
 			out[i].InsertText = protocol.Optional[string]{}
-			out[i].InsertTextFormat = protocol.InsertTextFormatPlainText
+		default:
+			if text, ok := it.InsertText.Get(); ok {
+				out[i].InsertText = optStr(plainSnippet(text))
+			}
 		}
 	}
 
@@ -59,6 +116,47 @@ func (s *Server) applySnippetPolicy(items []protocol.CompletionItem) []protocol.
 
 	return out
 }
+
+// plainSnippet is a snippet as the text it starts as: its stops gone, its
+// placeholders what they show, its escapes undone.
+func plainSnippet(snippet string) string {
+	var b strings.Builder
+
+	depth := 0
+
+	for i := 0; i < len(snippet); i++ {
+		c := snippet[i]
+
+		switch {
+		case c == '\\' && i+1 < len(snippet) && strings.IndexByte(`\$}`, snippet[i+1]) >= 0:
+			i++
+			b.WriteByte(snippet[i])
+		case c == '$' && i+1 < len(snippet) && isDigit(snippet[i+1]):
+			for i+1 < len(snippet) && isDigit(snippet[i+1]) {
+				i++
+			}
+		case c == '$' && i+2 < len(snippet) && snippet[i+1] == '{' && isDigit(snippet[i+2]):
+			i += 2
+			for i+1 < len(snippet) && isDigit(snippet[i+1]) {
+				i++
+			}
+
+			if i+1 < len(snippet) && snippet[i+1] == ':' {
+				i++
+			}
+
+			depth++
+		case c == '}' && depth > 0:
+			depth--
+		default:
+			b.WriteByte(c)
+		}
+	}
+
+	return b.String()
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // inheritedCached is a document's inherited functions and what they were read
 // from. The index is not all of it: a file that changes on disk is indexed

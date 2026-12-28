@@ -436,6 +436,41 @@ func holdsOnlyAnExpression(tag string) bool {
 	return hasCFTagPrefix(tag, "<cfif") || hasCFTagPrefix(tag, "<cfelseif") || hasCFTagPrefix(tag, "<cfreturn")
 }
 
+// loopCondition records the calls of `<cfloop condition="it.hasNext()">`,
+// whose value is an expression with or without hashes, and is the tag with that
+// value blanked, for its other attributes to be read. Any other tag is
+// answered as it is.
+func (p *tagParser) loopCondition(ch byte, tag string, idx, line int) string {
+	if ch != 'l' || !p.extractCalls || !hasCFTagPrefix(tag, "<cfloop") {
+		return tag
+	}
+
+	from, to := loopConditionValue(tag)
+	if from < 0 || strings.IndexByte(tag[from:to], '(') < 0 {
+		return tag
+	}
+
+	p.scanTagExpression(tag[from:to], line+strings.Count(tag[:from], "\n"), idx+from)
+
+	return tag[:from] + strings.Repeat(" ", to-from) + tag[to:]
+}
+
+// loopConditionValue is where a <cfloop>'s condition is in its tag, or -1.
+func loopConditionValue(tag string) (from, to int) {
+	sc := newAttrScanner(tag, cfAttrs)
+
+	for {
+		a, ok := sc.next()
+		if !ok {
+			return -1, -1
+		}
+
+		if a.valStart >= 0 && a.valEnd > a.valStart && strings.EqualFold(tag[a.nameStart:a.nameEnd], "condition") {
+			return a.valStart, a.valEnd
+		}
+	}
+}
+
 // bodyLine is the line a tag's body starts on: the tag's own line plus the
 // newlines before the body, which tagBody trims. A condition written under
 // `<cfif` is on the next line, and its calls were reported on the tag's.

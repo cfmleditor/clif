@@ -140,3 +140,26 @@ func TestRenameRefusesAnInjectedSetter(t *testing.T) {
 		t.Errorf("setTitle: %v", err)
 	}
 }
+
+// A call in a loop's condition is renamed with the others, hashes or none.
+func TestRenameReachesALoopsCondition(t *testing.T) {
+	got, err := renameAtMark(t, [][2]string{
+		{"It.cfc", "component {\n\tfunction has|Next() {}\n}"},
+		{"a.cfm", "<cfset it = new It()>\n<cfloop condition=\"it.hasNext() and #it.hasNext()#\"></cfloop>"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "<cfset it = new It()>\n<cfloop condition=\"it.bar() and #it.bar()#\"></cfloop>"; got["a.cfm"] != want {
+		t.Errorf("got %q", got["a.cfm"])
+	}
+}
+
+func TestReferencesReachALoopsCondition(t *testing.T) {
+	src := "<cfset n = 0>\n<cfloop condition=\"n lt 3 and #n# gt 0\"><cfset n = n + 1></cfloop>"
+
+	if got := len(parser.FindVariableOccurrences(src, "n", parser.ScopeVariables, nil, nil, nil, false)); got != 5 {
+		t.Errorf("%d uses of n, want 5", got)
+	}
+}

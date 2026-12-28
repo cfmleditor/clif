@@ -455,7 +455,7 @@ func (p *tagParser) handleCFTag(idx int) int {
 	// is only an expression is parsed whole by its handler, spans in its strings
 	// included, so scanning the spans too recorded each call twice.
 	if !holdsOnlyAnExpression(tag) {
-		p.scanInterpolatedText(tag, idx)
+		p.scanInterpolatedText(p.loopCondition(ch, tag, idx, line), idx)
 	}
 
 	p.dispatchCFTag(ch, tag, idx, tagEnd, line)

@@ -446,7 +446,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   `sync.Once` shared by every session in the process) or a document's cache
   entry. **Nothing downstream may write to `items`, and nothing may append to it
   after that point** — an append would write past the length into an array a
-  concurrent request is appending to as well. `applySnippetPolicy` therefore
+  concurrent request is appending to as well. `snippetPolicy.apply` therefore
   copies before editing; it used to edit in place, which permanently rewrote the
   shared list for every session the first time a config turned snippets off.
   `TestCompletionDoesNotWriteToTheSharedBuiltinList` pins this, and fails if the

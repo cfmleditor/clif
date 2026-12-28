@@ -264,7 +264,14 @@ func (s *Server) handleCompletion(_ context.Context, rawParams []byte) (any, err
 		cflog.Int("items", len(items)),
 	)
 
-	items = s.applySnippetPolicy(items)
+	hoisted := useSnippetDefault && s.hoistCompletionSnippets()
+	policy := snippetPolicy{tags: s.TagSnippets, functions: s.FunctionSnippets, plain: s.plainCompletions, hoisted: hoisted}
+
+	if hasDoc {
+		policy.beforeWritten(content, int(params.Position.Line), cc.char, cc.typingTag || cc.triggeredByTag)
+	}
+
+	items = policy.apply(items)
 
 	if items == nil {
 		items = []protocol.CompletionItem{}
@@ -274,7 +281,7 @@ func (s *Server) handleCompletion(_ context.Context, rawParams []byte) (any, err
 		IsIncomplete: false,
 		Items:        items,
 	}
-	if useSnippetDefault && s.hoistCompletionSnippets() {
+	if hoisted {
 		list.Items = guardNonSnippetItems(list.Items)
 		list.ItemDefaults = &protocol.CompletionItemDefaults{
 			InsertTextFormat: protocol.InsertTextFormatSnippet,

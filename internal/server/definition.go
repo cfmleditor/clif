@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -162,7 +163,7 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 	// No qualifier — prefer current file's definition
 	defer dt.mark("unqualified")
 
-	return s.unqualifiedDefinition(word, docURI), nil
+	return s.unqualifiedDefinition(word, docURI, isCallAt(content, line, char)), nil
 }
 
 // routeStage answers go-to-definition on a route (see definitionAnswer): the
@@ -340,7 +341,7 @@ func (s *Server) qualifiedDefinition(qualifier, word string, docURI uri.URI, lin
 // unqualifiedDefinition answers go-to-definition on a bare name: this file's
 // declaration, then the extends chain, then every declaration of the name
 // when global resolution is on.
-func (s *Server) unqualifiedDefinition(word string, docURI uri.URI) any {
+func (s *Server) unqualifiedDefinition(word string, docURI uri.URI, called bool) any {
 	defs := s.index.LookupProject(word)
 
 	for _, d := range defs {
@@ -355,6 +356,11 @@ func (s *Server) unqualifiedDefinition(word string, docURI uri.URI) any {
 	}
 
 	if len(defs) == 0 {
+		return nil
+	}
+
+	// `now()` is CFML's own, whatever component elsewhere has a method now.
+	if _, builtin := docs.LookupFunction(word); builtin && called {
 		return nil
 	}
 
