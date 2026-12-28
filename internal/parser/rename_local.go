@@ -200,8 +200,19 @@ func PlanLocalRename(content string, spans []FunctionSpan, at int) (*LocalRename
 
 		if err == nil && (sc.body != ownerSpan.Body || sc.bodyEnd != ownerSpan.BodyEnd) {
 			// A closure's variable is renamed among the names of the whole
-			// function around it, whose own variables it reads.
-			for name, why := range mentionedNames(content, spans, &ownerSpan) {
+			// function around it, whose own variables it reads. What another
+			// closure of the function means by a name is its own affair: neither
+			// sees the other's variables.
+			others := closuresIn(content, ownerSpan.Body, ownerSpan.BodyEnd)
+			skip := make([][2]int, 0, len(others))
+
+			for _, o := range others {
+				if at < o.paramsAt || at > o.bodyEnd {
+					skip = append(skip, [2]int{o.paramsAt, o.bodyEnd})
+				}
+			}
+
+			for name, why := range mentionedNames(content, spans, &ownerSpan, skip...) {
 				takeName(plan.Taken, name, why)
 			}
 		}

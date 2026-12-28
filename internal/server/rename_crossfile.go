@@ -26,22 +26,85 @@ const (
 )
 
 type crossFileRenameTarget struct {
-	kind     crossFileTargetKind
-	name     string
-	declRng  protocol.Range
+	kind    crossFileTargetKind
+	name    string
+	declRng protocol.Range
+	uri     uri.URI
+	// called is where the function is called, when the cursor is on a call
+	// rather than on the declaration.
+	called   *protocol.Range
 	pr       *parser.ParseResult
 	content  string
 	filePath string
 }
 
+// crossFileTargetAt is the method or property of a component that the cursor is
+// on: its declaration, or for a method a call that reaches it. The caller holds
+// the document's lock.
 func (s *Server) crossFileTargetAt(docURI uri.URI, pos protocol.Position) (*crossFileRenameTarget, bool) {
-	file := cfpath.FromURI(string(docURI))
+	content, ok := s.getDocument(docURI)
+	if !ok {
+		return nil, false
+	}
+
+	if t, ok := s.declaredTargetAt(docURI, content, pos); ok {
+		return t, true
+	}
+
+	return s.calledTargetAt(docURI, content, pos)
+}
+
+// calledTargetAt is the method the call under the cursor reaches, as
+// go-to-definition follows it.
+func (s *Server) calledTargetAt(docURI uri.URI, content string, pos protocol.Position) (*crossFileRenameTarget, bool) {
+	line := int(pos.Line)
+	char := byteCol(content, line, pos.Character)
+
+	def := s.calledFuncAt(docURI, content, line, char)
+	if def == nil || !def.URI.IsFile() {
+		return nil, false
+	}
+
+	file := cfpath.FromURI(string(def.URI))
 	if !strings.EqualFold(filepath.Ext(file), ".cfc") {
 		return nil, false
 	}
 
-	content, ok := s.getDocument(docURI)
-	if !ok {
+	at := wordStart(content, line, char)
+
+	end := at + len(def.Name)
+	if end > len(content) || !strings.EqualFold(content[at:end], def.Name) {
+		return nil, false
+	}
+
+	// Declared where the text now has it, not where the index last saw it.
+	for _, fn := range s.funcsForFile(def.URI, file) {
+		if fn.Generated || !fn.HasNameRange() || !strings.EqualFold(fn.Name, def.Name) {
+			continue
+		}
+
+		position := rangePositioner(content, parser.NewLineTable(content))
+
+		return &crossFileRenameTarget{
+			kind: crossFileMethod,
+			name: fn.Name,
+			declRng: protocol.Range{
+				Start: protocol.Position{Line: fn.NameLine, Character: fn.NameCol},
+				End:   protocol.Position{Line: fn.NameLine, Character: fn.NameEndCol},
+			},
+			uri:      def.URI,
+			called:   &protocol.Range{Start: position(at), End: position(end)},
+			filePath: file,
+		}, true
+	}
+
+	return nil, false
+}
+
+// declaredTargetAt is the method or property declared under the cursor.
+func (s *Server) declaredTargetAt(docURI uri.URI, content string, pos protocol.Position) (*crossFileRenameTarget, bool) {
+	file := cfpath.FromURI(string(docURI))
+	if !strings.EqualFold(filepath.Ext(file), ".cfc") {
 		return nil, false
 	}
 
@@ -65,6 +128,7 @@ func (s *Server) crossFileTargetAt(docURI uri.URI, pos protocol.Position) (*cros
 					Start: protocol.Position{Line: fn.NameLine, Character: fn.NameCol},
 					End:   protocol.Position{Line: fn.NameLine, Character: fn.NameEndCol},
 				},
+				uri:      docURI,
 				pr:       pr,
 				content:  content,
 				filePath: file,
@@ -157,6 +221,10 @@ func (s *Server) prepareCrossFileRename(docURI uri.URI, pos protocol.Position) (
 		return protocol.PrepareRenamePlaceholder{}, false
 	}
 
+	if t.called != nil {
+		return protocol.PrepareRenamePlaceholder{Range: *t.called, Placeholder: t.name}, true
+	}
+
 	return protocol.PrepareRenamePlaceholder{
 		Range:       t.declRng,
 		Placeholder: t.name,
@@ -175,7 +243,7 @@ func (s *Server) performCrossFileRename(docURI uri.URI, pos protocol.Position, n
 
 	switch t.kind {
 	case crossFileMethod:
-		return s.renameComponentMethod(docURI, t, newName)
+		return s.renameComponentMethod(t, newName)
 	case crossFileProperty:
 		return s.renameComponentProperty(docURI, t, newName)
 	default:
@@ -217,7 +285,7 @@ func engineCalls(path, name string) bool {
 	return false
 }
 
-func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget, newName string) (*protocol.WorkspaceEdit, error) {
+func (s *Server) renameComponentMethod(t *crossFileRenameTarget, newName string) (*protocol.WorkspaceEdit, error) {
 	if engineCalls(t.filePath, t.name) {
 		return nil, fmt.Errorf("cannot rename '%s': the CFML engine calls it by that name", t.name)
 	}
@@ -225,12 +293,24 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 	res := s.getResolver()
 	familyFiles := s.methodHierarchyFiles(t.filePath, t.name)
 
+	// A bean factory injects the bean `mailer` by calling setMailer, which no
+	// source shows.
+	if len(t.name) > len("set") && lex.HasPrefixFold(t.name, "set") {
+		bean := t.name[len("set"):]
+
+		for _, path := range familyFiles {
+			if lookup := res.SetterLookup(path); lookup != nil && lookup(bean) != "" {
+				return nil, fmt.Errorf("cannot rename '%s': the bean factory calls it by that name to inject '%s'", t.name, bean)
+			}
+		}
+	}
+
 	if err := s.renameFamilyBlocker(familyFiles, t); err != nil {
 		return nil, err
 	}
 
 	editsByURI := map[uri.URI][]protocol.TextEdit{
-		docURI: {{Range: t.declRng, NewText: newName}},
+		t.uri: {{Range: t.declRng, NewText: newName}},
 	}
 
 	// Rename every declaration of t.name across the entire extends/implements
@@ -591,17 +671,18 @@ func (s *Server) funcsForFile(fileURI uri.URI, path string) []*parser.FunctionDe
 // must not edit: a bundled framework stub (a virtual file standing in for
 // code the project does not own, whose methods the framework itself calls), or
 // a file outside the workspace, whose callers the search of the workspace
-// cannot see. The source file is the user's own request and is not asked.
+// cannot see. The source file is the user's own request and is not asked,
+// unless the request was made on a call: the user may not know where it leads.
 func (s *Server) renameFamilyBlocker(family []string, t *crossFileRenameTarget) error {
 	roots := confine.Roots(s.searchRoots()...)
 
 	for _, path := range family {
-		if cfpath.SamePath(path, t.filePath) {
+		if t.called == nil && cfpath.SamePath(path, t.filePath) {
 			continue
 		}
 
 		if frameworkapi.IsStub(path) {
-			return fmt.Errorf("cannot rename '%s': it overrides or implements a method of framework code (%s)", t.name, filepath.Base(path))
+			return fmt.Errorf("cannot rename '%s': it is, overrides or implements a method of framework code (%s)", t.name, filepath.Base(path))
 		}
 
 		if len(roots) == 0 {
@@ -609,7 +690,7 @@ func (s *Server) renameFamilyBlocker(family []string, t *crossFileRenameTarget) 
 		}
 
 		if _, err := confine.Check(path, roots); err != nil {
-			return fmt.Errorf("cannot rename '%s': it is also declared in %s, outside the workspace, whose callers cannot all be updated", t.name, filepath.Base(path))
+			return fmt.Errorf("cannot rename '%s': it is declared in %s, outside the workspace, whose callers cannot all be updated", t.name, filepath.Base(path))
 		}
 	}
 

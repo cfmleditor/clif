@@ -96,7 +96,7 @@ func TestAddVarNeedsTheVariableItself(t *testing.T) {
 	s := newTestServer()
 	docURI := uri.File("/x.cfc")
 
-	for line, want := range map[string]int{"\tfoo = 1;": 2, "\tFOO = 1;": 2, "\ta = 1; foo = 2;": 0, "\tname = \"foo\",": 0, "\tfoobar = 1;": 0} {
+	for line, want := range map[string]int{"\tfoo = 1;": 3, "\tFOO = 1;": 3, "\ta = 1; foo = 2;": 0, "\tname = \"foo\",": 0, "\tfoobar = 1;": 0} {
 		d := protocol.Diagnostic{Code: protocol.String("MISSING_VAR"), Message: protocol.String("Variable foo is not declared with a var statement.")}
 		if got := s.fixMissingVar(docURI, &lineLookup{content: line}, &d); len(got) != want {
 			t.Errorf("%q: %d fixes, want %d", line, len(got), want)
@@ -125,6 +125,40 @@ func TestSuppressingKeepsLineEndings(t *testing.T) {
 		after := applyTextEdits(t, src, fixes[0].Edit.Changes[docURI])
 		if crlf := strings.Contains(src, "\r"); strings.Contains(after, "\r") != crlf || crlf && strings.Count(after, "\n") != strings.Count(after, "\r\n") {
 			t.Errorf("%q became %q", src, after)
+		}
+	}
+}
+
+// A framework reads what configure() assigns from the variables scope, which
+// the preferred fix must not take it out of.
+func TestMissingVarInConfigureStaysInVariables(t *testing.T) {
+	s := newTestServer()
+	docURI := uri.File("/Config.cfc")
+	openDoc(t, s, docURI, "component {\n\tfunction configure() {\n\t\tcoldbox = {};\n\t}\n\tfunction other() {\n\t\tcoldbox = {};\n\t}\n}")
+
+	for line, want := range map[uint32]string{2: "variables.", 5: "var "} {
+		d := protocol.Diagnostic{
+			Code: protocol.String("MISSING_VAR"), Message: protocol.String("Variable coldbox is not declared with a var statement."),
+			Range: protocol.Range{Start: protocol.Position{Line: line, Character: 2}, End: protocol.Position{Line: line, Character: 2}},
+		}
+
+		text, _ := s.getDocument(docURI)
+		preferred := 0
+
+		for _, a := range s.quickFixActions(docURI, text, []protocol.Diagnostic{d}) {
+			if a.IsPreferred == nil || !*a.IsPreferred {
+				continue
+			}
+
+			preferred++
+
+			if got := a.Edit.Changes[docURI][0].NewText; got != want {
+				t.Errorf("line %d: the preferred fix writes %q, want %q", line, got, want)
+			}
+		}
+
+		if preferred != 1 {
+			t.Errorf("line %d: %d preferred fixes, want 1", line, preferred)
 		}
 	}
 }
