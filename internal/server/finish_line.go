@@ -21,19 +21,19 @@ import (
 //
 // It parses the file, so it asks only where that can answer more than the text
 // as it is did.
-func (d *docCalls) receiverWhenFinished(dot int) []string {
+func (d *docCalls) receiverWhenFinished(dot int) resolve.Receiver {
 	line := d.lines.LineOf(dot)
 
 	start, ok := d.lines.Start(line)
 	if !ok || dot < start {
-		return nil
+		return resolve.Receiver{}
 	}
 
 	before := strings.TrimRight(d.content[start:dot], " \t")
 	closers := closersOf(before, d.inScript(line, dot-start))
 
 	if closers == "" && !strings.HasSuffix(before, "]") && !strings.HasSuffix(before, ")") {
-		return nil
+		return resolve.Receiver{}
 	}
 
 	at := dot + 1
@@ -44,20 +44,20 @@ func (d *docCalls) receiverWhenFinished(dot int) []string {
 	}
 
 	after := d.content[rest:]
-	call := "clifCompletionProbe"
+	call := resolve.AnyMethod
 
 	if !strings.HasPrefix(strings.TrimLeft(after, " \t"), "(") {
 		call += "()"
 	}
 
 	// The brackets left open may be closed on a later line.
-	if files := d.receiverIn(d.content[:at]+call+after, line, at); len(files) > 0 || closers == "" {
-		return files
+	if found := d.receiverIn(d.content[:at]+call+after, line, at); found.Known() || closers == "" {
+		return found
 	}
 
 	text, _, _ := strings.Cut(after, "\n")
 	if strings.TrimSpace(text) != "" {
-		return nil
+		return resolve.Receiver{}
 	}
 
 	return d.receiverIn(d.content[:at]+call+closers+after, line, at)
@@ -70,10 +70,10 @@ func (d *docCalls) inScript(line, char int) bool {
 }
 
 // receiverIn is what the call written at byte at of content is made on.
-func (d *docCalls) receiverIn(content string, line, at int) []string {
+func (d *docCalls) receiverIn(content string, line, at int) resolve.Receiver {
 	call, pr := d.callIn(content, line, at)
 	if call == nil {
-		return nil
+		return resolve.Receiver{}
 	}
 
 	return d.s.getResolver().ReceiverOf(call, pr, filepath.Dir(d.file))
@@ -92,15 +92,15 @@ func (d *docCalls) callIn(content string, line, at int) (*parser.CallSite, *pars
 	return newScopeCalls(pr, calls).calls[at], pr
 }
 
-// calledAround is the function of the call around the cursor on line, which
+// calledAround is what the call around the cursor on line, which
 // may not be closed yet: `svc.save( ` hides what follows it, and with it what
 // svc holds, from the parse, so it is read with the call closed there.
 //
 // The caller holds the document's lock.
-func (s *Server) calledAround(docURI uri.URI, content string, call *parser.SignatureCall, line int) *parser.FunctionDef {
+func (s *Server) calledAround(docURI uri.URI, content string, call *parser.SignatureCall, line int) callee {
 	d, at := s.callsOf(docURI, content), call.NameStart
-	if def := d.funcAt(at); def != nil {
-		return def
+	if reached := d.calleeAt(at, true); reached.known() {
+		return reached
 	}
 
 	end := len(content)
@@ -112,7 +112,7 @@ func (s *Server) calledAround(docURI uri.URI, content string, call *parser.Signa
 
 	start, ok := d.lines.Start(nameLine)
 	if !ok || d.file == "" || at < start || end < at+len(call.Name) || closersOf(content[at:end], true) == "" {
-		return nil
+		return callee{}
 	}
 
 	written := content[:at+len(call.Name)] + "()"
@@ -124,12 +124,12 @@ func (s *Server) calledAround(docURI uri.URI, content string, call *parser.Signa
 			continue
 		}
 
-		if def := s.targetFunc(found, pr, filepath.Dir(d.file)); def != nil {
-			return def
+		if reached := s.calleeOf(found, pr, filepath.Dir(d.file), true); reached.known() {
+			return reached
 		}
 	}
 
-	return nil
+	return callee{}
 }
 
 // closersOf is what closes the brackets, strings, `#` and tags that line, of

@@ -73,11 +73,26 @@ type CallTarget struct {
 	Line      uint32
 }
 
-// ReceiverOf is the files of the components a call's method is looked for on,
-// whatever the method: what the receiver of a call still being written holds,
-// by the resolution the call will get. More than one when it holds either of
-// several, none when that is not known or is no component.
-func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, baseDir string) []string {
+// AnyMethod is the name of the call ReceiverOf is asked about where no method
+// is written yet. Nothing declares it; an argument's declared type, which
+// otherwise answers only for the methods it has, answers for it.
+const AnyMethod = "clifCompletionProbe"
+
+// Receiver is what a call's method is looked for on: components, by their
+// files, more than one when it is either of several, or a built-in value
+// (`$builtin.native.array`). Neither when that is not known.
+type Receiver struct {
+	Files []string
+	Value string
+}
+
+// Known reports whether anything is known of the receiver.
+func (r Receiver) Known() bool { return len(r.Files) > 0 || r.Value != "" }
+
+// ReceiverOf is what a call's method is looked for on, whatever the method:
+// what the receiver of a call still being written holds, by the resolution the
+// call will get.
+func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, baseDir string) Receiver {
 	tr := &callTrace{}
 	r = r.forCaller(baseDir)
 	r.canResolveCall(call, pr, baseDir, tr)
@@ -87,8 +102,12 @@ func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, bas
 		comps = tr.target.Component
 	}
 
+	if strings.HasPrefix(comps, "$builtin.") && !strings.Contains(comps, "|") {
+		return Receiver{Value: comps}
+	}
+
 	if strings.HasPrefix(comps, "$") && !strings.HasPrefix(comps, parser.MockPrefix) {
-		return nil
+		return Receiver{}
 	}
 
 	var files []string
@@ -114,7 +133,7 @@ func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, bas
 		}
 	}
 
-	return files
+	return Receiver{Files: files}
 }
 
 // ResolveCallTarget runs exactly the resolution CanResolveCall runs and also

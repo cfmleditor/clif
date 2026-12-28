@@ -116,12 +116,17 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 		return locs[0], nil
 	}
 
-	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
+	if called := s.calledAt(docURI, content, line, char); called.known() {
 		outcome = "call"
 
 		dt.mark("call")
 
-		return funcDefLocation(def), nil
+		// An array's append is declared nowhere, whatever component has one.
+		if called.def == nil {
+			return nil, nil
+		}
+
+		return funcDefLocation(called.def), nil
 	}
 
 	if occ, ok := s.calledVariable(content, line, char, docURI); ok {

@@ -50,8 +50,18 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 		}
 	}
 
-	if def := s.calledAround(docURI, content, &call, line); def != nil {
-		return userSignatureHelp(def, &call), nil
+	called := s.calledAround(docURI, content, &call, line)
+	if called.def != nil {
+		return userSignatureHelp(called.def, &call), nil
+	}
+
+	// `rows.append( ` on an array, not some component's append.
+	if called.known() {
+		if e := called.member(); e != nil {
+			return builtinSignatureHelp(e, e.Params, &call), nil
+		}
+
+		return nil, nil
 	}
 
 	// `new Env( e )` is no call of a function named env.
@@ -85,17 +95,7 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 			params = slices.Delete(slices.Clone(params), at, at+1)
 		}
 
-		idx := call.ArgumentIndex
-
-		for i := range params {
-			if strings.EqualFold(call.ArgumentName, params[i].Name) {
-				idx = i
-
-				break
-			}
-		}
-
-		return signatureHelp(buildBuiltinSignature(e, params), idx), nil
+		return builtinSignatureHelp(e, params, &call), nil
 	}
 
 	// On a receiver that is not known, any of several functions of the name
@@ -140,6 +140,22 @@ func constructed(content string, call *parser.SignatureCall) (component string, 
 	}
 
 	return component, word == 0 || before[word-1] != '.' && !lex.IsIdent(before[word-1])
+}
+
+// builtinSignatureHelp is the signature of a built-in function that call gives
+// params to.
+func builtinSignatureHelp(e *docs.Entry, params []docs.Param, call *parser.SignatureCall) *protocol.SignatureHelp {
+	idx := call.ArgumentIndex
+
+	for i := range params {
+		if strings.EqualFold(call.ArgumentName, params[i].Name) {
+			idx = i
+
+			break
+		}
+	}
+
+	return signatureHelp(buildBuiltinSignature(e, params), idx)
 }
 
 func userSignatureHelp(def *parser.FunctionDef, call *parser.SignatureCall) *protocol.SignatureHelp {

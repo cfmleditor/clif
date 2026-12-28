@@ -3,6 +3,8 @@ package docs
 import (
 	"slices"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/nativetype"
 )
 
 // MemberFunction represents a function callable via dot notation on a type.
@@ -167,6 +169,84 @@ func (e *Entry) Receiver() (param int, ok bool) {
 	}
 
 	return 0, true
+}
+
+// valueType is the type of CFML value a native component is
+// (`$builtin.native.array` is an array), or "" for a component, a Java handle
+// or a value of no known type.
+func valueType(component string) string {
+	name, ok := strings.CutPrefix(component, "$builtin.")
+	if !ok {
+		return ""
+	}
+
+	typ := memberType(name)
+	if typ == "date" {
+		typ = "datetime"
+	}
+
+	if !memberValueTypes[typ] {
+		return ""
+	}
+
+	return typ
+}
+
+// ValueMembers are the member functions of the CFML value component is: an
+// array's for `$builtin.native.array`. None when it is no such value.
+func ValueMembers(component string) []MemberFunction {
+	typ := valueType(component)
+	if typ == "" {
+		return nil
+	}
+
+	var out []MemberFunction
+
+	for _, from := range []string{typ, "any"} {
+		for _, mf := range memberFuncs[from] {
+			// Of the names read from a function's prefix, only the ones the
+			// docs show as a member: arrayNew is no `rows.new()`.
+			if _, recorded := members[from][strings.ToLower(mf.Name)]; !recorded && mf.Entry.Member == "" {
+				continue
+			}
+
+			if !slices.ContainsFunc(out, func(have MemberFunction) bool { return strings.EqualFold(have.Name, mf.Name) }) {
+				out = append(out, mf)
+			}
+		}
+	}
+
+	return out
+}
+
+// ValueMember is what a call to the member function name on the CFML value
+// component is reads as: the function it is, under the member's name, without
+// the parameter the value takes the place of. nil when it has no such member.
+func ValueMember(component, name string) *Entry {
+	for _, mf := range ValueMembers(component) {
+		if !strings.EqualFold(mf.Name, name) {
+			continue
+		}
+
+		e := *mf.Entry
+		e.Name, e.Syntax = mf.Name, ""
+
+		at, _ := mf.Entry.Receiver()
+		if len(e.Params) > 0 {
+			e.Params = slices.Delete(slices.Clone(e.Params), at, at+1)
+		}
+
+		// `rows.append( 1 )` is the array, where arrayAppend is a boolean.
+		if ret, ok := LookupBuiltinMethodReturn(component, name); ok {
+			if typ, ok := strings.CutPrefix(ret, nativetype.Prefix); ok && memberValueTypes[typ] {
+				e.Returns = typ
+			}
+		}
+
+		return &e
+	}
+
+	return nil
 }
 
 func buildMemberFuncs() {

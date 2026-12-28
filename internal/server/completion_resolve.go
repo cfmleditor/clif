@@ -159,6 +159,27 @@ func (s *Server) memberFuncItems() []protocol.CompletionItem {
 	return deferredMembers.get(s.completionDefer, false, getMemberFuncItems, memberKey)
 }
 
+// valueMemberItems is memberFuncItems with only the members of the built-in
+// value component is.
+func (s *Server) valueMemberItems(component string) []protocol.CompletionItem {
+	all := s.memberFuncItems()
+
+	members := map[string]*docs.Entry{}
+	for _, mf := range docs.ValueMembers(component) {
+		members[mf.Name] = mf.Entry
+	}
+
+	var items []protocol.CompletionItem
+
+	for i := range all {
+		if e := members[all[i].Label]; e != nil && e.Name == memberFuncEntries[i] {
+			items = append(items, all[i])
+		}
+	}
+
+	return items
+}
+
 // guardNonSnippetItems ensures plain-text items whose label or insertText
 // contains snippet metacharacters ('$', '}', '\') explicitly set
 // InsertTextFormatPlainText when the CompletionList hoists Snippet as its
