@@ -937,7 +937,7 @@ func (s *safeVarScope) safeExpr(expr string, assumed map[string]bool, depth, at 
 	}
 
 	for i, op := range operands {
-		op = strings.TrimSpace(op)
+		op = codeText(op)
 
 		switch {
 		case op == "" && i == 0:
@@ -1112,8 +1112,79 @@ func safeBuiltinValue(expr string) bool {
 		!strings.Contains(strings.ReplaceAll(mask, "##", ""), "#")
 }
 
-// splitArgs splits a call's argument text at top-level commas.
+// splitArgs is a call's arguments, each without the comments and space around
+// it: one after a comment (`queryExecute( // note`) lost its name.
 func splitArgs(s string) []string {
+	out := splitAtCommas(s)
+	for i := range out {
+		out[i] = codeText(out[i])
+	}
+
+	return out
+}
+
+// codeText is s without the comments and space around it.
+func codeText(s string) string {
+	s = strings.TrimSpace(s[codeStart(s):])
+	end := 0
+
+	for i := 0; i < len(s); {
+		next := parser.SkipOpaque(s, i)
+
+		switch {
+		case next < 0:
+			// A string left open: the rest is in it. Reading on would look
+			// for its end again from every quote after it.
+			return s
+		case next > i && (s[i] == '/' || s[i] == '<'):
+		case next > i:
+			end = next
+		default:
+			next = i + 1
+
+			if !lex.IsRegexpSpace(s[i]) {
+				end = next
+			}
+		}
+
+		i = next
+	}
+
+	return s[:end]
+}
+
+// codeStart is where the comments and space s starts with end.
+func codeStart(s string) int {
+	for i := 0; i < len(s); {
+		next := i + 1
+		if !lex.IsRegexpSpace(s[i]) {
+			if next = skipComment(s, i); next == i {
+				return i
+			}
+		}
+
+		i = next
+	}
+
+	return len(s)
+}
+
+// valueText is what a value says after the comments and space before it. What
+// follows it is not looked for: a value may run to the end of a broken file,
+// and there may be many.
+func valueText(s string) string { return strings.TrimSpace(s[codeStart(s):]) }
+
+// skipComment is where the comment opening at s[i] ends, or i.
+func skipComment(s string, i int) int {
+	if s[i] != '/' && s[i] != '<' {
+		return i
+	}
+
+	return parser.SkipOpaque(s, i)
+}
+
+// splitAtCommas splits a call's argument text at top-level commas, as written.
+func splitAtCommas(s string) []string {
 	var (
 		out   []string
 		depth int

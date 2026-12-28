@@ -233,12 +233,19 @@ func scanPoundExprs(body string, baseOffset int, fn func(code string, base int))
 // unquoteSimpleLiteral returns the unquoted text and true if expr is a single
 // quoted CFML string literal with no `#...#` interpolation or concatenation.
 func unquoteSimpleLiteral(expr string) (string, bool) {
-	s := strings.TrimSpace(expr)
+	s := valueText(expr)
 	if len(s) < 2 {
 		return "", false
 	}
 
 	q := s[0]
+	if (q == '"' || q == '\'') && s[len(s)-1] != q {
+		// Only comments may follow the string.
+		if end := parser.CFMLStringEnd(s, 0); end > 0 && codeStart(s[end:]) == len(s)-end {
+			s = s[:end]
+		}
+	}
+
 	if (q != '"' && q != '\'') || s[len(s)-1] != q {
 		return "", false
 	}
@@ -921,7 +928,7 @@ func checkInsecureAppSettings(fc *FileContext) []report.Issue {
 		}
 
 		target := strings.ToLower(a.Target)
-		val := strings.TrimSpace(a.ValueText(pr.Content))
+		val := valueText(a.ValueText(pr.Content))
 		valLit, _ := unquoteSimpleLiteral(val)
 
 		valNorm := strings.ToLower(valLit)
@@ -1056,7 +1063,7 @@ func collectSessionCookieFlags(pr *parser.ParseResult) appSessionCookieFlags {
 
 		switch normalizeSessionCookieTarget(strings.ToLower(a.Target)) {
 		case "this.sessioncookie":
-			_, f := checkSessionCookieStructLiteral(nil, a.At, strings.TrimSpace(a.ValueText(pr.Content)))
+			_, f := checkSessionCookieStructLiteral(nil, a.At, valueText(a.ValueText(pr.Content)))
 			flags.merge(f)
 		case "this.sessioncookie.httponly":
 			flags.hasHTTPOnly = true
@@ -1342,7 +1349,7 @@ func checkHardcodedSecret(fc *FileContext) []report.Issue {
 				continue
 			}
 
-			val := strings.TrimSpace(a.ValueText(pr.Content))
+			val := valueText(a.ValueText(pr.Content))
 
 			lit, ok := unquoteSimpleLiteral(val)
 			if !ok || !isHardcodedSecretValue(lit) {

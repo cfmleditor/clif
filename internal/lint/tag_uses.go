@@ -293,7 +293,7 @@ func sqlOperands(call *CodeCall) []sqlOperand {
 			end := min(tok.Offset, len(args))
 			arg := strings.TrimRight(args[from:end], " \t\r\n")
 
-			key, val, named := splitNamedArg(arg)
+			key, val, named := splitNamedArg(arg[codeStart(arg):])
 
 			switch {
 			case named && strings.EqualFold(key, "sql"):

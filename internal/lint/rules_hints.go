@@ -227,8 +227,22 @@ func lastComment(text string) (start int, body string) {
 	}
 
 	if inner, ok := strings.CutSuffix(text, "--->"); ok {
-		if at := strings.LastIndex(inner, "<!---"); at >= 0 {
-			return at, inner[at+len("<!---"):]
+		// CFML comments nest: the one that closes here opens before those in it.
+		opens, closes := strings.LastIndex(inner, "<!---"), strings.LastIndex(inner, "--->")
+		for depth := 1; opens >= 0; {
+			if closes > opens {
+				depth++
+				closes = strings.LastIndex(inner[:closes], "--->")
+
+				continue
+			}
+
+			depth--
+			if depth == 0 {
+				return opens, inner[opens+len("<!---"):]
+			}
+
+			opens = strings.LastIndex(inner[:opens], "<!---")
 		}
 
 		return -1, ""
