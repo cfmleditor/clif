@@ -82,6 +82,11 @@ func TestHoverOnAValuesMemberFunction(t *testing.T) {
 		`TAG <cfset rows.app|end( 1 )>`:   "array function append(required any value, boolean merge)",
 		`TAG <cfoutput>#nm.le|ft( 3 )#`:   "string function left(required number count)",
 		`svc.app|end( "a" );`:             "append(required string onlyMine)",
+		`[ 1, 2 ].ma|p( f );`:             "array function map(",
+		`return [ 1, 2 ].le|n();`:         "numeric function len()",
+		`"abc".uc|ase();`:                 "string function uCase()",
+		`f()[ 1 ].app|end( "a" );`:        "append(required string onlyMine)",
+		`x[ 1 ].app|end( "a" );`:          "append(required string onlyMine)",
 		`arrayApp|end( items, 1 );`:       "boolean function arrayAppend(required array array, required any value, boolean merge)",
 		`s.append = f; s.app|end( "a" );`: "", // the code's own
 	} {
@@ -119,6 +124,7 @@ func TestSignatureHelpOnAValuesMemberFunction(t *testing.T) {
 		`items.append( |1 );`:       "append(any value, boolean merge)",
 		`items.append( |`:           "append(any value, boolean merge)",
 		`foo( rows.append( |`:       "append(any value, boolean merge)",
+		`[ 1, 2 ].append( |`:        "append(any value, boolean merge)",
 		`opts.keyExists( |"a" );`:   "keyExists(string key)",
 		`nm.trim().left( |3 );`:     "left(number count)",
 		`svc.append( |"a" );`:       "append(required string onlyMine)",

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/uri"
 )
@@ -102,6 +104,13 @@ func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, bas
 		comps = tr.target.Component
 	}
 
+	// The report leaves a literal's method unchecked.
+	if comps == "$any" && call.Variable == "" && len(call.Chain) == 0 && call.HasSpan && pr != nil {
+		if value := literalBeforeDot(r.owner().fileTokens(pr), int(call.StartByte)); value != "" {
+			return Receiver{Value: value}
+		}
+	}
+
 	if strings.HasPrefix(comps, "$builtin.") && !strings.Contains(comps, "|") {
 		return Receiver{Value: comps}
 	}
@@ -134,6 +143,36 @@ func (r *Resolver) ReceiverOf(call *parser.CallSite, pr *parser.ParseResult, bas
 	}
 
 	return Receiver{Files: files}
+}
+
+// literalBeforeDot is the value of the string or array literal that the method
+// whose name starts at byte methodStart is called on, `[ 1, 2 ].map( f )`, or
+// "" when it is on something else, `rows[ 1 ].map( f )` too.
+func literalBeforeDot(tokens []parser.Token, methodStart int) string {
+	name, ok := slices.BinarySearchFunc(tokens, methodStart, func(t parser.Token, at int) int { return t.Offset - at })
+	if !ok || name < 2 || tokens[name-1].Kind != parser.TokDot {
+		return ""
+	}
+
+	switch end := name - 2; tokens[end].Kind {
+	case parser.TokString:
+		return nativetype.Type("string")
+	case parser.TokRBracket:
+		open := matchingOpenBackward(tokens, end, parser.TokLBracket, parser.TokRBracket)
+		if open < 0 || open > 0 && isPostfixContinuation(tokens[open-1].Kind) && !beforeValue(tokens[open-1].Value) {
+			return ""
+		}
+
+		return nativetype.Type("array")
+	default:
+		return ""
+	}
+}
+
+// beforeValue reports whether word is one a value follows, so that a `[` after
+// it opens an array: `return [ 1, 2 ].len()`.
+func beforeValue(word string) bool {
+	return lex.ContainsFold([]string{"return", "in", "and", "or", "not", "eq", "neq", "is", "contains"}, word)
 }
 
 // ResolveCallTarget runs exactly the resolution CanResolveCall runs and also

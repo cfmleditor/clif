@@ -32,7 +32,7 @@ func (d *docCalls) receiverWhenFinished(dot int) resolve.Receiver {
 	before := strings.TrimRight(d.content[start:dot], " \t")
 	closers := closersOf(before, d.inScript(line, dot-start))
 
-	if closers == "" && !strings.HasSuffix(before, "]") && !strings.HasSuffix(before, ")") {
+	if closers == "" && !endsValue(before) {
 		return resolve.Receiver{}
 	}
 
@@ -61,6 +61,11 @@ func (d *docCalls) receiverWhenFinished(dot int) resolve.Receiver {
 	}
 
 	return d.receiverIn(d.content[:at]+call+closers+after, line, at)
+}
+
+// endsValue reports whether text ends with an index, a call or a literal.
+func endsValue(text string) bool {
+	return text != "" && strings.IndexByte("])\"'", text[len(text)-1]) >= 0
 }
 
 func (d *docCalls) inScript(line, char int) bool {

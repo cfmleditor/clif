@@ -237,7 +237,7 @@ func (q *varQuery) occurrences(scoped bool, scope parser.Scope) ([]parser.VarOcc
 		}
 	}
 
-	decl, ok := resolveVariableBinding(q.vars, q.word, q.line, scoped, scope)
+	decl, ok := resolveVariableBinding(q.vars, q.content, q.word, q.line, scoped, scope)
 	if !ok {
 		return nil, -1
 	}
@@ -287,9 +287,13 @@ func closureDeclaring(content string, spans []parser.FunctionSpan, at int, name 
 	return parser.ClosureDeclaring(content, owner, at, name)
 }
 
-func resolveVariableBinding(vars []parser.VarDef, word string, line int, scoped bool, scope parser.Scope) (parser.VarDef, bool) {
+func resolveVariableBinding(vars []parser.VarDef, content, word string, line int, scoped bool, scope parser.Scope) (parser.VarDef, bool) {
 	if scoped {
 		if best := earliestVarDecl(vars, word, scope, line); best != nil {
+			return *best, true
+		}
+
+		if best := varDeclElsewhere(vars, word, scope, content); best != nil {
 			return *best, true
 		}
 
@@ -297,7 +301,12 @@ func resolveVariableBinding(vars []parser.VarDef, word string, line int, scoped 
 	}
 
 	for _, sc := range unscopedSearchOrder {
-		if best := earliestVarDecl(vars, word, sc, line); best != nil {
+		best := earliestVarDecl(vars, word, sc, line)
+		if best == nil && sc == parser.ScopeVariables {
+			best = varDeclElsewhere(vars, word, sc, content)
+		}
+
+		if best != nil {
 			return *best, true
 		}
 	}
