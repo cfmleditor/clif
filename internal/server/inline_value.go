@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"go.lsp.dev/protocol"
@@ -111,25 +110,35 @@ func computeInlineValues(
 		return nil
 	}
 
-	var out []protocol.InlineValue
-
+	columns := newUTF16Columns(content, starts)
+	inFunction, _ := enclosingFuncRange(funcs, stopLine)
 	seenPerLine := make(map[int]map[string]bool)
 
-	emit := func(lineIdx, colStart, colEnd int, expr string) {
+	var out []protocol.InlineValue
+
+	emit := func(from, to int) {
+		start := columns.position(from)
+		lineIdx := int(start.Line)
+
 		if lineIdx < startLine || lineIdx > endLine {
 			return
 		}
 
-		lineText, ok := starts.Line(content, lineIdx)
-		if !ok {
+		if hasStopped && start.Line == ctx.StoppedLocation.End.Line &&
+			ctx.StoppedLocation.End.Character > 0 &&
+			start.Character >= ctx.StoppedLocation.End.Character {
 			return
 		}
 
-		if hasStopped && lineIdx == int(ctx.StoppedLocation.End.Line) &&
-			ctx.StoppedLocation.End.Character > 0 &&
-			conv.Uint32(lex.UTF16Len(lineText[:colStart])) >= ctx.StoppedLocation.End.Character {
-			return
+		// Stopped in a page's own code, a function above it has not these
+		// variables.
+		if hasStopped && inFunction.Name == "" {
+			if _, ok := enclosingFuncRange(funcs, lineIdx); ok {
+				return
+			}
 		}
+
+		expr := content[from:to]
 
 		lower := strings.ToLower(expr)
 		if inlineValueSkipName(lower) {
@@ -148,45 +157,37 @@ func computeInlineValues(
 
 		lineSeen[lower] = true
 
-		r := protocol.Range{
-			Start: protocol.Position{
-				Line:      conv.Uint32(lineIdx),
-				Character: conv.Uint32(lex.UTF16Len(lineText[:colStart])),
-			},
-			End: protocol.Position{
-				Line:      conv.Uint32(lineIdx),
-				Character: conv.Uint32(lex.UTF16Len(lineText[:colEnd])),
-			},
-		}
+		r := protocol.Range{Start: start, End: columns.position(to)}
 
-		val := expr
 		if strings.ContainsRune(expr, '.') {
 			out = append(out, &protocol.InlineValueEvaluatableExpression{
 				Range:      r,
-				Expression: &val,
+				Expression: &expr,
 			})
 		} else {
 			out = append(out, &protocol.InlineValueVariableLookup{
 				Range:               r,
-				VariableName:        &val,
+				VariableName:        &expr,
 				CaseSensitiveLookup: false,
 			})
 		}
 	}
 
+	from, _ := starts.Start(startLine)
+	_, to := starts.Span(startLine, endLine, len(content))
+	scan := inlineScan{content: content, from: from, to: to, emit: emit}
+	outSpans := parser.OutputSpans(content)
+
 	for _, reg := range regions {
-		regEnd := reg.StartLine + strings.Count(reg.Text, "\n")
-		if regEnd < startLine || reg.StartLine > endLine {
+		end := reg.Offset + len(reg.Text)
+		if end <= from || reg.Offset >= to {
 			continue
 		}
 
-		lineOffset, _ := starts.Start(reg.StartLine)
-
-		firstColumn := reg.Offset - lineOffset
 		if reg.Kind == parser.RegionScript {
-			scanScriptInlineValues(reg.Text, reg.StartLine, firstColumn, startLine, endLine, emit)
+			scan.expression(reg.Offset, end)
 		} else {
-			scanTagInlineValues(reg.Text, reg.StartLine, firstColumn, startLine, endLine, emit)
+			scan.markup(reg.Offset, end, outSpans)
 		}
 	}
 
@@ -210,451 +211,258 @@ func enclosingFuncRange(funcs []parser.FuncScope, line int) (parser.FuncScope, b
 	return best, found
 }
 
-type inlineEmitFn func(lineIdx, colStart, colEnd int, expr string)
+// inlineScan finds the variables that code in content[from:to] reads or sets.
+type inlineScan struct {
+	content  string
+	from, to int
+	emit     func(from, to int)
+}
 
-// scanScriptInlineValues walks a script region tracking comments and strings,
-// emitting variable lookups and dotted expressions inside [startLine, endLine].
-func scanScriptInlineValues(text string, baseLine int, firstColumn int, startLine, endLine int, emit inlineEmitFn) {
-	n := len(text)
-	line := baseLine
-	lineStart := 0
-	inBlockComment := false
+// inlineBracket is a bracket the scan is inside of.
+type inlineBracket struct {
+	// named is a call's arguments or a struct literal, where `name =` and
+	// `name:` are names of its own.
+	named bool
+	// choices are the `?` still waiting for their `:`.
+	choices int
+}
 
-	for i := 0; i < n; {
-		if line > endLine {
+// expression reads the script at content[lo:hi]: a region, a tag's
+// expression, or what stands between two hashes.
+func (s *inlineScan) expression(lo, hi int) {
+	sc := parser.NewScriptScanner(s.content[lo:hi])
+	stack := []inlineBracket{{}}
+
+	// before and prev are the last two tokens passed.
+	var before, prev parser.Token
+
+	for tok := sc.NextSkipComments(); tok.Kind != parser.TokEOF; tok = sc.NextSkipComments() {
+		if lo+tok.Offset >= s.to {
 			return
 		}
 
-		c := text[i]
-		if c == '\n' {
-			line++
-			i++
-			lineStart = i
+		top := &stack[len(stack)-1]
 
-			continue
-		}
-
-		if inBlockComment {
-			if c == '*' && i+1 < n && text[i+1] == '/' {
-				inBlockComment = false
-				i += 2
-
-				continue
+		switch tok.Kind {
+		case parser.TokString:
+			s.hashes(lo+tok.Offset+1, lo+tok.Offset+len(tok.Value))
+		case parser.TokLParen, parser.TokLBrace:
+			stack = append(stack, inlineBracket{named: opensNames(tok.Kind, before, prev)})
+		case parser.TokLBracket:
+			stack = append(stack, inlineBracket{})
+		case parser.TokRParen, parser.TokRBrace, parser.TokRBracket:
+			if len(stack) > 1 {
+				stack = stack[:len(stack)-1]
 			}
-
-			i++
-
-			continue
-		}
-
-		// Line comment
-		if c == '/' && i+1 < n && text[i+1] == '/' {
-			for i < n && text[i] != '\n' {
-				i++
+		case parser.TokQuestion:
+			if next := sc.PeekSkipComments().Kind; next != parser.TokDot && next != parser.TokColon {
+				top.choices++
 			}
-
-			continue
-		}
-
-		// Block comment
-		if c == '/' && i+1 < n && text[i+1] == '*' {
-			inBlockComment = true
-			i += 2
-
-			continue
-		}
-
-		// String literal: scan for #expr# interpolations inside, skip the rest.
-		if c == '"' || c == '\'' {
-			i, line, lineStart = scanInlineStringLiteral(text, i, line, lineStart, firstColumn, startLine, endLine, emit)
-
-			continue
-		}
-
-		// Identifier or dotted chain
-		if lex.IsWordStart(c) {
-			i = scanInlineScriptIdent(text, i, line, lineStart, firstColumn, startLine, emit)
-
-			continue
-		}
-
-		i++
-	}
-}
-
-func scanInlineStringLiteral(
-	text string,
-	i, line, lineStart int,
-	firstColumn int,
-	startLine, endLine int,
-	emit inlineEmitFn,
-) (nextIdx, nextLine, nextLineStart int) {
-	n := len(text)
-	quote := text[i]
-	i++
-
-	for i < n {
-		ch := text[i]
-		if ch == '\n' {
-			line++
-			i++
-			lineStart = i
-
-			continue
-		}
-
-		if ch == quote {
-			if i+1 < n && text[i+1] == quote {
-				i += 2
-
-				continue
-			}
-
-			return i + 1, line, lineStart
-		}
-
-		if ch == '#' {
-			if i+1 < n && text[i+1] == '#' {
-				i += 2
-
-				continue
-			}
-
-			hashStart := i + 1
-
-			j := hashStart
-			for j < n && text[j] != '#' && text[j] != '\n' && text[j] != quote {
-				j++
-			}
-
-			if j < n && text[j] == '#' {
-				if line >= startLine && line <= endLine {
-					colBase := regionColOffset(firstColumn, lineStart)
-					scanExprSlice(text[hashStart:j], line, colBase+(hashStart-lineStart), emit)
-				}
-
-				i = j + 1
-
-				continue
-			}
-		}
-
-		i++
-	}
-
-	return i, line, lineStart
-}
-
-func scanInlineScriptIdent(
-	text string,
-	i, line, lineStart int,
-	firstColumn int,
-	startLine int,
-	emit inlineEmitFn,
-) int {
-	n := len(text)
-
-	tokStart := i
-	for i < n && lex.IsIdent(text[i]) {
-		i++
-	}
-
-	// Collect dotted chain segments (e.g., local.user, user.name).
-	for i+1 < n && text[i] == '.' && lex.IsWordStart(text[i+1]) {
-		i++
-		for i < n && lex.IsIdent(text[i]) {
-			i++
-		}
-	}
-
-	tokEnd := i
-
-	if line < startLine {
-		return tokEnd
-	}
-
-	// Skip function/method calls: `foo(` or `obj.bar(`.
-	next := skipInlineSpaces(text, tokEnd)
-	if next < n && text[next] == '(' {
-		return tokEnd
-	}
-
-	// Skip struct literal keys (`key: value`) when not a ternary `? a : b`.
-	if next < n && text[next] == ':' && !isPrecededByQuestion(text, lineStart, tokStart) {
-		return tokEnd
-	}
-
-	// Skip component/function/param declarations (`function foo`, `new Foo`).
-	if isDeclOrNewKeywordBefore(text, lineStart, tokStart) {
-		return tokEnd
-	}
-
-	colBase := regionColOffset(firstColumn, lineStart)
-	emit(line, colBase+(tokStart-lineStart), colBase+(tokEnd-lineStart), text[tokStart:tokEnd])
-
-	return tokEnd
-}
-
-// scanTagInlineValues scans a tag region for:
-//  1. #expr# interpolations (outside <!--- ---> CFML comments)
-//  2. Expression bodies inside <cfset ...>, <cfif ...>, <cfelseif ...>, <cfreturn ...>
-func scanTagInlineValues(text string, baseLine int, firstColumn int, startLine, endLine int, emit inlineEmitFn) {
-	n := len(text)
-	line := baseLine
-	lineStart := 0
-	commentDepth := 0
-
-	for i := 0; i < n; {
-		if line > endLine {
-			return
-		}
-
-		if text[i] == '\n' {
-			line++
-			i++
-			lineStart = i
-
-			continue
-		}
-
-		// CFML tag comment <!--- ... ---> (nestable)
-		if strings.HasPrefix(text[i:], "<!---") {
-			commentDepth++
-			i += 5
-
-			continue
-		}
-
-		if commentDepth > 0 {
-			if strings.HasPrefix(text[i:], "--->") {
-				commentDepth--
-				i += 4
-
-				continue
-			}
-
-			i++
-
-			continue
-		}
-
-		// #expr# interpolation anywhere in tag content
-		if text[i] == '#' {
-			if i+1 < n && text[i+1] == '#' {
-				i += 2
-
-				continue
-			}
-
-			hashStart := i + 1
-
-			j := hashStart
-			for j < n && text[j] != '#' && text[j] != '\n' {
-				j++
-			}
-
-			if j < n && text[j] == '#' {
-				if line >= startLine && line <= endLine {
-					colBase := regionColOffset(firstColumn, lineStart)
-					scanExprSlice(text[hashStart:j], line, colBase+(hashStart-lineStart), emit)
-				}
-
-				i = j + 1
-
-				continue
-			}
-
-			i++
-
-			continue
-		}
-
-		// Expression CF tags: <cfset ...>, <cfif ...>, <cfelseif ...>, <cfreturn ...>
-		if text[i] == '<' && i+3 < n && lex.HasPrefixFold(text[i+1:], "cf") {
-			if nextIdx, ok := scanInlineExprTag(text, i, line, lineStart, firstColumn, startLine, endLine, emit); ok {
-				i = nextIdx
-
-				continue
-			}
-		}
-
-		i++
-	}
-}
-
-func scanInlineExprTag(
-	text string,
-	i, line, lineStart int,
-	firstColumn int,
-	startLine, endLine int,
-	emit inlineEmitFn,
-) (int, bool) {
-	n := len(text)
-	tagNameStart := i + 1
-
-	tagNameEnd := tagNameStart
-	for tagNameEnd < n && lex.IsWord(text[tagNameEnd]) {
-		tagNameEnd++
-	}
-
-	tagLower := strings.ToLower(text[tagNameStart:tagNameEnd])
-	if tagLower != "cfset" && tagLower != "cfif" && tagLower != "cfelseif" && tagLower != "cfreturn" {
-		return 0, false
-	}
-
-	bodyStart := tagNameEnd
-	j := bodyStart
-
-	var quote byte
-
-	for j < n && text[j] != '\n' {
-		ch := text[j]
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			}
-
-			j++
-
-			continue
-		}
-
-		if ch == '"' || ch == '\'' {
-			quote = ch
-			j++
-
-			continue
-		}
-
-		if ch == '>' {
-			break
-		}
-
-		j++
-	}
-
-	if j >= n || text[j] != '>' {
-		return 0, false
-	}
-
-	if line >= startLine && line <= endLine {
-		colBase := regionColOffset(firstColumn, lineStart)
-		scanExprSlice(text[bodyStart:j], line, colBase+(bodyStart-lineStart), emit)
-	}
-
-	return j + 1, true
-}
-
-// scanExprSlice extracts identifiers and dotted chains from a single-line CFML
-// expression slice (e.g. inside #...# or <cfset ...>).
-func scanExprSlice(expr string, line, colOffset int, emit inlineEmitFn) {
-	n := len(expr)
-	for i := 0; i < n; {
-		c := expr[i]
-		if c == '"' || c == '\'' {
-			q := c
-
-			i++
-			for i < n {
-				if expr[i] == q {
-					if i+1 < n && expr[i+1] == q {
-						i += 2
-
-						continue
-					}
-
-					i++
-
+		case parser.TokColon:
+			top.choices = max(top.choices-1, 0)
+		case parser.TokIdent:
+			end := tok.Offset + len(tok.Value)
+			last := tok
+
+			for {
+				after := *sc
+				if after.NextSkipComments().Kind != parser.TokDot {
 					break
 				}
 
-				i++
-			}
-
-			continue
-		}
-
-		if lex.IsWordStart(c) {
-			tokStart := i
-			for i < n && lex.IsIdent(expr[i]) {
-				i++
-			}
-
-			for i+1 < n && expr[i] == '.' && lex.IsWordStart(expr[i+1]) {
-				i++
-				for i < n && lex.IsIdent(expr[i]) {
-					i++
+				member := after.NextSkipComments()
+				if member.Kind != parser.TokIdent {
+					break
 				}
+
+				*sc = after
+				end = member.Offset + len(member.Value)
+				last = member
 			}
 
-			tokEnd := i
+			// `u?.name`, or a chain over several lines, is no name to look up.
+			plain := !strings.ContainsAny(s.content[lo+tok.Offset:lo+end], "? \t\r\n/<")
 
-			next := skipInlineSpaces(expr, tokEnd)
-			if next < n && expr[next] == '(' {
-				continue
+			if plain && lo+tok.Offset >= s.from && isInlineVariable(sc, top, prev, tok, last) {
+				s.emit(lo+tok.Offset, lo+end)
 			}
 
-			emit(line, colOffset+tokStart, colOffset+tokEnd, expr[tokStart:tokEnd])
+			before, prev = prev, last
 
 			continue
+		default:
 		}
 
-		i++
+		before, prev = prev, tok
 	}
 }
 
-func regionColOffset(firstColumn, lineStart int) int {
-	if lineStart == 0 {
-		return firstColumn
-	}
-
-	return 0
-}
-
-func skipInlineSpaces(s string, i int) int {
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-		i++
-	}
-
-	return i
-}
-
-func isPrecededByQuestion(s string, lineStart, tokStart int) bool {
-	for j := tokStart - 1; j >= lineStart; j-- {
-		if s[j] == '?' {
+// opensNames reports whether a bracket opens a call's arguments or a struct
+// literal, by the two tokens before it, rather than a condition, a parameter
+// list or a block.
+func opensNames(kind parser.TokenKind, before, prev parser.Token) bool {
+	if kind == parser.TokLBrace {
+		switch prev.Kind {
+		case parser.TokEquals, parser.TokLParen, parser.TokComma, parser.TokLBracket, parser.TokColon, parser.TokAmpersand, parser.TokQuestion:
 			return true
-		}
-
-		if s[j] == ',' || s[j] == '{' || s[j] == ';' {
+		case parser.TokIdent:
+			return strings.EqualFold(prev.Value, "return")
+		default:
 			return false
 		}
 	}
 
-	return false
-}
-
-func isDeclOrNewKeywordBefore(s string, lineStart, tokStart int) bool {
-	j := tokStart - 1
-	for j >= lineStart && (s[j] == ' ' || s[j] == '\t') {
-		j--
-	}
-
-	if j < lineStart || !lex.IsIdent(s[j]) {
+	if prev.Kind != parser.TokIdent || before.Kind == parser.TokIdent && strings.EqualFold(before.Value, "function") {
 		return false
 	}
 
-	end := j + 1
-	for j >= lineStart && lex.IsIdent(s[j]) {
-		j--
-	}
-
-	prev := strings.ToLower(s[j+1 : end])
-	switch prev {
-	case "function", "component", "interface", "new", "import", "extends", "implements":
+	switch strings.ToLower(prev.Value) {
+	case "if", "for", "while", "switch", "catch", "return", "function", "in", "and", "or", "not", "case":
+		return false
+	default:
 		return true
 	}
+}
 
-	return false
+// isInlineVariable reports whether the name or dotted chain from first to last,
+// just read, is one a debugger can look up: not a call, a member of what comes
+// before it, a type, an attribute, or an argument's or a struct key's name.
+func isInlineVariable(sc *parser.Scanner, in *inlineBracket, prev, first, last parser.Token) bool {
+	after := *sc
+	next := after.NextSkipComments()
+
+	switch prev.Kind {
+	case parser.TokDot, parser.TokDoubleColon:
+		return false
+	case parser.TokNumber:
+		if prev.Offset+len(prev.Value) == first.Offset {
+			return false
+		}
+	case parser.TokIdent:
+		switch strings.ToLower(prev.Value) {
+		case "function", "component", "interface", "new", "import", "extends", "implements":
+			return false
+		}
+	default:
+	}
+
+	assigned := next.Kind == parser.TokEquals && after.PeekSkipComments().Kind != parser.TokEquals
+
+	switch {
+	case next.Kind == parser.TokLParen, next.Kind == parser.TokDoubleColon:
+		return false
+	case next.Kind == parser.TokIdent && next.Line == last.Line && !isOperatorWord(next.Value) && !isOperatorWord(last.Value):
+		// `User user`: a type.
+		return false
+	case in.named && (assigned || next.Kind == parser.TokColon && in.choices == 0):
+		return false
+	case assigned && prev.Line == first.Line:
+		// `lock name="a" timeout=5`
+		switch prev.Kind {
+		case parser.TokString, parser.TokNumber:
+			return false
+		case parser.TokIdent:
+			switch strings.ToLower(prev.Value) {
+			case "var", "final", "static", "else", "do", "return":
+			default:
+				return false
+			}
+		default:
+		}
+	}
+
+	return true
+}
+
+func isOperatorWord(word string) bool {
+	switch strings.ToLower(word) {
+	case "in", "is", "eq", "neq", "equal", "gt", "gte", "ge", "lt", "lte", "le", "greater", "less",
+		"and", "or", "not", "xor", "eqv", "imp", "mod", "contains", "does":
+		return true
+	default:
+		return false
+	}
+}
+
+// hashes reads the `#expr#` of a string or an attribute value.
+func (s *inlineScan) hashes(lo, hi int) {
+	for i := lo; i < hi; {
+		rel := strings.IndexByte(s.content[i:hi], '#')
+		if rel < 0 {
+			return
+		}
+
+		i = s.hash(i+rel, hi)
+	}
+}
+
+// hash reads the expression that opens at the hash content[i], and is where to
+// go on from.
+func (s *inlineScan) hash(i, hi int) int {
+	if i+1 < hi && s.content[i+1] == '#' {
+		return i + 2
+	}
+
+	end, _ := parser.HashExprEnd(s.content[:hi], i)
+	if end < 0 {
+		return i + 1
+	}
+
+	if end >= s.from {
+		s.expression(i+1, end)
+	}
+
+	return end + 1
+}
+
+// markup reads a region of tags and text: the expression of a <cfset>, <cfif>,
+// <cfelseif> or <cfreturn>, and each `#expr#` that is evaluated, in a CF tag or
+// where the page puts out text. Elsewhere a hash is a colour, or an id.
+func (s *inlineScan) markup(lo, hi int, outSpans [][2]int) {
+	for i := lo; i < min(hi, s.to); {
+		rel := strings.IndexAny(s.content[i:hi], "<#")
+		if rel < 0 {
+			return
+		}
+
+		i += rel
+
+		switch {
+		case s.content[i] == '#':
+			if i >= s.from && inOutputSpans(outSpans, i) {
+				i = s.hash(i, hi)
+			} else {
+				i++
+			}
+		case strings.HasPrefix(s.content[i:hi], "<!---"):
+			i = parser.SkipCFMLComment(s.content[:hi], i)
+		case lex.HasPrefixFold(s.content[i:hi], "<cf"):
+			end := parser.CFTagEnd(s.content[i:hi])
+			if end < 0 {
+				i++
+
+				continue
+			}
+
+			name := i + 1
+			for name < i+end && lex.IsWord(s.content[name]) {
+				name++
+			}
+
+			if i+end >= s.from {
+				switch strings.ToLower(s.content[i+1 : name]) {
+				case "cfset", "cfif", "cfelseif", "cfreturn":
+					s.expression(name, i+end)
+				default:
+					s.hashes(name, i+end)
+				}
+			}
+
+			i += end + 1
+		default:
+			i++
+		}
+	}
 }
 
 func inlineValueSkipName(lower string) bool {

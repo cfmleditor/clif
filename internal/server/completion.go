@@ -302,7 +302,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	case strCtx.route.mode != routeCompNone:
 		items = s.routeCompletionItems(params.Position, content, strCtx.route)
 	case strCtx.setting.mode != settingCompNone:
-		items = s.settingCompletionItems(params.Position, content, strCtx.setting)
+		items = s.settingCompletionItems(cfpath.FromURI(string(params.TextDocument.URI)), params.Position, content, strCtx.setting)
 	case cc.comparing:
 		return nil, false
 	case cc.inHashExpr:
@@ -350,7 +350,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		}
 	// Before the tag cases: `<cfreturn svc.` is after a dot, not at an attribute.
 	case cc.triggeredByDot && hasDoc:
-		if modItems := s.moduleSettingDotCompletion(content, int(params.Position.Line), char); len(modItems) > 0 {
+		if modItems := s.moduleSettingDotCompletion(cfpath.FromURI(string(params.TextDocument.URI)), content, int(params.Position.Line), char); len(modItems) > 0 {
 			items = modItems
 		} else if CompletionDotMethods {
 			t1 := time.Now()
@@ -411,7 +411,7 @@ func (s *Server) hashExprDotItems(params *protocol.CompletionParams, cc *complet
 	}
 
 	line := int(params.Position.Line)
-	if modItems := s.moduleSettingDotCompletion(content, line, cc.char); len(modItems) > 0 {
+	if modItems := s.moduleSettingDotCompletion(cfpath.FromURI(string(params.TextDocument.URI)), content, line, cc.char); len(modItems) > 0 {
 		return modItems
 	}
 

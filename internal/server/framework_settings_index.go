@@ -1,10 +1,12 @@
 package server
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -211,16 +213,23 @@ func (s *Server) hasFramework(name string) bool {
 func isFrameworkSettingsFile(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 
+	if strings.EqualFold(filepath.Base(filepath.Dir(path)), "modules") && strings.HasSuffix(base, ".cfc") &&
+		strings.EqualFold(filepath.Base(filepath.Dir(filepath.Dir(path))), "config") {
+		return true
+	}
+
 	return base == "coldbox.cfc" || base == "moduleconfig.cfc" || base == "settings.cfm"
 }
 
 func (s *Server) invalidateFrameworkSettings() {
 	s.settingsMu.Lock()
 	s.cachedSettings = nil
+	s.settingsEpoch++
 	s.settingsMu.Unlock()
 }
 
-func (s *Server) frameworkSettings() *frameworkSettingsIndex {
+// frameworkSettings are the settings of the application file is in.
+func (s *Server) frameworkSettings(file string) *frameworkSettingsIndex {
 	hasColdBox := s.hasFramework("coldbox")
 	hasWheels := s.hasFramework("wheels")
 
@@ -228,26 +237,73 @@ func (s *Server) frameworkSettings() *frameworkSettingsIndex {
 		return nil
 	}
 
-	s.settingsMu.Lock()
-	if s.cachedSettings != nil {
-		idx := s.cachedSettings
-		s.settingsMu.Unlock()
+	app := s.settingsApplication(file)
 
+	s.settingsMu.Lock()
+	idx, epoch := s.cachedSettings[app], s.settingsEpoch
+	s.settingsMu.Unlock()
+
+	if idx != nil {
 		return idx
 	}
-	s.settingsMu.Unlock()
 
-	idx := s.buildFrameworkSettingsIndex(hasColdBox, hasWheels)
+	roots := []string{app}
+	if app == "" {
+		roots = s.searchRoots()
+	}
+
+	idx = s.buildFrameworkSettingsIndex(roots, hasColdBox, hasWheels)
 
 	s.settingsMu.Lock()
-	if s.cachedSettings == nil {
-		s.cachedSettings = idx
-	} else {
-		idx = s.cachedSettings
+	defer s.settingsMu.Unlock()
+
+	// A file that changed while it was being read is read again next time.
+	if s.settingsEpoch == epoch {
+		if s.cachedSettings == nil {
+			s.cachedSettings = map[string]*frameworkSettingsIndex{}
+		}
+
+		s.cachedSettings[app] = idx
 	}
-	s.settingsMu.Unlock()
 
 	return idx
+}
+
+// settingsApplication is the application below a workspace root that file is
+// in: the nearest folder above it with a config folder that holds settings. ""
+// for the workspace's own.
+func (s *Server) settingsApplication(file string) string {
+	roots := s.searchRoots()
+
+	for dir := filepath.Dir(file); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir || slices.Contains(roots, dir) || !confine.Within(dir, roots) {
+			return ""
+		}
+
+		if s.holdsSettings(filepath.Join(dir, "config")) || s.holdsSettings(filepath.Join(dir, "app", "config")) {
+			// `app/config` is that of the folder app is in.
+			if strings.EqualFold(filepath.Base(dir), "app") {
+				dir = parent
+			}
+
+			if slices.Contains(roots, dir) {
+				return ""
+			}
+
+			return dir
+		}
+
+		dir = parent
+	}
+}
+
+func (s *Server) holdsSettings(dir string) bool {
+	entries, err := s.FS.ReadDir(dir)
+
+	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return !e.IsDir() && isFrameworkSettingsFile(e.Name())
+	})
 }
 
 func (s *Server) readSettingsSource(path string) (string, bool) {
@@ -269,9 +325,8 @@ func (s *Server) readSettingsSource(path string) (string, bool) {
 	return text, true
 }
 
-func (s *Server) buildFrameworkSettingsIndex(hasColdBox, hasWheels bool) *frameworkSettingsIndex {
+func (s *Server) buildFrameworkSettingsIndex(roots []string, hasColdBox, hasWheels bool) *frameworkSettingsIndex {
 	idx := newFrameworkSettingsIndex()
-	roots := s.searchRoots()
 	scanned := 0
 
 	for _, root := range roots {
@@ -297,6 +352,8 @@ func (s *Server) scanColdBoxRoot(idx *frameworkSettingsIndex, root string, scann
 		if err != nil {
 			continue
 		}
+
+		s.scanModuleOverrides(idx, filepath.Join(dir, "modules"), scanned)
 
 		for _, ent := range entries {
 			if ent.IsDir() || !strings.EqualFold(ent.Name(), "ColdBox.cfc") {
@@ -325,6 +382,59 @@ func (s *Server) scanColdBoxRoot(idx *frameworkSettingsIndex, root string, scann
 		base := filepath.Join(root, modRoot)
 		s.scanColdBoxModulesDir(idx, base, 0, scanned)
 	}
+}
+
+// scanModuleOverrides reads config/modules, where an application keeps a
+// component for each module whose settings it changes: `return { … }` in its
+// configure().
+func (s *Server) scanModuleOverrides(idx *frameworkSettingsIndex, dir string, scanned *int) {
+	entries, err := s.FS.ReadDir(dir)
+	if err != nil {
+		return
+	}
+
+	for _, ent := range entries {
+		module, isCFC := cutSuffixFold(ent.Name(), ".cfc")
+
+		path := filepath.Clean(filepath.Join(dir, ent.Name()))
+		if !isCFC || ent.IsDir() || idx.watchedFiles[path] || *scanned >= maxSettingConfigFiles {
+			continue
+		}
+
+		idx.watchedFiles[path] = true
+		*scanned++
+
+		src, ok := s.readSettingsSource(path)
+		if !ok {
+			continue
+		}
+
+		c := &coldBoxScanCtx{idx: idx, file: path, src: src, lines: parser.NewLineTable(src), toks: tokenizeSettingsSource(src)}
+		env := ""
+
+		for i := 0; i+1 < len(c.toks); i++ {
+			next := c.toks[i+1]
+
+			switch {
+			case c.toks[i].Kind != parser.TokIdent:
+			case strings.EqualFold(c.toks[i].Value, "function") && next.Kind == parser.TokIdent:
+				env = coldBoxFuncEnv(next.Value, false)
+			case strings.EqualFold(c.toks[i].Value, "return") && next.Kind == parser.TokLBrace:
+				if end := c.scanStructLiteral(i+1, &settingsTarget{root: "modulesettings", prefix: []string{module}}, env, 0); end > i {
+					i = end
+				}
+			}
+		}
+	}
+}
+
+func cutSuffixFold(s, suffix string) (string, bool) {
+	at := len(s) - len(suffix)
+	if at <= 0 || !strings.EqualFold(s[at:], suffix) {
+		return s, false
+	}
+
+	return s[:at], true
 }
 
 func (s *Server) scanColdBoxModulesDir(idx *frameworkSettingsIndex, dir string, depth int, scanned *int) {
@@ -712,6 +822,19 @@ func (c *coldBoxScanCtx) parseSettingsTarget(start int) (settingsTarget, int, bo
 
 func (c *coldBoxScanCtx) tryScanSettingAssignment(start int, env string) int {
 	target, next, ok := c.parseSettingsTarget(start)
+
+	// `settings.append( { … } )`
+	if last := len(target.prefix) - 1; ok && last >= 0 && strings.EqualFold(target.prefix[last], "append") &&
+		next+1 < len(c.toks) && c.toks[next].Kind == parser.TokLParen && c.toks[next+1].Kind == parser.TokLBrace {
+		target.prefix = target.prefix[:last]
+
+		if end := c.scanStructLiteral(next+1, &target, env, 0); end > next {
+			return end + 1
+		}
+
+		return start
+	}
+
 	if !ok || next >= len(c.toks) || c.toks[next].Kind != parser.TokEquals {
 		return start
 	}
@@ -1174,6 +1297,12 @@ func scanWheelsSettingsFile(idx *frameworkSettingsIndex, file, src, env string) 
 func scanWheelsSetCall(idx *frameworkSettingsIndex, file, src string, lines parser.LineTable, toks []parser.Token, start int, env string) int {
 	n := len(toks)
 	i := start
+
+	// `set( functionName = "linkTo", encode = true )` sets a function's
+	// defaults, which get( "encode" ) does not give.
+	if i+1 < n && toks[i].Kind == parser.TokIdent && strings.EqualFold(toks[i].Value, "functionName") && toks[i+1].Kind == parser.TokEquals {
+		return i
+	}
 
 	for i < n {
 		if toks[i].Kind == parser.TokRParen {
