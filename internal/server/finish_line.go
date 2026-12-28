@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -51,7 +52,7 @@ func (d *docCalls) receiverWhenFinished(dot int) resolve.Receiver {
 	}
 
 	// The brackets left open may be closed on a later line.
-	if found := d.receiverIn(d.content[:at]+call+after, line, at); found.Known() || closers == "" {
+	if found := d.receiverIn(d.content[:at]+call+after, line, at, asOpen); found.Known() || closers == "" {
 		return found
 	}
 
@@ -60,7 +61,7 @@ func (d *docCalls) receiverWhenFinished(dot int) resolve.Receiver {
 		return resolve.Receiver{}
 	}
 
-	return d.receiverIn(d.content[:at]+call+closers+after, line, at)
+	return d.receiverIn(d.content[:at]+call+closers+after, line, at, asClosed)
 }
 
 // endsValue reports whether text ends with an index, a call or a literal.
@@ -75,8 +76,8 @@ func (d *docCalls) inScript(line, char int) bool {
 }
 
 // receiverIn is what the call written at byte at of content is made on.
-func (d *docCalls) receiverIn(content string, line, at int) resolve.Receiver {
-	call, pr := d.callIn(content, line, at)
+func (d *docCalls) receiverIn(content string, line, at int, as finishedAs) resolve.Receiver {
+	call, pr := d.callIn(content, line, at, as)
 	if call == nil {
 		return resolve.Receiver{}
 	}
@@ -84,17 +85,114 @@ func (d *docCalls) receiverIn(content string, line, at int) resolve.Receiver {
 	return d.s.getResolver().ReceiverOf(call, pr, filepath.Dir(d.file))
 }
 
-// callIn is the call whose name starts at byte at of content, and the parse of
-// content it is from.
-func (d *docCalls) callIn(content string, line, at int) (*parser.CallSite, *parser.ParseResult) {
-	pr := d.s.getResolver().ParseFile(d.file, content, resolve.ParseSpec{Calls: true})
+// callIn is the call whose name starts at byte at of content, the document with
+// a line of it finished, and the parse of content it is from.
+//
+// Each key typed on such a line asks for another, which differs from the last
+// in a few bytes of one function's body. So the last parse is kept and edited,
+// as the document's own is by a keystroke: parsing a 3,000-line component each
+// time took 100 ms of every completion. An edit that is outside a function, or
+// may change which functions there are, is parsed afresh, and so is one that
+// loses the call: a function read again on its own can end a string left open
+// elsewhere than the file's parse does.
+//
+// The caller holds the document's lock, which keeps the parse to itself.
+func (d *docCalls) callIn(content string, line, at int, as finishedAs) (*parser.CallSite, *parser.ParseResult) {
+	s := d.s
+	now := calledParse{docURI: d.docURI, generation: s.index.Generation(), resolver: s.getResolver()}
+
+	s.mu.Lock()
+	last := s.lastFinished[as]
+	s.lastFinished[as] = calledParse{}
+	s.mu.Unlock()
+
+	var call *parser.CallSite
+
+	if last.pr != nil && last.docURI == now.docURI && last.generation == now.generation && last.resolver == now.resolver && editBody(last.pr, content) {
+		call = callStarting(last.pr, line, at)
+		if call != nil || !last.found {
+			now.pr, now.found = last.pr, last.found
+		}
+	}
+
+	if now.pr == nil {
+		now.pr = now.resolver.ParseFile(d.file, content, resolve.ParseSpec{Calls: true})
+		call = callStarting(now.pr, line, at)
+		now.found = call != nil
+	}
+
+	s.mu.Lock()
+	s.lastFinished[as] = now
+	s.mu.Unlock()
+
+	return call, now.pr
+}
+
+// callStarting is the call on line whose name starts at byte at.
+func callStarting(pr *parser.ParseResult, line, at int) *parser.CallSite {
 	calls := pr.Calls
 
 	if scope := pr.FuncScopeAt(line); scope.Start >= 0 {
 		calls = pr.FuncCalls(scope.Start, scope.End)
 	}
 
-	return newScopeCalls(pr, calls).calls[at], pr
+	return newScopeCalls(pr, calls).calls[at]
+}
+
+// finishedAs is how a line was finished: with the brackets around the call left
+// open, or closed. Each is asked for in turn, and a bracket is no edit a parse is
+// kept through, so each has a parse of its own.
+type finishedAs int
+
+const (
+	asOpen finishedAs = iota
+	asClosed
+)
+
+// editBody makes pr the parse of content by one edit inside a function, and
+// reports whether it could; when it could not, pr is not to be used again.
+func editBody(pr *parser.ParseResult, content string) bool {
+	old := pr.Content
+	if old == content {
+		return true
+	}
+
+	from, most := 0, min(len(old), len(content))
+	for from < most && old[from] == content[from] {
+		from++
+	}
+
+	same := 0
+	for same < most-from && old[len(old)-1-same] == content[len(content)-1-same] {
+		same++
+	}
+
+	// Whole characters: a position is counted in them.
+	for from > 0 && (insideRune(old, from) || insideRune(content, from)) {
+		from--
+	}
+
+	for same > 0 && insideRune(old, len(old)-same) {
+		same--
+	}
+
+	lines := parser.NewLineTable(old)
+	startLine, endLine := lines.LineOf(from), lines.LineOf(len(old)-same)
+	lineStart, _ := lines.Start(startLine)
+	startChar := lex.UTF16Len(old[lineStart:from])
+
+	if !pr.EditInFunction(startLine, endLine, startChar) {
+		return false
+	}
+
+	kind := pr.ApplyEditResult(startLine, startChar, endLine, 0, content[from:len(content)-same], content)
+
+	return kind == parser.EditInFunc && !pr.OutlineDue()
+}
+
+// insideRune reports whether byte at of text is not the first of its character.
+func insideRune(text string, at int) bool {
+	return at < len(text) && !utf8.RuneStart(text[at])
 }
 
 // calledAround is what the call around the cursor on line, which
@@ -123,8 +221,8 @@ func (s *Server) calledAround(docURI uri.URI, content string, call *parser.Signa
 	written := content[:at+len(call.Name)] + "()"
 
 	// The brackets open around it may be closed on a later line.
-	for _, closers := range slices.Compact([]string{"", closersOf(content[start:at], d.inScript(nameLine, at-start))}) {
-		found, pr := d.callIn(written+closers+content[end:], nameLine, at)
+	for i, closers := range slices.Compact([]string{"", closersOf(content[start:at], d.inScript(nameLine, at-start))}) {
+		found, pr := d.callIn(written+closers+content[end:], nameLine, at, finishedAs(i))
 		if found == nil {
 			continue
 		}
