@@ -134,7 +134,7 @@ func buildFileTaintMap(fc *FileContext) *fileTaintMap {
 			fnName := strings.ToLower(pr.FuncScopeAt(a.Line).Name)
 			key := fnName + "\x00" + varName
 
-			rhs := strings.TrimSpace(a.ValueText(pr.Content))
+			rhs := valueText(a.ValueText(pr.Content))
 			if rhs == "" {
 				continue
 			}
@@ -213,7 +213,7 @@ func buildArgEvents(pr *parser.ParseResult, m *fileTaintMap, assigns []parser.As
 			continue
 		}
 
-		rhs := strings.TrimSpace(a.ValueText(pr.Content))
+		rhs := valueText(a.ValueText(pr.Content))
 		if rhs == "" {
 			continue
 		}

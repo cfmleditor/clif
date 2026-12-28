@@ -339,7 +339,8 @@ func skipBlanks(s string, i int) int {
 }
 
 func isSuppressibleLintDiag(d *protocol.Diagnostic, code string) bool {
-	if code == "" || code == "PARSE_ERROR" || code == "UNUSED_SUPPRESSION" || code == "MISPLACED_SUPPRESSION" {
+	// A file with a comment in it is no longer empty, and the comment is then unused.
+	if code == "" || code == "AVOID_EMPTY_FILES" || code == "PARSE_ERROR" || code == "UNUSED_SUPPRESSION" || code == "MISPLACED_SUPPRESSION" {
 		return false
 	}
 

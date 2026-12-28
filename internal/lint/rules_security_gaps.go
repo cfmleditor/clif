@@ -392,7 +392,7 @@ func collectLiteralOnlyVars(fc *FileContext, pr *parser.ParseResult) map[string]
 		key := fnName + "\x00" + varName
 		st := states[key]
 
-		if a.Op == parser.AssignSet && isSimpleLiteralRHS(a.ValueText(pr.Content)) {
+		if a.Op == parser.AssignSet && isSimpleLiteralRHS(valueText(a.ValueText(pr.Content))) {
 			st.hasLiteral = true
 		} else {
 			st.hasNonLiteral = true
@@ -875,7 +875,7 @@ func matchParens(code string) map[int]int {
 // jsArgs splits a call's arguments where their code (jsCode) has its top-level
 // commas, and returns them as written.
 func jsArgs(written, code string) []string {
-	parts := splitArgs(code)
+	parts := splitAtCommas(code)
 	at := 0
 
 	for i, p := range parts {
