@@ -298,7 +298,14 @@ func (s *Server) rebuildFileCompletionCache(docURI uri.URI) {
 func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.ParseResult) {
 	start := time.Now()
 
-	globals, thisVarNames := pr.WrittenVars()
+	globals, thisVarNames, sum := pr.WrittenVars()
+
+	s.mu.Lock()
+	if s.parseResults[docURI] == pr { // not once the document is closed
+		s.writtenSums[docURI] = sum
+	}
+	s.mu.Unlock()
+
 	items := make([]protocol.CompletionItem, 0, len(globals)+len(thisVarNames)+len(pr.Funcs))
 	varPrefix := s.scopePrefix("variables")
 	thisPrefix := s.scopePrefix("this")

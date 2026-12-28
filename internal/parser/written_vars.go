@@ -3,6 +3,8 @@
 package parser
 
 import (
+	"hash/fnv"
+	"io"
 	"slices"
 	"strings"
 )
@@ -12,7 +14,12 @@ import (
 // `variables.x = 1` or `x = 1` where x is no variable of the function's, and
 // those a tag fills, `<cfquery name="q">`. Each is in the order written and
 // once, whatever its case.
-func (pr *ParseResult) WrittenVars() (variables, this []string) {
+//
+// sum changes with what they are set to, on any line: a function's type for one
+// is a file-wide answer, which an edit inside the function leaves as the last
+// parse of the whole file found it. A function that writes one counts its own
+// variables too, since the value may be one of them.
+func (pr *ParseResult) WrittenVars() (variables, this []string, sum uint64) {
 	vars, thisNames := foldedNames{}, foldedNames{}
 	vars.addAll(pr.VariablesVars())
 	thisNames.addAll(pr.ThisVars())
@@ -20,22 +27,35 @@ func (pr *ParseResult) WrittenVars() (variables, this []string) {
 	// Not Assignments, which for a server's parse asks the resolver, and that
 	// the disk, about text this parse holds.
 	list := pr.readAssignments()
+	writers := map[int]bool{} // the functions that write one, by first line
+
 	for i := range list {
 		name, scope, scoped := list[i].written()
+		fn := pr.FuncScopeAt(list[i].Line)
 
 		switch {
 		case scoped && scope == ScopeVariables:
 			vars.add(name)
 		case scoped && scope == ScopeThis:
 			thisNames.add(name)
-		case !scoped:
-			if fn := pr.FuncScopeAt(list[i].Line); fn.Start < 0 || !pr.FuncDeclares(fn.Start, fn.End, name) {
-				vars.add(name)
-			}
+		case !scoped && (fn.Start < 0 || !pr.FuncDeclares(fn.Start, fn.End, name)):
+			vars.add(name)
+		default:
+			continue
+		}
+
+		writers[fn.Start] = true
+	}
+
+	h := fnv.New64a()
+
+	for i := range list {
+		if a := &list[i]; writers[pr.FuncScopeAt(a.Line).Start] {
+			_, _ = io.WriteString(h, a.Target+"\x00"+a.ValueText(pr.Content)+"\x00")
 		}
 	}
 
-	return vars.names, thisNames.names
+	return vars.names, thisNames.names, h.Sum64()
 }
 
 // UndeclaredFuncVars is the names the function at scope writes with no scope
