@@ -412,7 +412,12 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		}
 	default:
 		if hasDoc {
-			items = s.expressionItems(params, content, char)
+			tagItems, values := s.scriptTagItems(params, cc, content)
+			if values {
+				return tagItems, false
+			}
+
+			items = slices.Concat(tagItems, s.expressionItems(params, content, char))
 		} else {
 			items = s.completionFromCache(params.TextDocument.URI, int(params.Position.Line))
 		}

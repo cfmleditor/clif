@@ -403,6 +403,10 @@ func cmdCFLint(args []string) {
 
 	logf("Running lint (%s) over %d files...\n", engineName, len(sel.files))
 
+	if len(sel.files) == 0 && !fl.staged && fl.changed == "" {
+		fmt.Fprintf(os.Stderr, "warning: "+noCFMLFound, strings.Join(scanRoots, ", "))
+	}
+
 	lr := lintRun{engine: fl.engineSaid(logf), minSeverity: fl.lintSeverity, unresolved: lintUnresolved(scanRoots), logf: logf, rules: fl.rules, noSuppress: fl.noSuppress}
 
 	run, err := lr.lint(projects, sel.sources)

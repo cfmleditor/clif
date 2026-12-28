@@ -67,7 +67,7 @@ func cmdDeps(args []string) {
 
 	fsys := vfs.OS{}
 
-	files := cfpath.CollectCFML(fsys, args)
+	files, unread := collectReadable(fsys, args)
 	if len(files) == 0 {
 		fmt.Fprintf(os.Stderr, "no CFML files found\n")
 		os.Exit(1)
@@ -118,11 +118,11 @@ func cmdDeps(args []string) {
 		}
 
 		fmt.Println(g.Mermaid())
-
-		return
+	} else {
+		writeJSONOrExit(result)
 	}
 
-	writeJSONOrExit(result)
+	failUnread("read", unread, len(files))
 }
 
 // depsReader parses the files a run's graphs reach, keeping the last few hundred:

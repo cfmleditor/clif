@@ -245,6 +245,11 @@ func cmdCheck(args []string) {
 		results = append(results, env.run(name))
 	}
 
+	// A mistyped folder would pass every check.
+	if !slices.ContainsFunc(results, func(r checkResult) bool { return r.Files > 0 || r.Status == checkError }) {
+		env.warnf(noCFMLFound, strings.Join(fl.roots, ", "))
+	}
+
 	if err := writeCheckResults(os.Stdout, results, fl.format); err != nil {
 		checkFailf("writing the results: %v\n", err)
 	}

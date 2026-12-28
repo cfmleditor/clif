@@ -214,6 +214,10 @@ func cmdUnresolved(args []string) {
 		os.Exit(exitCheckError)
 	}
 
+	if rep.Scanned == 0 {
+		fmt.Fprintf(os.Stderr, "warning: "+noCFMLFound, strings.Join(args, ", "))
+	}
+
 	if fl.confidence {
 		if err := writeConfidence(os.Stdout, os.Stderr, &rep, fl.json); err != nil {
 			fmt.Fprintf(os.Stderr, "writing confidence report: %v\n", err)
