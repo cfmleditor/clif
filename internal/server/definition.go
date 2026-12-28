@@ -284,7 +284,7 @@ func (s *Server) qualifiedDefinition(qualifier, word string, docURI uri.URI, lin
 		return nil
 	}
 
-	defs := s.index.Lookup(word)
+	defs := s.index.LookupProject(word)
 	s.log.Debug("definition: qualified fallback to global lookup", cflog.String("word", word), cflog.Int("matches", len(defs)))
 
 	// A definition in the requesting file is kept, and ranked last.
@@ -341,7 +341,7 @@ func (s *Server) qualifiedDefinition(qualifier, word string, docURI uri.URI, lin
 // declaration, then the extends chain, then every declaration of the name
 // when global resolution is on.
 func (s *Server) unqualifiedDefinition(word string, docURI uri.URI) any {
-	defs := s.index.Lookup(word)
+	defs := s.index.LookupProject(word)
 
 	for _, d := range defs {
 		if d.URI == docURI {

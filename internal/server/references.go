@@ -621,7 +621,7 @@ func (s *Server) declarationOf(word, content string, docURI uri.URI, line, char 
 		return defLocation(def)
 	}
 
-	defs := s.index.Lookup(word)
+	defs := s.index.LookupProject(word)
 
 	if qualifier := parser.QualifierBeforeWord(content, line, char); qualifier != "" {
 		if def := s.resolveUserFunc(qualifier, word, docURI, conv.Uint32(line)); def != nil {

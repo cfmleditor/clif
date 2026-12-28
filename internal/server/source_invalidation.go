@@ -154,6 +154,12 @@ func (s *Server) invalidateDiscovery(reindex bool) {
 		if reindex || s.rulesChanged() {
 			s.log.Info("what discovery reads changed; indexing the workspace again")
 			s.indexWorkspace()
+
+			// Which leaves the open documents to their buffers. Their parses
+			// hold the same types: a bean moved to another folder was looked
+			// for at its old path until the page was edited.
+			s.reparseOpenDocuments()
+			s.scheduleRefresh()
 		}
 
 		// Ready for the next question, and for the next change: a resolver that
