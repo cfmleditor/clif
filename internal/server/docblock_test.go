@@ -160,8 +160,7 @@ func TestAtInADocBlockOffersTheTagsAttributes(t *testing.T) {
 
 	// After a doc block has closed, a later `@` is not in it.
 	closed := "/** Done. */\ncomponent {\n\t// see @\n\tfunction save(){}\n}"
-	// It is not a doc block request at all: the ordinary completion answers.
-	if items := docCompletion(t, newTestServer(), closed, 2, 9); len(items) == 0 || slices.Contains(labels(items), "extends") {
+	if items := docCompletion(t, newTestServer(), closed, 2, 9); len(items) != 0 {
 		t.Errorf("an @ after a closed doc block was taken for a doc block: %d items", len(items))
 	}
 

@@ -126,7 +126,7 @@ func TestCompletionOffersNamesWrittenWithoutADeclaration(t *testing.T) {
 		}
 	}
 
-	tags := "<cffunction name=\"f\">\n<cfquery name=\"local.rows\">x</cfquery>\n<cfset total = 1>\n<cfloop list=\"a\" item=\"part\"></cfloop>\n|\n</cffunction>\n"
+	tags := "<cffunction name=\"f\">\n<cfquery name=\"local.rows\">x</cfquery>\n<cfset total = 1>\n<cfloop list=\"a\" item=\"part\"></cfloop>\n<cfset x = |>\n</cffunction>\n"
 
 	got = callLabelsAt(t, "B.cfc", "<cfcomponent>\n"+tags+"</cfcomponent>\n")
 	for _, want := range []string{"rows", "total", "part"} {

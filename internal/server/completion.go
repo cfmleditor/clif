@@ -140,6 +140,7 @@ type completionContext struct {
 	triggeredByTag, triggeredByClose, triggeredByDot bool
 	closing, typingTag, inHashExpr, inAttrValue      bool
 	inScriptRegion                                   bool // a string or a comment of script included
+	inScriptCode                                     bool // in no string of it
 
 	// comparing is a `<` or `>` just typed in script, `a >` or `() =>`, which
 	// asks for nothing: a list opened there would take the Enter after it.
@@ -239,6 +240,8 @@ func (s *Server) handleCompletion(_ context.Context, rawParams []byte) (any, err
 		cc.inScriptRegion = pr.InScript(content, int(params.Position.Line), cc.char)
 	}
 
+	cc.inScriptCode = inScript
+
 	contextDur := time.Since(t0)
 
 	triggerKind := triggerKindName(params.Context.TriggerKind, cc.triggerChar)
@@ -317,6 +320,10 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	switch {
 	case inDocBlock:
 		items = docItems
+	case hasDoc && s.inProse(params, cc, content):
+		// Every "." that ended a sentence of a comment or a page's text opened
+		// a list of member functions.
+		return nil, false
 	case strCtx.route.mode != routeCompNone:
 		items = s.routeCompletionItems(params.Position, content, strCtx.route)
 	case strCtx.setting.mode != settingCompNone:
@@ -343,21 +350,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		items = s.expressionItems(params, content, char)
 		useSnippetDefault = true
 	case cc.inAttrValue:
-		// A `<` in script can read as a tag that the rest is an attribute of.
-		if cc.triggeredByDot && hasDoc && CompletionDotMethods {
-			if items = s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), cc.dot); len(items) > 0 {
-				break
-			}
-		}
-
-		if CompletionAttributes {
-			items = attrValueItems(content, int(params.Position.Line), char, tagName)
-		}
-
-		if CompletionBuiltinFunctions {
-			items = append(items, s.builtinFuncItems()...)
-			useSnippetDefault = true
-		}
+		items, useSnippetDefault = s.attrValueCompletion(params, cc, content, hasDoc)
 	case cc.triggeredByClose && hasDoc:
 		if CompletionCloseTags {
 			if item, ok := duplicateGtCompletion(content, int(params.Position.Line), char); ok {
@@ -379,7 +372,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 				items = append(items, methods...)
 
 				s.log.Debug("completion: dotMethods", cflog.Duration("dur", time.Since(t1)))
-			} else if CompletionMemberFunctions {
+			} else if CompletionMemberFunctions && (!cc.inScriptRegion || cc.inScriptCode) {
 				items = append(items, s.memberFuncItems()...)
 
 				s.log.Debug("completion: memberFunctions", cflog.Duration("dur", time.Since(t1)))
@@ -1239,4 +1232,29 @@ func queryReceiverQualifier(content string, line, char int) string {
 	}
 
 	return "."
+}
+
+// attrValueCompletion is what completes in an attribute's value, and whether
+// functions are among it.
+func (s *Server) attrValueCompletion(params *protocol.CompletionParams, cc *completionContext, content string, hasDoc bool) ([]protocol.CompletionItem, bool) {
+	line := int(params.Position.Line)
+
+	// A `<` in script can read as a tag that the rest is an attribute of.
+	if cc.triggeredByDot && hasDoc && CompletionDotMethods {
+		if items := s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.dot); len(items) > 0 {
+			return items, false
+		}
+	}
+
+	var items []protocol.CompletionItem
+	if CompletionAttributes {
+		items = attrValueItems(content, line, cc.char, cc.tagName)
+	}
+
+	// Not at the end of a sentence: hint="Saves it."
+	if !CompletionBuiltinFunctions || cc.triggeredByDot {
+		return items, false
+	}
+
+	return append(items, s.builtinFuncItems()...), true
 }

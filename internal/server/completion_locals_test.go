@@ -104,15 +104,15 @@ func TestCompletionOffersAFunctionsNamesOnOpen(t *testing.T) {
 }
 
 // Text that reads as a call where no code is made completion panic, so it was
-// answered with an error and nothing was offered.
+// answered with an error. It is no code, so nothing is offered in it.
 func TestCompletionInATextThatLooksLikeACall(t *testing.T) {
 	for name, src := range map[string]string{
 		"comment":    "component {\n\tfunction a() {\n\t\t// see foo( b|\n\t}\n}",
 		"javascript": "<script>foo( ba| )</script>",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := completionLabelsAt(t, "file:///ws/Text.cfm", src); len(got) == 0 {
-				t.Error("nothing offered")
+			if got := completionLabelsAt(t, "file:///ws/Text.cfm", src); len(got) != 0 {
+				t.Errorf("%d items offered", len(got))
 			}
 		})
 	}
