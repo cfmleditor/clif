@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -124,7 +125,20 @@ func attachFrameworkSymbols(roots, extras []protocol.DocumentSymbol) []protocol.
 		insertSymbolIntoTree(roots, &extras[i])
 	}
 
+	sortSymbols(roots)
+
 	return roots
+}
+
+// sortSymbols puts each level in the order it is written.
+func sortSymbols(syms []protocol.DocumentSymbol) {
+	slices.SortStableFunc(syms, func(a, b protocol.DocumentSymbol) int {
+		return cmp.Or(cmp.Compare(a.Range.Start.Line, b.Range.Start.Line), cmp.Compare(a.Range.Start.Character, b.Range.Start.Character))
+	})
+
+	for i := range syms {
+		sortSymbols(syms[i].Children)
+	}
 }
 
 func insertSymbolIntoTree(nodes []protocol.DocumentSymbol, sym *protocol.DocumentSymbol) bool {
@@ -137,12 +151,40 @@ func insertSymbolIntoTree(nodes []protocol.DocumentSymbol, sym *protocol.Documen
 			return true
 		}
 
+		adoptFunctions(&nodes[i], sym)
+
 		nodes[i].Children = append(nodes[i].Children, *sym)
 
 		return true
 	}
 
 	return false
+}
+
+// adoptFunctions moves parent's functions written inside sym, a describe()
+// block say, under it.
+func adoptFunctions(parent, sym *protocol.DocumentSymbol) {
+	kept := 0
+
+	for i := range parent.Children {
+		child := &parent.Children[i]
+
+		if child.Kind == protocol.SymbolKindMethod && rangeContains(sym.Range, child.Range) {
+			if !insertSymbolIntoTree(sym.Children, child) {
+				sym.Children = append(sym.Children, *child)
+			}
+
+			continue
+		}
+
+		if kept < i {
+			parent.Children[kept] = *child
+		}
+
+		kept++
+	}
+
+	parent.Children = parent.Children[:kept]
 }
 
 func rangeContains(outer, inner protocol.Range) bool {
@@ -165,6 +207,13 @@ func (sc *fwSymbolScanner) makeSymbol(
 
 	selRange := offsetRange(sc.content, sc.lines, selStart, selEnd)
 	fullRange := containRange(offsetRange(sc.content, sc.lines, fullStart, fullEnd), selRange)
+
+	// An editor refuses the whole outline over one symbol with no name, and
+	// shows a name on one line.
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		name = cmp.Or(detail, "(unnamed)")
+	}
 
 	return protocol.DocumentSymbol{
 		Name:           name,
@@ -424,7 +473,7 @@ func (sc *fwSymbolScanner) scanColdBoxRouterSymbols(start, end, depth int) []pro
 				out = append(out, *sym)
 				i = next
 			}
-		case "route", "get", "post", "put", "patch", "delete", "options", "head", "any", "resources":
+		case "route", "get", "post", "put", "patch", "delete", "options", "head", "any", "resources", "addroute":
 			sym, next := sc.scanColdBoxRouteCall(i, end, low)
 			if sym != nil {
 				out = append(out, *sym)
@@ -547,6 +596,11 @@ func (sc *fwSymbolScanner) scanColdBoxRouteCall(callIdx, limit int, low string) 
 func formatColdBoxRouteName(low, pattern, asName string) string {
 	var base string
 
+	// `route( "" )` is the site's front page.
+	if pattern == "" && asName == "" {
+		pattern = "/"
+	}
+
 	switch low {
 	case "resources":
 		if strings.HasPrefix(pattern, "/") {
@@ -554,7 +608,7 @@ func formatColdBoxRouteName(low, pattern, asName string) string {
 		} else {
 			base = "resources /" + pattern
 		}
-	case "route", "any":
+	case "route", "any", "addroute":
 		base = pattern
 	default:
 		base = strings.ToUpper(low) + " " + pattern
@@ -759,10 +813,29 @@ func (sc *fwSymbolScanner) scanColdBoxSettingAssignRHS(stmtStart, idx int, detai
 	var keyTok parser.Token
 
 	i := idx
-	for i+1 < n && sc.toks[i].Kind == parser.TokDot && sc.toks[i+1].Kind == parser.TokIdent {
-		parts = append(parts, sc.toks[i+1].Value)
+	for i+2 < n {
+		width := 0
+
+		switch {
+		case sc.toks[i].Kind == parser.TokDot && sc.toks[i+1].Kind == parser.TokIdent:
+			width = 2
+		case sc.toks[i].Kind == parser.TokLBracket && sc.toks[i+1].Kind == parser.TokString && sc.toks[i+2].Kind == parser.TokRBracket:
+			width = 3
+		}
+
+		if width == 0 {
+			break
+		}
+
 		keyTok = sc.toks[i+1]
-		i += 2
+		i += width
+
+		key, ok := unquoteToken(keyTok)
+		if !ok {
+			return nil, stmtStart
+		}
+
+		parts = append(parts, key)
 	}
 
 	if len(parts) == 0 || i >= n || sc.toks[i].Kind != parser.TokEquals {
