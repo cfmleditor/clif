@@ -20,6 +20,9 @@
 
 ### Fixed
 
+- **`GLOBAL_VAR` judges each function alone.** One `request.x` in a component's body hid every function's use of `request`. The body of a tag component is now read too. A project may see new findings.
+- **`IMPLICIT_SCOPE` reads a tag function's `<cfif>`, `<cfreturn>` and `#...#`.** In a query loop with known columns it exempts only those columns. It no longer reports a variable set in the component's body or by a parent component, nor the words of `GREATER THAN` and `LESS THAN OR EQUAL TO`.
+- **`SQL_SELECT_STAR` leaves `EXISTS (SELECT * …)` alone**, where no column is read.
 - **`GLOBAL_VAR` reads argument defaults.** `<cfargument default="#REQUEST.user.name#">` is reported. In script, `function f( u = request.user )` counted as code of the component's body, which hid every other function's use of `request`; it now belongs to its function. A project may see new findings.
 - **`MISSING_VAR` sees what a callback sets.** `total = i` in `arrayEach( items, function( i ){ total = i; } )` was taken for an argument of `arrayEach()`: the undeclared variable went unreported, and `IMPLICIT_SCOPE` reported its uses as set nowhere. It also knows the variable an unscoped `param` or `<cfparam>` sets in a function, and those of `cffeed`, `cfftp`, `cfcache`, `cfchart`, `cfreport`, `cfoauth`, `cfntauthenticate`, `cfexchange…` and others. A project may see new findings.
 - **Hover, argument help and go to definition know the methods of arrays, structs, strings, queries and dates.** `items.append( 1 )` showed the `append()` of an unrelated component when the project had just one, and jumped to it; with none, it showed nothing. Each is now documented as the built-in it is, without the argument the value itself takes the place of. A string or an array written in place, `[ 1, 2 ].map( f )`, counts too.

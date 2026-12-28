@@ -125,6 +125,23 @@ reported (`rules_implicit_struct.go`):
   CFLint reports these too, and the first pass really does read an unset
   variable unless something before the loop sets it.
 
+## IMPLICIT_SCOPE: what is read, and what is set, in a component
+
+**Decision:** a tag function's `<cfif>`, `<cfreturn>`, tag attributes and
+`<cfoutput>` text are read, as a page's are; only its `<cfset>` and script were.
+In a query loop whose columns are known, only they are exempt, not every name.
+A name counts as set where the component's body, a component it extends or a
+template it includes sets it, or where a string in a tag's `attributeCollection`
+names it. The words of `GREATER THAN`, `LESS THAN OR EQUAL TO` and `EQUAL` are
+operators where they stand as one.
+
+**Left as they are:** `dao.save()`, where nothing sets `dao`, is not reported:
+frameworks inject objects no file sets. A name only another function sets, with
+no scope, is.
+
+**Tests:** `TestImplicitScopeReadsATagFunctionsTags`,
+`TestImplicitScopeKnowsWhatAComponentIsGiven`.
+
 ## IMPLICIT_SCOPE: names set by other templates in the same scope
 
 **Decision:** in a `.cfm`, a name is established by any template that runs
@@ -170,12 +187,14 @@ paraddress`).
 one file holding all three). clif therefore reports more than a
 CFLint-based CI does: 3 findings on the reviewed codebase.
 
-**Known noise:** of those 3, two read every column on purpose or harmlessly:
-`exists (select top 1 * ...)`, and an outer `SELECT TOP 10 * FROM (SELECT
-...)` over a derived table that picks its own columns. They are reported;
+**`EXISTS (SELECT * …)` is not reported**: it returns no column, so `*` reads
+none.
+
+**Known noise:** an outer `SELECT TOP 10 * FROM (SELECT
+...)` over a derived table that picks its own columns. It is reported;
 suppress with `@CFLintIgnore SQL_SELECT_STAR` where that is the intent.
 
-**Test:** `TestSelectStarCatchesTopAndDistinct`.
+**Tests:** `TestSelectStarCatchesTopAndDistinct`, `TestSelectStarInExists`.
 
 ## GLOBAL_VAR: a tag function's first reference, wherever it is
 
@@ -212,8 +231,12 @@ missed.
   AVOID_USING_CREATEOBJECT: where CFLint misses a real reference because of
   how it scans, clif does not copy the miss.
 
+- **Each function is judged alone.** A scope the component's body used was once
+  reported there only, and every function's use of it was not. The body of a tag
+  component is read as a script component's is.
+
 **Tests:** `TestGlobalVarReportsTheFirstReferenceInATagFunction`,
-`TestGlobalVarReadsScriptDefaults`.
+`TestGlobalVarReadsScriptDefaults`, `TestGlobalVarReadsATagComponentsBody`.
 
 ## UNUSED_PRIVATE_METHOD: overrides, mixins, subclasses and names in strings are used
 
@@ -501,8 +524,7 @@ covers each, and removing any one fix fails it):
   exempt. A real case: a page looping over `SELECT DISTINCT st.sub_code, ...`
   read `Trim(stud_code)` inside the loop, which no column supplies, so it was
   the posted `FORM.stud_code`, and threw once `searchImplicitScopes` was false.
-  This applies to UNSCOPED_REQUEST_VARIABLE only; IMPLICIT_SCOPE keeps CFLint's
-  whole-loop exemption.
+  IMPLICIT_SCOPE reads the loop the same way.
 
 On the project triaged, the two rules' findings went from 26 to 6; nine other
 projects saw no change.
@@ -772,8 +794,8 @@ nowhere.
 name used without its scope where the file shows which scope it has.
 
 **Decision:**
-- `IMPLICIT_SCOPE` and `MISSING_VAR` are left as they are: they match CFLint, and a
-  baseline written for them would not hold these.
+- They are rules of their own, not more of `IMPLICIT_SCOPE` and `MISSING_VAR`, whose
+  baselines would not hold these.
 - One rule for each scope, so a project can ask for `arguments.` and not `local.`.
 - Off by default: with all four on, MasaCMS has about 7,400 findings, 5,300 of them
   `UNSCOPED_LOCAL`.
@@ -782,7 +804,7 @@ name used without its scope where the file shows which scope it has.
   to a shared variable is too, as `MISSING_VAR` leaves it out; one with no `var` is
   `MISSING_VAR`'s.
 - The expressions of a tag function's `<cfif>`, `<cfreturn>`, `#...#` and query
-  bodies are read, which the CFLint rules leave out.
+  bodies are read.
 - In a query loop whose columns cannot be read, a name counts as a column only when
   nothing else sets it: not the function, the page, or a template it includes or
   that includes it.

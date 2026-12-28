@@ -130,3 +130,48 @@ func TestTagsThatSetAVariable(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// A name nothing sets is reported wherever a tag function reads it.
+func TestImplicitScopeReadsATagFunctionsTags(t *testing.T) {
+	tag := func(body string) string {
+		return `<cfcomponent>
+<cfset shared = 1>
+<cffunction name="f"><cfargument name="arg">` + body + `</cffunction>
+</cfcomponent>`
+	}
+
+	for src, want := range map[string]string{
+		`<cfif gone></cfif>`:                                        "gone",
+		`<cfreturn gone>`:                                           "gone",
+		`<cfoutput>#gone#</cfoutput>`:                               "gone",
+		`<cfloop from="1" to="#gone#" index="i"></cfloop>`:          "gone",
+		`<cfif arg OR shared></cfif><cfreturn f>`:                   "",
+		`<cfif x GT 1></cfif><cfset var x = 1><cfif x GT 1></cfif>`: "",
+		`<cfif arg GREATER THAN 0 OR arg LESS THAN OR EQUAL TO 1 OR arg EQUAL 2></cfif>`: "",
+		`<cfif to EQ less></cfif>`: "to less",
+		`<cfquery attributeCollection="#attrs( name='rs' )#"></cfquery><cfreturn rs>`:                                            "",
+		`<cfquery name="local.q">select a, b as c from t</cfquery><cfoutput query="local.q">#a# #c# #currentrow# #d#</cfoutput>`: "d",
+		`<cfquery name="local.q">select * from t</cfquery><cfoutput query="local.q">#a#</cfoutput>`:                              "",
+	} {
+		if got := variablesOf(t, "IMPLICIT_SCOPE", tag(src)); got != want {
+			t.Errorf("%s: %q, want %q", src, got, want)
+		}
+	}
+}
+
+// `*` in EXISTS (SELECT * …) reads no column.
+func TestSelectStarInExists(t *testing.T) {
+	for sql, want := range map[string]int{
+		"if not exists (select * from t) select 1":    -1,
+		"where EXISTS\n(\n select top 1 * from t )":   -1,
+		"where exists (select * from t) select * ":    31,
+		"where id in (select * from t)":               13,
+		"where notexists (select * from t)":           17,
+		"select * from t where exists (select 1)":     0,
+		"exists (select a from (select * from t) x )": 23,
+	} {
+		if got := findSQLSelectStar(sql); got != want {
+			t.Errorf("%q: %d, want %d", sql, got, want)
+		}
+	}
+}
