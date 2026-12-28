@@ -16,7 +16,6 @@ import (
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/index"
 	"github.com/cfmleditor/clif/internal/lint"
-	lintreport "github.com/cfmleditor/clif/internal/lint/report"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -512,10 +511,15 @@ func (s *Server) initLinter() {
 		return
 	}
 
-	if _, ok := lintreport.MinSeverityRank(s.LintMinSeverity); !ok && s.LintMinSeverity != "" {
-		s.log.Warn("ignoring unrecognised linting.minSeverity",
-			cflog.String("value", s.LintMinSeverity),
-			cflog.String("expected", "one of FATAL, CRITICAL, ERROR, WARNING, CAUTION, INFO, COSMETIC"))
+	overrides := lint.ConfigOverrides{
+		Includes:     s.LintIncludes,
+		Rules:        s.LintRules,
+		Parameters:   s.LintParameters,
+		ExcludeFiles: s.LintExcludeFiles,
+	}
+
+	for _, problem := range lint.ConfigProblems(s.LintMinSeverity, overrides) {
+		s.log.Warn(problem)
 	}
 
 	if notice := config.LintEngineRemoved(s.LintEngine); notice != "" {
@@ -538,12 +542,7 @@ func (s *Server) initLinter() {
 	// went on answering from it.
 	runner.SetResolverSource(s.getResolver)
 	runner.SetUnresolvedChecker(s.unresolvedChecker())
-	runner.SetConfigOverrides(lint.ConfigOverrides{
-		Includes:     s.LintIncludes,
-		Rules:        s.LintRules,
-		Parameters:   s.LintParameters,
-		ExcludeFiles: s.LintExcludeFiles,
-	})
+	runner.SetConfigOverrides(overrides)
 	runner.SetCFMLEngine(s.CFMLEngine)
 
 	s.mu.Lock()

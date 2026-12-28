@@ -73,7 +73,7 @@ func WriteTargets(targets, roots []string) ([]string, error) {
 	}
 
 	if len(keep) == 0 {
-		return nil, errors.New("no CFLint report file lies under the directories linted")
+		return nil, errors.New("no lint report file lies under the directories linted")
 	}
 
 	return keep, nil

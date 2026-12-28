@@ -387,7 +387,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	case tagName != "" && !parser.IsSpecialTag(tagName):
 		if CompletionAttributes {
 			t1 := time.Now()
-			items = tagAttributeItems(content, lineStartOffset(content, int(params.Position.Line))+char, tagName)
+			items = tagAttributeItems(content, cursorOffset(content, int(params.Position.Line), char), tagName)
 
 			s.log.Debug("completion: attributes", cflog.Duration("dur", time.Since(t1)))
 		}
@@ -1081,7 +1081,7 @@ func unscopedQueryName(name string) string {
 // queryColumnItems is s.queryColumnItems for the function spans of content, nil
 // when there are none: the whole text is then read.
 func queryColumnItems(content, name string, line, char int, spans []parser.FunctionSpan) []protocol.CompletionItem {
-	off := lineStartOffset(content, line) + char
+	off := cursorOffset(content, line, char)
 	scope := queryScopeForCursor(name, off, spans)
 
 	cols, ok := parser.DeclaredQueryColumns(content, name, off, scope)
@@ -1127,7 +1127,7 @@ func queryScopeForCursor(name string, off int, spans []parser.FunctionSpan) *par
 }
 
 func (s *Server) returnedQueryColumnItems(docURI uri.URI, content, name string, line, char int, spans []parser.FunctionSpan) []protocol.CompletionItem {
-	off := lineStartOffset(content, line) + char
+	off := cursorOffset(content, line, char)
 	scope := queryScopeForCursor(name, off, spans)
 
 	recv, method, ok := parser.QuerySourceCall(content, name, off, scope)

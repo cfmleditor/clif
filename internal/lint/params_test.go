@@ -125,6 +125,34 @@ func TestLiteralsNoConstantMakesClearer(t *testing.T) {
 	}
 }
 
+// Nor does a value the rule cannot use.
+func TestAnUnusableParameterValueIsReported(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"FunctionLengthChecker.length", "ten", `to "ten", which is not a whole number above 0`},
+		{"TooManyFunctionsChecker.maximum", 0.0, "to 0, which is not a whole number above 0"},
+		{"VariableNameChecker.maxLength", []any{5.0}, "to [5], which is not a whole number above 0"},
+		{"VariableNameChecker.maxLength", " 30 ", ""},
+		{"LiteralChecker.maxWarnings", "-1", ""},
+		{"LiteralChecker.maxWarnings", "all", "which is not a whole number"},
+		{"VariableNameChecker.case", "snake_case", "which is not camelCase or PascalCase"},
+		{"VariableNameChecker.case", "pascalcase", ""},
+		{"VariableNameChecker.case", "", ""},
+		{"CFTagCaseChecker.PreferCase", "mixed", "which is not lower or upper"},
+		{"QueryParamChecker.inferSafeVariables", false, ""},
+		{"QueryParamChecker.inferSafeVariables", "no", "which is not true or false"},
+		{"VariableNameChecker.ExclusionList", "a,b", ""},
+	} {
+		got := ConfigProblems("", ConfigOverrides{Parameters: map[string]any{tc.name: tc.value}})
+		if tc.want == "" && len(got) > 0 || tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)) {
+			t.Errorf("%s = %v: %q, want %q", tc.name, tc.value, got, tc.want)
+		}
+	}
+}
+
 // A parameter no rule reads changes nothing, which must not pass in silence.
 func TestAnUnknownParameterIsReported(t *testing.T) {
 	params := map[string]any{"FunctionLengthChecker.length": "5", "FunctionLengthChecker.Length": "5", "FunctionLengthChecker.lines": 5.0}

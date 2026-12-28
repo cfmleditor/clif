@@ -92,7 +92,7 @@ func checkConfigIn(dir string) (bool, error) {
 	}
 
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return false, fmt.Errorf("%s is not valid JSON (%w); CFLint would ignore it and lint with its default rules", path, err)
+		return false, fmt.Errorf("%s is not valid JSON (%w)", path, err)
 	}
 
 	return cfg.InheritParent != nil && !*cfg.InheritParent, nil

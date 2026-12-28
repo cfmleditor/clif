@@ -151,7 +151,7 @@ func (s *Server) componentNameAt(docURI string, pos protocol.Position) string {
 		return ""
 	}
 
-	off := min(lineStartOffset(content, int(pos.Line))+byteCol(content, int(pos.Line), pos.Character), len(content))
+	off := cursorOffset(content, int(pos.Line), byteCol(content, int(pos.Line), pos.Character))
 
 	if name := dottedIdentAt(content, off); name != "" {
 		return name

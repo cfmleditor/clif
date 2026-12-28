@@ -42,7 +42,7 @@ func (s *Server) templatePathContext(content string, params *protocol.Completion
 			return templatePathCtx{}
 		}
 
-		tag, inTag := parser.ScriptTagAttrAt(pr.RegionsOf(content), lineStartOffset(content, line)+cc.char)
+		tag, inTag := parser.ScriptTagAttrAt(pr.RegionsOf(content), cursorOffset(content, line, cc.char))
 		written, ok = before[open+1:], inTag && takesTemplate(tag.Tag, tag.Value)
 	case cc.inAttrValue && takesTemplate(cc.tagName, parser.FindCurrentAttr(content, line, cc.char)):
 		text := parser.TextBeforeCursor(content, line, cc.char)

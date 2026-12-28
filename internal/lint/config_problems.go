@@ -29,7 +29,7 @@ func ConfigProblems(minSeverity string, o ConfigOverrides) []string {
 		}
 	}
 
-	for _, p := range unknownParams(o.Parameters) {
+	for _, p := range paramProblems(o.Parameters) {
 		problems = append(problems, "linting.parameters "+p)
 	}
 
@@ -114,7 +114,7 @@ func rcListProblems(path string, rc *rcFile) []string {
 		problems = append(problems, "includes names what is not a rule: "+strings.Join(unknown, ", "))
 	}
 
-	for _, p := range unknownParams(rc.Parameters) {
+	for _, p := range paramProblems(rc.Parameters) {
 		problems = append(problems, "parameters "+p)
 	}
 

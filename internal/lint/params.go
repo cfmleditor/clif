@@ -76,12 +76,17 @@ var knownParams = map[string]bool{
 	"VariableNameChecker.minLength":              true,
 }
 
-// unknownParams is what params names that no rule reads, as messages.
-func unknownParams(params map[string]any) []string {
+// paramProblems is what is wrong with params, as messages: a name no rule
+// reads, and a value the rule cannot use, which it takes for its default.
+func paramProblems(params map[string]any) []string {
 	var problems []string
 
 	for _, name := range slices.Sorted(maps.Keys(params)) {
 		if knownParams[name] {
+			if wanted := paramWanted(name, params[name]); wanted != "" {
+				problems = append(problems, fmt.Sprintf("sets %s to %s, which is not %s, so the default is used", name, paramShown(params[name]), wanted))
+			}
+
 			continue
 		}
 
@@ -97,6 +102,52 @@ func unknownParams(params map[string]any) []string {
 	}
 
 	return problems
+}
+
+// paramWanted is what the parameter name takes, when v is no such value, or
+// "". One set to nothing is not set.
+func paramWanted(name string, v any) string {
+	text := strings.TrimSpace(paramText(v))
+	if v == nil || v == "" {
+		return ""
+	}
+
+	_, last, _ := strings.Cut(name, ".")
+
+	switch last {
+	case "length", "maximum", "max", "maxLength", "minLength", "maxWords", "maxOccurancesOfGlobal", "maxOccurancesOfLocal":
+		if n, err := strconv.Atoi(text); err != nil || n <= 0 {
+			return "a whole number above 0"
+		}
+	case "maxWarnings":
+		if _, err := strconv.Atoi(text); err != nil {
+			return "a whole number"
+		}
+	case "case":
+		if !strings.EqualFold(text, "camelCase") && !strings.EqualFold(text, "PascalCase") {
+			return "camelCase or PascalCase"
+		}
+	case "PreferCase":
+		if !strings.EqualFold(text, "lower") && !strings.EqualFold(text, "upper") {
+			return "lower or upper"
+		}
+	case "globalProtection", "inferSafeVariables":
+		if !strings.EqualFold(text, "true") && !strings.EqualFold(text, "false") {
+			return "true or false"
+		}
+	}
+
+	return ""
+}
+
+// paramShown is v as the config writes it, near enough.
+func paramShown(v any) string {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+
+	return string(data)
 }
 
 // paramText is a parameter's value as text: a number or a boolean may be

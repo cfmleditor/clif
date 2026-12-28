@@ -38,7 +38,7 @@ func (s IncludesShadow) String() string {
 		source = "linting.includes in " + s.Config
 	}
 
-	return fmt.Sprintf("%s replaces the includes in %s: it %s. CFLint, which reads only .cflintrc, reports differently; "+
+	return fmt.Sprintf("%s replaces the includes in %s: it %s; "+
 		"remove linting.includes to lint by each .cflintrc, or make the lists match", source, s.CFLintRC, strings.Join(parts, " and "))
 }
 

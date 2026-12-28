@@ -240,7 +240,7 @@ func isSpaceByte(b byte) bool {
 // createObjectComponentContext detects whether the cursor is inside the class
 // or component path string argument of a createObject(...) call.
 func createObjectComponentContext(content string, line, char int) componentPathCtx {
-	off := min(lineStartOffset(content, line)+char, len(content))
+	off := cursorOffset(content, line, char)
 
 	const maxLookback = 2048
 

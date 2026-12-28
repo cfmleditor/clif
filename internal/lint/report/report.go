@@ -9,7 +9,7 @@ import (
 	"go.lsp.dev/protocol"
 )
 
-// RegenerateHint is the CFLint report header's how-to-regenerate line. It is
+// RegenerateHint is the lint report header's how-to-regenerate line. It is
 // the same whichever writes the report, so one regenerated from the editor and
 // from the command line diffs clean.
 const RegenerateHint = "clif lint --write <project>, or the editor's clif.exportLint command"
@@ -19,8 +19,8 @@ const RegenerateHint = "clif lint --write <project>, or the editor's clif.export
 // since native and CFLint word some findings differently.
 const engineHeader = "Lint engine: "
 
-// legacyHeader is the first header line every CFLint known-issues report has
-// carried. A report that has it but no engine line was written before the
+// legacyHeader opens the report header written until the CFLint engine was
+// removed. A report that has it but no engine line was written before the
 // engine was recorded, when CFLint was the only engine.
 const legacyHeader = "CFLint issues across the project"
 
@@ -58,7 +58,7 @@ func EngineOf(content string) string {
 	return ""
 }
 
-// Report is one generated CFLint known-issues file, before it is written.
+// Report is one generated lint known-issues file, before it is written.
 type Report struct {
 	Path    string
 	Content string
@@ -114,10 +114,10 @@ func reports(found map[string][]protocol.Diagnostic, targets []string, version, 
 		var b strings.Builder
 
 		knownissues.Write(&b, []string{
-			"CFLint issues across the project, one per line: path:line:col: [severity RULE] message.",
+			"Lint issues across the project, one per line: path:line:col: [severity RULE] message.",
 			"Paths are relative to this file's directory. Listed under knownIssues in .clif.json",
 			`with "generate": "lint", the entries show as lint diagnostics, and a file's give way`,
-			"to CFLint's own results once it is linted on save. Regenerate with:",
+			"to the live results once it is linted in the editor. Regenerate with:",
 			"  " + RegenerateHint,
 			fmt.Sprintf("%d entries; clif %s.", len(rows[t]), version),
 			engineHeader + engine + ".",

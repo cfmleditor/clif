@@ -1,9 +1,13 @@
 package server
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.lsp.dev/uri"
 )
 
 // TestCompletionOffersNothingInProse: a "." that ends a sentence, or a word of
@@ -58,6 +62,31 @@ func TestCompletionOffersNothingInProse(t *testing.T) {
 			t.Errorf("%s: %d items in %q", c.file, len(got), c.src)
 		case c.offers != "" && !slices.ContainsFunc(got, func(l string) bool { return strings.EqualFold(l, c.offers) }):
 			t.Errorf("%s: no %s among %d items in %q", c.file, c.offers, len(got), c.src)
+		}
+	}
+}
+
+// A cursor past the end of the document, where the editor is a change ahead,
+// crashed the request.
+func TestCompletionPastTheEndOfTheDocument(t *testing.T) {
+	for _, name := range []string{"page.cfm", "Svc.cfc"} {
+		for _, text := range []string{"", "<p>", "<cfset x = 1>\n<p>a", "<cfset x = ", "component { x = new ", "<cfinclude template=\"", "<cfoutput>#x."} {
+			s := newTestServer()
+			docURI := uri.File(filepath.Join(t.TempDir(), name))
+			openDoc(t, s, docURI, text)
+
+			raw, err := json.Marshal(map[string]any{
+				"textDocument": map[string]any{"uri": docURI},
+				"position":     map[string]any{"line": strings.Count(text, "\n"), "character": len(text) + 9},
+				"context":      map[string]any{"triggerKind": 1},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := s.handleCompletion(t.Context(), raw); err != nil {
+				t.Errorf("%s %q: %v", name, text, err)
+			}
 		}
 	}
 }
