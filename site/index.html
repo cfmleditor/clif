@@ -27,6 +27,7 @@
     <nav aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#formatting">Formatting</a>
+      <a href="#performance">Performance</a>
       <a href="#editors">Editors</a>
       <a href="#install">Install</a>
       <a href="#interest">Pro &amp; development</a>
@@ -172,6 +173,37 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
       CFScript (<code>.cfs</code>), and the SQL inside <code>cfquery</code>. It can be used on its
       own from Node.js, Rust, Python or Go.
       <a href="https://cfmleditor.github.io/tree-sitter-cfml/">Try it in your browser</a>.</p>
+  </div>
+</section>
+
+<section id="performance">
+  <div class="wrap">
+    <h2>Performance: linting compared with CFLint</h2>
+    <p>Time to lint two public CFML projects from the command line. Lower is better.</p>
+    <div class="scroll">
+      <table class="bench">
+        <thead>
+          <tr><th scope="col">Project</th><th scope="col">Tool</th><th scope="col">Time</th>
+            <th scope="col">Peak memory</th><th scope="col">Findings</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="rowgroup" rowspan="2"><a href="https://github.com/framework-one/fw1/tree/12e2488">FW/1</a><br><small>311 files, about 13,500 lines</small></th>
+            <td><strong>clif 0.9.10</strong></td><td><strong>0.21 s</strong></td><td>67 MB</td><td>5,693</td></tr>
+          <tr><td>CFLint 1.5.0</td><td>15.0 s</td><td>1.2 GB</td><td>6,051</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th scope="rowgroup" rowspan="2"><a href="https://github.com/MasaCMS/masacms/tree/25eb067">MasaCMS</a><br><small>912 files, over 200,000 lines</small></th>
+            <td><strong>clif 0.9.10</strong></td><td><strong>1.9 s</strong></td><td>224 MB</td><td>46,023</td></tr>
+          <tr><td>CFLint 1.5.0</td><td>74 s</td><td>2.0 GB</td><td>47,156</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="method">Median wall-clock time of five runs after a warm-up run, December 2026, on a
+      4-core Intel Xeon 2.6 GHz Linux virtual machine with 16 GB of RAM. Default settings for both;
+      CFLint on OpenJDK 21, its time including JVM start-up. clif lints files in parallel.
+      <code>vendor</code>-style folders, which clif skips by default, were removed so both tools
+      saw the same source. The two do not report identical findings. Your code and hardware will
+      give different numbers.</p>
   </div>
 </section>
 

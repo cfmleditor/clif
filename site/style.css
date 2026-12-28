@@ -132,3 +132,7 @@ footer { border-top: 1px solid var(--line); padding: 1.5rem 0; color: var(--mute
   .top { position: static; }
   html { scroll-padding-top: 0; }
 }
+
+.bench tbody th { white-space: normal; font-weight: 600; }
+.bench small, .method { color: var(--muted); font-weight: 400; font-size: .85rem; }
+.bench td { white-space: nowrap; }
