@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clif: CFML language server, linter and debugger</title>
+<meta name="description" content="clif is an open-source language server and command-line tool for CFML and ColdFusion: editor support, linting without Java, formatting, code maps, debugging and MCP.">
+<meta property="og:title" content="clif: modern tooling for CFML">
+<meta property="og:description" content="Language server, linter, formatter, code map and debugger for CFML and ColdFusion.">
+<meta property="og:type" content="website">
+<link rel="icon" href="assets/clif-favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#main">
+      <picture>
+        <source srcset="assets/clif-mark-on-dark.svg" media="(prefers-color-scheme: dark)">
+        <img src="assets/clif-mark.svg" alt="" width="28" height="26">
+      </picture>
+      clif
+    </a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#editors">Editors</a>
+      <a href="#install">Install</a>
+      <a href="#interest">Pro &amp; development</a>
+      <a href="https://github.com/cfmleditor/clif">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow">Open source · MIT · pronounced “cliff”</p>
+      <h1>Modern tooling for CFML and ColdFusion</h1>
+      <p class="lead">One binary that is a language server in your editor and a command-line
+        tool in your pipeline: completion and navigation, linting, formatting,
+        code maps and step debugging.</p>
+      <p class="actions">
+        <a class="btn" href="#install">Install clif</a>
+        <a class="btn ghost" href="#interest">Register interest</a>
+      </p>
+    </div>
+    <figure class="term">
+      <figcaption>Terminal</figcaption>
+<pre><code><span class="p">$</span> clif lint --min-severity WARNING .
+UserService.cfc:3:9:  <span class="e">[error MISSING_VAR]</span> Variable q is not
+    declared with a var statement.
+UserService.cfc:3:27: <span class="w">[warning SQL_SELECT_STAR]</span> Avoid
+    using SELECT * in queries.
+page.cfm:4:39:        <span class="w">[warning CFQUERYPARAM_REQ]</span> &lt;cfquery&gt;
+    should use &lt;cfqueryparam&gt; for variable 'url.id'.
+
+<span class="p">$</span> clif unresolved .
+page.cfm:2: svc.getUsr (method 'getUsr' not found
+    in UserService)</code></pre>
+    </figure>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Features</h2>
+    <div class="cards">
+      <article>
+        <h3>Editor intelligence</h3>
+        <p>Completion, hover, signature help, go to definition and type, find references,
+          rename, inlay hints, semantic highlighting and folding.</p>
+      </article>
+      <article>
+        <h3>Linting without Java</h3>
+        <p>CFLint’s rules reimplemented natively. Reads your <code>.cflintrc</code> files and
+          <code>@CFLintIgnore</code> comments, and writes text, JSON, SARIF or SonarQube output.</p>
+      </article>
+      <article>
+        <h3>Unresolved calls</h3>
+        <p>Finds calls to methods and components that cannot be resolved, and
+          <code>clif explain</code> shows step by step how each one was worked out.</p>
+      </article>
+      <article>
+        <h3>Framework aware</h3>
+        <p>Presets for common frameworks, route resolution, dependency injection, mappings
+          and your own component resolvers.</p>
+      </article>
+      <article>
+        <h3>Code maps</h3>
+        <p>Every function, file, call and inheritance link, as HTML, DOT, Mermaid, JSON or
+          SQLite. An 11,700-file workspace maps in roughly ten seconds.</p>
+      </article>
+      <article>
+        <h3>Step debugger</h3>
+        <p>Breakpoints, stepping and CF scopes on a running Adobe ColdFusion or Lucee 7.1+
+          server, from the terminal or your editor.</p>
+      </article>
+      <article>
+        <h3>Formatter</h3>
+        <p>Formats tags, CFScript and, if you ask, SQL in <code>cfquery</code>. A guard rejects
+          results that change anything but whitespace, on by default.</p>
+      </article>
+      <article>
+        <h3>CI and git hooks</h3>
+        <p><code>clif check</code> fails a build only on what you choose, with baselines for
+          existing findings and GitHub Actions annotations.</p>
+      </article>
+      <article>
+        <h3>Ready for AI assistants</h3>
+        <p><code>clif mcp</code> lets an assistant ask about callers, references and outlines
+          instead of searching text.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="editors" class="band">
+  <div class="wrap">
+    <h2>Use it in your editor</h2>
+    <p>VS Code, Zed and JetBrains IDEs have CFML extensions that use clif. Any other editor with
+      an LSP client can start the <code>clif</code> binary for <code>.cfm</code>, <code>.cfc</code>,
+      <code>.cfml</code> and <code>.cfs</code> files.</p>
+
+    <div class="tabs" data-tabs>
+      <section class="panel" data-label="VS Code">
+        <h3>Visual Studio Code</h3>
+        <ol>
+          <li>Install <a href="https://marketplace.visualstudio.com/items?itemName=cfmleditor.cfmleditor">CFML Editor</a>
+            (also on <a href="https://open-vsx.org/extension/cfmleditor/cfmleditor">Open VSX</a>).</li>
+          <li>Turn the language server on; it is off by default. The extension supplies the server.</li>
+        </ol>
+<pre><code>// settings.json
+{
+  "cfml.lsp.enabled": true
+}</code></pre>
+      </section>
+
+      <section class="panel" data-label="Zed">
+        <h3>Zed</h3>
+        <ol>
+          <li>Open the extensions view and install <a href="https://zed.dev/extensions/cfml">CFML</a>.
+            It downloads clif for you, or uses one on your <code>PATH</code>.</li>
+          <li>Optional: turn on the <code>clif</code> context server in the Agent Panel, and add a
+            <code>CFML</code> debug configuration to attach to your server.</li>
+        </ol>
+<pre><code>// .zed/debug.json
+[
+  {
+    "label": "Attach to ColdFusion",
+    "adapter": "CFML",
+    "request": "attach",
+    "host": "localhost",
+    "port": 5005,
+    "pathMappings": [
+      { "remoteRoot": "/app", "localRoot": "$ZED_WORKTREE_ROOT" }
+    ]
+  }
+]</code></pre>
+      </section>
+
+      <section class="panel" data-label="Neovim">
+        <h3>Neovim</h3>
+        <p>Install clif, then add this to <code>init.lua</code>. Vim’s filetype for CFML is
+          <code>cf</code>.</p>
+<pre><code>vim.api.nvim_create_autocmd("FileType", {
+  pattern = "cf",
+  callback = function(args)
+    local config = vim.fs.find({ ".clif.json", ".git" }, {
+      upward = true,
+      path = vim.api.nvim_buf_get_name(args.buf),
+    })[1]
+    vim.lsp.start({
+      name = "clif",
+      cmd = { "clif" },
+      root_dir = config and vim.fs.dirname(config),
+    })
+  end,
+})</code></pre>
+      </section>
+
+      <section class="panel" data-label="JetBrains">
+        <h3>IntelliJ IDEA and other JetBrains IDEs</h3>
+        <p><a href="https://plugins.jetbrains.com/plugin/35485-lucee-cfml">Lucee CFML</a>
+          (<a href="https://github.com/quetwo/intellilucee">IntelliLucee</a>) is an independent,
+          free plugin by Nick Kwiatkowski that builds on clif. It targets the free Community
+          edition and works with Lucee, Adobe ColdFusion and BoxLang code.</p>
+        <ol>
+          <li>Open <strong>Settings → Plugins → Marketplace</strong>.</li>
+          <li>Search for <strong>Lucee CFML</strong> and install it. The plugin downloads the
+            language server itself.</li>
+        </ol>
+      </section>
+
+      <section class="panel" data-label="Other editors">
+        <h3>Sublime Text, Helix, Emacs and more</h3>
+        <p>There is no dedicated clif plugin for these. Point the editor’s LSP client at the
+          binary:</p>
+        <dl>
+          <dt>Command</dt><dd><code>clif</code> (no arguments)</dd>
+          <dt>Transport</dt><dd>stdio</dd>
+          <dt>Files</dt><dd><code>*.cfm</code>, <code>*.cfc</code>, <code>*.cfml</code>, <code>*.cfs</code></dd>
+          <dt>Project root</dt><dd>the folder holding <code>.clif.json</code></dd>
+        </dl>
+        <p><a href="#interest">Want a dedicated integration?</a> Tell us which editor.</p>
+      </section>
+
+      <section class="panel" data-label="AI assistants">
+        <h3>Claude Code and other MCP clients</h3>
+        <p>Run this in your project:</p>
+<pre><code>claude mcp add clif -- clif mcp --allow-lint</code></pre>
+        <p>Or, for clients configured with JSON:</p>
+<pre><code>{
+  "mcpServers": {
+    "clif": {
+      "command": "clif",
+      "args": ["mcp", "--allow-lint"],
+      "cwd": "/path/to/project"
+    }
+  }
+}</code></pre>
+      </section>
+
+      <section class="panel" data-label="CI &amp; git">
+        <h3>Pipelines and hooks</h3>
+<pre><code># lint what is staged, before every commit
+clif hook install
+
+# in CI: what the branch changed, as SARIF
+clif lint --changed origin/main --strict --format sarif --out lint.sarif
+
+# GitHub Actions annotations
+clif check --format github .</code></pre>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Install</h2>
+    <p>The VS Code, Zed and JetBrains extensions fetch or bring their own server. For the command line and other editors:</p>
+    <div class="scroll">
+      <table>
+        <tbody>
+          <tr><th scope="row">macOS, Linux</th><td><code>brew install cfmleditor/tap/clif</code></td></tr>
+          <tr><th scope="row">Windows (Scoop)</th><td><code>scoop bucket add cfmleditor https://github.com/cfmleditor/scoop-bucket</code><br><code>scoop install cfmleditor/clif</code></td></tr>
+          <tr><th scope="row">Windows (winget)</th><td><code>winget install cfmleditor.clif</code></td></tr>
+          <tr><th scope="row">Windows (Chocolatey)</th><td><code>choco install clif</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Or download an archive from the
+      <a href="https://github.com/cfmleditor/clif/releases">releases page</a>, with checksums and
+      build provenance. Full instructions are in the
+      <a href="https://github.com/cfmleditor/clif#readme">documentation</a>.</p>
+  </div>
+</section>
+
+<section id="interest" class="band">
+  <div class="wrap narrow">
+    <h2>Pro subscriptions and additional development</h2>
+    <p>We are gauging interest in paid options around clif, such as a pro subscription, priority
+      support and funded development. Nothing is on sale yet: tell us what would be worth paying
+      for. This is not an order and commits you to nothing.</p>
+
+    <!-- To receive submissions privately, set data-endpoint to a form service URL that accepts
+         a JSON POST (see site/README.md). While it is empty the form opens a GitHub issue. -->
+    <form id="interest-form" data-endpoint="" data-repo="cfmleditor/clif" novalidate>
+      <p class="notice" data-public-only hidden>Requests are posted as <strong>public GitHub
+        issues</strong> under your GitHub account. Leave out anything confidential.</p>
+
+      <fieldset>
+        <legend>I’m interested in</legend>
+        <label><input type="checkbox" name="interest" value="Pro subscription"> A pro subscription</label>
+        <label><input type="checkbox" name="interest" value="Additional development"> Funding a feature or integration</label>
+        <label><input type="checkbox" name="interest" value="Priority support"> Priority support</label>
+        <label><input type="checkbox" name="interest" value="Training or consulting"> Training or consulting</label>
+      </fieldset>
+
+      <div class="row" data-private-only>
+        <label>Name <input name="name" autocomplete="name" required></label>
+        <label>Email <input type="email" name="email" autocomplete="email" required></label>
+      </div>
+      <div class="row">
+        <label data-private-only><span>Organisation <span class="opt">(optional)</span></span>
+          <input name="organisation" autocomplete="organization"></label>
+        <label><span>Developers working in CFML <span class="opt">(optional)</span></span>
+          <select name="team">
+            <option value="">Choose…</option>
+            <option>Just me</option>
+            <option>2–5</option>
+            <option>6–20</option>
+            <option>21–100</option>
+            <option>More than 100</option>
+          </select></label>
+      </div>
+      <label>What do you need?
+        <textarea name="message" rows="5" placeholder="Features, editors, CFML engines, frameworks…"></textarea></label>
+
+      <label class="hp" aria-hidden="true">Leave this empty <input name="_gotcha" tabindex="-1" autocomplete="off"></label>
+
+      <label class="consent" data-private-only><input type="checkbox" name="consent" value="yes" required>
+        I agree to be contacted about this request.</label>
+
+      <button class="btn" type="submit">Send</button>
+      <p id="form-status" role="status" aria-live="polite"></p>
+      <noscript><p>This form needs JavaScript. You can also
+        <a href="https://github.com/cfmleditor/clif/issues/new">open an issue</a>.</p></noscript>
+    </form>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>clif is released under the <a href="https://github.com/cfmleditor/clif/blob/main/LICENSE">MIT licence</a>.
+      Formerly cfmleditor-lsp.</p>
+    <p>Adobe and ColdFusion are trademarks of Adobe. Product names belong to their owners;
+      clif is not affiliated with or endorsed by them.</p>
+  </div>
+</footer>
+</body>
+</html>
