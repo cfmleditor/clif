@@ -12,6 +12,10 @@
 - **`clif lint` and `clif check` lint each file by its own project's settings.** One run went by one `.clif.json`, the one above the first path, so another project's `linting` settings had no effect in a run over both or over a folder above them. Each file now goes by the nearest one above it, as in `clif unresolved` and `clif format`, and so it does in the MCP lint tool. A `.clif.json` further down that sets no `linting` means the defaults for its files, not the settings of one above it. One that does not parse ends the run with exit 2.
 - **The literal rules report less.** A literal is reported five times past the limit, not at every use (`LiteralChecker.maxWarnings`; `-1` for all), and names of types, `cf_sql_…` and separators such as `"|"` are not counted.
 
+### Removed
+
+- **CFLint itself.** clif no longer runs or downloads CFLint. Its own rules cover every one CFLint has, read the same `.cflintrc` files and `@CFLintIgnore` comments, and took under two seconds on projects CFLint needed one to two minutes for. A config with `linting.engine` set to `cflint` or `hybrid`, and `--engine` with either, get a warning and clif's rules: drop the setting. `clif check` no longer runs CFLint to match a baseline it wrote, so regenerate one with `clif lint --write`. Gone with it are `clif lint --compare`, `CLIF_CFLINT`, `CLIF_CFLINT_DIR` and the `cflint_embed` build tag. `clif cflint` still runs as the old name of `clif lint`.
+
 ### Performance
 
 - **The usage counts above functions no longer search the whole project after every edit.** Each pause in typing read every file again, up to a second and a half on every core in a MasaCMS project. The counts from closed files are now kept until a file is saved, or an open one declares something else: typically 6 ms in place of 200.

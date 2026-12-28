@@ -58,10 +58,10 @@ func TestReportsSplitByDirectoryAndCarryTheRule(t *testing.T) {
 // engines were recorded is CFLint's; a file that is no generated report names
 // none.
 func TestEngineOf(t *testing.T) {
-	reports, _ := Reports(nil, []string{filepath.Join(t.TempDir(), "lint.txt")}, "test", "hybrid")
+	reports, _ := Reports(nil, []string{filepath.Join(t.TempDir(), "lint.txt")}, "test", "native")
 
 	for _, tc := range []struct{ name, content, want string }{
-		{"written now", reports[0].Content, "hybrid"},
+		{"written now", reports[0].Content, "native"},
 		{"legacy", "# CFLint issues across the project, one per line.\n# 1 entries; clif v1.\na.cfm:1:1: [warning X] y\n", "cflint"},
 		{"hand-written", "a.cfm:1:1: [warning X] y\n", ""},
 		{"header after entries is not read", "a.cfm:1:1: [warning X] y\n# Lint engine: native.\n", ""},

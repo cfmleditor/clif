@@ -102,49 +102,6 @@ func TestADollarNameIsCheckedWhereItIsRead(t *testing.T) {
 	}
 }
 
-// TestCompareRunsPairsAFindingAtAnotherLine: CFLint and the native engine can
-// place one finding on different lines (an argument's line, or its function's),
-// and matching by line alone counted that as two disagreements, a third of the
-// differences --compare reported on TestBox. A finding left unmatched on each
-// side with the same file, rule and variable is the same finding.
-func TestCompareRunsPairsAFindingAtAnotherLine(t *testing.T) {
-	withVar := func(file string, line int, rule, variable string) report.RunIssue {
-		ri := makeRunIssue(file, line, 1, rule, "INFO", "")
-		ri.Locations[0].Variable = variable
-
-		return ri
-	}
-
-	native := &report.Run{Issues: []report.RunIssue{
-		withVar("a.cfc", 55, "ARG_HINT_MISSING_SCRIPT", "buildID"),
-		withVar("a.cfc", 70, "ARG_HINT_MISSING_SCRIPT", "same"),
-		withVar("a.cfc", 90, "ARG_HINT_MISSING_SCRIPT", "other"),
-	}}
-	cflintRun := &report.Run{Issues: []report.RunIssue{
-		withVar("a.cfc", 53, "ARG_HINT_MISSING_SCRIPT", "buildid"),
-		withVar("a.cfc", 70, "ARG_HINT_MISSING_SCRIPT", "same"),
-		withVar("a.cfc", 91, "ARG_HINT_MISSING_SCRIPT", "different"),
-	}}
-
-	cmp := CompareRuns(native, cflintRun)
-
-	if cmp.Matched != 1 {
-		t.Errorf("Matched = %d, want 1 (line 70)", cmp.Matched)
-	}
-
-	if cmp.MatchedOtherLine != 1 {
-		t.Errorf("MatchedOtherLine = %d, want 1 (buildID at 55 and 53)", cmp.MatchedOtherLine)
-	}
-
-	if len(cmp.OnlyNative) != 1 || len(cmp.OnlyCFLint) != 1 {
-		t.Errorf("only-native %d, only-cflint %d, want 1 each (other at 90, different at 91)", len(cmp.OnlyNative), len(cmp.OnlyCFLint))
-	}
-
-	if out := FormatComparison(&cmp, 0, 0, 0); !strings.Contains(out, "1 matched at another line") {
-		t.Errorf("the summary does not count the finding matched at another line:\n%s", out)
-	}
-}
-
 // TestPrefixAndPostfixRulesFlagWhatCFLintFlags pins the names the four
 // *_HAS_PREFIX_OR_POSTFIX rules flag to what CFLint flags for them, as CFLint
 // itself answered for a file declaring each candidate: the prefixes s, st,

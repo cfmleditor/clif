@@ -334,9 +334,7 @@ func TestWorkflowBackgroundReportsComplete(t *testing.T) {
 
 func TestWorkflowBackgroundReportsFailWithoutWedgingSession(t *testing.T) {
 	root := t.TempDir()
-	missingCFLint := filepath.Join(root, "missing-cflint")
-	t.Setenv("CLIF_CFLINT", missingCFLint)
-	writeCFC(t, filepath.Join(root, ".clif.json"), `{"linting":{"enabled":false,"engine":"cflint"}}`)
+	writeCFC(t, filepath.Join(root, ".clif.json"), `{"linting":{"enabled":false,"engine":"missing-engine"}}`)
 
 	client := startWorkflowWithCapabilities(t, root, map[string]any{},
 		protocol.MethodWindowLogMessage, protocol.MethodWindowShowMessage)
@@ -356,7 +354,7 @@ func TestWorkflowBackgroundReportsFailWithoutWedgingSession(t *testing.T) {
 			[]any{map[string]any{"out": "empty-map.json", "format": "json"}},
 			"Code map failed:", "no CFML files", "empty-map.json",
 		},
-		{"clif.exportLint", nil, "The lint report failed:", "missing-cflint", ".clif-lint.txt"},
+		{"clif.exportLint", nil, "The lint report failed:", "missing-engine", ".clif-lint.txt"},
 	} {
 		var result struct {
 			Started bool `json:"started"`

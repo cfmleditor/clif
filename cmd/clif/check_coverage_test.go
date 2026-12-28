@@ -86,9 +86,7 @@ func TestCheckRemainingWalkErrors(t *testing.T) {
 				t.Skip("cannot exercise directory permission failures with this account")
 			}
 
-			env := fakeCFLint(t, file)
-
-			out, code := runClifEnv(t, dir, env, "check", "--checks", name, "--format", "json", dir)
+			out, code := runClif(t, dir, "check", "--checks", name, "--format", "json", dir)
 			if code != exitCheckError {
 				t.Fatalf("exit %d, want %d for inaccessible directory; output:\n%s", code, exitCheckError, out)
 			}
@@ -125,7 +123,7 @@ func TestCheckUnreadableFile(t *testing.T) {
 
 // A grammar refusal is deliberately left to the scan check, unlike an I/O failure.
 func TestCheckFormatGrammarRefusalStillSkips(t *testing.T) {
-	dir, _ := checkProject(t, "", "<cfif x>\n<cfset y = >\n")
+	dir := checkProject(t, "", "<cfif x>\n<cfset y = >\n")
 
 	out, code := runClif(t, dir, "check", "--checks", "format", "--format", "json", dir)
 	if code != 0 || !strings.Contains(out, `"skipped": 1`) {

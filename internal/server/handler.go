@@ -1041,18 +1041,13 @@ func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error)
 const liveLintDebounce = 250 * time.Millisecond
 
 // scheduleLiveLint schedules a debounced in-memory lint pass for docURI when
-// the native lint engine is active. Subprocess engines (cflint/hybrid) remain
-// save-only to avoid spawning JVMs on every keystroke.
+// linting is on.
 func (s *Server) scheduleLiveLint(docURI uri.URI) {
 	// Under the lock: reloadLintConfig rewrites these settings.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if engine, ok := config.NormalizeLintEngine(s.LintEngine); !s.Linting || !ok || engine != config.LintEngineNative {
-		return
-	}
-
-	if s.linter == nil || s.conn == nil {
+	if !s.Linting || s.linter == nil || s.conn == nil {
 		return
 	}
 
@@ -1067,10 +1062,6 @@ func (s *Server) scheduleLiveLint(docURI uri.URI) {
 
 		s.safeGo("liveLint", func() { s.runDiagnostics(context.Background(), docURI) })
 	})
-}
-
-type contentLintScanner interface {
-	ScanContent(ctx context.Context, filePath string, content []byte) ([]protocol.Diagnostic, error)
 }
 
 // lintScan is one lint pass's entry in lintCancels.
@@ -1130,33 +1121,10 @@ func (s *Server) runDiagnostics(ctx context.Context, docURI uri.URI) {
 		err   error
 	)
 
-	if cs, ok := linter.(contentLintScanner); ok {
-		if content, open := s.getDocument(docURI); open {
-			diags, err = cs.ScanContent(scanCtx, filePath, []byte(content))
-		} else {
-			diags, err = linter.Scan(scanCtx, filePath)
-		}
+	if content, open := s.getDocument(docURI); open {
+		diags, err = linter.ScanContent(scanCtx, filePath, []byte(content))
 	} else {
-		s.log.Info("lint scan starting", cflog.String("file", filePath))
-
-		// Shown, for an external subprocess scan, on a token the client
-		// created: one it never asked for was a $/progress a strict client
-		// rejects.
-		// Cancellable: a scan abandoned publishes nothing, and the next save
-		// lints again.
-		progressCtx, cancel := context.WithCancel(scanCtx)
-		p := s.startProgress(progressCtx, "Lint", filepath.Base(filePath), nil, cancel)
-
-		diags, err = linter.Scan(progressCtx, filePath)
-
-		p.end(scanCtx, "")
-		cancel()
-
-		if progressCtx.Err() != nil && scanCtx.Err() == nil {
-			s.log.Info("lint scan cancelled from the editor", cflog.String("file", filePath))
-
-			return
-		}
+		diags, err = linter.Scan(scanCtx, filePath)
 	}
 
 	if scanCtx.Err() != nil {

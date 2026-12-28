@@ -1,17 +1,14 @@
-// Package lint provides the backend-agnostic lint engine interface, .cflintrc
-// rule configuration loader, inline suppression matcher, native pure-Go rule
-// runner, hybrid fallback runner, and parity comparison harness.
+// Package lint is clif's linter: the rules, their registry and runner, the
+// .cflintrc loader and the inline suppression matcher.
 package lint
 
 import (
-	"context"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
-	"go.lsp.dev/protocol"
 
 	"github.com/cfmleditor/clif/internal/language"
 	"github.com/cfmleditor/clif/internal/lex"
@@ -20,16 +17,6 @@ import (
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 )
-
-// Engine is a lint backend capable of linting files on disk, in-memory staged
-// sources, or a single file for LSP diagnostics. *cflint.Runner satisfies this
-// interface directly.
-type Engine interface {
-	Lint(ctx context.Context, files []string) (*report.Run, error)
-	LintContent(ctx context.Context, sources []report.Source) (*report.Run, error)
-	Scan(ctx context.Context, filePath string) ([]protocol.Diagnostic, error)
-	ScanFiles(ctx context.Context, files []string) (map[string][]protocol.Diagnostic, error)
-}
 
 // Rule describes one native lint rule.
 type Rule struct {

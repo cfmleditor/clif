@@ -1,9 +1,9 @@
 # Removing the CFLint engines
 
-`linting.engine` `cflint` and `hybrid` are deprecated (December 2026): each
-still works and warns once (`config.LintEngineDeprecation`). This records how
-the native engine compared with CFLint 1.5.17 before removal, and what to do
-first. The counts are `clif lint --compare` on each project, every rule on.
+The engines that ran CFLint (`linting.engine` `cflint` and `hybrid`) were
+deprecated and then removed in December 2026. This records how the native
+engine compared with CFLint 1.5.17 first. The counts are from
+`clif lint --compare`, which went with them, on each project, every rule on.
 
 | Project | Matched | Same, other line | Only native | Only CFLint | Native | CFLint |
 |---|---:|---:|---:|---:|---:|---:|
@@ -111,12 +111,11 @@ and per-file repeats set aside.
   half of whose findings are code CFLint could not parse (`mod.$run()`, arrow
   functions) and half statements CFScript lets end without one.
 
-## What removal takes out
+## What removal took out
 
 `internal/cflint`, `internal/lint/hybrid.go`, `--compare`, `CLIF_CFLINT` and
 `CLIF_CFLINT_DIR`, `scripts/fetch-cflint.sh`, the `cflint_embed` build tag and
-its CI steps. `CheckConfigs` (which validates `.cflintrc` files) has already
-moved to `internal/lint`, leaving only `internal/lint/factory.go` and
-`--compare` in `cmd/clif/cflint.go` importing `internal/cflint`. `clif check`'s
-lint check is already `lint`; its old name `cflint` keeps working. `.cflintrc`
-files and `@CFLintIgnore` comments stay.
+its CI steps. A config or `--engine` still naming one of the engines warns
+(`config.LintEngineRemoved`) and lints with native, and `clif check` warns of a
+baseline CFLint wrote. `.cflintrc` files, `@CFLintIgnore` comments and the old
+names (`clif cflint`, the check `cflint`, `clif.exportCFLint`) stay.

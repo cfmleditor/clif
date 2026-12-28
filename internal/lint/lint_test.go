@@ -172,145 +172,6 @@ func TestNativeRunnerHonorsRCAndSuppressionsAndSeverity(t *testing.T) {
 	}
 }
 
-type fakeFallbackEngine struct {
-	called bool
-	issues []report.RunIssue
-}
-
-func (f *fakeFallbackEngine) Lint(_ context.Context, _ []string) (*report.Run, error) {
-	f.called = true
-
-	return &report.Run{TotalFiles: 1, Issues: f.issues}, nil
-}
-
-func (f *fakeFallbackEngine) LintContent(_ context.Context, _ []report.Source) (*report.Run, error) {
-	f.called = true
-
-	return &report.Run{TotalFiles: 1, Issues: f.issues}, nil
-}
-
-func (f *fakeFallbackEngine) Scan(_ context.Context, _ string) ([]protocol.Diagnostic, error) {
-	f.called = true
-
-	return nil, nil
-}
-
-func (f *fakeFallbackEngine) ScanFiles(_ context.Context, _ []string) (map[string][]protocol.Diagnostic, error) {
-	f.called = true
-
-	return nil, nil
-}
-
-func TestHybridRunnerSkipsFallbackWhenAllRulesAreNative(t *testing.T) {
-	dir := t.TempDir()
-	rcBody := `{"inheritParent": false, "includes": [{"code": "ONLY_NATIVE"}]}`
-
-	if err := os.WriteFile(filepath.Join(dir, ".cflintrc"), []byte(rcBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	file := filepath.Join(dir, "A.cfc")
-	if err := os.WriteFile(file, []byte("component {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	reg := NewRegistry()
-	reg.Register(Rule{
-		Code:            "ONLY_NATIVE",
-		DefaultSeverity: "WARNING",
-		Check: func(_ *FileContext) []report.Issue {
-			return []report.Issue{{Locations: []report.Location{{Line: 1, Column: 1, Message: "native"}}}}
-		},
-	})
-
-	fb := &fakeFallbackEngine{}
-	hybrid := NewHybridRunner(NewNativeRunner(reg, "", "test"), fb)
-
-	run, err := hybrid.Lint(context.Background(), []string{file})
-	if err != nil {
-		t.Fatalf("hybrid Lint: %v", err)
-	}
-
-	if fb.called {
-		t.Error("expected fallback not to be called when all included rules are native")
-	}
-
-	if len(run.Issues) != 1 || run.Issues[0].ID != "ONLY_NATIVE" {
-		t.Errorf("issues = %+v, want 1 ONLY_NATIVE", run.Issues)
-	}
-}
-
-func makeRunIssue(file string, line, col int, rule, sev, msg string) report.RunIssue {
-	var ri report.RunIssue
-
-	ri.ID = rule
-	ri.Severity = sev
-	ri.Locations = []report.Location{{File: file, Line: line, Column: col, Message: msg}}
-
-	return ri
-}
-
-func TestHybridRunnerMergesAndDeduplicatesFallback(t *testing.T) {
-	dir := t.TempDir()
-	rcBody := `{"inheritParent": false, "includes": [{"code": "NATIVE_RULE"}, {"code": "LEGACY_RULE"}]}`
-
-	if err := os.WriteFile(filepath.Join(dir, ".cflintrc"), []byte(rcBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	file := filepath.Join(dir, "A.cfc")
-	if err := os.WriteFile(file, []byte("component {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	reg := NewRegistry()
-	reg.Register(Rule{
-		Code:            "NATIVE_RULE",
-		DefaultSeverity: "WARNING",
-		Check: func(_ *FileContext) []report.Issue {
-			return []report.Issue{{Locations: []report.Location{{Line: 1, Column: 1, Message: "from native"}}}}
-		},
-	})
-
-	fb := &fakeFallbackEngine{
-		issues: []report.RunIssue{
-			makeRunIssue(file, 1, 1, "NATIVE_RULE", "WARNING", "dup"),
-			makeRunIssue(file, 1, 2, "LEGACY_RULE", "ERROR", "from legacy"),
-		},
-	}
-
-	hybrid := NewHybridRunner(NewNativeRunner(reg, "", "test"), fb)
-
-	run, err := hybrid.Lint(context.Background(), []string{file})
-	if err != nil {
-		t.Fatalf("hybrid Lint: %v", err)
-	}
-
-	if !fb.called {
-		t.Error("expected fallback to be called for LEGACY_RULE")
-	}
-
-	if len(run.Issues) != 2 || run.Issues[0].ID != "NATIVE_RULE" || run.Issues[1].ID != "LEGACY_RULE" {
-		t.Errorf("merged issues = %+v, want [NATIVE_RULE, LEGACY_RULE]", run.Issues)
-	}
-}
-
-func TestCompareRuns(t *testing.T) {
-	native := &report.Run{Issues: []report.RunIssue{
-		makeRunIssue("a.cfc", 10, 1, "MISSING_VAR", "WARNING", ""),
-		makeRunIssue("a.cfc", 20, 1, "OUTPUT_ATTR", "WARNING", ""),
-	}}
-	legacy := &report.Run{Issues: []report.RunIssue{
-		makeRunIssue("a.cfc", 10, 1, "MISSING_VAR", "WARNING", ""),
-		makeRunIssue("b.cfc", 5, 1, "GLOBAL_VAR", "WARNING", ""),
-	}}
-
-	cmp := CompareRuns(native, legacy)
-	if cmp.Matched != 1 || len(cmp.OnlyNative) != 1 || len(cmp.OnlyCFLint) != 1 {
-		t.Fatalf("CompareRuns = %+v, want Matched=1 OnlyNative=1 OnlyCFLint=1", cmp)
-	}
-}
-
 func TestSuppressionsOnManyCommentsAreLinear(t *testing.T) {
 	var b strings.Builder
 
@@ -327,7 +188,8 @@ func TestSuppressionsOnManyCommentsAreLinear(t *testing.T) {
 	}
 }
 
-func TestRunPerFile(t *testing.T) {
+// A run lints its files at once and reports them in the order given.
+func TestFindingsKeepTheFilesOrder(t *testing.T) {
 	t.Parallel()
 
 	sources := []report.Source{
@@ -338,9 +200,9 @@ func TestRunPerFile(t *testing.T) {
 
 	runner := NewNativeRunner(DefaultRegistry, "INFO", "test")
 
-	run, err := RunPerFile(t.Context(), runner, nil, sources, 2)
+	run, err := runner.LintContent(t.Context(), sources)
 	if err != nil {
-		t.Fatalf("RunPerFile: %v", err)
+		t.Fatalf("LintContent: %v", err)
 	}
 
 	var got []string
@@ -353,6 +215,6 @@ func TestRunPerFile(t *testing.T) {
 
 	want := []string{"/tmp/a.cfm", "/tmp/b.cfm", "/tmp/c.cfm"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
-		t.Fatalf("RunPerFile order = %v, want %v", got, want)
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }

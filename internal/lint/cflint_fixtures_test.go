@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/lint/report"
 )
 
 type cflintExpectedFixture struct {
@@ -186,11 +188,11 @@ func assertOneVendoredFixture(t *testing.T, runner *NativeRunner, expectedPath, 
 
 	cleanFile := filepath.ToSlash(filepath.Clean(srcFile))
 
-	var expectedKeys map[FindingKey]int
+	var expectedKeys map[findingKey]int
 	if override, ok := vendoredLineOverrides[relSlash]; ok {
-		expectedKeys = make(map[FindingKey]int, len(override))
+		expectedKeys = make(map[findingKey]int, len(override))
 		for _, lr := range override {
-			expectedKeys[FindingKey{File: cleanFile, Line: lr.line, Rule: lr.rule}]++
+			expectedKeys[findingKey{File: cleanFile, Line: lr.line, Rule: lr.rule}]++
 		}
 	} else {
 		expectedKeys = extractFixtureExpectations(&exp, srcFile, activeNative)
@@ -201,7 +203,7 @@ func assertOneVendoredFixture(t *testing.T, runner *NativeRunner, expectedPath, 
 		t.Fatalf("Lint(%s): %v", relSlash, err)
 	}
 
-	gotKeys := map[FindingKey]int{}
+	gotKeys := map[findingKey]int{}
 
 	for i := range run.Issues {
 		k := keyOf(&run.Issues[i])
@@ -295,7 +297,7 @@ func replayOneFixture(t *testing.T, runner *NativeRunner, expectedPath string, b
 		return
 	}
 
-	gotKeys := map[FindingKey]int{}
+	gotKeys := map[findingKey]int{}
 
 	for i := range run.Issues {
 		k := keyOf(&run.Issues[i])
@@ -335,6 +337,24 @@ func activeNativeRules(rc *RCConfig) map[string]bool {
 	return active
 }
 
+// findingKey is where a finding is and which rule made it.
+type findingKey struct {
+	File string
+	Line int
+	Rule string
+}
+
+func keyOf(iss *report.RunIssue) findingKey {
+	k := findingKey{Rule: strings.ToUpper(strings.TrimSpace(iss.ID))}
+
+	if len(iss.Locations) > 0 {
+		k.File = filepath.ToSlash(filepath.Clean(iss.Locations[0].File))
+		k.Line = iss.Locations[0].Line
+	}
+
+	return k
+}
+
 func findFixtureSource(base string) string {
 	for _, ext := range []string{".cfc", ".cfm"} {
 		if _, err := os.Stat(base + ext); err == nil {
@@ -345,8 +365,8 @@ func findFixtureSource(base string) string {
 	return ""
 }
 
-func extractFixtureExpectations(exp *cflintExpectedFixture, srcFile string, activeNative map[string]bool) map[FindingKey]int {
-	expectedKeys := map[FindingKey]int{}
+func extractFixtureExpectations(exp *cflintExpectedFixture, srcFile string, activeNative map[string]bool) map[findingKey]int {
+	expectedKeys := map[findingKey]int{}
 	cleanFile := filepath.ToSlash(filepath.Clean(srcFile))
 
 	for _, iss := range exp.Issues {
@@ -356,7 +376,7 @@ func extractFixtureExpectations(exp *cflintExpectedFixture, srcFile string, acti
 		}
 
 		for _, loc := range iss.Locations {
-			expectedKeys[FindingKey{File: cleanFile, Line: loc.Line, Rule: code}]++
+			expectedKeys[findingKey{File: cleanFile, Line: loc.Line, Rule: code}]++
 		}
 	}
 

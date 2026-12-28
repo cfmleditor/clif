@@ -109,8 +109,8 @@ func TestClosureInTagCodeFollowsCFMLEngine(t *testing.T) {
 		}, dir)
 
 		runner := NewNativeRunner(DefaultRegistry, "", "test")
-		AttachConfigOverrides(runner, ConfigOverridesFromResolved(resolved))
-		AttachCFMLEngine(runner, resolved.CFMLEngine)
+		runner.SetConfigOverrides(ConfigOverridesFromResolved(resolved))
+		runner.SetCFMLEngine(resolved.CFMLEngine)
 
 		run, err := runner.Lint(context.Background(), []string{file})
 		if err != nil {

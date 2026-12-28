@@ -175,7 +175,7 @@ type Server struct {
 	// inferArgsKnown holds inferArgsFiles' paths, so a file created since is
 	// added to it once (callerFileChanged). Guarded by resolverMu.
 	inferArgsKnown map[string]bool
-	linter         lint.Engine
+	linter         *lint.NativeRunner
 	// lintConfigPath is the config file that governs this session, and
 	// editorLinting the linting block the editor sent: what reloadLintConfig
 	// re-reads and re-merges when that file changes.
@@ -518,13 +518,11 @@ func (s *Server) initLinter() {
 			cflog.String("expected", "one of FATAL, CRITICAL, ERROR, WARNING, CAUTION, INFO, COSMETIC"))
 	}
 
-	if notice := config.LintEngineDeprecation(s.LintEngine); notice != "" {
+	if notice := config.LintEngineRemoved(s.LintEngine); notice != "" {
 		s.log.Warn(notice)
 	}
 
-	// No request context reaches here: initLinter runs once, in the
-	// background, after initialize. The clients' own timeouts bound it.
-	runner, err := lint.NewEngine(context.Background(), s.LintEngine, s.LintMinSeverity, s.Version)
+	runner, err := lint.NewEngine(s.LintEngine, s.LintMinSeverity, s.Version)
 	if err != nil {
 		s.log.Warn("lint engine unavailable", cflog.Err(err))
 
@@ -535,27 +533,25 @@ func (s *Server) initLinter() {
 		return
 	}
 
-	engineName, _ := config.NormalizeLintEngine(s.LintEngine)
-
 	// Asked for at each lint, not once: the session's resolver is dropped and
 	// rebuilt as its configuration changes, and a linter holding the first
 	// went on answering from it.
-	lint.AttachResolverSource(runner, s.getResolver)
-	lint.AttachUnresolvedChecker(runner, s.unresolvedChecker())
-	lint.AttachConfigOverrides(runner, lint.ConfigOverrides{
+	runner.SetResolverSource(s.getResolver)
+	runner.SetUnresolvedChecker(s.unresolvedChecker())
+	runner.SetConfigOverrides(lint.ConfigOverrides{
 		Includes:     s.LintIncludes,
 		Rules:        s.LintRules,
 		Parameters:   s.LintParameters,
 		ExcludeFiles: s.LintExcludeFiles,
 	})
-	lint.AttachCFMLEngine(runner, s.CFMLEngine)
+	runner.SetCFMLEngine(s.CFMLEngine)
 
 	s.mu.Lock()
 	if !s.closed.Load() {
 		s.linter = runner
 	}
 	s.mu.Unlock()
-	s.log.Info("lint engine ready", cflog.String("engine", engineName))
+	s.log.Info("lint engine ready")
 }
 
 // ensureFuncRefsIndexed lazily indexes resolver refs for the function enclosing the given line.

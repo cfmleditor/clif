@@ -9,8 +9,8 @@ import (
 )
 
 // capturedRun is CFLint 1.5.17's own JSON report for testdata's fixture, two
-// files with errors and warnings, read into a Run as the CFLint runner builds
-// one (internal/cflint's addReport), with no severity floor.
+// files with errors and warnings, read into a Run, with no severity
+// floor.
 func capturedRun(t *testing.T) *Run {
 	t.Helper()
 

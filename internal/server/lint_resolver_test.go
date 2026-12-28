@@ -35,14 +35,7 @@ func TestTheLinterFollowsARebuiltResolver(t *testing.T) {
 	missingBase := func() bool {
 		t.Helper()
 
-		scanner, ok := s.linter.(interface {
-			ScanContent(context.Context, string, []byte) ([]protocol.Diagnostic, error)
-		})
-		if !ok {
-			t.Fatalf("linter is %T", s.linter)
-		}
-
-		diags, err := scanner.ScanContent(context.Background(), child, source)
+		diags, err := s.linter.ScanContent(context.Background(), child, source)
 		if err != nil {
 			t.Fatal(err)
 		}

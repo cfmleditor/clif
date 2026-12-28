@@ -191,8 +191,8 @@ and in daemon mode every editor connected to it. Every pool the server can
 reach recovers per file: `resolve.forEachFile` (which returns the files that
 failed, so a caller does not read one as holding nothing), the unresolved scan
 (`scanFileRecovered`, which reports the file as one it could not scan), the
-code map (`Stats.Failed`), reference search, the workspace indexing writer,
-CFLint's workers (the panic becomes the run's error) and each daemon session.
+code map (`Stats.Failed`), reference search, the workspace indexing writer
+and each daemon session.
 `cflog.Recovered` prints a line to stderr when there is no logger and no crash
 file, which is every command-line run. A new pool gets the same, and a test
 that panics on one file (`TestAScanSurvivesAPanicOnOneFile` and its siblings).

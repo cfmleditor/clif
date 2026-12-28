@@ -9,7 +9,7 @@ Defensive review of:
 1. LSP server command execution, report writing, and filesystem confinement (`internal/server`, `internal/confine`, `internal/vfs`, `internal/config`).
 2. Daemon Unix-socket IPC and peer authentication (`internal/daemon`, `cmd/clif/mcp_daemon.go`).
 3. Debug adapters and HTTP profiling endpoints (`cmd/clif/debug.go`, `cmd/clif/pprof_http.go`, `internal/cfdap`, `internal/cfdebug`, `internal/jdwp`).
-4. Legacy CFLint runner binary verification and subprocess invocation (`internal/cflint`).
+4. Legacy CFLint runner binary verification and subprocess invocation (`internal/cflint`, since removed).
 5. MCP server tool gating and input framing (`internal/codemap/mcp`, `cmd/clif/mcp*.go`).
 6. SQLite storage, HTML code-map output, GitHub Actions workflows, and install scripts (`internal/codemap/store`, `internal/codemap/html.go`, `.github/workflows/`, `scripts/install.*`).
 

@@ -1,16 +1,8 @@
 # Third-party notices
 
-A clif built with `-tags cflint_embed` (after `scripts/fetch-cflint.sh`)
-carries a native build of CFLint (https://github.com/cfmleditor/CFLint) inside
-it, which clif unpacks and runs to lint, and this notice must travel with every
-copy of such a binary. Released binaries no longer carry CFLint: they lint with
-clif's native engine, and download CFLint on first use only when the `cflint`
-or `hybrid` engine is chosen. CFLint is distributed under the following
-licence.
-
-CFLint's native build is compiled with GraalVM Native Image, whose runtime
-and the Java class libraries compiled into it are licensed under the GNU
-General Public License, version 2, with the Classpath Exception.
+The lint rules' test fixtures in `internal/lint/testdata/cflint` are CFLint's
+(https://github.com/cfmleditor/CFLint), under the licence below. clif contains
+no CFLint program.
 
 ## CFLint
 

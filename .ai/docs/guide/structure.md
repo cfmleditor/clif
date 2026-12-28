@@ -43,17 +43,16 @@ code lines before and after), then `unresolved` byte-identical on a corpus.
   (`clif debug --dap`), and its proxy to Lucee's debugger, with the redacting trace
   (`trace.go`). `cmd/clif/debug.go` is the prompt, `cmd/clif/mcp_debug.go` the MCP `debug`
   tool, which attaches to loopback hosts only.
-- `internal/lint/engine.go` — `Engine`, `Rule`, `Registry`, `FileContext` (the per-file text,
+- `internal/lint/engine.go` — `Rule`, `Registry`, `FileContext` (the per-file text,
   regions, parse and line table every rule reads, each made once); `native.go` — `NativeRunner`;
-  `hybrid.go` — `HybridRunner`; `factory.go` — `NewEngine`; `rc.go` — `.cflintrc` loading;
+  `factory.go` — `NewEngine`; `rc.go` — `.cflintrc` loading;
   `suppress.go` — `@CFLintIgnore`; `shadow.go` — includes that a nested `.cflintrc` shadows;
-  `compare.go` — `CompareRuns` (exact, then the same file, rule and variable at another line) and
-  `FormatComparison`. The rules are split by family: `rules_naming.go` (the `VAR_*`, `ARGUMENT_*`,
+  `params.go` — every rule parameter and its aliases. The rules are split by family: `rules_naming.go` (the `VAR_*`, `ARGUMENT_*`,
   `METHOD_*` and `COMPONENT_*` name rules, all through `collectVarNameSites`),
   `rules_metrics.go` (lengths, complexity, the literal rules), `rules_scope.go`, `rules_structure.go`,
   `rules_correctness.go`, `rules_hints.go`, `rules_tags.go`, `rules_script.go`, `rules_unused.go`,
   `rules_queryparam*.go`, `rules_implicit_struct.go` and `rules_workspace.go` (rules that need the
-  resolver). `internal/lint/report` holds the engine-neutral results and writers.
+  resolver). `internal/lint/report` holds the results and writers.
 - `internal/server/handler.go` — LSP method dispatch and `workspace/executeCommand`
 - `internal/parser/rename_local.go` — `PlanLocalRename`: one walk over a function's tokens finds the
   ranges a local variable's rename edits and the names it already uses (`Taken`), and refuses with a

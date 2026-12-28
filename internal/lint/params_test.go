@@ -133,7 +133,7 @@ func TestAnUnknownParameterIsReported(t *testing.T) {
 		"linting.parameters sets FunctionLengthChecker.lines, which no rule reads",
 	}
 
-	if got := ConfigProblems("", "", ConfigOverrides{Parameters: params}); !slices.Equal(got, want) {
+	if got := ConfigProblems("", ConfigOverrides{Parameters: params}); !slices.Equal(got, want) {
 		t.Errorf("ConfigProblems = %q, want %q", got, want)
 	}
 
@@ -142,7 +142,7 @@ func TestAnUnknownParameterIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := RCProblems([]string{filepath.Join(dir, "a.cfc")}, "")
+	got := RCProblems([]string{filepath.Join(dir, "a.cfc")})
 	if len(got) != 1 || !strings.HasSuffix(got[0], ": parameters sets FunctionLengthChecker.lines, which no rule reads") {
 		t.Errorf("RCProblems = %q", got)
 	}

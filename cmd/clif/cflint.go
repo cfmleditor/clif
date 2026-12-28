@@ -1,17 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/cfmleditor/clif/internal/cflint"
 	"github.com/cfmleditor/clif/internal/config"
 	"github.com/cfmleditor/clif/internal/confine"
 	"github.com/cfmleditor/clif/internal/knownissues"
@@ -82,13 +78,12 @@ Baseline:
                       them
 
 Audit:
-  --rules <a,b>       run only these native rules, on every file given,
+  --rules <a,b>       run only these rules, on every file given,
                       whatever the .cflintrc and linting.* rule lists enable
                       (experimental rules included); excludeFiles still apply
   --no-suppress       ignore @CFLintIgnore and // cflint ignore: comments, to
                       see findings someone silenced. Neither writes a report
-                      (--write) or compares (--compare); both run the native
-                      engine
+                      (--write)
 
 Severity:
   --min-severity <l>  report, and fail on, lint levels at or above <l>:
@@ -97,13 +92,8 @@ Severity:
   --strict            report and fail on every level, whatever the config says
 
 Engine:
-  --engine <e>        lint backend: native (default, pure-Go in-process),
-                      cflint (external CFLint binary), or hybrid (native rules
-                      + cflint fallback for uncovered rules). cflint and
-                      hybrid are deprecated and will be removed.
-                      Overrides linting.engine in the config
-  --compare           run both native and cflint over the selection and print a
-                      per-rule parity and timing comparison
+  --engine <e>        native, the only one. The cflint and hybrid engines were
+                      removed: naming one warns and lints with native
 
 Exit status:
   0  no findings, or a known-issues report was written (--write, or --out in
@@ -158,8 +148,7 @@ type cflintFlags struct {
 	quiet       bool
 	staged      bool
 	lines       bool
-	compare     bool
-	// rules and noSuppress make the run an audit (lint.AttachAudit).
+	// rules and noSuppress make the run an audit (NativeRunner.SetAudit).
 	rules      []string
 	noSuppress bool
 }
@@ -171,37 +160,22 @@ func (fl *cflintFlags) regenerating() bool {
 }
 
 // lintEngine is the engine a project whose config names configured is linted
-// with. An unknown name stays as written, for NewEngine to refuse by name.
-func (fl *cflintFlags) lintEngine(configured string) string {
-	if len(fl.rules) > 0 || fl.noSuppress {
-		return config.LintEngineNative
-	}
-
-	if fl.engine != "" {
-		configured = fl.engine
-	}
-
-	if n, ok := config.NormalizeLintEngine(configured); ok {
-		return n
-	}
-
-	return configured
-}
-
-// engineSaid is lintEngine, saying once of each engine that it is deprecated.
-func (fl *cflintFlags) engineSaid(logf func(string, ...any)) func(configured string) string {
+// with, --engine's when it is given, saying once of a removed one that it is.
+func (fl *cflintFlags) lintEngine(logf func(string, ...any)) func(configured string) string {
 	said := map[string]bool{}
 
 	return func(configured string) string {
-		name := fl.lintEngine(configured)
+		if fl.engine != "" {
+			configured = fl.engine
+		}
 
-		if notice := config.LintEngineDeprecation(name); notice != "" && !said[name] {
-			said[name] = true
+		if notice := config.LintEngineRemoved(configured); notice != "" && !said[notice] {
+			said[notice] = true
 
 			logf("warning: %s\n", notice)
 		}
 
-		return name
+		return configured
 	}
 }
 
@@ -258,7 +232,7 @@ func parseCFLintFlags(args []string) cflintFlags {
 		case "--changed-lines":
 			fl.lines = true
 		case "--compare":
-			fl.compare = true
+			cflintFailf("--compare set clif against CFLint, which clif no longer runs\n")
 		case "--out":
 			fl.out = value()
 		case "--format":
@@ -304,10 +278,8 @@ func checkCFLintFlags(fl *cflintFlags) {
 		cflintFailf("--changed-lines needs --staged or --changed <ref>\n\n%s", cflintUsage)
 	case fl.strict && fl.minSeverity != "":
 		cflintFailf("--strict and --min-severity cannot be used together\n\n%s", cflintUsage)
-	case (len(fl.rules) > 0 || fl.noSuppress) && (fl.write || fl.compare):
-		cflintFailf("--rules and --no-suppress audit a run; they cannot write a known-issues report or --compare\n\n%s", cflintUsage)
-	case (len(fl.rules) > 0 || fl.noSuppress) && fl.engine != "" && fl.engine != "native":
-		cflintFailf("--rules and --no-suppress run the native engine; drop --engine %s\n\n%s", fl.engine, cflintUsage)
+	case (len(fl.rules) > 0 || fl.noSuppress) && fl.write:
+		cflintFailf("--rules and --no-suppress audit a run; they cannot write a known-issues report\n\n%s", cflintUsage)
 	case len(fl.roots) == 0 && !fl.staged && fl.changed == "":
 		fmt.Fprint(os.Stderr, cflintUsage)
 		os.Exit(exitCFLintError)
@@ -320,7 +292,7 @@ func checkCFLintFlags(fl *cflintFlags) {
 	}
 
 	if _, ok := config.NormalizeLintEngine(fl.engine); !ok {
-		cflintFailf("--engine %q: want one of cflint, native, hybrid\n\n%s", fl.engine, cflintUsage)
+		cflintFailf("--engine %q: the only engine is native\n\n%s", fl.engine, cflintUsage)
 	}
 
 	if fl.minSeverity != "" {
@@ -330,7 +302,7 @@ func checkCFLintFlags(fl *cflintFlags) {
 	}
 }
 
-// cmdCFLint runs CFLint and writes the result: a known-issues report (to
+// cmdCFLint runs the lint rules and writes the result: a known-issues report (to
 // stdout relative to the project's .clif.json, to one file with --out, or to
 // the files the editor's clif.exportCFLint writes with --write), or CFLint's
 // own text or JSON, or SARIF. It is that command for anything that cannot send
@@ -353,16 +325,12 @@ func cmdCFLint(args []string) {
 
 	configDir := dir
 	scanRoots := roots
-	minSeverity := ""
-	engineName := ""
 
 	var knownIssues []config.KnownIssues
 
 	cfg := findLintConfig(dir)
 	if cfg != nil {
 		configDir = filepath.Dir(cfg.Path)
-		minSeverity = cfg.LintMinSeverity()
-		engineName = cfg.LintEngine()
 		knownIssues = cfg.KnownIssues()
 		scanRoots = report.ScanRoots(roots, configDir, cfg.WorkspaceFolders())
 
@@ -370,8 +338,6 @@ func cmdCFLint(args []string) {
 	} else if fl.write {
 		cflintFailf("--write needs a .clif.json to say where the report goes; use --out\n")
 	}
-
-	engineName = fl.lintEngine(engineName)
 
 	var targets []string
 	if fl.format == "report" {
@@ -384,15 +350,9 @@ func cmdCFLint(args []string) {
 		cflintFailf("%v\n", err)
 	}
 
-	if fl.compare {
-		runLintComparison(&sel, fl.lintSeverity(minSeverity), logf)
-
-		return
-	}
-
 	for _, c := range fl.rules {
 		if !lint.DefaultRegistry.Has(c) {
-			cflintFailf("--rules %s: no such native rule\n", c)
+			cflintFailf("--rules %s: no such rule\n", c)
 		}
 	}
 
@@ -401,13 +361,13 @@ func cmdCFLint(args []string) {
 		cflintFailf("%v\n", err)
 	}
 
-	logf("Running lint (%s) over %d files...\n", engineName, len(sel.files))
+	logf("Running lint over %d files...\n", len(sel.files))
 
 	if len(sel.files) == 0 && !fl.staged && fl.changed == "" {
 		fmt.Fprintf(os.Stderr, "warning: "+noCFMLFound, strings.Join(scanRoots, ", "))
 	}
 
-	lr := lintRun{engine: fl.engineSaid(logf), minSeverity: fl.lintSeverity, unresolved: lintUnresolved(scanRoots), logf: logf, rules: fl.rules, noSuppress: fl.noSuppress}
+	lr := lintRun{engine: fl.lintEngine(logf), minSeverity: fl.lintSeverity, unresolved: lintUnresolved(scanRoots), logf: logf, rules: fl.rules, noSuppress: fl.noSuppress}
 
 	run, err := lr.lint(projects, sel.sources)
 
@@ -440,7 +400,7 @@ func cmdCFLint(args []string) {
 	}
 
 	if fl.format == "report" {
-		writeCFLintReports(&fl, run, engineName, targets, confine.Roots(roots...), logf)
+		writeCFLintReports(&fl, run, targets, confine.Roots(roots...), logf)
 	} else {
 		root := configDir
 		if sel.repo != "" {
@@ -466,8 +426,8 @@ func finishCFLint(fl *cflintFlags, sel *cflintSelection, run *report.Run) {
 }
 
 // applyCFLintBaseline drops from run the findings the baseline lists, so only
-// new ones are reported and fail the run. The baseline is read before CFLint
-// would have reason to, so a missing one is checked in checkCFLintFlags.
+// new ones are reported and fail the run. A missing one is refused in checkCFLintFlags,
+// before anything is linted.
 func applyCFLintBaseline(fl *cflintFlags, sel *cflintSelection, scanRoots []string, run *report.Run, logf func(string, ...any)) {
 	path := fl.baseline
 
@@ -656,56 +616,11 @@ func selectCFLintFiles(fl *cflintFlags, dir string, roots, scanRoots []string) c
 	return sel
 }
 
-// lintSelection runs CFLint over a selection: the staged content when there is
-// any, the files on disk otherwise.
-func runLintComparison(sel *cflintSelection, minSeverity string, logf func(string, ...any)) {
-	nativeRunner := lint.NewNativeRunner(lint.DefaultRegistry, minSeverity, version)
-
-	cflintRunner, err := cflint.NewRunner(context.Background(), minSeverity)
-	if err != nil {
-		cflintFailf("cflint unavailable for --compare: %v\n", err)
-	}
-
-	workers := min(max(1, runtime.GOMAXPROCS(0)), 8)
-	logf("Comparing native vs cflint (per-file, %d workers) over %d files...\n", workers, len(sel.files))
-
-	t0 := time.Now()
-
-	nativeRun, err := lintSelection(nativeRunner, sel)
-	if err != nil {
-		cflintFailf("native lint failed: %v\n", err)
-	}
-
-	nativeDur := time.Since(t0)
-
-	t1 := time.Now()
-
-	cflintRun, err := lint.RunPerFile(context.Background(), cflintRunner, sel.files, sel.sources, workers)
-	if err != nil {
-		cflintFailf("cflint failed: %v\n", err)
-	}
-
-	cflintDur := time.Since(t1)
-
-	cmp := lint.CompareRuns(nativeRun, cflintRun)
-
-	fmt.Printf("CFLint mode: per-file (%d workers)\n", workers)
-	fmt.Print(lint.FormatComparison(&cmp, nativeDur, cflintDur, 10))
-}
-
-func lintSelection(runner lint.Engine, sel *cflintSelection) (*report.Run, error) {
-	if sel.sources != nil {
-		return runner.LintContent(context.Background(), sel.sources)
-	}
-
-	return runner.Lint(context.Background(), sel.files)
-}
-
 // writeCFLintReports writes the known-issues report: to stdout, or to the
 // files --out or --write name.
-func writeCFLintReports(fl *cflintFlags, run *report.Run, engineName string, targets, writeRoots []string, logf func(string, ...any)) {
+func writeCFLintReports(fl *cflintFlags, run *report.Run, targets, writeRoots []string, logf func(string, ...any)) {
 	if !fl.write && fl.out == "" {
-		reports, _ := report.WholeReport(run.Diagnostics(), targets[0], version, engineName)
+		reports, _ := report.WholeReport(run.Diagnostics(), targets[0], version, config.LintEngineNative)
 		for _, r := range reports {
 			fmt.Print(r.Content)
 		}
@@ -713,7 +628,7 @@ func writeCFLintReports(fl *cflintFlags, run *report.Run, engineName string, tar
 		return
 	}
 
-	reports, left := report.Reports(run.Diagnostics(), targets, version, engineName)
+	reports, left := report.Reports(run.Diagnostics(), targets, version, config.LintEngineNative)
 
 	for _, r := range reports {
 		// Owner-only, as the server writes the same report for .exportCFLint.
@@ -772,7 +687,7 @@ func writeCFLintFormat(fl *cflintFlags, run *report.Run, root string, logf func(
 	logf("Wrote %s (%d issues)\n", fl.out, len(run.Issues))
 }
 
-// cflintTargets is where a run's report goes, settled before CFLint runs so a
+// cflintTargets is where a run's report goes, settled before linting so a
 // refusal costs nothing. Printing writes one report relative to the config's
 // directory, as the default file there would be.
 func cflintTargets(fl *cflintFlags, knownIssues []config.KnownIssues, configDir string, asked, scanRoots []string) []string {

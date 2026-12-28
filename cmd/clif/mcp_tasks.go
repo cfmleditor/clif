@@ -315,7 +315,7 @@ func referencesResult(entries []refs.Entry, scanned int, target string, limit in
 //
 // The rules read the whole project cfg is of, whatever paths were asked for:
 // the workspace under root, or the folder of a project within it.
-func initMCPLintEngine(ws *mcpWorkspace, root string, cfg *daemon.Config) (lint.Engine, bool, error) {
+func initMCPLintEngine(ws *mcpWorkspace, root string, cfg *daemon.Config) (*lint.NativeRunner, bool, error) {
 	minSeverity := ""
 	engineName := ""
 
@@ -341,16 +341,16 @@ func initMCPLintEngine(ws *mcpWorkspace, root string, cfg *daemon.Config) (lint.
 	}
 
 	// Stderr: stdout is the protocol's.
-	if notice := config.LintEngineDeprecation(engineName); notice != "" {
+	if notice := config.LintEngineRemoved(engineName); notice != "" {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
 	}
 
-	r, err := lint.NewEngine(context.Background(), engineName, minSeverity, version)
+	r, err := lint.NewEngine(engineName, minSeverity, version)
 	if err != nil {
 		return nil, false, fmt.Errorf("linter unavailable: %w", err)
 	}
 
-	lint.AttachConfigOverrides(r, lintOverrides)
+	r.SetConfigOverrides(lintOverrides)
 
 	sharedWS := false
 
@@ -365,20 +365,20 @@ func initMCPLintEngine(ws *mcpWorkspace, root string, cfg *daemon.Config) (lint.
 	}
 
 	if !sharedWS {
-		lint.AttachResolver(r, lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, cfg, wsRoots), wsRoots))
-		lint.AttachUnresolvedChecker(r, lintUnresolved(wsRoots))
+		r.SetResolver(lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, cfg, wsRoots), wsRoots))
+		r.SetUnresolvedChecker(lintUnresolved(wsRoots))
 	}
 
 	if resolved != nil {
-		lint.AttachCFMLEngine(r, resolved.CFMLEngine)
+		r.SetCFMLEngine(resolved.CFMLEngine)
 	}
 
 	return r, sharedWS, nil
 }
 
-func attachMCPLintWorkspace(r lint.Engine, env *explainEnv) {
-	lint.AttachResolver(r, env.resolver)
-	lint.AttachUnresolvedChecker(r, unresolved.LintChecker(func() (*resolve.Resolver, *unresolved.Options) {
+func attachMCPLintWorkspace(r *lint.NativeRunner, env *explainEnv) {
+	r.SetResolver(env.resolver)
+	r.SetUnresolvedChecker(unresolved.LintChecker(func() (*resolve.Resolver, *unresolved.Options) {
 		return env.resolver, env.opt
 	}))
 }
@@ -399,19 +399,19 @@ func configVersion(cfg *daemon.Config) string {
 
 // newMCPLinterWithWorkspace builds the lint tool, which lints each file by its
 // own project's settings, as clif lint does. A runner is made on the first call
-// that needs it, since making one can download CFLint, and a server most
-// sessions never ask to lint should not pay that at startup.
+// that needs it, since one indexes the workspace, and a server most sessions
+// never ask to lint should not pay that at startup.
 func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
 	var (
 		mu sync.Mutex
 		// runner is the live workspace's project's, kept between calls: settings
 		// since edited need a new one (madeFor), and so does every other
 		// project, whose files are read outside the workspace.
-		runner  lint.Engine
+		runner  *lint.NativeRunner
 		madeFor string
 	)
 
-	engineFor := func(cfg *daemon.Config) (lint.Engine, error) {
+	engineFor := func(cfg *daemon.Config) (*lint.NativeRunner, error) {
 		made := configVersion(cfg)
 		if runner != nil && made == madeFor {
 			// Refresh the shared live workspace before linting so edited files

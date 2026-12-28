@@ -123,16 +123,13 @@ func TestProductionCFLintRC100PercentNativeNoFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fb := &fakeFallbackEngine{}
-	hybrid := NewHybridRunner(NewNativeRunner(DefaultRegistry, "", "test"), fb)
-
-	run, err := hybrid.Lint(context.Background(), []string{file})
-	if err != nil {
-		t.Fatalf("hybrid Lint: %v", err)
+	if got := RCProblems([]string{file}); len(got) > 0 {
+		t.Errorf("rules clif does not have: %q", got)
 	}
 
-	if fb.called {
-		t.Fatal("expected HybridRunner to skip CFLint fallback completely for the 41-rule production .cflintrc")
+	run, err := NewNativeRunner(DefaultRegistry, "", "test").Lint(context.Background(), []string{file})
+	if err != nil {
+		t.Fatalf("Lint: %v", err)
 	}
 
 	if len(run.Issues) != 0 {

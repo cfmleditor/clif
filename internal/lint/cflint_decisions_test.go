@@ -2,7 +2,7 @@ package lint
 
 import "testing"
 
-// TestDecidedDifferencesFromCFLint holds what CFLINT-REMOVAL.md decides.
+// TestDecidedDifferencesFromCFLint holds what .ai/docs/archive/CFLINT-REMOVAL.md decides.
 func TestDecidedDifferencesFromCFLint(t *testing.T) {
 	const write = "\tfunction a(){\n\t\tinstance.x = 1;\n\t}\n}\n"
 
