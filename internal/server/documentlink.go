@@ -129,65 +129,8 @@ func (s *Server) handleDocumentLinkResolve(_ context.Context, rawParams []byte) 
 	return link, nil
 }
 
-// isFile reports whether path is there and is not a directory: href="./" names
-// a page, and an editor cannot open the folder.
-func (s *Server) isFile(path string) bool {
-	info, err := s.FS.Stat(path)
-
-	return err == nil && !info.IsDir()
-}
-
-// resolveTemplatePath shares the search order for navigation and document links.
+// resolveTemplatePath is the file a path written in docURI names, by the rules
+// an include is followed with, for navigation and document links alike.
 func (s *Server) resolveTemplatePath(filePath string, docURI uri.URI) string {
-	baseDir := filepath.Dir(cfpath.FromURI(string(docURI)))
-
-	// Try relative to current file
-	candidate := filepath.Join(baseDir, filePath)
-	if s.isFile(candidate) {
-		return candidate
-	}
-
-	// Try relative to Application.cfc root
-	resolver := s.getResolver()
-	if appDir := resolver.FindApplicationRoot(baseDir); appDir != "" {
-		candidate = filepath.Join(appDir, filePath)
-		if s.isFile(candidate) {
-			return candidate
-		}
-	}
-
-	// Try mappings — match the first path segment against mapping keys
-	mappings := resolver.EffectiveMappings(baseDir)
-	if len(mappings) > 0 {
-		clean := strings.TrimPrefix(filePath, "/")
-		if seg, rest, _ := strings.Cut(clean, "/"); seg != "" {
-			for key, dir := range mappings {
-				if strings.EqualFold(seg, key) {
-					candidate = filepath.Join(dir, rest)
-					if s.isFile(candidate) {
-						return candidate
-					}
-				}
-			}
-		}
-	}
-
-	// Try relative to workspace folders
-	roots := s.searchRoots()
-	for _, root := range roots {
-		candidate = filepath.Join(root, filePath)
-		if s.isFile(candidate) {
-			return candidate
-		}
-	}
-
-	// Last, a workspace folder named by the first segment, which is the
-	// mapping a folder implies (resolve's inFolderNamed).
-	for _, candidate := range cfpath.InFolderNamed(roots, filePath) {
-		if s.isFile(candidate) {
-			return candidate
-		}
-	}
-
-	return ""
+	return s.getResolver().TemplatePath(filePath, filepath.Dir(cfpath.FromURI(string(docURI))))
 }

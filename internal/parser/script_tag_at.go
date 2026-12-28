@@ -174,7 +174,7 @@ type ScriptTagAttr struct {
 	// Tag is the tag's name as written, `lock` or `cfhttp`.
 	Tag string
 	// Value is the attribute whose quoted value holds the cursor, or "" where
-	// an attribute's name goes.
+	// an attribute's name goes. The string of `include "x.cfm"` is its template.
 	Value string
 	// Given is the attributes the tag has besides the one being named.
 	Given []string
@@ -218,6 +218,11 @@ func scriptTagAttrIn(src string, at int) (ScriptTagAttr, bool) {
 	inside := cur < len(toks) && toks[cur].Offset < at
 
 	if inside && toks[cur].Kind == TokString {
+		// `include "x.cfm";` gives the template with no name.
+		if cur > 0 && identEq(toks[cur-1].Value, "include") && toks[cur-1].Kind == TokIdent && startsScriptStatement(src, toks, cur-1) {
+			return ScriptTagAttr{Tag: toks[cur-1].Value, Value: "template"}, true
+		}
+
 		if cur < 3 || toks[cur-1].Kind != TokEquals && toks[cur-1].Kind != TokColon || toks[cur-2].Kind != TokIdent {
 			return ScriptTagAttr{}, false
 		}
