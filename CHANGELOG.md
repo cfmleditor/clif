@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.11]
+
 ### Added
 
 - **Lint rules for arguments, variables and query columns used without their scope.** `UNSCOPED_ARGUMENT`, `UNSCOPED_VARIABLE`, `UNSCOPED_QUERY_COLUMN` and `UNSCOPED_LOCAL` report `title` where it is `arguments.title`, `dao` where it is `variables.dao`, `name` where it is `rs.name`, and `total` where it is `local.total`. `IMPLICIT_SCOPE` only reports a name nothing sets. Each is off until `linting.rules` or an includes list names it.
