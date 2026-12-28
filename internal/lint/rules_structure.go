@@ -739,7 +739,17 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 	var (
 		out         []report.Issue
 		topReported = map[string]bool{}
+		params      = make([][2]int, 0, len(spans))
 	)
+
+	// A script function's parameter list, whose defaults are the function's.
+	for i := range spans {
+		if spans[i].Params >= 0 && spans[i].ParamsEnd >= spans[i].Params {
+			params = append(params, [2]int{spans[i].Params, spans[i].ParamsEnd})
+		}
+	}
+
+	ownCode := func(off int) bool { return !bodies.inBody(off) && !offsetInAnyRange(off, params) }
 
 	// Scan component top-level script outside any function body. A template's
 	// own code is where url and form belong, so there only functions count.
@@ -758,7 +768,7 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 
 			if cur.Kind == parser.TokString {
 				absOff := r.Offset + cur.Offset
-				if !bodies.inBody(absOff) {
+				if ownCode(absOff) {
 					forEachStringHashExpr(cur, func(expr string, relOff int) {
 						out = append(out, scanGlobalVarScript(fc, expr, absOff+relOff, topReported)...)
 					})
@@ -767,7 +777,7 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 
 			if cur.Kind == parser.TokIdent && (next.Kind == parser.TokDot || next.Kind == parser.TokLBracket) && prev.Kind != parser.TokDot {
 				absOff := r.Offset + cur.Offset
-				if !bodies.inBody(absOff) {
+				if ownCode(absOff) {
 					low := strings.ToLower(cur.Value)
 					if globalScopes[low] && !topReported[low] {
 						topReported[low] = true
@@ -788,12 +798,16 @@ func checkGlobalVar(fc *FileContext) []report.Issue {
 	for i := range spans {
 		sp := &spans[i]
 
+		fnReported := maps.Clone(topReported)
+
+		if sp.Params >= 0 && sp.ParamsEnd >= sp.Params {
+			out = append(out, scanGlobalVarScript(fc, src[sp.Params:sp.ParamsEnd], sp.Params, fnReported)...)
+		}
+
 		body := sp.BodyText(src)
 		if body == "" {
 			continue
 		}
-
-		fnReported := maps.Clone(topReported)
 
 		// In source order, so the first reference is the one reported, as
 		// CFLint reports it: an @CFLintIgnore above that first line then
@@ -893,7 +907,7 @@ func (x *spanIndex) nameAt(off int) string {
 // globalVarPieces returns, in source order, the expressions the code in a
 // function's body evaluates: its script, the insides of <cfset>,
 // <cfif>, <cfelseif> and <cfreturn>, each `#expr#` in another CF tag's
-// attributes but <cfargument>'s (`<cfqueryparam value="#REQUEST.user.id#">`),
+// attributes (`<cfqueryparam value="#REQUEST.user.id#">`),
 // and each `#expr#` in a <cfoutput> block's text. Only the first two were read, so a function
 // whose first global reference sat in an attribute was reported at a later
 // line, below the @CFLintIgnore meant for it, or not at all.
@@ -926,9 +940,7 @@ func globalVarPieces(regions []parser.Region) []codePiece {
 				if outputDepth == 0 {
 					pieces = appendHashExprs(pieces, r.Text[outputFrom:tag.Start], r.Offset+outputFrom)
 				}
-			case tag.Close || tag.Name == "cfscript" || tag.Name == "cfargument":
-				// CFLint reads no <cfargument> attribute for this rule, so a
-				// `default="#REQUEST.user.id#"` is not reported by either.
+			case tag.Close || tag.Name == "cfscript":
 			case exprTags[tag.Name]:
 				if len(txt) > len(tag.Name)+2 {
 					innerStart := len(tag.Name) + 1
