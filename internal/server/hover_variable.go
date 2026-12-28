@@ -130,46 +130,12 @@ func codeSpan(text string) string { return "`" + strings.ReplaceAll(text, "`", "
 // namedArgumentHover describes `title` of `save( title="a" )`, as save()
 // declares it.
 func (s *Server) namedArgumentHover(content string, line, char int, word string, docURI uri.URI) *protocol.Hover {
-	if parser.QualifierBeforeWord(content, line, char) != "" || !namesArgument(content, line, char) {
-		return nil
-	}
-
-	start, ok := parser.NewLineTable(content).Start(line)
-	if !ok {
-		return nil
-	}
-
-	text := parser.LineTextAt(content, line)
-	end := wordStart(content, line, char) - start + len(word)
-
-	if end < 0 || end > len(text) {
-		return nil
-	}
-
-	call := s.parseResultOf(docURI).SignatureCallAt(content, line, utf16Len(text[:end]))
-	if call.Name == "" || !call.StartsArgument {
-		return nil
-	}
-
-	var def *parser.FunctionDef
-
-	if component, isNew := constructed(content, &call); isNew {
-		def = s.getResolver().ResolveFunc(component, "init", filepath.Dir(cfpath.FromURI(string(docURI))))
-	} else {
-		def = s.calledAround(docURI, content, &call, line).def
-	}
-
+	def, arg, _ := s.namedArgument(content, line, char, word, docURI)
 	if def == nil {
 		return nil
 	}
 
-	for i := range def.Arguments {
-		if arg := &def.Arguments[i]; strings.EqualFold(arg.Name, word) {
-			return markdownHover("```cfs\n" + argumentText(arg) + "\n```\n\nArgument of " + codeSpan(def.Name+"()"))
-		}
-	}
-
-	return nil
+	return markdownHover("```cfs\n" + argumentText(arg) + "\n```\n\nArgument of " + codeSpan(def.Name+"()"))
 }
 
 // argumentText is arg as a signature declares it.

@@ -95,6 +95,19 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 
 	dt.mark("cfinvoke")
 
+	// `title` of `save( title="a" )` is save's, whatever else has the name.
+	if loc, ok := s.namedArgumentDef(content, line, char, word, docURI); ok {
+		outcome = "namedArgument"
+
+		if loc == nil {
+			return nil, nil
+		}
+
+		return *loc, nil
+	}
+
+	dt.mark("namedArgument")
+
 	// Variables, before the function-name paths.
 	//
 	// Before, because the two namespaces overlap and the cursor says which is
