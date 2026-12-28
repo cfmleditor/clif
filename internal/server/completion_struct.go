@@ -65,7 +65,30 @@ func (s *Server) structKeyItems(docURI uri.URI, content string, line, char int) 
 		}
 	}
 
-	keys := parser.StructKeys(content, uses, path[1:], dot)
+	files := []fileUses{{content: content, uses: uses}}
+
+	// One that a component this extends sets.
+	if len(uses) == 0 {
+		if inherited := s.inheritedUses(docURI, q, scoped, scope); inherited != nil {
+			files = inherited
+		}
+	}
+
+	var keys []string
+
+	for i, f := range files {
+		at := -1
+		if i == 0 {
+			at = dot
+		}
+
+		for _, key := range parser.StructKeys(f.content, f.uses, path[1:], at) {
+			if !lex.ContainsFold(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+	}
+
 	items := make([]protocol.CompletionItem, 0, len(keys))
 
 	for _, key := range keys {
