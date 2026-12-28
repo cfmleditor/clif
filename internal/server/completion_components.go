@@ -18,6 +18,12 @@ const (
 	componentPathNone componentPathKind = iota
 	componentPathCFC
 	componentPathOther
+	// componentPathType is where a type stands: a component's name or a
+	// built-in type's.
+	componentPathType
+	// componentPathObject is createObject's first argument: a component's name,
+	// or the kind of object the second argument names.
+	componentPathObject
 )
 
 type componentPathCtx struct {
@@ -40,7 +46,13 @@ func componentPathContext(content string, line, char int, cc *completionContext)
 	}
 
 	if cc.inAttrValue {
-		return tagComponentPathContext(content, line, char, cc.tagName)
+		if ctx := tagComponentPathContext(content, line, char, cc.tagName); ctx.kind != componentPathNone {
+			return ctx
+		}
+	}
+
+	if cc.inScriptRegion || isExpressionTag(cc.tagName) {
+		return componentNameContext(content, line, char, cc.inScriptRegion)
 	}
 
 	return componentPathCtx{}
@@ -113,6 +125,14 @@ func tagAttrComponentKind(tagName, attrName, afterOpen string) componentPathKind
 	case "cfinvoke":
 		if attrName == "component" {
 			return componentPathCFC
+		}
+	case "cfargument", "cfproperty":
+		if attrName == "type" {
+			return componentPathType
+		}
+	case "cffunction":
+		if attrName == "returntype" {
+			return componentPathType
 		}
 	case "cfcomponent", "cfinterface":
 		if attrName == "extends" || attrName == "implements" {
@@ -459,6 +479,10 @@ func classifyCreateObjectArg(prevArgs []callArgInfo, activeName string) componen
 
 		return componentPathOther
 	case "":
+		if len(prevArgs) == 0 {
+			return componentPathObject
+		}
+
 		if len(prevArgs) != 1 || !hasType {
 			return componentPathNone
 		}
@@ -489,18 +513,16 @@ func createObjectTypeArg(prevArgs []callArgInfo) (string, bool) {
 
 // componentPathItems builds completion items for indexed workspace CFCs whose
 // dot-path matches ctx.prefix.
-func (s *Server) componentPathItems(pos protocol.Position, content string, ctx componentPathCtx) []protocol.CompletionItem {
+func (s *Server) componentPathItems(docPath string, pos protocol.Position, content string, ctx componentPathCtx) []protocol.CompletionItem {
 	files := s.index.ComponentFiles()
-	if len(files) == 0 {
-		return nil
-	}
-
 	seen := make(map[string]struct{}, len(files))
 
 	var paths []string
 
 	addPath := func(dotPath string) {
-		if dotPath == "" || !lex.HasPrefixFold(dotPath, ctx.prefix) {
+		// `new User` is also how one starts to look for models.User.
+		if dotPath == "" || !lex.HasPrefixFold(dotPath, ctx.prefix) &&
+			!lex.HasPrefixFold(dotPath[strings.LastIndexByte(dotPath, '.')+1:], ctx.prefix) {
 			return
 		}
 
@@ -514,26 +536,31 @@ func (s *Server) componentPathItems(pos protocol.Position, content string, ctx c
 		paths = append(paths, dotPath)
 	}
 
+	mappings := s.getResolver().EffectiveMappings(filepath.Dir(docPath))
+
 	for _, u := range files {
 		filePath := cfpath.FromURI(string(u))
 		if strings.EqualFold(filepath.Base(filePath), "Application.cfc") {
 			continue
 		}
 
+		// A component beside this file, or below it, goes by its path from here.
+		if rel, ok := cfpath.Under(filePath, filepath.Dir(docPath)); ok && filePath != docPath {
+			addPath(strings.ReplaceAll(strings.TrimSuffix(rel, filepath.Ext(rel)), "/", "."))
+		}
+
 		if dotPath, ok := s.fileToPackageIn(filePath); ok {
 			addPath(dotPath)
 		}
 
-		for _, dotPath := range s.mappingDotPaths(filePath) {
+		for _, dotPath := range mappingDotPaths(filePath, mappings) {
 			addPath(dotPath)
 		}
 	}
 
-	if len(paths) == 0 {
-		return nil
-	}
-
 	slices.Sort(paths)
+
+	builtins := componentKindNames[ctx.kind]
 
 	var replaceRange *protocol.Range
 
@@ -546,14 +573,19 @@ func (s *Server) componentPathItems(pos protocol.Position, content string, ctx c
 		}
 	}
 
-	items := make([]protocol.CompletionItem, 0, len(paths))
-	for _, dotPath := range paths {
+	items := make([]protocol.CompletionItem, 0, len(paths)+len(builtins))
+	for i, dotPath := range slices.Concat(builtins, paths) {
 		item := protocol.CompletionItem{
 			Label:    dotPath,
 			Kind:     protocol.CompletionItemKindClass,
 			Detail:   optStr("component"),
 			SortText: optStr(SortProperties + dotPath),
 		}
+		if i < len(builtins) {
+			item.Kind = protocol.CompletionItemKindKeyword
+			item.Detail = optStr("type")
+		}
+
 		if replaceRange != nil {
 			item.TextEdit = &protocol.TextEdit{
 				Range:   *replaceRange,
@@ -567,16 +599,13 @@ func (s *Server) componentPathItems(pos protocol.Position, content string, ctx c
 	return items
 }
 
-func (s *Server) mappingDotPaths(filePath string) []string {
-	if len(s.Mappings) == 0 {
-		return nil
-	}
-
+// mappingDotPaths are the names filePath has through mappings.
+func mappingDotPaths(filePath string, mappings map[string]string) []string {
 	slashFile := filepath.ToSlash(filePath)
 
 	var out []string
 
-	for name, target := range s.Mappings {
+	for name, target := range mappings {
 		cleanTarget := strings.TrimRight(filepath.ToSlash(target), "/")
 		if cleanTarget == "" || !strings.HasPrefix(slashFile, cleanTarget+"/") {
 			continue

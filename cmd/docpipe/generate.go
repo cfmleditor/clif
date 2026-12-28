@@ -577,6 +577,8 @@ func pickEntries(all []sourced) ([]Entry, map[string]string) {
 		fmt.Fprintf(os.Stderr, "note: a higher source documents docs/retained/%s again; it can be deleted\n", f)
 	}
 
+	borrowValues(kept, all)
+
 	entries := make([]Entry, 0, len(kept))
 
 	sources := make(map[string]string, len(kept))
@@ -595,6 +597,52 @@ func pickEntries(all []sourced) ([]Entry, map[string]string) {
 	})
 
 	return entries, sources
+}
+
+// borrowValues gives a tag's attribute the values another source lists for it
+// when the source the tag is taken from lists none: Lucee's docs outrank
+// cfdocs, and name an attribute's values only in its description.
+func borrowValues(kept, all []sourced) {
+	type attribute struct{ tag, name string }
+
+	values := map[attribute][]json.RawMessage{}
+
+	for i := range all {
+		if all[i].Type != "tag" {
+			continue
+		}
+
+		for j := range all[i].Params {
+			p := &all[i].Params[j]
+
+			// `(component name)` describes a value.
+			listed := slices.DeleteFunc(slices.Clone(p.RawValues), func(raw json.RawMessage) bool {
+				return strings.HasPrefix(strings.Trim(string(raw), "\" "), "(")
+			})
+			if len(listed) > 0 {
+				values[attribute{strings.ToLower(all[i].Name), strings.ToLower(p.Name)}] = listed
+			}
+		}
+	}
+
+	for i := range kept {
+		e := &kept[i]
+		if e.Type != "tag" {
+			continue
+		}
+
+		// The entries of all share their parameters with kept.
+		params := slices.Clone(e.Params)
+
+		for j := range params {
+			p := &params[j]
+			if len(p.RawValues) == 0 {
+				p.RawValues = values[attribute{strings.ToLower(e.Name), strings.ToLower(p.Name)}]
+			}
+		}
+
+		e.Params = params
+	}
 }
 
 func readAcceptance(ref string) *removalAcceptance {

@@ -139,6 +139,7 @@ type completionContext struct {
 
 	triggeredByTag, triggeredByClose, triggeredByDot bool
 	closing, typingTag, inHashExpr, inAttrValue      bool
+	inScriptRegion                                   bool // a string or a comment of script included
 
 	// comparing is a `<` or `>` just typed in script, `a >` or `() =>`, which
 	// asks for nothing: a list opened there would take the Enter after it.
@@ -203,7 +204,19 @@ func (s *Server) inScriptCode(docURI uri.URI, content string, pos protocol.Posit
 	pr := s.parseResultOf(docURI)
 	line := int(pos.Line)
 
-	return pr != nil && pr.InScriptCode(content, line, byteCol(content, line, pos.Character))
+	return pr != nil && !isNewPage(docURI, content, pr) && pr.InScriptCode(content, line, byteCol(content, line, pos.Character))
+}
+
+// isNewPage reports whether a template is HTML with no CF tag, and no closing
+// tag to tell it by, yet: the parse reads one as script.
+func isNewPage(docURI uri.URI, content string, pr *parser.ParseResult) bool {
+	if strings.EqualFold(filepath.Ext(string(docURI)), ".cfc") || parser.NewScanner(content).NextSkipComments().Kind != parser.TokLT {
+		return false
+	}
+
+	regions := pr.RegionsOf(content)
+
+	return len(regions) == 1 && regions[0].Kind == parser.RegionScript && len(regions[0].Text) == len(content)
 }
 
 func (s *Server) handleCompletion(_ context.Context, rawParams []byte) (any, error) {
@@ -221,6 +234,11 @@ func (s *Server) handleCompletion(_ context.Context, rawParams []byte) (any, err
 	t0 := time.Now()
 	inScript := hasDoc && s.inScriptCode(params.TextDocument.URI, content, params.Position)
 	cc := completionContextAt(&params, content, hasDoc, inScript)
+
+	if pr := s.parseResultOf(params.TextDocument.URI); hasDoc && pr != nil && !isNewPage(params.TextDocument.URI, content, pr) {
+		cc.inScriptRegion = pr.InScript(content, int(params.Position.Line), cc.char)
+	}
+
 	contextDur := time.Since(t0)
 
 	triggerKind := triggerKindName(params.Context.TriggerKind, cc.triggerChar)
@@ -315,8 +333,8 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		items = s.expressionItems(params, content, char)
 		useSnippetDefault = true
 	case strCtx.comp.kind != componentPathNone:
-		if strCtx.comp.kind == componentPathCFC {
-			items = s.componentPathItems(params.Position, content, strCtx.comp)
+		if strCtx.comp.kind != componentPathOther {
+			items = s.componentPathItems(cfpath.FromURI(string(params.TextDocument.URI)), params.Position, content, strCtx.comp)
 		}
 	case cc.inAttrValue && parser.IsInsideTagHash(content, int(params.Position.Line), char) && !cc.triggeredByDot:
 		// `href="#url(` over several lines.
@@ -375,7 +393,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	case tagName != "" && !parser.IsSpecialTag(tagName):
 		if CompletionAttributes {
 			t1 := time.Now()
-			items = tagAttributeItems(tagName)
+			items = tagAttributeItems(content, lineStartOffset(content, int(params.Position.Line))+char, tagName)
 
 			s.log.Debug("completion: attributes", cflog.Duration("dur", time.Since(t1)))
 		}

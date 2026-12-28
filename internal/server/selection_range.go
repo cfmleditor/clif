@@ -18,6 +18,10 @@ type byteSpan struct {
 	end   int
 }
 
+func (sp byteSpan) shift(by int) byteSpan {
+	return byteSpan{start: sp.start + by, end: sp.end + by}
+}
+
 // handleSelectionRange answers textDocument/selectionRange with nested
 // selection chains covering words, strings, `#...#` interpolations, balanced
 // brackets/blocks, CFML/HTML tags and elements, lines, and the full document.
@@ -136,6 +140,16 @@ func buildSelectionChain(content string, lines parser.LineTable, columns *utf16C
 
 	if wStart, wEnd, ok := wordSpanAt(content, off); ok {
 		cands = append(cands, byteSpan{start: wStart, end: wEnd})
+
+		// `a.b` of `a.b.c`, and the whole.
+		for wStart > 1 && content[wStart-1] == '.' && lex.IsIdent(content[wStart-2]) {
+			wStart--
+			for wStart > 0 && lex.IsIdent(content[wStart-1]) {
+				wStart--
+			}
+		}
+
+		cands = append(cands, byteSpan{start: wStart, end: wEnd})
 	}
 
 	for _, sp := range docSpans {
@@ -160,7 +174,7 @@ func buildSelectionChain(content string, lines parser.LineTable, columns *utf16C
 		}
 
 		if lEnd > lStart {
-			cands = append(cands, byteSpan{start: lStart, end: lEnd})
+			cands = append(cands, trimmedSpan(content, lStart, lEnd), byteSpan{start: lStart, end: lEnd})
 		}
 	}
 
@@ -178,8 +192,9 @@ func buildSelectionChain(content string, lines parser.LineTable, columns *utf16C
 			return da - db
 		}
 
+		// `<br>|text`: the word the cursor is in, not the tag it is after.
 		if a.start != b.start {
-			return a.start - b.start
+			return b.start - a.start
 		}
 
 		return a.end - b.end
@@ -210,6 +225,15 @@ func buildSelectionChain(content string, lines parser.LineTable, columns *utf16C
 	}
 
 	return *cur
+}
+
+// trimmedSpan is content[start:end] without the blanks around it.
+func trimmedSpan(content string, start, end int) byteSpan {
+	text := content[start:end]
+	left := strings.TrimLeft(text, " \t\r\n")
+	start += len(text) - len(left)
+
+	return byteSpan{start: start, end: start + len(strings.TrimRight(left, " \t\r\n"))}
 }
 
 func wordSpanAt(content string, off int) (start, end int, ok bool) {
@@ -259,6 +283,10 @@ func appendScriptSelectionSpans(spans []byteSpan, text string, baseOffset int) [
 	type openBracket struct {
 		kind parser.TokenKind
 		off  int
+		part int // where the argument or element being read starts
+		// parts says a comma has been read, and block that a semicolon has: what
+		// a block's commas part is no element of it.
+		parts, block bool
 	}
 
 	var stack []openBracket
@@ -281,9 +309,23 @@ func appendScriptSelectionSpans(spans []byteSpan, text string, baseOffset int) [
 
 			if len(t.Value) >= 2 {
 				spans = append(spans, byteSpan{start: s + 1, end: e - 1})
+				spans = appendInterpolationSpans(spans, text[t.Offset+1:t.Offset+len(t.Value)-1], s+1)
+			}
+		case parser.TokComma:
+			if len(stack) > 0 {
+				top := &stack[len(stack)-1]
+				if !top.block {
+					spans = append(spans, trimmedSpan(text, top.part, t.Offset).shift(baseOffset))
+				}
+
+				top.part, top.parts = t.Offset+1, true
+			}
+		case parser.TokSemicolon:
+			if len(stack) > 0 {
+				stack[len(stack)-1].block = true
 			}
 		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
-			stack = append(stack, openBracket{kind: t.Kind, off: baseOffset + t.Offset})
+			stack = append(stack, openBracket{kind: t.Kind, off: baseOffset + t.Offset, part: t.Offset + 1})
 			openCount[bracketSlot(t.Kind)]++
 		case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
 			want := matchingOpenKind(t.Kind)
@@ -297,6 +339,10 @@ func appendScriptSelectionSpans(spans []byteSpan, text string, baseOffset int) [
 					openOff := op.off
 					closeOff := baseOffset + t.Offset
 					spans = append(spans, byteSpan{start: openOff, end: closeOff + 1})
+
+					if op.parts && !op.block && op.part <= t.Offset {
+						spans = append(spans, trimmedSpan(text, op.part, t.Offset).shift(baseOffset))
+					}
 
 					if closeOff > openOff+1 {
 						spans = append(spans, byteSpan{start: openOff + 1, end: closeOff})
@@ -340,6 +386,28 @@ func appendTagSelectionSpans(spans []byteSpan, text string, baseOffset int) []by
 
 	walkPageTags(text, add, func(t *pageTag) bool {
 		add(t.start, t.end)
+
+		if !t.closing && !isExpressionTag(t.name) {
+			for i := t.nameEnd; i < t.end; {
+				if !lex.IsQuote(text[i]) {
+					i++
+
+					continue
+				}
+
+				_, next, closed := readAttrVal(text[:t.end], i)
+				if closed {
+					add(i, next)
+					add(i+1, next-1)
+				}
+
+				i = next
+			}
+		}
+
+		if !t.closing && isExpressionTag(t.name) && t.end-1 > t.nameEnd {
+			spans = appendScriptSelectionSpans(spans, text[t.nameEnd:t.end-1], baseOffset+t.nameEnd)
+		}
 
 		if !t.closing {
 			if !t.selfClosed && !isVoidSelectionTag(t.name) {
@@ -396,6 +464,7 @@ func appendInterpolationSpans(spans []byteSpan, text string, baseOffset int) []b
 		if end > i+1 {
 			start, stop := baseOffset+i, baseOffset+end+1
 			spans = append(spans, byteSpan{start: start, end: stop}, byteSpan{start: start + 1, end: stop - 1})
+			spans = appendScriptSelectionSpans(spans, text[i+1:end], start+1)
 		}
 
 		i = end

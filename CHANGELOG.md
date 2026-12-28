@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- **Completion offers component names wherever one is written:** after `new`, in a script component's `extends` and `implements`, as the type of an argument or a function's result, and in `isInstanceOf`. There it offered built-in functions, or the methods of arrays and strings. Names through `Application.cfc` mappings are included, and `User` for a component beside the file.
+- **Completion offers the values a tag's attribute takes** for 267 more attributes: `<cfhttp method="">`, `<cffunction access="">`, `<cfqueryparam cfsqltype="">`.
+- **Completion in a tag fits what is written:** a closing tag is offered while its name is typed, `</cf`, attributes the tag has are left out, and changing an attribute's name no longer adds a second `=""`.
+- **"Expand selection" grows step by step** through the argument, the arguments and the call, inside `<cfset>`, `<cfif>` and `#…#` too, where it went from the word to the whole tag or string.
+- **`numeric age restArgSource="Path"` declares `age`.** Two such arguments were reported as duplicates.
 - **Values shown in the code while debugging are those of the variables there.** For `save( name = x )`, `{ key: x }`, `getUser().name` or `catch( Custom.Type e )` the editor also showed the value of an unrelated variable called `name`, `key` or `type`. A `<cfset>` over several lines has its values, and a page's code no longer shows those of the functions above it.
 - **ColdBox and Wheels settings are found for an application below the workspace root**, each file by its own application's. Also read are `config/modules/*.cfc`, `settings.append( … )`, `box:setting:…` injections and the key in `getModuleSettings( "module", "key" )`; the defaults in Wheels' `set( functionName=… )` are no longer listed as settings.
 - **An element's id is not shown as a colour:** `url( #fade )`, or `#add` in a nested selector.
