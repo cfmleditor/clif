@@ -276,20 +276,14 @@ func (c *RCConfig) RuleSeverity(code, defaultSev string) string {
 	return defaultSev
 }
 
-// ParamString returns a string parameter value (or "" if absent or non-string).
+// ParamString returns a parameter's value as text ("" if absent, a list or an
+// object).
 func (c *RCConfig) ParamString(key string) string {
 	if c == nil {
 		return ""
 	}
 
-	v, ok := c.Parameters[key]
-	if !ok {
-		return ""
-	}
-
-	s, _ := v.(string)
-
-	return s
+	return paramText(c.Parameters[key])
 }
 
 // ParamList returns a list parameter: a JSON array of strings, or a string

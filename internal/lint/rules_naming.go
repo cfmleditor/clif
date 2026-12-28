@@ -2,9 +2,12 @@ package lint
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
 )
@@ -102,6 +105,29 @@ func isValidCamelVarName(s string) bool {
 	return (s[0] >= 'a' && s[0] <= 'z') || s[0] == '_'
 }
 
+// nameCase is how the names a checker reads are to be written: its case
+// parameter, camelCase or PascalCase, or fallback. An all-caps name is left to
+// the ALLCAPS rules, and one with an underscore is separated by those.
+func nameCase(fc *FileContext, checker, fallback string) (valid func(name string) bool, wanted string) {
+	wanted = fallback
+
+	switch strings.ToLower(fc.RC.firstParam(checker + ".case")) {
+	case "camelcase":
+		wanted = "camelCase"
+	case "pascalcase":
+		wanted = "PascalCase"
+	}
+
+	if wanted == "camelCase" {
+		return isValidCamelVarName, wanted
+	}
+
+	return func(name string) bool {
+		return isValidPascalCase(name) || isAllCapsName(name) ||
+			(fallback != wanted && strings.Contains(name, "_"))
+	}, wanted
+}
+
 func countCamelWords(s string) int {
 	if s == "" {
 		return 0
@@ -173,14 +199,43 @@ var hungarianPostfixes = []string{
 	"s", "q", "o", "str", "obj", "arr",
 }
 
+// nameAffixes are the prefixes and suffixes a checker's names are not to have,
+// and the names it lets have one.
+type nameAffixes struct {
+	prefixes, suffixes, ignored []string
+}
+
+// nameAffixesOf reads them for checker, whose parameters name kind, "Argument"
+// or "Variable" (FlagArgumentNamePrefix).
+func nameAffixesOf(fc *FileContext, checker, kind string) nameAffixes {
+	a := nameAffixes{prefixes: hungarianPrefixes, suffixes: hungarianPostfixes}
+
+	if list, ok := fc.RC.firstListParam(checker + ".Flag" + kind + "NamePrefix"); ok {
+		a.prefixes = list
+	}
+
+	if list, ok := fc.RC.firstListParam(checker + ".Flag" + kind + "NameSuffix"); ok {
+		a.suffixes = list
+	}
+
+	a.ignored, _ = fc.RC.firstListParam(checker + ".ignorePrefixPostfixOn")
+
+	return a
+}
+
 func hasPrefixOrPostfix(s string) bool {
+	return (&nameAffixes{prefixes: hungarianPrefixes, suffixes: hungarianPostfixes}).in(s)
+}
+
+// in reports whether s has one of the prefixes or suffixes.
+func (a *nameAffixes) in(s string) bool {
 	low := strings.ToLower(s)
-	if low == "thistag" || low == "thattag" {
+	if low == "thistag" || low == "thattag" || listHolds(a.ignored, s) {
 		return false
 	}
 
-	for _, p := range hungarianPrefixes {
-		if len(s) > len(p) && strings.HasPrefix(low, p) {
+	for _, p := range a.prefixes {
+		if len(s) > len(p) && lex.HasPrefixFold(s, p) {
 			next := s[len(p)]
 			if (next >= 'A' && next <= 'Z') || next == '_' {
 				return true
@@ -188,8 +243,8 @@ func hasPrefixOrPostfix(s string) bool {
 		}
 	}
 
-	for _, p := range hungarianPostfixes {
-		if len(s) > len(p) && strings.HasSuffix(low, p) {
+	for _, p := range a.suffixes {
+		if len(s) > len(p) && strings.EqualFold(s[len(s)-len(p):], p) {
 			pos := len(s) - len(p)
 			if s[pos] >= 'A' && s[pos] <= 'Z' && pos > 0 && s[pos-1] >= 'a' && s[pos-1] <= 'z' {
 				return true
@@ -242,11 +297,13 @@ func componentNameAndOffset(fc *FileContext) (string, int, bool) {
 
 func checkComponentInvalidName(fc *FileContext) []report.Issue {
 	name, off, ok := componentNameAndOffset(fc)
-	if !ok || isValidPascalCase(name) || isAllCapsName(name) {
+	valid, wanted := nameCase(fc, "ComponentNameChecker", "PascalCase")
+
+	if !ok || valid(name) {
 		return nil
 	}
 
-	return []report.Issue{fc.IssueAt(off, fmt.Sprintf("Component name %s is not a valid name. Please use PascalCase.", name), "")}
+	return []report.Issue{fc.IssueAt(off, fmt.Sprintf("Component name %s is not a valid name. Please use %s.", name, wanted), "")}
 }
 
 func checkComponentAllCapsName(fc *FileContext) []report.Issue {
@@ -260,7 +317,7 @@ func checkComponentAllCapsName(fc *FileContext) []report.Issue {
 
 func checkComponentTooShort(fc *FileContext) []report.Issue {
 	name, off, ok := componentNameAndOffset(fc)
-	minLen := rcIntParam(fc, "ComponentNameChecker.minLength", 3)
+	minLen := rcIntParam(fc, 3, "ComponentNameChecker.minLength")
 
 	if !ok || len(name) >= minLen {
 		return nil
@@ -271,7 +328,7 @@ func checkComponentTooShort(fc *FileContext) []report.Issue {
 
 func checkComponentTooLong(fc *FileContext) []report.Issue {
 	name, off, ok := componentNameAndOffset(fc)
-	maxLen := rcIntParam(fc, "ComponentNameChecker.maxLength", 20)
+	maxLen := rcIntParam(fc, 20, "ComponentNameChecker.maxLength")
 
 	if !ok || len(name) <= maxLen {
 		return nil
@@ -282,7 +339,7 @@ func checkComponentTooLong(fc *FileContext) []report.Issue {
 
 func checkComponentTooWordy(fc *FileContext) []report.Issue {
 	name, off, ok := componentNameAndOffset(fc)
-	maxWords := rcIntParam(fc, "ComponentNameChecker.maxWords", 3)
+	maxWords := rcIntParam(fc, 3, "ComponentNameChecker.maxWords")
 
 	if !ok || countCamelWords(name) <= maxWords {
 		return nil
@@ -326,7 +383,7 @@ func checkMethodAllCapsName(fc *FileContext) []report.Issue {
 }
 
 func checkMethodTooLong(fc *FileContext) []report.Issue {
-	maxLen := rcIntParam(fc, "MethodNameChecker.maxLength", 25)
+	maxLen := rcIntParam(fc, 25, "MethodNameChecker.maxLength")
 
 	return checkMethodNames(fc, func(name string) (bool, string) {
 		if len(name) > maxLen {
@@ -338,9 +395,11 @@ func checkMethodTooLong(fc *FileContext) []report.Issue {
 }
 
 func checkMethodInvalidName(fc *FileContext) []report.Issue {
+	valid, wanted := nameCase(fc, "MethodNameChecker", "camelCase")
+
 	return checkMethodNames(fc, func(name string) (bool, string) {
-		if !isValidCamelVarName(name) {
-			return true, fmt.Sprintf("Method name %s is not a valid name. Please use camelCase or underscores.", name)
+		if !valid(name) {
+			return true, fmt.Sprintf("Method name %s is not a valid name. Please use %s or underscores.", name, wanted)
 		}
 
 		return false, ""
@@ -348,7 +407,7 @@ func checkMethodInvalidName(fc *FileContext) []report.Issue {
 }
 
 func checkMethodTooShort(fc *FileContext) []report.Issue {
-	minLen := rcIntParam(fc, "MethodNameChecker.minLength", 3)
+	minLen := rcIntParam(fc, 3, "MethodNameChecker.minLength")
 
 	return checkMethodNames(fc, func(name string) (bool, string) {
 		if len(name) < minLen {
@@ -360,7 +419,7 @@ func checkMethodTooShort(fc *FileContext) []report.Issue {
 }
 
 func checkMethodTooWordy(fc *FileContext) []report.Issue {
-	maxWords := rcIntParam(fc, "MethodNameChecker.maxWords", 5)
+	maxWords := rcIntParam(fc, 5, "MethodNameChecker.maxWords")
 
 	return checkMethodNames(fc, func(name string) (bool, string) {
 		if countCamelWords(name) > maxWords {
@@ -474,9 +533,11 @@ func checkArgAllCapsName(fc *FileContext) []report.Issue {
 }
 
 func checkArgInvalidName(fc *FileContext) []report.Issue {
+	valid, wanted := nameCase(fc, "ArgumentNameChecker", "camelCase")
+
 	return checkArgNames(fc, func(name string) (bool, string) {
-		if !isValidCamelVarName(name) {
-			return true, fmt.Sprintf("Argument %s is not a valid name. Please use camelCase or underscores.", name)
+		if !valid(name) {
+			return true, fmt.Sprintf("Argument %s is not a valid name. Please use %s or underscores.", name, wanted)
 		}
 
 		return false, ""
@@ -484,7 +545,7 @@ func checkArgInvalidName(fc *FileContext) []report.Issue {
 }
 
 func checkArgTooShort(fc *FileContext) []report.Issue {
-	minLen := rcIntParam(fc, "ArgumentNameChecker.minLength", 3)
+	minLen := rcIntParam(fc, 3, "ArgumentNameChecker.minLength")
 
 	return checkArgNames(fc, func(name string) (bool, string) {
 		if len(name) < minLen {
@@ -496,7 +557,7 @@ func checkArgTooShort(fc *FileContext) []report.Issue {
 }
 
 func checkArgTooLong(fc *FileContext) []report.Issue {
-	maxLen := rcIntParam(fc, "ArgumentNameChecker.maxLength", 20)
+	maxLen := rcIntParam(fc, 20, "ArgumentNameChecker.maxLength")
 
 	return checkArgNames(fc, func(name string) (bool, string) {
 		if len(name) > maxLen {
@@ -508,7 +569,7 @@ func checkArgTooLong(fc *FileContext) []report.Issue {
 }
 
 func checkArgTooWordy(fc *FileContext) []report.Issue {
-	maxWords := rcIntParam(fc, "ArgumentNameChecker.maxWords", 4)
+	maxWords := rcIntParam(fc, 4, "ArgumentNameChecker.maxWords")
 
 	return checkArgNames(fc, func(name string) (bool, string) {
 		if countCamelWords(name) > maxWords {
@@ -520,8 +581,10 @@ func checkArgTooWordy(fc *FileContext) []report.Issue {
 }
 
 func checkArgHasPrefixOrPostfix(fc *FileContext) []report.Issue {
+	affixes := nameAffixesOf(fc, "ArgumentNameChecker", "Argument")
+
 	return checkArgNames(fc, func(name string) (bool, string) {
-		if hasPrefixOrPostfix(name) {
+		if affixes.in(name) {
 			return true, fmt.Sprintf("Argument has prefix or postfix %s and could be named better.", name)
 		}
 
@@ -551,6 +614,15 @@ func checkScopeAllCapsName(fc *FileContext) []report.Issue {
 
 	reported := map[string]bool{}
 
+	ignored, set := fc.RC.firstListParam("VariableNameChecker.ignoreUpperCaseScopes")
+	ignores := func(scope string) bool {
+		if set {
+			return listHolds(ignored, scope)
+		}
+
+		return defaultIgnoreUpperCaseScopes[scope]
+	}
+
 	scan := func(text string, baseOffset int) {
 		sc := parser.NewSourceScanner(text)
 
@@ -560,9 +632,9 @@ func checkScopeAllCapsName(fc *FileContext) []report.Issue {
 		for cur.Kind != parser.TokEOF {
 			next := sc.NextSkipComments()
 
-			if cur.Kind == parser.TokIdent && prev.Kind != parser.TokDot && next.Kind == parser.TokDot {
+			if cur.Kind == parser.TokIdent && prev.Kind != parser.TokDot && readsAsScope(cur, next) {
 				low := strings.ToLower(cur.Value)
-				if cfmlScopes[low] && !defaultIgnoreUpperCaseScopes[low] && isAllCapsName(cur.Value) && !reported[low] {
+				if cfmlScopes[low] && !ignores(low) && isAllCapsName(cur.Value) && !reported[low] {
 					reported[low] = true
 
 					out = append(out, fc.IssueAt(baseOffset+cur.Offset, fmt.Sprintf("Scope %s should not be all caps.", cur.Value), cur.Value))
@@ -597,11 +669,43 @@ func checkScopeAllCapsName(fc *FileContext) []report.Issue {
 	return out
 }
 
+// readsAsScope reports whether tok, followed by next, stands for the scope of
+// that name: THIS.x, or THIS and ARGUMENTS alone (`return THIS`), which no
+// variable is called. Any other scope's name alone may be one's.
+func readsAsScope(tok, next parser.Token) bool {
+	switch next.Kind {
+	case parser.TokDot:
+		return true
+	case parser.TokEquals, parser.TokColon, parser.TokLParen:
+		return false
+	default:
+		return strings.EqualFold(tok.Value, "this") || strings.EqualFold(tok.Value, "arguments")
+	}
+}
+
 type varNameSite struct {
 	name          string
 	offset        int
 	ignoreAllCaps bool
+	// scope is the one it is written with, lower case: ignoreAllCapsInScopes
+	// says whether its names may be all caps.
+	scope string
 }
+
+// boundNames is the attributes naming the variables each tag writes, for the
+// tags whose names are read with the others: <cfquery name> is read apart, as
+// it may hold an expression.
+var boundNames = func() map[string][]string {
+	names := make(map[string][]string, len(scriptTagOutputAttrs)+1)
+	for tag, attrs := range scriptTagOutputAttrs {
+		names[tag] = slices.Sorted(maps.Keys(attrs))
+	}
+
+	names["cfquery"] = []string{"result"}
+	names["cfparam"] = []string{"name"}
+
+	return names
+}()
 
 // collectVarNameSites gathers variable declaration, assignment, and query-name
 // sites checked by VariableNameChecker.
@@ -630,7 +734,7 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 		}
 
 		if prefix, after, found := strings.Cut(trimmed, "."); found {
-			sites = append(sites, varNameSite{name: after, offset: tag.Start, ignoreAllCaps: strings.EqualFold(prefix, "variables") || strings.EqualFold(prefix, "this")})
+			sites = append(sites, varNameSite{name: after, offset: tag.Start, scope: strings.ToLower(prefix)})
 		} else {
 			sites = append(sites, varNameSite{name: trimmed, offset: tag.Start})
 		}
@@ -638,12 +742,12 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 
 	// 2. Script regions & `<cfset>` / `<cfif>` / `<cfreturn>` expressions.
 	scan := func(text string, baseOffset int) {
-		sites = append(sites, scanScriptVarNameSites(&fc.tokens, text, baseOffset, fc.functionBodies())...)
+		sites = append(sites, scanScriptVarNameSites(&fc.tokens, text, baseOffset, fc.functionBodies(), true)...)
 	}
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
-			scan(r.Text, r.Offset)
+			sites = append(sites, scanScriptVarNameSites(&fc.tokens, r.Text, r.Offset, fc.functionBodies(), false)...)
 		}
 	}
 
@@ -683,9 +787,10 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 			}
 		}
 
-		// A loop's variable: <cfloop index="i">, item="oThing", index="local.x".
-		if !tag.Close && strings.EqualFold(tag.Name, "cfloop") {
-			for _, attr := range []string{"index", "item"} {
+		// The variables a tag writes: <cfloop index="i">, item="oThing",
+		// <cfsavecontent variable="local.x">, <cfparam name="url.x">.
+		if !tag.Close {
+			for _, attr := range boundNames[strings.ToLower(tag.Name)] {
 				v, ok := tag.Attr(attr)
 				if !ok || strings.ContainsAny(v, "#") || strings.TrimSpace(v) == "" {
 					continue
@@ -695,6 +800,8 @@ func collectVarNameSites(fc *FileContext) []varNameSite {
 				if !strings.Contains(v, ".") {
 					sites = append(sites, varNameSite{name: v, offset: tag.Start})
 				} else if scope, name, _ := strings.Cut(v, "."); cfmlScopes[strings.ToLower(scope)] {
+					// arguments.data.mode writes mode.
+					name = name[strings.LastIndexByte(name, '.')+1:]
 					sites = append(sites, varNameSite{name: name, offset: tag.Start, ignoreAllCaps: true})
 				}
 			}
@@ -717,7 +824,9 @@ func extractHashRootIdents(s string) []string {
 	return out
 }
 
-func scanScriptVarNameSites(tokens *tokenCache, text string, baseOffset int, bodies *spanIndex) []varNameSite {
+// scanScriptVarNameSites reads text, script or, with expression set, a tag's or
+// a #...#'s, where a `{` at the start opens a struct literal.
+func scanScriptVarNameSites(tokens *tokenCache, text string, baseOffset int, bodies *spanIndex, expression bool) []varNameSite {
 	toks := tokens.of(text)
 
 	sc2 := varNameScan{toks: toks, baseOffset: baseOffset, bodies: bodies}
@@ -725,7 +834,7 @@ func scanScriptVarNameSites(tokens *tokenCache, text string, baseOffset int, bod
 	for i := 0; i < len(toks); i++ {
 		switch toks[i].Kind {
 		case parser.TokLBrace:
-			isStruct := i > 0 && isStructLiteralPredecessor(toks[i-1])
+			isStruct := i == 0 && expression || i > 0 && isStructLiteralPredecessor(toks[i-1])
 			sc2.braceStack = append(sc2.braceStack, isStruct)
 			sc2.callStack = append(sc2.callStack, false)
 		case parser.TokLParen:
@@ -835,9 +944,15 @@ func (s *varNameScan) ident(i int) int {
 
 		return i + 1
 
+	// `for( name in ... )`, which writes name as `name = ...` does.
+	case i >= 2 && prevKind == parser.TokLParen && strings.EqualFold(toks[i-2].Value, "for") &&
+		i+1 < len(toks) && strings.EqualFold(toks[i+1].Value, "in"):
+		s.add(tok, !s.bodies.inBody(s.baseOffset+tok.Offset))
+
 	// 2. `local.name` / `variables.name` / `this.name`
 	case cfmlScopes[low] && s.dottedAt(i):
-		s.add(toks[i+2], low == "this" || low == "variables")
+		s.add(toks[i+2], false)
+		s.sites[len(s.sites)-1].scope = low
 
 		return i + 2
 
@@ -895,8 +1010,15 @@ func checkVarNames(fc *FileContext, pred func(site varNameSite) (bool, string)) 
 
 	seen := map[string]bool{}
 
+	allCapsScopes, set := fc.RC.firstListParam("VariableNameChecker.ignoreAllCapsInScopes")
+	if !set {
+		allCapsScopes = []string{"this", "variables"}
+	}
+
+	excluded, _ := fc.RC.firstListParam("VariableNameChecker.ExclusionList")
+
 	for _, site := range fc.varNameSites() {
-		if site.ignoreAllCaps && isAllCapsName(site.name) {
+		if (site.ignoreAllCaps || listHolds(allCapsScopes, site.scope)) && isAllCapsName(site.name) || listHolds(excluded, site.name) {
 			continue
 		}
 
@@ -916,9 +1038,11 @@ func checkVarNames(fc *FileContext, pred func(site varNameSite) (bool, string)) 
 }
 
 func checkVarInvalidName(fc *FileContext) []report.Issue {
+	valid, wanted := nameCase(fc, "VariableNameChecker", "camelCase")
+
 	return checkVarNames(fc, func(site varNameSite) (bool, string) {
-		if !isValidCamelVarName(site.name) {
-			return true, fmt.Sprintf("Variable %s is not a valid name. Please use camelCase or underscores.", site.name)
+		if !valid(site.name) {
+			return true, fmt.Sprintf("Variable %s is not a valid name. Please use %s or underscores.", site.name, wanted)
 		}
 
 		return false, ""
@@ -927,7 +1051,7 @@ func checkVarInvalidName(fc *FileContext) []report.Issue {
 
 func checkVarAllCapsName(fc *FileContext) []report.Issue {
 	return checkVarNames(fc, func(site varNameSite) (bool, string) {
-		if !site.ignoreAllCaps && isAllCapsName(site.name) {
+		if isAllCapsName(site.name) {
 			return true, fmt.Sprintf("Variable %s should not be all caps.", site.name)
 		}
 
@@ -936,7 +1060,7 @@ func checkVarAllCapsName(fc *FileContext) []report.Issue {
 }
 
 func checkVarTooShort(fc *FileContext) []report.Issue {
-	minLen := rcIntParam(fc, "VariableNameChecker.minLength", 3)
+	minLen := rcIntParam(fc, 3, "VariableNameChecker.minLength")
 
 	return checkVarNames(fc, func(site varNameSite) (bool, string) {
 		if len(site.name) < minLen {
@@ -948,7 +1072,7 @@ func checkVarTooShort(fc *FileContext) []report.Issue {
 }
 
 func checkVarTooLong(fc *FileContext) []report.Issue {
-	maxLen := rcIntParam(fc, "VariableNameChecker.maxLength", 20)
+	maxLen := rcIntParam(fc, 20, "VariableNameChecker.maxLength")
 
 	return checkVarNames(fc, func(site varNameSite) (bool, string) {
 		if len(site.name) > maxLen {
@@ -960,7 +1084,7 @@ func checkVarTooLong(fc *FileContext) []report.Issue {
 }
 
 func checkVarTooWordy(fc *FileContext) []report.Issue {
-	maxWords := rcIntParam(fc, "VariableNameChecker.maxWords", 4)
+	maxWords := rcIntParam(fc, 4, "VariableNameChecker.maxWords")
 
 	return checkVarNames(fc, func(site varNameSite) (bool, string) {
 		if countCamelWords(site.name) > maxWords {
@@ -982,8 +1106,10 @@ func checkVarIsTemporary(fc *FileContext) []report.Issue {
 }
 
 func checkVarHasPrefixOrPostfix(fc *FileContext) []report.Issue {
+	affixes := nameAffixesOf(fc, "VariableNameChecker", "Variable")
+
 	return checkVarNames(fc, func(site varNameSite) (bool, string) {
-		if hasPrefixOrPostfix(site.name) {
+		if affixes.in(site.name) {
 			return true, fmt.Sprintf("Variable has prefix or postfix %s and could be named better.", site.name)
 		}
 

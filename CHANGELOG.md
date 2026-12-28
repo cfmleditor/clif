@@ -5,10 +5,12 @@
 ### Added
 
 - **Lint rules for arguments, variables and query columns used without their scope.** `UNSCOPED_ARGUMENT`, `UNSCOPED_VARIABLE`, `UNSCOPED_QUERY_COLUMN` and `UNSCOPED_LOCAL` report `title` where it is `arguments.title`, `dao` where it is `variables.dao`, `name` where it is `rs.name`, and `total` where it is `local.total`. `IMPLICIT_SCOPE` only reports a name nothing sets. Each is off until `linting.rules` or an includes list names it.
+- **Every CFLint rule parameter that changes what a rule reports is read.** `FunctionLengthChecker.length`, `TooManyFunctionsChecker.maximum`, `LiteralChecker.maximum`, `maxWarnings` and `ignoreWords`, the `case` of the naming rules, and the prefixes, suffixes and scopes they flag or ignore had no effect in a `.cflintrc`. A number may be written without quotes, and `clif lint` warns of a parameter no rule reads. The README lists them all.
 
 ### Changed
 
 - **`clif lint` and `clif check` lint each file by its own project's settings.** One run went by one `.clif.json`, the one above the first path, so another project's `linting` settings had no effect in a run over both or over a folder above them. Each file now goes by the nearest one above it, as in `clif unresolved` and `clif format`, and so it does in the MCP lint tool. A `.clif.json` further down that sets no `linting` means the defaults for its files, not the settings of one above it. One that does not parse ends the run with exit 2.
+- **The literal rules report less.** A literal is reported five times past the limit, not at every use (`LiteralChecker.maxWarnings`; `-1` for all), and names of types, `cf_sql_…` and separators such as `"|"` are not counted.
 
 ### Performance
 
@@ -20,6 +22,7 @@
 
 ### Fixed
 
+- **Uses the lint rules missed.** `ARG_VAR_MIXED` reads a tag function's `<cfif>`, `<cfreturn>` and `#...#`; `UNQUOTED_STRUCT_KEY` reads `<cfreturn { total = 1 }>`; `SCOPE_ALLCAPS_NAME` reports `return THIS`; and the variable naming rules check the variable of `for( item in list )` and those tags write (`<cfparam>`, `<cfsavecontent>`, `<cfdirectory>` and others). A project may see new findings.
 - **`GLOBAL_VAR` judges each function alone.** One `request.x` in a component's body hid every function's use of `request`. The body of a tag component is now read too. A project may see new findings.
 - **`IMPLICIT_SCOPE` reads a tag function's `<cfif>`, `<cfreturn>` and `#...#`.** In a query loop with known columns it exempts only those columns. It no longer reports a variable set in the component's body or by a parent component, nor the words of `GREATER THAN` and `LESS THAN OR EQUAL TO`.
 - **`SQL_SELECT_STAR` leaves `EXISTS (SELECT * …)` alone**, where no column is read.

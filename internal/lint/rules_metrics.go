@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/cfmleditor/clif/internal/lint/report"
 	"github.com/cfmleditor/clif/internal/parser"
@@ -66,26 +67,8 @@ func registerMetricsAndStructRules(reg *Registry) {
 	})
 }
 
-func rcIntParam(fc *FileContext, key string, fallback int) int {
-	if fc.RC == nil {
-		return fallback
-	}
-
-	raw := strings.TrimSpace(fc.RC.ParamString(key))
-	if raw == "" {
-		return fallback
-	}
-
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return fallback
-	}
-
-	return n
-}
-
 func checkExcessiveFunctions(fc *FileContext) []report.Issue {
-	maxFuncs := rcIntParam(fc, "ExcessiveFunctionsChecker.maximum", 10)
+	maxFuncs := rcIntParam(fc, 10, "TooManyFunctionsChecker.maximum", "ExcessiveFunctionsChecker.maximum")
 	count := len(fc.ParseResult().FunctionSpans())
 
 	// Also count self-closing `<cffunction ... />` tags which FunctionSpans may skip.
@@ -109,7 +92,7 @@ func checkExcessiveFunctions(fc *FileContext) []report.Issue {
 }
 
 func checkExcessiveArguments(fc *FileContext) []report.Issue {
-	maxArgs := rcIntParam(fc, "TooManyArgumentsChecker.maximum", 10)
+	maxArgs := rcIntParam(fc, 10, "TooManyArgumentsChecker.maximum")
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
@@ -142,7 +125,7 @@ func checkExcessiveArguments(fc *FileContext) []report.Issue {
 }
 
 func checkExcessiveComponentLength(fc *FileContext) []report.Issue {
-	maxLines := rcIntParam(fc, "ComponentLengthChecker.maximum", 500)
+	maxLines := rcIntParam(fc, 500, "ComponentLengthChecker.length", "ComponentLengthChecker.maximum")
 	lines := strings.Count(fc.Text(), "\n") + 1
 
 	if lines > maxLines {
@@ -153,7 +136,7 @@ func checkExcessiveComponentLength(fc *FileContext) []report.Issue {
 }
 
 func checkExcessiveFunctionLength(fc *FileContext) []report.Issue {
-	maxLines := rcIntParam(fc, "FunctionLengthChecker.maximum", 100)
+	maxLines := rcIntParam(fc, 100, "FunctionLengthChecker.length", "FunctionLengthChecker.maximum")
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
@@ -175,7 +158,7 @@ func checkExcessiveFunctionLength(fc *FileContext) []report.Issue {
 }
 
 func checkFunctionTooComplex(fc *FileContext) []report.Issue {
-	maxComplexity := rcIntParam(fc, "SimpleComplexityChecker.maximum", 10)
+	maxComplexity := rcIntParam(fc, 10, "SimpleComplexityChecker.maximum")
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
@@ -240,26 +223,65 @@ func computeFunctionComplexity(code bodyCode) int {
 	return complexity
 }
 
-var defaultIgnoredLiterals = map[string]bool{
-	"":           true,
-	"0":          true,
-	"1":          true,
-	"true":       true,
-	"false":      true,
-	"yes":        true,
-	"no":         true,
-	",":          true,
-	".":          true,
-	" ":          true,
-	"asc":        true,
-	"desc":       true,
-	"numeric":    true,
-	"text":       true,
-	"textnocase": true,
+// defaultIgnoredLiterals are the words no constant makes clearer: booleans, 0
+// and 1, sort orders, and the names of types and of other values an attribute
+// takes. The ignoreWords parameter replaces all but the first line.
+var alwaysIgnoredLiterals = map[string]bool{"0": true, "1": true, "true": true, "false": true, "yes": true, "no": true}
+
+var defaultIgnoredLiterals = []string{
+	"numeric", "text", "textnocase", "asc", "desc", "in", "out", "inout", "one", "all",
+	"bigdecimal", "boolean", "byte", "char", "int", "long", "float", "double", "short", "string", "null",
+}
+
+// literalLimits is what the two literal rules are told of a literal: how many
+// uses it may have, how many past that are reported (every one when below 0),
+// and the words that are never counted.
+type literalLimits struct {
+	maximum, maxWarnings int
+	ignore               map[string]bool
+}
+
+// literalLimitsOf reads the parameters of the literal rule named checker,
+// LocalLiteralChecker or GlobalLiteralChecker. CFLint documents them under
+// those names and reads them, for both rules, under LiteralChecker's.
+func literalLimitsOf(fc *FileContext, checker, legacyMaximum string) literalLimits {
+	limits := literalLimits{
+		maximum:     rcIntParam(fc, 3, checker+".maximum", "LiteralChecker.maximum", legacyMaximum),
+		maxWarnings: 5,
+		ignore:      map[string]bool{},
+	}
+
+	if n, err := strconv.Atoi(fc.RC.firstParam(checker+".maxWarnings", "LiteralChecker.maxWarnings")); err == nil {
+		limits.maxWarnings = n
+	}
+
+	words, set := fc.RC.firstListParam(checker+".ignoreWords", "LiteralChecker.ignoreWords")
+	if !set {
+		words = defaultIgnoredLiterals
+	}
+
+	for _, w := range words {
+		limits.ignore[strings.ToLower(w)] = true
+	}
+
+	return limits
+}
+
+// ignores reports whether low, a literal in lower case, is one no name would
+// make clearer: an ignored word, a cfqueryparam type, or a separator, with
+// neither a letter nor a digit in it.
+func (l *literalLimits) ignores(low string) bool {
+	return alwaysIgnoredLiterals[low] || l.ignore[low] || strings.HasPrefix(low, "cf_sql_") ||
+		!strings.ContainsFunc(low, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
+// reports reports whether the count'th use of a literal is reported.
+func (l *literalLimits) reports(count int) bool {
+	return count > l.maximum && (l.maxWarnings < 0 || count-l.maximum <= l.maxWarnings)
 }
 
 func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
-	maxOcc := rcIntParam(fc, "LiteralChecker.maxOccurancesOfLocal", 3)
+	limits := literalLimitsOf(fc, "LocalLiteralChecker", "LiteralChecker.maxOccurancesOfLocal")
 	src := fc.Text()
 	spans := fc.ParseResult().FunctionSpans()
 
@@ -278,7 +300,7 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 
 		for _, r := range code.regions {
 			if r.Kind == parser.RegionScript {
-				out = append(out, scanLiteralsText(fc, r.Text, r.Offset, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
+				out = append(out, scanLiteralsText(fc, r.Text, r.Offset, &limits, counts, sp.Name, localLiteralMessage, nil)...)
 			}
 		}
 
@@ -293,7 +315,7 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 			}
 
 			innerStart := len(tag.Name) + 1
-			out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, maxOcc, counts, sp.Name, localLiteralMessage, nil)...)
+			out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, &limits, counts, sp.Name, localLiteralMessage, nil)...)
 		}
 	}
 
@@ -301,7 +323,7 @@ func checkLocalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 }
 
 func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
-	maxOcc := rcIntParam(fc, "LiteralChecker.maxOccurancesOfGlobal", 3)
+	limits := literalLimitsOf(fc, "GlobalLiteralChecker", "LiteralChecker.maxOccurancesOfGlobal")
 	counts := map[string]int{}
 
 	// A literal inside a function is the local rule's, counted per function:
@@ -312,7 +334,7 @@ func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
-			out = append(out, scanLiteralsText(fc, r.Text, r.Offset, maxOcc, counts, "", globalLiteralMessage, inFunction)...)
+			out = append(out, scanLiteralsText(fc, r.Text, r.Offset, &limits, counts, "", globalLiteralMessage, inFunction)...)
 		}
 	}
 
@@ -327,7 +349,7 @@ func checkGlobalLiteralUsedTooOften(fc *FileContext) []report.Issue {
 		}
 
 		innerStart := len(tag.Name) + 1
-		out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], tag.Start+innerStart, maxOcc, counts, "", globalLiteralMessage, inFunction)...)
+		out = append(out, scanLiteralsText(fc, txt[innerStart:len(txt)-1], tag.Start+innerStart, &limits, counts, "", globalLiteralMessage, inFunction)...)
 	}
 
 	return out
@@ -342,9 +364,9 @@ const (
 )
 
 // scanLiteralsText counts the literals in text and reports each one past
-// maxOcc with msgFormat. A token at an offset skip accepts is not counted: the
+// limits with msgFormat. A token at an offset skip accepts is not counted: the
 // global rule skips the literals of functions, which are the local rule's.
-func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, counts map[string]int, funcName, msgFormat string, skip func(offset int) bool) []report.Issue {
+func scanLiteralsText(fc *FileContext, text string, baseOffset int, limits *literalLimits, counts map[string]int, funcName, msgFormat string, skip func(offset int) bool) []report.Issue {
 	sc := parser.NewSourceScanner(text)
 
 	var out []report.Issue
@@ -369,12 +391,12 @@ func scanLiteralsText(fc *FileContext, text string, baseOffset, maxOcc int, coun
 		}
 
 		low := strings.ToLower(strings.TrimSpace(val))
-		if defaultIgnoredLiterals[low] {
+		if limits.ignores(low) {
 			continue
 		}
 
 		counts[val]++
-		if counts[val] > maxOcc {
+		if limits.reports(counts[val]) {
 			msg := fmt.Sprintf(msgFormat, val)
 			if funcName != "" {
 				out = append(out, issueInFunc(fc, baseOffset+tok.Offset, msg, val, funcName))
@@ -392,7 +414,7 @@ func checkUnquotedStructKey(fc *FileContext) []report.Issue {
 
 	for _, r := range fc.Regions() {
 		if r.Kind == parser.RegionScript {
-			out = append(out, scanUnquotedStructKeys(fc, r.Text, r.Offset)...)
+			out = append(out, scanUnquotedStructKeys(fc, r.Text, r.Offset, false)...)
 		}
 	}
 
@@ -407,13 +429,16 @@ func checkUnquotedStructKey(fc *FileContext) []report.Issue {
 		}
 
 		innerStart := len(tag.Name) + 1
-		out = append(out, scanUnquotedStructKeys(fc, txt[innerStart:len(txt)-1], tag.Start+innerStart)...)
+		out = append(out, scanUnquotedStructKeys(fc, txt[innerStart:len(txt)-1], tag.Start+innerStart, true)...)
 	}
 
 	return out
 }
 
-func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int) []report.Issue {
+// scanUnquotedStructKeys reads the struct literals in text, script or, with
+// expression set, a tag's expression, where a `{` at the start opens one
+// (<cfreturn { a = 1 }>).
+func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int, expression bool) []report.Issue {
 	toks := fc.tokens.of(text)
 
 	// Track whether each `{` brace level is a struct literal (true) or a code block (false).
@@ -426,7 +451,7 @@ func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int) []repo
 
 		switch tok.Kind {
 		case parser.TokLBrace:
-			isStruct := i > 0 && isStructLiteralPredecessor(toks[i-1])
+			isStruct := i == 0 && expression || i > 0 && isStructLiteralPredecessor(toks[i-1])
 			braceStack = append(braceStack, isStruct)
 		case parser.TokRBrace:
 			if len(braceStack) > 0 {

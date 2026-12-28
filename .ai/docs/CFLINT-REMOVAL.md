@@ -91,6 +91,26 @@ was classified:
   default, CFLint 15, which reports names like `DisableLayoutTest`. Kept at 20;
   `ComponentNameChecker.maxLength` in a `.cflintrc` sets it.
 
+## The last comparison (28 December 2026)
+
+Every code and parameter was checked against CFLint's source, then what only
+CFLint reports on FW/1, TestBox, ColdBox, ContentBox, Wheels and MasaCMS, line
+and per-file repeats set aside.
+
+- Codes: all 97 are registered.
+- Parameters: `length`, `TooManyFunctionsChecker`, the literal rules', `case`
+  and the naming rules' lists were not read. Now they are, and an unknown one is
+  warned of (`internal/lint/params.go`). Left out: `Required…NamePrefix`, which
+  CFLint reports where the prefix is present; `UnusedLocalVarChecker.usedTagAttributes`,
+  as native knows what every tag writes; and `CFXTagChecker.tagName` and
+  `FunctionXChecker.functionName`, which are how CFLint's own rules are defined.
+- Misses fixed: see `TestFindingsOnlyCFLintMade`.
+- Not misses: `…_IS_TEMPORARY` on a word inside a name (`getObjectID`), which
+  native reports only at either end; the suffixes `a` and `b` (`bytesA`); any
+  comment above a component or function counts as its hint; `MISSING_SEMI`,
+  half of whose findings are code CFLint could not parse (`mod.$run()`, arrow
+  functions) and half statements CFScript lets end without one.
+
 ## What removal takes out
 
 `internal/cflint`, `internal/lint/hybrid.go`, `--compare`, `CLIF_CFLINT` and
