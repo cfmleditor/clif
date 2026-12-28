@@ -840,7 +840,10 @@ func newSpanIndex(spans []parser.FunctionSpan) *spanIndex {
 }
 
 // inBody reports whether off lies in the body of any function.
-func (x *spanIndex) inBody(off int) bool {
+func (x *spanIndex) inBody(off int) bool { return x.around(off) >= 0 }
+
+// around is the index of the innermost function whose body holds off, or -1.
+func (x *spanIndex) around(off int) int {
 	spans := x.spans
 
 	lo, hi := 0, len(spans)
@@ -855,11 +858,11 @@ func (x *spanIndex) inBody(off int) bool {
 
 	for i := lo - 1; i >= 0; i = x.parent[i] {
 		if spans[i].Body >= 0 && off >= spans[i].Body && off < spans[i].BodyEnd {
-			return true
+			return i
 		}
 	}
 
-	return false
+	return -1
 }
 
 // nameAt is the name of the innermost function whose declaration holds off,

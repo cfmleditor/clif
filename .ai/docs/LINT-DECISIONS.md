@@ -742,6 +742,32 @@ tag functions (`span.Params < 0`).
 
 **Tests:** `TestCSRFMissingToken_ColdBoxAllowedMethods`, `TestCSRFMissingToken_WheelsController`, `TestCSRFMissingToken_RemoteFunctionsAndCustomVerifier`, `TestCSRFMissingToken_MutatingCFM`, `TestCSRFMissingFormToken`.
 
+## UNSCOPED_ARGUMENT, UNSCOPED_VARIABLE, UNSCOPED_QUERY_COLUMN, UNSCOPED_LOCAL
+
+**Rules:** clif's own, `OptIn: true`, `INFO` (`rules_unscoped.go`). They report a
+name used without its scope where the file shows which scope it has.
+
+**Decision:**
+- `IMPLICIT_SCOPE` and `MISSING_VAR` are left as they are: they match CFLint, and a
+  baseline written for them would not hold these.
+- One rule for each scope, so a project can ask for `arguments.` and not `local.`.
+- Off by default: with all four on, MasaCMS has about 7,400 findings, 5,300 of them
+  `UNSCOPED_LOCAL`.
+- A write to an argument is reported here as well as by `ARG_VAR_CONFLICT`, so that
+  `UNSCOPED_ARGUMENT` alone holds a project to explicit argument references. A write
+  to a shared variable is too, as `MISSING_VAR` leaves it out; one with no `var` is
+  `MISSING_VAR`'s.
+- The expressions of a tag function's `<cfif>`, `<cfreturn>`, `#...#` and query
+  bodies are read, which the CFLint rules leave out.
+- In a query loop whose columns cannot be read, a name counts as a column only when
+  nothing else sets it: not the function, the page, or a template it includes or
+  that includes it.
+- A component's shared variables are its own and those of the components it extends,
+  used in a function or in the component's body.
+- Uses in a closure are left out: `arguments` and `local` there are the closure's.
+
+**Tests:** `TestUnscopedRules`, `TestUnscopedVariableKnowsTheParents`.
+
 ## Names bound without an assignment, and names only read in odd places
 
 **Rules:** `IMPLICIT_STRUCT_CREATION`, `UNUSED_LOCAL_VARIABLE`, `IMPLICIT_SCOPE`.

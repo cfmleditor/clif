@@ -197,6 +197,9 @@ type FileContext struct {
 	tagUsesOnce sync.Once
 	tagUses     []tagUse // see scriptTagUses
 
+	unscopedOnce sync.Once
+	unscoped     []unscopedUse
+
 	taintOnce sync.Once
 	taint     *fileTaintMap
 
