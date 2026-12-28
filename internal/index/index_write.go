@@ -378,7 +378,6 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 			idx.shapeEnd(key, &mark)
 			delete(idx.fileRefs, key)
 			delete(idx.thisVars, key)
-			delete(idx.scopeRefs, key)
 		}
 	}
 
@@ -393,14 +392,12 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 		if remove(key) {
 			delete(idx.fileRefs, key)
 			delete(idx.thisVars, key)
-			delete(idx.scopeRefs, key)
 		}
 	}
 
 	for key := range idx.thisVars {
 		if remove(key) {
 			delete(idx.thisVars, key)
-			delete(idx.scopeRefs, key)
 		}
 	}
 
@@ -497,7 +494,6 @@ func (idx *Index) sweepHierarchyLocked(remove func(string) bool) {
 func (idx *Index) removeFileEntries(fileURI uri.URI) {
 	key := uriKey(fileURI)
 	delete(idx.thisVars, key)
-	delete(idx.scopeRefs, key)
 	delete(idx.writers, key)
 	// Dropped with everything else, which is what makes the extends record
 	// self-invalidating: a re-index of any kind forgets it, and the next

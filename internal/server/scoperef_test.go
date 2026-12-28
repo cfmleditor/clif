@@ -5,19 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
 
-// Function-scope refs are indexed lazily, keyed by the function they came from.
-// The key used to be the function's line range, which moves the moment a line
-// is inserted above it — so the next indexing wrote a new entry instead of
-// replacing the old one. The refs accumulated exactly as they had before
-// SetFuncRefs existed, and the stale entry won LookupComponentRefInFile's
-// tie-break, so hover answered with the component the variable held *before*
-// the edit.
+// What a function's variable holds is read from the document's parse, which an
+// edit inside the function moves and invalidates.
 func TestFuncScopeRefsSurviveLineShifts(t *testing.T) {
 	srv := newTestServer()
 	docURI := uri.URI("file:///scope.cfc")
@@ -37,15 +33,12 @@ func TestFuncScopeRefsSurviveLineShifts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv.ensureFuncRefsIndexed(docURI, 3)
-
-	if got := len(srv.index.LookupComponentRef("svc")); got != 1 {
-		t.Fatalf("first indexing produced %d refs, want 1", got)
+	if got := srv.refAt(docURI, "svc", 3); got == nil || got.Component != "pkg.Foo" || got.Line != 2 {
+		t.Fatalf("svc is %+v, want pkg.Foo from line 2", got)
 	}
 
 	// An incremental edit *inside* the function body: that takes didChange's
-	// EditInFunc path, which shifts line numbers without reindexing the file —
-	// so nothing else clears the previous entry and the key has to do the work.
+	// EditInFunc path, which shifts line numbers without reindexing the file.
 	// A whole-document replace would reindex and mask this.
 	change := makeCall(t, protocol.MethodTextDocumentDidChange, protocol.DidChangeTextDocumentParams{
 		TextDocument: protocol.VersionedTextDocumentIdentifier{
@@ -54,8 +47,8 @@ func TestFuncScopeRefsSurviveLineShifts(t *testing.T) {
 		ContentChanges: []protocol.TextDocumentContentChangeEvent{
 			&protocol.TextDocumentContentChangePartial{
 				Range: protocol.Range{
-					Start: protocol.Position{Line: 3, Character: 0},
-					End:   protocol.Position{Line: 3, Character: 0},
+					Start: protocol.Position{Line: 2, Character: 0},
+					End:   protocol.Position{Line: 2, Character: 0},
 				},
 				Text: "\t\t// a note\n",
 			},
@@ -66,18 +59,12 @@ func TestFuncScopeRefsSurviveLineShifts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Hover again inside the same function, whose range has now moved.
-	srv.ensureFuncRefsIndexed(docURI, 3)
-
-	refs := srv.index.LookupComponentRef("svc")
-	if len(refs) != 1 {
-		t.Errorf("re-indexing one function left %d refs, want 1: %+v", len(refs), refs)
+	if got := srv.refAt(docURI, "svc", 4); got == nil || got.Component != "pkg.Foo" || got.Line != 3 {
+		t.Errorf("after a line above it, svc is %+v, want pkg.Foo from line 3", got)
 	}
 }
 
-// A function whose last component ref is deleted must lose its indexed ref too.
-// The old code skipped SetFuncRefs entirely when a function had none left, so
-// the previous ref stayed until a full reindex.
+// A variable no longer set to a component holds none.
 func TestFuncScopeRefsClearWhenEmptied(t *testing.T) {
 	srv := newTestServer()
 	docURI := uri.URI("file:///cleared.cfc")
@@ -92,10 +79,8 @@ func TestFuncScopeRefsClearWhenEmptied(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv.ensureFuncRefsIndexed(docURI, 2)
-
-	if got := len(srv.index.LookupComponentRef("svc")); got != 1 {
-		t.Fatalf("expected the ref to be indexed, got %d", got)
+	if srv.refAt(docURI, "svc", 3) == nil {
+		t.Fatal("svc is nothing, want pkg.Foo")
 	}
 
 	withoutRef := "component {\n\tpublic void function Go() {\n\t\tvar svc = 1;\n\t\tsvc.Run();\n\t}\n}\n"
@@ -113,13 +98,11 @@ func TestFuncScopeRefsClearWhenEmptied(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// ensureFuncRefsIndexed's callers hold the document's lock, and taking it
-	// runs the reparse the whole-document change deferred.
-	release := srv.lockDoc(docURI)
-	srv.ensureFuncRefsIndexed(docURI, 2)
-	release()
+	// refAt's callers hold the document's lock, and taking it runs the reparse
+	// the whole-document change deferred.
+	defer srv.lockDoc(docURI)()
 
-	if got := srv.index.LookupComponentRef("svc"); len(got) != 0 {
+	if got := srv.refAt(docURI, "svc", 3); got != nil {
 		t.Errorf("stale ref survived after its assignment was removed: %+v", got)
 	}
 }
@@ -234,5 +217,66 @@ func TestDotCompletionAndReassignmentInsideFunction(t *testing.T) {
 	// After the incremental edit inside init(), localSvc. at line 6 must offer fromBar, not stale fromFoo.
 	if !hasLabel(6, 11, "fromBar") {
 		t.Error("expected dot completion on localSvc. after EditInFunc to update to fromBar")
+	}
+}
+
+// A variable of one function is not another's of the same name, whichever was
+// looked at first, nor what a child finds in the component it extends.
+func TestAFunctionsVariableStaysInIt(t *testing.T) {
+	const page = "component {\n\tfunction one() {\n\t\tvar svc = new Mail();\n\t\tsvc.send( 1 );\n\t}\n" +
+		"\tfunction two( name ) {\n\t\tvar svc = getInstance( name );\n\t\tsvc.send( 2 );\n\t}\n" +
+		"\tfunction three() {\n\t\tsvc.send( 3 );\n\t}\n}"
+
+	s, doc, at := calledWorkspace(t, [][2]string{
+		{"Page.cfc", page},
+		{"Mail.cfc", "component { function send( required to ) {} }"},
+		{"Other.cfc", "component { function send() {} }"},
+		{"Child.cfc", "component extends=\"Page\" { function go() { svc.send( 4 ); } }"},
+	})
+	waitForOpenCacheBuild(t, s, doc)
+
+	hover := func(params []byte) string {
+		out, err := s.handleHover(t.Context(), params)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if h, _ := out.(*protocol.Hover); h != nil {
+			return hoverText(h)
+		}
+
+		return ""
+	}
+
+	child := uri.File(filepath.Join(s.WorkspaceFolders[0], "Child.cfc"))
+	openDoc(t, s, child, "component extends=\"Page\" { function go() { svc.send( 4 ); } }")
+
+	for range 2 {
+		if got := hover(at("sv|c = new")); !strings.Contains(got, "Mail") {
+			t.Errorf("svc in one() is %q, want a Mail", got)
+		}
+
+		if got := hover(at("svc.se|nd( 1")); !strings.Contains(got, "required any to") {
+			t.Errorf("svc.send in one() is %q, want Mail's", got)
+		}
+
+		// Where only the text before the name is gone by.
+		if def := s.resolveUserFunc("svc", "send", doc, 3); def == nil {
+			t.Error("svc.send in one() reaches nothing")
+		}
+
+		for _, call := range []string{"svc.se|nd( 2", "svc.se|nd( 3"} {
+			if got := hover(at(call)); got != "" {
+				t.Errorf("%s: got %q, want nothing", call, got)
+			}
+		}
+
+		inChild := makeCall(t, "", map[string]any{
+			"textDocument": map[string]any{"uri": child},
+			"position":     map[string]any{"line": 0, "character": 50},
+		})
+		if got := hover(inChild); got != "" {
+			t.Errorf("in the child: got %q, want nothing", got)
+		}
 	}
 }

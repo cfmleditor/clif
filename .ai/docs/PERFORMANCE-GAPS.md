@@ -731,9 +731,6 @@ file's entries are equal by value, and would have to:
     reads source from disk, and `sourceInfo` trusts its stamp only while the
     generation is unchanged — today a save is picked up at the next edit's
     re-index, and without that it would not be at all;
-  - separate the per-function refs `ensureFuncRefsIndexed` adds for a hover
-    (they go into the same `fileRefs`), so an equality check is not defeated
-    by them and does not leave them stale;
   - re-check every reader of `Generation()`.
 
 **D. Stop `parseCFArguments` at the first non-argument tag (about 3 ms).** It

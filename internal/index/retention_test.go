@@ -22,11 +22,11 @@ import (
 // needs a test of its own: the defect is entirely in what stays on the heap.
 //
 // Every door into the index is checked, not only IndexFileFromResult. That one
-// was fixed first and was the only one tested, and three others went on storing
+// was fixed first and was the only one tested, and others went on storing
 // parsed strings: IndexFile (the resolver's lazy indexing and the CLI scans),
-// SetThisVars (called for every file on the workspace scan, so any component
-// with a this-scoped variable kept its whole source) and SetFuncRefs. Each
-// retained 1.1x the source it was given.
+// and SetThisVars (called for every file on the workspace scan, so any component
+// with a this-scoped variable kept its whole source). Each retained 1.1x the
+// source it was given.
 func TestIndexDoesNotRetainTheSource(t *testing.T) {
 	const (
 		files   = 200
@@ -62,11 +62,6 @@ func TestIndexDoesNotRetainTheSource(t *testing.T) {
 		}},
 		{"SetExtends", func(idx *Index, u uri.URI, content string) {
 			idx.SetExtends(u, content[len("component"):len("component")+3])
-		}},
-		{"SetFuncRefs", func(idx *Index, u uri.URI, content string) {
-			pr := parser.Parse(u, content)
-			sc := pr.Scopes[0]
-			idx.SetFuncRefs(u, "scope", pr.FuncComponentRefs(sc.Start, sc.End))
 		}},
 	}
 

@@ -184,9 +184,6 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 					[]parser.FunctionDef{{Name: "init", URI: u, Line: uint32(i)}},
 					[]parser.ComponentRef{{Variable: "svc", URI: u, Component: "models.User", Line: uint32(i)}},
 				)
-				idx.SetFuncRefs(u, "1:9", []parser.ComponentRef{
-					{Variable: "svc", URI: u, Component: "models.Other", Line: 3},
-				})
 			}
 		})
 	}

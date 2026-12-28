@@ -584,10 +584,7 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 	}
 
 	// Look up component ref for this variable in the current file.
-	// Index the enclosing function's refs first so function-local variables,
-	// typed parameters, and in-function reassignments are current.
-	s.ensureFuncRefsIndexed(docURI, line)
-	ref := s.index.LookupComponentRefInFile(varName, docURI, conv.Uint32(line))
+	ref := s.refAt(docURI, varName, conv.Uint32(line))
 
 	var component string
 
@@ -1152,11 +1149,9 @@ func (s *Server) returnedQueryColumnItems(docURI uri.URI, content, name string, 
 
 	// Receiver call: resolve receiver component, locate method (with extends),
 	// and inspect its returned query columns.
-	s.ensureFuncRefsIndexed(docURI, line)
-
 	comp := s.componentOfAt(docURI, recv, conv.Uint32(line))
 	if comp == "" {
-		if ref := s.index.LookupComponentRefInFile(recv, docURI, conv.Uint32(line)); ref != nil {
+		if ref := s.refAt(docURI, recv, conv.Uint32(line)); ref != nil {
 			comp = ref.Component
 		}
 	}
