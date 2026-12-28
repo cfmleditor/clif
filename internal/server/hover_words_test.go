@@ -66,11 +66,11 @@ func TestHoverOnAWordThatIsNoCall(t *testing.T) {
 	files := map[string]string{"Other.cfc": "component { function root( a ) {} }"}
 
 	for name, c := range map[string]struct{ src, want string }{
-		"a variable with a built-in's name":     {"component {\n function f() {\n  var left = 1;\n  return ¦left;\n }\n}", ""},
+		"a variable with a built-in's name":     {"component {\n function f() {\n  var left = 1;\n  return ¦left;\n }\n}", "var left = 1"},
 		"a key with another file's function":    {"component {\n function f() {\n  return url.¦root;\n }\n}", ""},
 		"a word of a comment":                   {"component {\n // the ¦root of it\n function f() {}\n}", ""},
 		"a word of a string":                    {"component {\n function f() { return \"¦root\"; }\n}", ""},
-		"a variable named like a function here": {"component {\n function total() {}\n function f() {\n  var total = 1;\n  return ¦total;\n }\n}", ""},
+		"a variable named like a function here": {"component {\n function total() {}\n function f() {\n  var total = 1;\n  return ¦total;\n }\n}", "var total = 1"},
 		"a function here, passed as a value":    {"component {\n function save( id ) {}\n function f( rows ) {\n  arrayEach( rows, ¦save );\n }\n}", "function save(any id)"},
 		"a built-in that is called":             {"component {\n function f( s ) {\n  return ¦left( s, 1 );\n }\n}", "left("},
 		"the only function of its name, called": {"component {\n function f() {\n  return x.¦root( 1 );\n }\n}", "function root(any a)"},

@@ -2844,11 +2844,11 @@ func TestSignatureHelpUserFunctionInSameFile(t *testing.T) {
 
 func TestHoverNoResultForUnknownWord(t *testing.T) {
 	srv := newTestServer()
-	srv.setDocument(uri.URI("file:///test.cfm"), "<cfset xyz123 = 1>")
+	srv.setDocument(uri.URI("file:///test.cfm"), "<cfset x = xyz123>")
 
 	req := makeCall(t, protocol.MethodTextDocumentHover, protocol.HoverParams{
 		TextDocument: protocol.TextDocumentIdentifier{URI: "file:///test.cfm"},
-		Position:     protocol.Position{Line: 0, Character: 8},
+		Position:     protocol.Position{Line: 0, Character: 12},
 	})
 	result, _ := srv.handleHover(context.Background(), req)
 

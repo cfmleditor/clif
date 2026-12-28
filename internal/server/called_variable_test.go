@@ -51,11 +51,11 @@ func atCursor(t *testing.T, src string) (*Server, []byte) {
 func TestACalledVariableIsNotAFunctionElsewhere(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct{ src, want string }{
-		"an argument":            {"component {\nfunction f( callback ) {\ncall|back( 1 );\n}\n}", "1:12"},
-		"through its scope":      {"component {\nfunction f( callback ) {\narguments.call|back( 1 );\n}\n}", "1:12"},
-		"a local":                {"component {\nfunction f() {\nvar logIt = ( m ) => m;\nlog|It( 1 );\n}\n}", "2:4"},
-		"a callback's parameter": {"component {\nfunction f() {\nrows.each( function( callback ) {\ncall|back( 1 );\n} );\n}\n}", "2:21"},
+	for name, tc := range map[string]struct{ src, want, hover string }{
+		"an argument":            {"component {\nfunction f( callback ) {\ncall|back( 1 );\n}\n}", "1:12", "callback"},
+		"through its scope":      {"component {\nfunction f( callback ) {\narguments.call|back( 1 );\n}\n}", "1:12", "callback"},
+		"a local":                {"component {\nfunction f() {\nvar logIt = ( m ) => m;\nlog|It( 1 );\n}\n}", "2:4", "var logIt = ( m ) => m"},
+		"a callback's parameter": {"component {\nfunction f() {\nrows.each( function( callback ) {\ncall|back( 1 );\n} );\n}\n}", "2:21", "callback"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -72,8 +72,8 @@ func TestACalledVariableIsNotAFunctionElsewhere(t *testing.T) {
 				t.Errorf("definition is %v, want the variable at %s", def, tc.want)
 			}
 
-			if h, err := srv.handleHover(context.Background(), params); err != nil || h != nil {
-				t.Errorf("hover describes %v (%v), want nothing", h, err)
+			if h, err := srv.handleHover(context.Background(), params); err != nil || shownHover(h) != "```cfs\n"+tc.hover+"\n```" {
+				t.Errorf("hover describes %q (%v), want the variable", shownHover(h), err)
 			}
 
 			// Signature help is asked for inside the parentheses.
