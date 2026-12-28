@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- **`MISSING_VAR` sees what a callback sets.** `total = i` in `arrayEach( items, function( i ){ total = i; } )` was taken for an argument of `arrayEach()`: the undeclared variable went unreported, and `IMPLICIT_SCOPE` reported its uses as set nowhere. It also knows the variable an unscoped `param` or `<cfparam>` sets in a function, and those of `cffeed`, `cfftp`, `cfcache`, `cfchart`, `cfreport`, `cfoauth`, `cfntauthenticate`, `cfexchange…` and others. A project may see new findings.
 - **Hover, argument help and go to definition know the methods of arrays, structs, strings, queries and dates.** `items.append( 1 )` showed the `append()` of an unrelated component when the project had just one, and jumped to it; with none, it showed nothing. Each is now documented as the built-in it is, without the argument the value itself takes the place of. A string or an array written in place, `[ 1, 2 ].map( f )`, counts too.
 - **Completion after a dot lists what the value before it has:** an array's 51 functions after `items.`, not all 452 of every type. After a dot inside `#…#` it listed about a thousand functions that cannot follow one.
 - **Go to definition and find-references follow a variable set in another function.** `variables.dao`, set in `init()`, was found from `init()` alone; from every other function there was no answer. `this.` and the shared scopes are followed too, and a setter on one line, `function setDao( dao ) { variables.dao = dao; }`, counts.

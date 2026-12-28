@@ -148,6 +148,20 @@ var scriptTagOutputAttrs = map[string]map[string]bool{
 	"cfprocparam":   {"variable": true},
 	"cfspreadsheet": {"query": true, "name": true},
 	"cfcollection":  {"name": true},
+	"cffeed":        {"name": true, "query": true, "properties": true, "xmlvar": true},
+	"cfftp":         {"name": true, "result": true},
+	"cfcache":       {"name": true, "metadata": true},
+	"cfchart":       {"name": true},
+	"cfreport":      {"name": true},
+	"cfhtmltopdf":   {"name": true},
+	"cfsharepoint":  {"name": true},
+	"cfoauth":       {"result": true},
+
+	"cfntauthenticate":   {"result": true},
+	"cfexchangemail":     {"name": true, "result": true},
+	"cfexchangecalendar": {"name": true, "result": true},
+	"cfexchangecontact":  {"name": true, "result": true},
+	"cfexchangetask":     {"name": true, "result": true},
 }
 
 var outputBindingTagNames = []string{
@@ -156,6 +170,9 @@ var outputBindingTagNames = []string{
 	"cfwddx", "cfxml", "cfpdf", "cfimage", "cfldap", "cfsearch",
 	"cfpop", "cfimap", "cfregistry", "cfzip", "cfspreadsheet", "cfcollection",
 	"cfexecute", "cfdbinfo", "cfobject", "cfdocument", "cfprocparam",
+	"cffeed", "cfftp", "cfcache", "cfchart", "cfreport", "cfhtmltopdf",
+	"cfsharepoint", "cfoauth", "cfntauthenticate", "cfexchangemail",
+	"cfexchangecalendar", "cfexchangecontact", "cfexchangetask",
 }
 
 func hasModernLocalMode(header string) bool {
@@ -238,6 +255,12 @@ func analyzeFunctionScope(tokens *tokenCache, content string, span *parser.Funct
 		}
 	}
 
+	for _, tag := range parser.CFTags(code.tags, "cfparam") {
+		if name, ok := tag.Attr("name"); ok && !tag.Close {
+			recordParamName(name, span.Body+tag.Start, a)
+		}
+	}
+
 	collectCustomTagReturnVars(code.tags, span.Body, func(val string, off int) {
 		recordOutputVarName(val, off, a)
 	})
@@ -313,6 +336,17 @@ func recordOutputVarName(raw string, offset int, a *funcScopeAnalysis) {
 	}
 
 	a.bareWrites = append(a.bareWrites, identUse{name: val, offset: offset})
+}
+
+// recordParamName records the variable a cfparam in a function gives a default,
+// unless it is one of the function's arguments or has the variables scope.
+func recordParamName(raw string, offset int, a *funcScopeAnalysis) {
+	raw, _, _ = strings.Cut(raw, "[") // `rows[x]` is rows
+
+	root, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), ".")
+	if root != "variables" && !a.params[root] {
+		recordOutputVarName(raw, offset, a)
+	}
 }
 
 func collectScriptParamNames(paramsText string, dst map[string]bool) {
@@ -631,8 +665,10 @@ func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, pre
 
 	inStructLit := len(braceKinds) > 0 && braceKinds[len(braceKinds)-1] == braceStruct
 
+	// A block inside a call, a callback's body, is no part of its arguments:
+	// `x = 1` there is a write, not an argument called x.
 	var topParen parenFrame
-	if len(parens) > 0 {
+	if len(parens) > parenBase {
 		topParen = parens[len(parens)-1]
 	}
 
@@ -808,6 +844,12 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 
 	// Script-tag statement attribute (`lock type="exclusive" name="..." {`).
 	if tagStmtName != "" && next.Kind == parser.TokEquals && isStandaloneEquals(cur, next, tokAt(toks, idx+2)) {
+		if tagStmtName == "cfparam" {
+			recordScriptParam(prev, cur, tokAt(toks, idx+2), baseOffset, a)
+
+			return
+		}
+
 		if attrs := scriptTagOutputAttrs[tagStmtName]; attrs != nil && attrs[low] {
 			if valTok := tokAt(toks, idx+2); valTok.Kind == parser.TokString && len(valTok.Value) >= 2 {
 				recordOutputVarName(valTok.Value[1:len(valTok.Value)-1], baseOffset+cur.Offset, a)
@@ -819,6 +861,12 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 
 	// Named argument inside a function or script-tag call `fn(arg=val)`.
 	if topParen.callName != "" && next.Kind == parser.TokEquals && isStandaloneEquals(cur, next, tokAt(toks, idx+2)) {
+		if topParen.callName == "cfparam" {
+			recordScriptParam(prev, cur, tokAt(toks, idx+2), baseOffset, a)
+
+			return
+		}
+
 		if attrs := scriptTagOutputAttrs[topParen.callName]; attrs != nil && attrs[low] {
 			if valTok := tokAt(toks, idx+2); valTok.Kind == parser.TokString && len(valTok.Value) >= 2 {
 				recordOutputVarName(valTok.Value[1:len(valTok.Value)-1], baseOffset+cur.Offset, a)
@@ -860,6 +908,19 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 	// and non-query-loop properties are candidates for IMPLICIT_SCOPE.
 	if next.Kind != parser.TokDot && !queryLoopProperties[low] {
 		a.implicitReads = append(a.implicitReads, identUse{name: cur.Value, offset: baseOffset + cur.Offset})
+	}
+}
+
+// recordScriptParam records the variable that the attribute cur of a script
+// `param` gives a default: `param name="x"`, or cur itself in `param x = 1`.
+func recordScriptParam(prev, cur, value parser.Token, baseOffset int, a *funcScopeAnalysis) {
+	switch {
+	case strings.EqualFold(cur.Value, "name"):
+		if value.Kind == parser.TokString && len(value.Value) >= 2 {
+			recordParamName(value.Value[1:len(value.Value)-1], baseOffset+cur.Offset, a)
+		}
+	case strings.EqualFold(prev.Value, "param"):
+		recordParamName(cur.Value, baseOffset+cur.Offset, a)
 	}
 }
 
