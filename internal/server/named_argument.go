@@ -170,9 +170,7 @@ func (s *Server) argumentReferences(ctx context.Context, word, content string, d
 			files[call.URI] = file
 		}
 
-		if use, passes := file.namedArgument(call.Range.End, word); passes {
-			locs = append(locs, protocol.Location{URI: call.URI, Range: use})
-		}
+		locs = append(locs, s.argumentPassed(call, file, word)...)
 	}
 
 	return dedupeLocations(locs), true
@@ -223,28 +221,107 @@ func (s *Server) functionOfArgument(word, content string, docURI uri.URI, line, 
 	return nil
 }
 
-// namedArgument is where the call whose name ends at end passes the argument
-// name by its name, and whether it does.
-func (f *entryFile) namedArgument(end protocol.Position, name string) (protocol.Range, bool) {
-	line := f.lineText(end.Line)
-	if line == "" {
-		return protocol.Range{}, false
-	}
-
-	start, ok := f.table.Start(int(end.Line))
+// argumentPassed is where the call, in file, passes the argument name by its
+// name, in itself or in the struct it passes as its argumentCollection.
+func (s *Server) argumentPassed(call *protocol.Location, file *entryFile, name string) []protocol.Location {
+	end, ok := file.offset(call.Range.End)
 	if !ok {
-		return protocol.Range{}, false
+		return nil
 	}
 
-	start += lineByteCol(line, end.Character)
-	if start > len(f.text) {
-		return protocol.Range{}, false
+	passed := parser.ArgumentPassed(file.text, end, name)
+
+	at := passed.At
+	if passed.Collection[1] > 0 {
+		at = append(at, s.collectionKey(call.URI, file, passed.Collection, name)...)
 	}
 
-	at := parser.NamedArgument(f.text[start:], name)
-	if at < 0 {
-		return protocol.Range{}, false
+	locs := make([]protocol.Location, 0, len(at))
+
+	for _, start := range at {
+		if use, ok := file.spanRange(start, name); ok {
+			locs = append(locs, protocol.Location{URI: call.URI, Range: use})
+		}
 	}
 
-	return f.spanRange(start+at, name)
+	return locs
+}
+
+// collectionKey is where file gives the struct variable at the byte range at,
+// which a call passes its arguments in, the key name before that call. What a
+// function hands on with `argumentCollection=arguments` is its own argument of
+// the name.
+func (s *Server) collectionKey(docURI uri.URI, file *entryFile, at [2]int, name string) []int {
+	scoped := false
+
+	var scope parser.Scope
+
+	variable, from := file.text[at[0]:at[1]], at[0]
+	if strings.EqualFold(variable, "arguments") {
+		return s.argumentHandedOn(docURI, file, at[0], name)
+	}
+
+	if prefix, rest, dotted := strings.Cut(variable, "."); dotted {
+		if scope, scoped = parser.ScopeForPrefix(prefix); !scoped || strings.Contains(rest, ".") {
+			return nil // a struct in another
+		}
+
+		variable, from = rest, from+len(prefix)+1
+	}
+
+	line, char := parser.PositionAt(file.text, from)
+
+	q, ok := s.newVarQuery(variable, file.text, docURI, file.table, line, char)
+	if !ok {
+		return nil
+	}
+
+	uses, _ := q.occurrences(scoped, scope)
+
+	return parser.KeyWritten(file.text, uses, name, at[0])
+}
+
+// argumentHandedOn is where the function around byte at declares the argument
+// name, and gives it a value before at.
+func (s *Server) argumentHandedOn(docURI uri.URI, file *entryFile, at int, name string) []int {
+	spans := s.functionSpansOfDoc(docURI, file.text)
+
+	fn := enclosingFuncSpan(spans, at)
+	if fn == nil {
+		return nil
+	}
+
+	var out []int
+
+	if loc := s.argumentLocation(&parser.FunctionDef{Name: fn.Name, URI: docURI}, name, file.text); loc != nil {
+		if start, ok := file.offset(loc.Range.Start); ok {
+			out = append(out, start)
+		}
+	}
+
+	for _, use := range parser.FindVariableOccurrences(file.text, name, parser.ScopeArguments, fn, spans, nil, false) {
+		if use.Start < at && parser.AssignedAt(file.text, use.End) {
+			out = append(out, use.Start)
+		}
+	}
+
+	return out
+}
+
+// offset is where pos stands in the file's text, and whether it does.
+func (f *entryFile) offset(pos protocol.Position) (int, bool) {
+	if f == nil {
+		return 0, false
+	}
+
+	line := f.lineText(pos.Line) // which makes the table
+
+	start, ok := f.table.Start(int(pos.Line))
+	if !ok {
+		return 0, false
+	}
+
+	start += lineByteCol(line, pos.Character)
+
+	return start, start <= len(f.text)
 }

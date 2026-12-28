@@ -96,6 +96,32 @@ func TestAnArgumentIsFollowedToTheCallsThatNameIt(t *testing.T) {
 	}
 }
 
+// The ways to pass an argument by its name other than in the call's own list.
+func TestAnArgumentPassedThroughATagOrAStruct(t *testing.T) {
+	for name, c := range map[string]struct{ file, src, want string }{
+		"a tag's attribute":       {"A.cfm", "<cfinvoke component=\"Kid\" method=\"save\" title=\"1\" returnvariable=\"x\">", "A.cfm:1:40"},
+		"a tag inside it":         {"A.cfm", "<cfset k = new Kid()>\n<cfinvoke component=\"#k#\" method=\"save\">\n<cfinvokeargument name=\"title\" value=\"1\">\n</cfinvoke>", "A.cfm:3:24"},
+		"invoke()":                {"A.cfc", "component { function f() {\nvar k = new Kid();\ninvoke( k, \"save\", { title: 1 } );\n} }", "A.cfc:3:21"},
+		"a literal":               {"A.cfc", "component { function f() {\nnew Kid().save( argumentCollection={ title: 1 } );\n} }", "A.cfc:2:37"},
+		"a local struct":          {"A.cfc", "component { function f() {\nvar a = { title: 1 };\na.title = 2; a[ \"title\" ] = 3;\nif ( a.title == 2 ) {}\nnew Kid().save( argumentCollection=a );\na.title = 4;\n} }", "A.cfc:2:10 A.cfc:3:17 A.cfc:3:2"},
+		"one with its scope":      {"A.cfc", "component { function f() {\nlocal.a = {};\nlocal.a.title = 2;\nnew Kid().save( argumentCollection=local.a );\n} }", "A.cfc:3:8"},
+		"one in tags":             {"A.cfm", "<cfset a = {}>\n<cfset a.title = 1>\n<cfset new Kid().save( argumentCollection=a )>", "A.cfm:2:9"},
+		"another function's":      {"A.cfc", "component { function g() {\nvar a = { title: 1 };\n}\nfunction f( a ) {\nnew Kid().save( argumentCollection=a );\n} }", ""},
+		"a struct in another":     {"A.cfc", "component { function f() {\nvar a = { title: 1 };\nnew Kid().save( argumentCollection=b.a );\n} }", ""},
+		"the caller's arguments":  {"A.cfc", "component {\nfunction f( title ) {\narguments.title = 2; x = arguments.title; title = 4;\nnew Kid().save( argumentCollection=arguments );\narguments.title = 3;\n} }", "A.cfc:2:12 A.cfc:3:10 A.cfc:3:42"},
+		"one it does not declare": {"A.cfc", "component {\nfunction f() {\narguments.title = 2;\nnew Kid().save( argumentCollection=arguments );\n} }", "A.cfc:3:10"},
+		"a tag function's":        {"A.cfc", "<cfcomponent>\n<cffunction name=\"f\">\n<cfargument name=\"title\">\n<cfreturn new Kid().save( argumentCollection=arguments )>\n</cffunction>\n</cfcomponent>", "A.cfc:3:18"},
+		"outside any function":    {"A.cfm", "<cfset arguments.title = 1>\n<cfset new Kid().save( argumentCollection=arguments )>", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, refs := argumentAnswers(t, map[string]string{c.file: c.src}, "component {\nfunction save( ti|tle ) {}\n}")
+			if want := strings.TrimSpace(c.want + " Kid.cfc:2:15"); refs != want {
+				t.Errorf("references %q, want %q", refs, want)
+			}
+		})
+	}
+}
+
 // A generated setter declares its argument nowhere: the property does.
 func TestAGeneratedSettersArgument(t *testing.T) {
 	def, refs := argumentAnswers(t, nil, "component accessors=true {\nproperty name=\"dao\";\nfunction save( dao ) { setDao( d|ao=1 ); }\n}")
