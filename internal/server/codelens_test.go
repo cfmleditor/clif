@@ -184,6 +184,8 @@ func TestCodeLensKeepsTheCountsOfClosedFiles(t *testing.T) {
 
 	want("2 usages")
 
+	// The resolver reads the workspace's files for itself in the background.
+	srv.getResolver().PrepareCallerIndex()
 	counter.reads.Store(0)
 	change(strings.Replace(source, "\t\talpha();", "\t\talpha();\n\t\talpha();", 1))
 	want("3 usages")

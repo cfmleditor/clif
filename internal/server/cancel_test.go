@@ -104,20 +104,53 @@ func servePipe(t *testing.T, setup func(*Server)) *rawPeer {
 		t.Fatal(err)
 	}
 
-	return &rawPeer{conn: b, r: bufio.NewReader(b)}
+	peer := &rawPeer{conn: b, frames: make(chan []byte, 1024)}
+
+	go peer.receive()
+
+	return peer
 }
 
 // rawPeer is the editor's end of the connection, written and read as frames.
+//
+// It receives all the while, as an editor does: the pipe has no buffer, so a
+// test that wrote while the server did, neither reading, waited on it for good.
 type rawPeer struct {
-	conn net.Conn
-	r    *bufio.Reader
+	conn   net.Conn
+	frames chan []byte
+	err    error // why frames was closed
 }
 
+// receive takes in the server's frames until the connection ends.
+func (p *rawPeer) receive() {
+	defer close(p.frames)
+
+	for r := bufio.NewReader(p.conn); ; {
+		frame, err := receiveFrame(r)
+		if err != nil {
+			p.err = err
+
+			return
+		}
+
+		p.frames <- frame
+	}
+}
+
+// readFrame is the next frame received.
 func (p *rawPeer) readFrame() ([]byte, error) {
+	if frame, ok := <-p.frames; ok {
+		return frame, nil
+	}
+
+	return nil, p.err
+}
+
+func receiveFrame(r *bufio.Reader) ([]byte, error) {
 	length := -1
 
 	for {
-		line, err := p.r.ReadString('\n')
+		line, err := r.ReadString('\n')
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +168,7 @@ func (p *rawPeer) readFrame() ([]byte, error) {
 	}
 
 	body := make([]byte, length)
-	_, err := io.ReadFull(p.r, body)
+	_, err := io.ReadFull(r, body)
 
 	return body, err
 }
