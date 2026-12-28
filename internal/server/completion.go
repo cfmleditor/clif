@@ -331,10 +331,8 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	case cc.comparing:
 		return nil, false
 	case cc.inHashExpr:
-		if cols := s.hashExprDotItems(params, cc, content, hasDoc); len(cols) > 0 {
-			items = cols
-
-			break
+		if cc.triggeredByDot && hasDoc {
+			return s.hashExprDotItems(params, cc, content), false
 		}
 
 		items = s.expressionItems(params, content, char)
@@ -367,12 +365,13 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 			items = modItems
 		} else if CompletionDotMethods {
 			t1 := time.Now()
+			members := CompletionMemberFunctions && (!cc.inScriptRegion || cc.inScriptCode)
 
-			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), cc.dot); len(methods) > 0 {
+			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), cc.dot, members); len(methods) > 0 {
 				items = append(items, methods...)
 
 				s.log.Debug("completion: dotMethods", cflog.Duration("dur", time.Since(t1)))
-			} else if CompletionMemberFunctions && (!cc.inScriptRegion || cc.inScriptCode) {
+			} else if members {
 				items = append(items, s.memberFuncItems()...)
 
 				s.log.Debug("completion: memberFunctions", cflog.Duration("dur", time.Since(t1)))
@@ -423,18 +422,21 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 	return items, useSnippetDefault
 }
 
-func (s *Server) hashExprDotItems(params *protocol.CompletionParams, cc *completionContext, content string, hasDoc bool) []protocol.CompletionItem {
-	if !cc.triggeredByDot || !hasDoc {
-		return nil
-	}
-
+// hashExprDotItems is what completes after a dot inside `#…#`: what can follow
+// one, and no function that stands on its own.
+func (s *Server) hashExprDotItems(params *protocol.CompletionParams, cc *completionContext, content string) []protocol.CompletionItem {
 	line := int(params.Position.Line)
 	if modItems := s.moduleSettingDotCompletion(cfpath.FromURI(string(params.TextDocument.URI)), content, line, cc.char); len(modItems) > 0 {
 		return modItems
 	}
 
 	if CompletionDotMethods {
-		return s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.dot)
+		items := s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.dot, CompletionMemberFunctions)
+		if len(items) == 0 && CompletionMemberFunctions {
+			items = s.memberFuncItems()
+		}
+
+		return items
 	}
 
 	return s.queryColumnItems(params.TextDocument.URI, content, parser.WordBeforeDot(content, line, cc.dot), line, cc.dot)
@@ -506,15 +508,16 @@ func afterClosingDot(content string, line, char int) bool {
 
 // dotCompletionMethods returns completion items for methods on a component
 // instance variable. It extracts the word before the dot, looks up the
-// component ref, resolves the CFC path, and returns its function defs.
-func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char int) []protocol.CompletionItem {
+// component ref, resolves the CFC path, and returns its function defs. With
+// values, a built-in value's member functions too.
+func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char int, values bool) []protocol.CompletionItem {
 	// Extract variable name before the dot
 	varName := parser.WordBeforeDot(content, line, char)
 
 	// If no simple word, check for call expression before dot: e.g. getService("tours").
 	if varName == "" {
 		if afterClosingDot(content, line, char) {
-			if items := s.receiverItems(content, docURI, line, char, memberItems{snippets: true}); len(items) > 0 {
+			if items := s.receiverItems(content, docURI, line, char, memberItems{snippets: true, values: values}); len(items) > 0 {
 				return items
 			}
 		}
@@ -561,7 +564,7 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 		return items
 	}
 
-	if items := s.receiverItems(content, docURI, line, char, memberItems{}); len(items) > 0 {
+	if items := s.receiverItems(content, docURI, line, char, memberItems{values: values}); len(items) > 0 {
 		return items
 	}
 
@@ -597,8 +600,13 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 func (s *Server) receiverItems(content string, docURI uri.URI, line, char int, want memberItems) []protocol.CompletionItem {
 	dot := parser.PositionToOffset(content, line, 0) + char - 1
 
+	receiver := s.callsOf(docURI, content).receiverBefore(dot)
+	if want.values && receiver.Value != "" {
+		return s.valueMemberItems(receiver.Value)
+	}
+
 	var items []protocol.CompletionItem
-	for _, file := range s.callsOf(docURI, content).receiverBefore(dot) {
+	for _, file := range receiver.Files {
 		items = appendNewItems(items, s.memberItemsOf(s.getResolver().ExtendsChain(file), want))
 	}
 
@@ -688,6 +696,7 @@ func (s *Server) componentMemberItems(component string, docURI uri.URI) []protoc
 type memberItems struct {
 	snippets bool // a method is inserted as a call with its required arguments
 	private  bool // with private methods: for a component's own and its bases'
+	values   bool // of a built-in value too: an array's functions
 	noThis   bool // without the this-scope properties: for the variables scope
 }
 
@@ -828,7 +837,12 @@ func (s *Server) argumentCompletion(content string, docURI uri.URI, line, char i
 	funcName, qualifier := call.Name, call.Qualifier
 
 	// A call that is followed to its declaration, before a built-in of its name.
-	def := s.calledAround(docURI, content, &call, line)
+	called := s.calledAround(docURI, content, &call, line)
+	if called.value != "" {
+		return nil
+	}
+
+	def := called.def
 
 	// Try builtin
 	if e, ok := docs.LookupFunction(funcName); ok && def == nil && qualifier == "" {
@@ -1241,7 +1255,7 @@ func (s *Server) attrValueCompletion(params *protocol.CompletionParams, cc *comp
 
 	// A `<` in script can read as a tag that the rest is an attribute of.
 	if cc.triggeredByDot && hasDoc && CompletionDotMethods {
-		if items := s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.dot); len(items) > 0 {
+		if items := s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.dot, false); len(items) > 0 {
 			return items, false
 		}
 	}

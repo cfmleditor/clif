@@ -263,7 +263,7 @@ func (r *Resolver) argumentHolderType(variable, name string, arg *parser.Argumen
 	// accepted, as it is on a local of the type.
 	if native := nativeArgumentFamily(arg.Type); native != "" {
 		method := receiverMethod(funcName, ctx.call)
-		if ret, ok := nativetype.Method(nativetype.Type(native), method); ok && (ctx.call == nil || len(ctx.call.Chain) == 0 || ret != "" && ret != "$any") {
+		if ret, ok := nativetype.Method(nativetype.Type(native), method); (ok || method == AnyMethod) && (ctx.call == nil || len(ctx.call.Chain) == 0 || ret != "" && ret != "$any") {
 			tr.addf("resolved %q to %q via its declared type %q", variable, nativetype.Type(native), arg.Type)
 
 			return nativetype.Type(native), false

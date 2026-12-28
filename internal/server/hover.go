@@ -48,8 +48,15 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 
 	// A call that is followed to its declaration, before a built-in of its name.
 	docURI := params.TextDocument.URI
-	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
-		return userFuncHover(def), nil
+
+	called := s.calledAt(docURI, content, line, char)
+	if called.def != nil {
+		return userFuncHover(called.def), nil
+	}
+
+	// `rows.append( 1 )` on an array, not some component's append.
+	if called.known() {
+		return builtinFuncHover(called.member()), nil
 	}
 
 	// A variable that holds a function, not one of its name elsewhere.
@@ -98,15 +105,7 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 
 	// Builtin function
 	if e, ok := docs.LookupFunction(word); ok {
-		previews := e.FunctionPreviews()
-		value := "```cfs\n" + strings.Join(previews, "\n```\n\n```cfs\n") + "\n```\n\n" + e.Doc()
-
-		return &protocol.Hover{
-			Contents: &protocol.MarkupContent{
-				Kind:  protocol.MarkupKindMarkdown,
-				Value: value,
-			},
-		}, nil
+		return builtinFuncHover(e), nil
 	}
 
 	if def := s.functionByName(word, qualifier != "", docURI); def != nil {
@@ -129,6 +128,22 @@ func (s *Server) functionByName(name string, onReceiver bool, docURI uri.URI) *p
 	}
 
 	return nil
+}
+
+// builtinFuncHover documents a built-in function, or nothing for none.
+func builtinFuncHover(e *docs.Entry) any {
+	if e == nil {
+		return nil
+	}
+
+	previews := e.FunctionPreviews()
+
+	return &protocol.Hover{
+		Contents: &protocol.MarkupContent{
+			Kind:  protocol.MarkupKindMarkdown,
+			Value: "```cfs\n" + strings.Join(previews, "\n```\n\n```cfs\n") + "\n```\n\n" + e.Doc(),
+		},
+	}
 }
 
 func userFuncHover(def *parser.FunctionDef) *protocol.Hover {

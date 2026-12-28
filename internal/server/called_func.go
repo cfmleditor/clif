@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -122,13 +123,69 @@ func (d *docCalls) outside(at int) *scopeCalls {
 	return &scopeCalls{}
 }
 
+// callee is what a call reaches: a function declared in the project, or a
+// method of a built-in value, `rows.append( 1 )` where rows is an array.
+type callee struct {
+	def   *parser.FunctionDef
+	value string // the value's native component
+	name  string // the method's name, on a value
+}
+
+func (c callee) known() bool { return c.def != nil || c.value != "" }
+
+// member is the built-in function a method of a CFML value is, or nil when the
+// docs have none: a method of the Java object underneath, or a Java object's.
+func (c callee) member() *docs.Entry {
+	if c.value == "" {
+		return nil
+	}
+
+	return docs.ValueMember(c.value, c.name)
+}
+
+// calleeOf is what call reaches, by the resolution the report gives it. With
+// values, a call the report tells by its name alone is resolved once more for
+// the value it is made on.
+func (s *Server) calleeOf(call *parser.CallSite, pr *parser.ParseResult, dir string, values bool) callee {
+	target, reason := s.getResolver().ResolveCallTarget(call, pr, dir)
+	if reason == "" {
+		if target.Kind == resolve.TargetBuiltin && strings.HasPrefix(target.Component, "$builtin.") {
+			return callee{value: target.Component, name: call.FuncName}
+		}
+
+		if def := s.targetDeclaration(target, dir); def != nil {
+			return callee{def: def}
+		}
+	}
+
+	// A method told by its name alone, which the value may have:
+	// `name.reFindNoCase( … )` on an argument declared a string. Not one the
+	// code itself puts there, `opts.append = save`.
+	if !values || pr.AssignsMember(call.Variable, call.FuncName, call.Line) {
+		return callee{}
+	}
+
+	receiver := *call
+	receiver.FuncName = resolve.AnyMethod
+
+	value := s.getResolver().ReceiverOf(&receiver, pr, dir).Value
+	if value == "" || docs.ValueMember(value, call.FuncName) == nil {
+		return callee{}
+	}
+
+	return callee{value: value, name: call.FuncName}
+}
+
 // funcAt is calledFunc for this document.
-func (d *docCalls) funcAt(at int) *parser.FunctionDef {
+func (d *docCalls) funcAt(at int) *parser.FunctionDef { return d.calleeAt(at, false).def }
+
+// calleeAt is what the call whose name starts at byte at reaches (calleeOf).
+func (d *docCalls) calleeAt(at int, values bool) callee {
 	content := d.content
 
 	// Callers pass -1 where the text around the cursor is no call.
 	if d.file == "" || at < 0 {
-		return nil
+		return callee{}
 	}
 
 	end := at
@@ -137,7 +194,7 @@ func (d *docCalls) funcAt(at int) *parser.FunctionDef {
 	}
 
 	if end == at || !strings.HasPrefix(strings.TrimLeft(content[end:], " \t\r\n"), "(") {
-		return nil
+		return callee{}
 	}
 
 	found := d.around(at)
@@ -149,25 +206,25 @@ func (d *docCalls) funcAt(at int) *parser.FunctionDef {
 	}
 
 	if call == nil {
-		return nil
+		return callee{}
 	}
 
 	// `var widget.render()` is recorded as a bare render: what is written
 	// before the dot says otherwise.
 	if call.Variable == "" && call.Component == "" && len(call.Chain) == 0 && at > 0 && content[at-1] == '.' {
 		if q := qualifierBeforeOffset(content, at); !strings.EqualFold(q, "super") && !isVariableScope(q) {
-			return nil
+			return callee{}
 		}
 	}
 
 	dir := filepath.Dir(d.file)
 
-	def := d.s.targetFunc(call, found.pr, dir)
-	if def == nil && d.onCallbackParameter(call.Variable, at) {
-		def = d.s.targetFunc(call, d.s.callsParse(d.docURI, d.file, content), dir)
+	reached := d.s.calleeOf(call, found.pr, dir, values)
+	if !reached.known() && d.onCallbackParameter(call.Variable, at) {
+		reached = d.s.calleeOf(call, d.s.callsParse(d.docURI, d.file, content), dir, values)
 	}
 
-	return def
+	return reached
 }
 
 // onCallbackParameter reports whether variable, or what it begins with, may be
@@ -238,33 +295,30 @@ func namesCallbackParameter(text, name string) bool {
 	}
 }
 
-// receiverBefore is the files of the components the expression before the dot
-// at byte dot holds: a variable (`variables.svc.`), or what a call returns
+// receiverBefore is what the expression before the dot at byte dot holds: a variable (`variables.svc.`), or what a call returns
 // (`a.getRole( x ).`). It asks about a call to a method no component has, so
 // the answer is the one the call about to be written will get.
-func (d *docCalls) receiverBefore(dot int) []string {
-	files := d.receiverAt(dot)
-	if len(files) == 0 {
-		files = d.receiverWhenFinished(dot)
+func (d *docCalls) receiverBefore(dot int) resolve.Receiver {
+	found := d.receiverAt(dot)
+	if !found.Known() {
+		found = d.receiverWhenFinished(dot)
 	}
 
-	return files
+	return found
 }
 
 // receiverAt is receiverBefore from the calls of the text as it is.
-func (d *docCalls) receiverAt(dot int) []string {
+func (d *docCalls) receiverAt(dot int) resolve.Receiver {
 	end := len(strings.TrimRight(d.content[:dot], " \t\r\n"))
 	if d.file == "" || end == 0 {
-		return nil
+		return resolve.Receiver{}
 	}
-
-	const probe = "clifCompletionProbe"
 
 	found := d.around(end - 1)
 	line := d.lines.LineOf(dot)
 
 	call := parser.CallSite{
-		FuncName: probe, Resolved: true, HasSpan: true,
+		FuncName: resolve.AnyMethod, Resolved: true, HasSpan: true,
 		Line: conv.Uint32(line), Caller: found.pr.FuncScopeAt(line).Name,
 	}
 
@@ -276,7 +330,7 @@ func (d *docCalls) receiverAt(dot int) []string {
 		}
 
 		if last == nil {
-			return d.constructedBefore(line, dot)
+			return resolve.Receiver{Files: d.constructedBefore(line, dot)}
 		}
 
 		call.Variable, call.Component, call.This = last.Variable, last.Component, last.This
@@ -290,18 +344,18 @@ func (d *docCalls) receiverAt(dot int) []string {
 
 		call.Variable = d.content[start:end]
 		if call.Variable == "" || call.Variable[0] == '.' {
-			return nil
+			return resolve.Receiver{}
 		}
 	}
 
 	call.StartByte, call.EndByte = conv.Uint32(dot+1), conv.Uint32(dot+1)
 
-	files := d.s.getResolver().ReceiverOf(&call, found.pr, filepath.Dir(d.file))
-	if len(files) == 0 && d.onCallbackParameter(call.Variable, dot) {
-		files = d.s.getResolver().ReceiverOf(&call, d.s.callsParse(d.docURI, d.file, d.content), filepath.Dir(d.file))
+	receiver := d.s.getResolver().ReceiverOf(&call, found.pr, filepath.Dir(d.file))
+	if !receiver.Known() && d.onCallbackParameter(call.Variable, dot) {
+		receiver = d.s.getResolver().ReceiverOf(&call, d.s.callsParse(d.docURI, d.file, d.content), filepath.Dir(d.file))
 	}
 
-	return files
+	return receiver
 }
 
 // constructedBefore is the file of the component made by the `new X()` or
@@ -407,7 +461,16 @@ func (s *Server) callsParse(docURI uri.URI, file, content string) *parser.ParseR
 // targetFunc is the declaration call resolves to, or nil.
 func (s *Server) targetFunc(call *parser.CallSite, pr *parser.ParseResult, dir string) *parser.FunctionDef {
 	target, reason := s.getResolver().ResolveCallTarget(call, pr, dir)
-	if reason != "" || !target.Kind.Definite() || target.URI == "" {
+	if reason != "" {
+		return nil
+	}
+
+	return s.targetDeclaration(target, dir)
+}
+
+// targetDeclaration is the declaration target names, or nil when it names none.
+func (s *Server) targetDeclaration(target resolve.CallTarget, dir string) *parser.FunctionDef {
+	if !target.Kind.Definite() || target.URI == "" {
 		return nil
 	}
 
@@ -428,14 +491,25 @@ func (s *Server) targetFunc(call *parser.CallSite, pr *parser.ParseResult, dir s
 
 // calledFuncAt is calledFunc for the word at a line and byte column.
 func (s *Server) calledFuncAt(docURI uri.URI, content string, line, char int) *parser.FunctionDef {
+	return s.calledFunc(docURI, content, wordStart(content, line, char))
+}
+
+// calledAt is what the call to the word at a line and byte column reaches.
+func (s *Server) calledAt(docURI uri.URI, content string, line, char int) callee {
+	return s.callsOf(docURI, content).calleeAt(wordStart(content, line, char), true)
+}
+
+// wordStart is the byte the word at a line and byte column starts at, or -1
+// past the end of content.
+func wordStart(content string, line, char int) int {
 	at := parser.PositionToOffset(content, line, 0) + char
 	if at > len(content) {
-		return nil
+		return -1
 	}
 
 	for at > 0 && lex.IsIdent(content[at-1]) {
 		at--
 	}
 
-	return s.calledFunc(docURI, content, at)
+	return at
 }
