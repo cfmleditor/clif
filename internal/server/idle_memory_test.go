@@ -19,7 +19,14 @@ func TestIdleServerReturnsFreedMemory(t *testing.T) {
 
 	t.Cleanup(func() { idleReleaseAfter = old })
 
+	// The countdown the tests before this one left running would otherwise end
+	// during it, five seconds after their last message, and be counted here.
 	idleRelease.Lock()
+
+	if idleRelease.timer != nil {
+		idleRelease.timer.Stop()
+	}
+
 	idleRelease.timer, idleRelease.releases = nil, 0
 	idleRelease.Unlock()
 
