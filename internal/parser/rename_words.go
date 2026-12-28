@@ -337,8 +337,9 @@ func equalsPair(toks []Token, i int) bool {
 // mentionedNames are the names the function means something by, anywhere in
 // its parameters and body, each with what it is: found by the same walk as a
 // rename's, so a key, a label, a member and a type are not among them.
-func mentionedNames(content string, spans []FunctionSpan, owner *FunctionSpan) map[string]string {
-	w := &renameWalk{mentionOnly: true, taken: map[string]string{}, nested: nestedRanges(spans, owner.Body, owner.BodyEnd)}
+// What is written in the ranges of skip is left out.
+func mentionedNames(content string, spans []FunctionSpan, owner *FunctionSpan, skip ...[2]int) map[string]string {
+	w := &renameWalk{mentionOnly: true, taken: map[string]string{}, nested: append(nestedRanges(spans, owner.Body, owner.BodyEnd), skip...)}
 
 	w.params(owner.ParamsText(content), owner.Params)
 	w.walk(content[owner.Body:owner.BodyEnd], owner.Body, false)

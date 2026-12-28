@@ -195,6 +195,25 @@ func TestPlanLocalRenameOfAClosureCountsTheFunctionAroundIt(t *testing.T) {
 	}
 }
 
+// Two callbacks beside each other do not see each other's variables.
+func TestPlanLocalRenameOfAClosureLeavesOutItsSiblings(t *testing.T) {
+	src := "component {\n function run() {\n  it( \"a\", function( x ) {\n   var data = seen;\n   data.go();\n  } );\n" +
+		"  it( \"b\", function() {\n   var ¦rows = 1;\n   each( function() { return inner + rows; } );\n  } );\n  var total = 2;\n }\n}"
+	at := strings.Index(src, "¦")
+	content := src[:at] + src[at+len("¦"):]
+
+	plan, err := PlanLocalRename(content, FunctionSpansOf("t.cfc", content), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, taken := range map[string]bool{"data": false, "x": false, "seen": false, "inner": true, "total": true, "it": true} {
+		if got := plan.Taken[name] != ""; got != taken {
+			t.Errorf("%q taken is %v, want %v", name, got, taken)
+		}
+	}
+}
+
 func TestPlanLocalRenameNotesAStatementStart(t *testing.T) {
 	for _, c := range []struct {
 		name, src string

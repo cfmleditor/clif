@@ -80,8 +80,8 @@ func TestCodeActionQuickFixMissingVarScriptAndTag(t *testing.T) {
 	}
 
 	actions := quickFixesFor(t, s, docURI, []protocol.Diagnostic{diag})
-	if len(actions) != 2 {
-		t.Fatalf("script MISSING_VAR actions = %+v, want 2 (var + local.)", actions)
+	if len(actions) != 3 {
+		t.Fatalf("script MISSING_VAR actions = %+v, want 3 (var, local., variables.)", actions)
 	}
 
 	if actions[0].Edit.Changes[docURI][0].NewText != "var " || actions[1].Edit.Changes[docURI][0].NewText != "local." {
@@ -102,8 +102,8 @@ func TestCodeActionQuickFixMissingVarScriptAndTag(t *testing.T) {
 	}
 
 	tagActions := quickFixesFor(t, s, tagURI, []protocol.Diagnostic{tagDiag})
-	if len(tagActions) != 2 || tagActions[0].Edit.Changes[tagURI][0].Range.Start.Character != 7 {
-		t.Fatalf("tag MISSING_VAR actions = %+v, want 2 at col 7", tagActions)
+	if len(tagActions) != 3 || tagActions[0].Edit.Changes[tagURI][0].Range.Start.Character != 7 {
+		t.Fatalf("tag MISSING_VAR actions = %+v, want 3 at col 7", tagActions)
 	}
 }
 

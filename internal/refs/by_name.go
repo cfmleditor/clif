@@ -339,6 +339,8 @@ func (b *byName) value(t, prev parser.Token, text string, base int) {
 		if target = receiverBefore(text, prev.Offset); target == "" {
 			return
 		}
+	} else if _, scope := parser.ScopeForPrefix(t.Value); scope {
+		return // `structKeyExists( session, "user" )`, whatever function is named session
 	}
 
 	if strings.EqualFold(target, "this") || strings.EqualFold(target, "variables") {

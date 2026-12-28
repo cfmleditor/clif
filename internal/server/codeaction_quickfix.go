@@ -243,24 +243,32 @@ func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Di
 
 	col := conv.Uint32(lex.UTF16Len(lineText[:insertByte]))
 	pos := protocol.Position{Line: d.Range.Start.Line, Character: col}
-	insRange := protocol.Range{Start: pos, End: pos}
-	preferred := true
-
-	return []protocol.CodeAction{
-		{
-			Title:       "Add `var` declaration",
+	insert := func(title, text string) protocol.CodeAction {
+		return protocol.CodeAction{
+			Title:       title,
 			Kind:        &quickFixKind,
 			Diagnostics: []protocol.Diagnostic{*d},
-			IsPreferred: &preferred,
-			Edit:        s.documentEdit(docURI, []protocol.TextEdit{{Range: insRange, NewText: "var "}}),
-		},
-		{
-			Title:       "Prefix with `local.`",
-			Kind:        &quickFixKind,
-			Diagnostics: []protocol.Diagnostic{*d},
-			Edit:        s.documentEdit(docURI, []protocol.TextEdit{{Range: insRange, NewText: "local."}}),
-		},
+			Edit:        s.documentEdit(docURI, []protocol.TextEdit{{Range: protocol.Range{Start: pos, End: pos}, NewText: text}}),
+		}
 	}
+
+	out := []protocol.CodeAction{
+		insert("Add `var` declaration", "var "),
+		insert("Prefix with `local.`", "local."),
+		insert("Prefix with `variables.`", "variables."),
+	}
+
+	// What a framework's configure() assigns, `coldbox = { … }`, is what the
+	// framework reads from the component's variables scope afterwards: made a
+	// local, the settings are gone without a word.
+	if pr := s.parseResultOf(docURI); pr != nil && strings.EqualFold(pr.FuncScopeAt(int(d.Range.Start.Line)).Name, "configure") {
+		out = []protocol.CodeAction{out[2], out[0], out[1]}
+	}
+
+	preferred := true
+	out[0].IsPreferred = &preferred
+
+	return out
 }
 
 // namesVariable reports whether text begins with the variable d is about, going
