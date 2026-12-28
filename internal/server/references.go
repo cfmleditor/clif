@@ -74,7 +74,7 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 		return nil, nil
 	}
 
-	if locs, ok := s.variableReferences(word, content, docURI, line, char, params.Context.IncludeDeclaration); ok {
+	if locs, ok := s.argumentReferences(ctx, word, content, docURI, line, char, params.Context.IncludeDeclaration); ok {
 		s.log.Debug("references: variable", cflog.String("word", word), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 		return locs, nil
@@ -485,7 +485,7 @@ func (s *Server) functionReferences(ctx context.Context, word, content string, d
 	// document's cached parse, so the editor may go on (and cancel) meanwhile.
 	releaseReadLoop(ctx)
 
-	entries := refs.Find(s.refsFS(), s.searchRoots(), &refs.Options{
+	entries := refs.Find(s.refsFS(), s.searchRootsFor(sourceFile, cfpath.FromURI(string(docURI))), &refs.Options{
 		FuncName:    word,
 		SourceFile:  sourceFile,
 		AlsoSources: s.relatedSources(sourceFile, word),
@@ -515,9 +515,11 @@ func (s *Server) functionReferences(ctx context.Context, word, content string, d
 func (s *Server) componentReferences(ctx context.Context, component, dir string) []protocol.Location {
 	releaseReadLoop(ctx)
 
-	entries := refs.Find(s.refsFS(), s.searchRoots(), &refs.Options{
+	file := s.getResolver().ComponentPath(component, dir)
+
+	entries := refs.Find(s.refsFS(), s.searchRootsFor(file), &refs.Options{
 		Component:     component,
-		ComponentFile: s.getResolver().ComponentPath(component, dir),
+		ComponentFile: file,
 		Resolver:      s.getResolver(),
 		Done:          ctx.Done(),
 	})

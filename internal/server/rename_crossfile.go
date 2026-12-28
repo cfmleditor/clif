@@ -283,7 +283,7 @@ func (s *Server) renameComponentMethod(docURI uri.URI, t *crossFileRenameTarget,
 	// Collect workspace-wide call sites targeting any type in the method's
 	// hierarchy: the calls of it, and not of what calls it (a wrapper keeps
 	// its name).
-	entries := refs.Find(s.refsFS(), s.searchRoots(), &refs.Options{
+	entries := refs.Find(s.refsFS(), s.searchRootsFor(append([]string{t.filePath}, alsoSources...)...), &refs.Options{
 		FuncName:    t.name,
 		SourceFile:  t.filePath,
 		AlsoSources: alsoSources,

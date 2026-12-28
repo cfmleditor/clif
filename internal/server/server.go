@@ -1187,6 +1187,52 @@ func (s *Server) searchRoots() []string {
 	return s.editorRoots()
 }
 
+// searchRootsFor is searchRoots with the folders of files that a search leaves
+// out: the uses of a function of vendor/lib are looked for in vendor/lib too,
+// its own file first of all.
+func (s *Server) searchRootsFor(files ...string) []string {
+	roots := slices.Clone(s.searchRoots())
+
+	for _, file := range files {
+		if file == "" {
+			continue
+		}
+
+		for _, extra := range leftOutFolders(s.searchRoots(), file) {
+			if !slices.Contains(roots, extra) {
+				roots = append(roots, extra)
+			}
+		}
+	}
+
+	return roots
+}
+
+// leftOutFolders are the folders to add to roots for a search to reach file:
+// the package below each folder a scan skips, `vendor/lib`, or the file itself
+// when it is in no root.
+func leftOutFolders(roots []string, file string) []string {
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, file)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+
+		var out []string
+
+		parts := strings.Split(filepath.Dir(rel), string(filepath.Separator))
+		for i, part := range parts {
+			if cfpath.SkipScanDir(part) {
+				out = append(out, filepath.Join(root, filepath.Join(parts[:min(i+2, len(parts))]...)))
+			}
+		}
+
+		return out
+	}
+
+	return []string{file}
+}
+
 // isIncludedPath checks whether a file URI should be indexed based on config.
 func (s *Server) isIncludedPath(rawURI string) bool {
 	filePath := cfpath.FromURI(rawURI)
