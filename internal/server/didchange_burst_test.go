@@ -27,6 +27,9 @@ func TestABurstOfEditsInsideAFunctionStaysIncremental(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// didOpen's background cache build runs a deferred reparse itself.
+	waitForOpenCacheBuild(t, srv, docURI)
+
 	edit := func(line, char uint32, insert string) {
 		t.Helper()
 
