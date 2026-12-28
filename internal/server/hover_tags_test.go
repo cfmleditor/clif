@@ -83,6 +83,82 @@ func TestScriptTagAtTheEndOfAFile(_ *testing.T) {
 		for at := range end + 1 {
 			parser.ScriptTagAt(src[:end], at)
 			parser.TagAttrAt(src[:end], at)
+			parser.ScriptTagAttrAt(parser.ClassifyRegions(src[:end]), at)
 		}
+	}
+}
+
+func TestCompletionOffersAScriptTagsAttributes(t *testing.T) {
+	in := func(s string) string { return "component {\n function f() {\n  " + s + "\n }\n}" }
+
+	for name, c := range map[string]struct{ src, want, not string }{
+		"after the tag":                 {in(`lock |`), `timeout="$1" scope="$1"`, ""},
+		"a name being typed":            {in(`lock name="l" ti| { x(); }`), `timeout="$1"`, `name="$1"`},
+		"a name that has its value":     {in(`lock name="l" ti|=5 { x(); }`), "timeout", `timeout="$1" name`},
+		"a name valued with a colon":    {in(`cfhttp( ur|:"x" );`), "url", `url="$1"`},
+		"one given further on":          {in(`lock | name="l" { x(); }`), `timeout="$1"`, `name="$1"`},
+		"in a tag called":               {in(`cfhttp( url="x", | );`), `method="$1"`, `url="$1"`},
+		"in a tag called, no comma":     {in(`cfhttp( url="x" | );`), `method="$1"`, `url="$1"`},
+		"the first in a tag called":     {in(`cfhttp( | );`), `method="$1" url="$1"`, ""},
+		"on a line further in":          {in("lock name=\"l\"\n     | { x(); }"), `timeout="$1"`, `name="$1"`},
+		"the header of a component":     {`component | {}`, `extends="$1"`, ""},
+		"a value":                       {in(`lock name="l" type="|" { x(); }`), "exclusive readonly", "abs"},
+		"a value in a tag called":       {in(`cfhttp( url="x", method="|" );`), "get post", "abs"},
+		"the statement after it":        {in("param name=\"l\"\n  |"), "abs", `default="$1"`},
+		"a value being written":         {in(`lock name=|`), "abs", `timeout="$1"`},
+		"in the tag's block":            {in(`lock name="l" { | }`), "abs", `timeout="$1"`},
+		"after the tag's block":         {in(`lock name="l" { x(); } |`), "abs", `timeout="$1"`},
+		"a call of another name":        {in(`send( | );`), "abs", `method="$1"`},
+		"a call inside a tag called":    {in(`cfhttp( url=abs( | ) );`), "abs", `method="$1"`},
+		"a variable named like a tag":   {in(`query | = 1;`), "abs", `datasource="$1"`},
+		"a member of a value":           {in(`lock name="l" x|.y`), "", `timeout="$1"`},
+		"a function's name":             {`component { function | }`, "", `returntype="$1"`},
+		"a comment after the tag":       {in("lock name=\"l\" /* | */ { x(); }"), "", `timeout="$1"`},
+		"a string that is no attribute": {in(`x = "|";`), "", "exclusive"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestServer()
+			docURI := uri.File("/workspace/t.cfc")
+			at := strings.Index(c.src, "|")
+			src := c.src[:at] + c.src[at+1:]
+			openDoc(t, s, docURI, src)
+
+			line, char := parser.PositionAt(src, at)
+
+			got, err := s.handleCompletion(t.Context(), makeCall(t, protocol.MethodTextDocumentCompletion, protocol.CompletionParams{
+				TextDocument: protocol.TextDocumentIdentifier{URI: docURI},
+				Position:     protocol.Position{Line: uint32(line), Character: uint32(char)},
+				Context:      protocol.CompletionContext{TriggerKind: protocol.CompletionTriggerKindInvoked},
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			offered := map[string]bool{}
+
+			list, ok := got.(*protocol.CompletionList)
+			if !ok {
+				t.Fatalf("completion = %T", got)
+			}
+
+			for _, item := range list.Items {
+				offered[strings.ToLower(item.Label)] = true
+				if text, ok := item.InsertText.Get(); ok {
+					offered[strings.ToLower(text)] = true
+				}
+			}
+
+			for w := range strings.FieldsSeq(c.want) {
+				if !offered[w] {
+					t.Errorf("%s is not offered", w)
+				}
+			}
+
+			for w := range strings.FieldsSeq(c.not) {
+				if offered[w] {
+					t.Errorf("%s is offered", w)
+				}
+			}
+		})
 	}
 }

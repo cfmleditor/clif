@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **Completion offers the attributes of a tag written in script, and their values:** in `lock name="l" …`, `cfhttp( url="…", … )` or a component's header. The ones already given are left out.
+- **`clif check`, `lint` and `unresolved` warn when the paths given hold no CFML.** A mistyped folder passed without a word.
+- **`clif refs` and `clif deps` name the files they could not read** and exit 1 once they have answered, as `clif scan` does. Those files were left out silently.
 - **Hover documents a tag's attributes and tags written in script:** `method` in `<cfhttp method="get">` and `cfhttp( method="get" )`, and `lock`, `transaction` or `param` with their attributes. They showed nothing.
 - **"Add `var` declaration" is offered for a loop's variable**, `for ( key in items )` and `for ( i = 1; … )`, and for a name that starts with `$`.
 - **Completion offers component names wherever one is written:** after `new`, in a script component's `extends` and `implements`, as the type of an argument or a function's result, and in `isInstanceOf`. There it offered built-in functions, or the methods of arrays and strings. Names through `Application.cfc` mappings are included, and `User` for a component beside the file.

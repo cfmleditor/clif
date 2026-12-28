@@ -4,6 +4,7 @@ package server
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/conv"
@@ -27,10 +28,15 @@ func attrValueItems(content string, line, char int, tagName string) []protocol.C
 		attrs = docs.HTMLTagParams(tagName)
 	}
 
+	return valueItems(attrs, attrName)
+}
+
+// valueItems is the values the docs list for the one of attrs named name.
+func valueItems(attrs []docs.Param, name string) []protocol.CompletionItem {
 	var items []protocol.CompletionItem
 
 	for i := range attrs {
-		if !strings.EqualFold(attrs[i].Name, attrName) { // attrName is lowercase ASCII already
+		if !strings.EqualFold(attrs[i].Name, name) {
 			continue
 		}
 
@@ -39,7 +45,7 @@ func attrValueItems(content string, line, char int, tagName string) []protocol.C
 				SortText: optStr(SortProperties),
 				Label:    v,
 				Kind:     protocol.CompletionItemKindValue,
-				Detail:   optStr(attrName + " value"),
+				Detail:   optStr(name + " value"),
 			})
 		}
 
@@ -196,30 +202,71 @@ func tagAttributeItems(content string, off int, tagName string) []protocol.Compl
 			continue
 		}
 
-		if valued {
-			items = append(items, protocol.CompletionItem{
-				SortText: optStr(SortProperties),
-				Label:    p.Name,
-				Kind:     protocol.CompletionItemKindProperty,
-				Detail:   optStr(p.Description),
-			})
-
-			continue
-		}
-
-		items = append(items, protocol.CompletionItem{
-			SortText: optStr(SortProperties),
-			Label:    p.Name,
-			Kind:     protocol.CompletionItemKindProperty,
-			Detail:   optStr(p.Description),
-
-			InsertText: optStr(p.Name + `="$1"`),
-
-			InsertTextFormat: protocol.InsertTextFormatSnippet,
-		})
+		items = append(items, attributeItem(p, valued))
 	}
 
 	return items
+}
+
+// attributeItem offers attribute p with a value to fill in, or its name alone
+// where it is valued already.
+func attributeItem(p *docs.Param, valued bool) protocol.CompletionItem {
+	item := protocol.CompletionItem{
+		SortText: optStr(SortProperties),
+		Label:    p.Name,
+		Kind:     protocol.CompletionItemKindProperty,
+		Detail:   optStr(p.Description),
+	}
+
+	if !valued {
+		item.InsertText = optStr(p.Name + `="$1"`)
+		item.InsertTextFormat = protocol.InsertTextFormatSnippet
+	}
+
+	return item
+}
+
+// scriptTagItems offers, for a tag written in script (`lock name="l" …`,
+// `cfhttp( url="…" )`), the attributes it can still be given, or, with values
+// true, the values of the attribute whose string holds the cursor.
+func (s *Server) scriptTagItems(params *protocol.CompletionParams, cc *completionContext, content string) (items []protocol.CompletionItem, values bool) {
+	if !cc.inScriptRegion || !CompletionAttributes {
+		return nil, false
+	}
+
+	pr := s.parseResultOf(params.TextDocument.URI)
+	if pr == nil {
+		return nil, false
+	}
+
+	at := lineStartOffset(content, int(params.Position.Line)) + cc.char
+
+	tag, ok := parser.ScriptTagAttrAt(pr.RegionsOf(content), at)
+	if !ok {
+		return nil, false
+	}
+
+	name := tag.Tag
+	if !lex.HasPrefixFold(name, "cf") {
+		name = "cf" + name
+	}
+
+	attrs := docs.TagParams(name)
+
+	if tag.Value != "" {
+		items = valueItems(attrs, tag.Value)
+
+		return items, len(items) > 0
+	}
+
+	for i := range attrs {
+		p := &attrs[i]
+		if !slices.ContainsFunc(tag.Given, func(g string) bool { return strings.EqualFold(g, p.Name) }) {
+			items = append(items, attributeItem(p, tag.Valued))
+		}
+	}
+
+	return items, false
 }
 
 // cfelseifItem offers to turn a `<cfelse` being typed into `<cfelseif`.

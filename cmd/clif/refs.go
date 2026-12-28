@@ -59,7 +59,7 @@ func cmdRefs(args []string) {
 
 	fsys := vfs.OS{}
 
-	files := cfpath.CollectCFML(fsys, dirs)
+	files, unread := collectReadable(fsys, dirs)
 	if len(files) == 0 {
 		fmt.Fprintf(os.Stderr, "no CFML files found under %s\n", strings.Join(dirs, ", "))
 		os.Exit(1)
@@ -94,6 +94,41 @@ func cmdRefs(args []string) {
 		printMermaidRefs(target, entries)
 	default:
 		writeJSONOrExit(result)
+	}
+
+	failUnread("searched", unread, len(files))
+}
+
+// noCFMLFound says that a run over the paths given had nothing to look at.
+const noCFMLFound = "no CFML files found under %s\n"
+
+// collectReadable is the CFML files under paths, and how many of them, or of
+// the folders on the way, cannot be read: each is named on stderr, since the
+// answer lacks what it holds.
+func collectReadable(fsys vfs.FS, paths []string) (files []string, unread int) {
+	files, err := cfpath.CollectWithErrors(fsys, paths, cfpath.IsCFMLFile)
+	if err != nil {
+		unread++
+
+		fmt.Fprintf(os.Stderr, "  skip %v\n", err)
+	}
+
+	for _, f := range files {
+		if _, err := vfs.ReadRegular(f); err != nil {
+			unread++
+
+			fmt.Fprintf(os.Stderr, "  skip %s: %v\n", f, err)
+		}
+	}
+
+	return files, unread
+}
+
+// failUnread ends a command, once it has answered, when unread of its files
+// could not be read.
+func failUnread(done string, unread, files int) {
+	if unread > 0 {
+		fatalf("not everything was %s: %d of %d files could not be read\n", done, unread, files)
 	}
 }
 
