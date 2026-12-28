@@ -36,7 +36,7 @@ restate the root
 `README.md`, the tree-sitter-cfml and editor extension READMEs and
 [IntelliLucee](https://github.com/quetwo/intellilucee) (a third-party plugin). Update them together.
 
-## The performance table
+## The performance tables
 
 To measure again, take a clif release binary and `CFLint-1.5.0-all.jar` from
 Maven Central, and check out each project at the commit the table links to.
@@ -50,3 +50,13 @@ java -jar CFLint-1.5.0-all.jar -folder <project> -text -stdout
 
 Unset `JAVA_TOOL_OPTIONS` and `_JAVA_OPTIONS` first. When clif or the numbers
 change, update the version, commits, date and machine with them.
+
+For formatting, copy out the `.cfc` files that start with `component` or
+`interface` and contain no CF tags, and time each tool on a fresh copy of them:
+
+```sh
+clif format -w <file>...
+box cfformat run <folder>/ --overwrite
+```
+
+Time `box version` as well, for CommandBox's start-up share.

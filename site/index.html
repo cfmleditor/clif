@@ -178,7 +178,8 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
 
 <section id="performance">
   <div class="wrap">
-    <h2>Performance: linting compared with CFLint</h2>
+    <h2>Performance</h2>
+    <h3>Linting, compared with CFLint</h3>
     <p>Time to lint two public CFML projects from the command line. Lower is better.</p>
     <div class="scroll">
       <table class="bench">
@@ -204,6 +205,32 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
       <code>vendor</code>-style folders, which clif skips by default, were removed so both tools
       saw the same source. The two do not report identical findings. Your code and hardware will
       give different numbers.</p>
+
+    <h3>Formatting, compared with cfformat</h3>
+    <p>Time to format script-syntax components from the same two projects, in place.</p>
+    <div class="scroll">
+      <table class="bench">
+        <thead>
+          <tr><th scope="col">Components from</th><th scope="col">Tool</th><th scope="col">Time</th>
+            <th scope="col">Peak memory</th><th scope="col">Files formatted</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="rowgroup" rowspan="2">FW/1<br><small>208 files, about 12,200 lines</small></th>
+            <td><strong>clif 0.9.10</strong></td><td><strong>0.42 s</strong></td><td>30 MB</td><td>208 of 208</td></tr>
+          <tr><td>cfformat 0.22.3</td><td>8.7 s</td><td>1.2 GB</td><td>208 of 208</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th scope="rowgroup" rowspan="2">MasaCMS<br><small>196 files, about 45,700 lines</small></th>
+            <td><strong>clif 0.9.10</strong></td><td><strong>1.0 s</strong></td><td>41 MB</td><td>196 of 196</td></tr>
+          <tr><td>cfformat 0.22.3</td><td>14.2 s</td><td>2.4 GB</td><td>195 of 196</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="method">Same machine and method as above. cfformat ran as
+      <code>box cfformat run … --overwrite</code> on CommandBox 6.3.5; about 5 s of each of its
+      times is CommandBox starting up, which you pay once per command. Only script-syntax
+      components are compared, because cfformat is a CFScript formatter, while clif also formats
+      tag code. Default settings for both, so the two produce different styles.</p>
   </div>
 </section>
 
