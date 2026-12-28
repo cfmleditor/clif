@@ -3,10 +3,12 @@ package index
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"go.lsp.dev/uri"
@@ -146,6 +148,31 @@ func (idx *Index) Lookup(name string) []*parser.FunctionDef {
 	return snapshot(idx.funcs[strings.ToLower(name)])
 }
 
+// LookupProject is Lookup without the bundled framework and Java functions
+// (frameworkapi). A bundled file is indexed once something resolves into it, so
+// an answer to a bare name that counted them changed with what had been opened:
+// a function only the project's log box declares stopped being the only one of
+// its name once a second bundled class was read. They are reached through what
+// the receiver holds, never by name alone.
+func (idx *Index) LookupProject(name string) []*parser.FunctionDef {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	return projectFuncs(idx.funcs[strings.ToLower(name)], true)
+}
+
+// projectFuncs is defs without the bundled ones: defs itself where there are
+// none, unless a copy is asked for.
+func projectFuncs(defs []*parser.FunctionDef, copied bool) []*parser.FunctionDef {
+	bundled := func(d *parser.FunctionDef) bool { return frameworkapi.IsStubURI(string(d.URI)) }
+
+	if copied || slices.ContainsFunc(defs, bundled) {
+		return slices.DeleteFunc(slices.Clone(defs), bundled)
+	}
+
+	return defs
+}
+
 // LookupPreferred answers the question hover, signature help and argument
 // completion actually ask of a bare function name: the definition to show,
 // preferring the one declared in the requesting file, plus how many candidates
@@ -158,12 +185,13 @@ func (idx *Index) Lookup(name string) []*parser.FunctionDef {
 // workspace: 40KB per call, on paths that run while the user is typing.
 //
 // inFile distinguishes a real preference from a fallback, which hover needs:
-// it shows a global match only when it is unambiguous.
+// it shows a global match only when it is unambiguous. The bundled functions
+// are left out, as LookupProject leaves them out.
 func (idx *Index) LookupPreferred(name string, preferURI uri.URI) (def *parser.FunctionDef, inFile bool, total int) {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
-	defs := idx.funcs[strings.ToLower(name)]
+	defs := projectFuncs(idx.funcs[strings.ToLower(name)], false)
 	if len(defs) == 0 {
 		return nil, false, 0
 	}
