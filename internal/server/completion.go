@@ -503,7 +503,7 @@ func afterClosingDot(content string, line, char int) bool {
 
 	before := strings.TrimRight(content[:at-1], " \t\r\n")
 
-	return strings.HasSuffix(before, ")") || strings.HasSuffix(before, "]")
+	return endsValue(before)
 }
 
 // dotCompletionMethods returns completion items for methods on a component
@@ -568,6 +568,14 @@ func (s *Server) dotCompletionMethods(content string, docURI uri.URI, line, char
 		return items
 	}
 
+	// Nothing says what it holds, but the document names keys of it. It may
+	// be any other value, whose members are offered too.
+	if values {
+		if keys := s.structKeyItems(docURI, content, line, char); len(keys) > 0 {
+			return appendNewItems(keys, s.memberFuncItems())
+		}
+	}
+
 	// `application.svc.`, which nothing types, is not a variable svc.
 	if !receiverIsVariable(content, line, char, varName) {
 		return nil
@@ -602,7 +610,12 @@ func (s *Server) receiverItems(content string, docURI uri.URI, line, char int, w
 
 	receiver := s.callsOf(docURI, content).receiverBefore(dot)
 	if want.values && receiver.Value != "" {
-		return s.valueMemberItems(receiver.Value)
+		members := s.valueMemberItems(receiver.Value)
+		if docs.IsStruct(receiver.Value) {
+			members = appendNewItems(s.structKeyItems(docURI, content, line, char), members)
+		}
+
+		return members
 	}
 
 	var items []protocol.CompletionItem

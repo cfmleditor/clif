@@ -26,28 +26,30 @@ func ParseFunctionDefs(fileURI uri.URI, content string) []FunctionDef {
 
 // ParseVars extracts variable declarations from content: AllVars of a
 // shallow parse that keeps them (ParseOptions.KeepVars). Each is found once
-// by name and line, with its function, and a var or local outside any
+// by name, scope and line, with its function, and a var or local outside any
 // function is read as variables.
 func ParseVars(content string) []VarDef {
 	return ParseWithOptions("", content, &ParseOptions{Shallow: true, KeepVars: true}).allVars
 }
 
 // varDefs is AllVars' answer from each region's declarations, found, and
-// the file's function scopes: each declaration once by name and line, with
+// the file's function scopes: each declaration once by name, scope and line, with
 // its function, and a var or local outside any function read as variables.
 func varDefs(found [][]VarDef, scopes []FuncScope) []VarDef {
 	var defs []VarDef
 
+	// Of two scopes, both: `function setDao( dao ) { variables.dao = dao; }`.
 	type key struct {
-		name string
-		line uint32
+		name  string
+		line  uint32
+		scope Scope
 	}
 
 	seen := make(map[key]bool)
 
 	for _, regionVars := range found {
 		for _, v := range regionVars {
-			k := key{strings.ToLower(v.Name), v.Line}
+			k := key{strings.ToLower(v.Name), v.Line, v.Scope}
 			if seen[k] {
 				continue
 			}

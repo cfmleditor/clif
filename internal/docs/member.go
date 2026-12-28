@@ -192,6 +192,9 @@ func valueType(component string) string {
 	return typ
 }
 
+// IsStruct reports whether the native component is a struct.
+func IsStruct(component string) bool { return valueType(component) == "struct" }
+
 // ValueMembers are the member functions of the CFML value component is: an
 // array's for `$builtin.native.array`. None when it is no such value.
 func ValueMembers(component string) []MemberFunction {

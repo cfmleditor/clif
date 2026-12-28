@@ -1,7 +1,9 @@
 package server
 
 import (
+	"cmp"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,6 +95,16 @@ func (s *Server) resolveVariableDef(content string, line, char int, word string,
 	start := time.Now()
 	locs := s.crossFileVarDef(scope, word, docURI)
 
+	// Set by another function of this file: a component's `variables.dao`, or
+	// a `session.user` that none of the files that usually set one does.
+	if len(locs) == 0 {
+		if best := varDeclElsewhere(vars, word, scope, content); best != nil {
+			if loc := varLocation(docURI, content, *best, word); loc != nil {
+				locs = []protocol.Location{*loc}
+			}
+		}
+	}
+
 	if d := time.Since(start); d > 50*time.Millisecond {
 		s.log.Warn("slow cross-file variable lookup",
 			cflog.String("word", word),
@@ -125,13 +137,83 @@ func matchVarInFile(vars []parser.VarDef, word string, line int, scoped bool, sc
 	}
 
 	best := bestVarDeclPerScope(vars, word, unscopedSearchOrder, line)
-	for i := range unscopedSearchOrder {
+	for i, sc := range unscopedSearchOrder {
+		if best[i] == nil && sc == parser.ScopeVariables {
+			best[i] = varDeclElsewhere(vars, word, sc, content)
+		}
+
 		if best[i] != nil {
 			return varLocation(docURI, content, *best[i], word)
 		}
 	}
 
 	return nil
+}
+
+// varDeclElsewhere is the first declaration of a variable in a scope that
+// every function of the file shares, whichever function it is in: a component's
+// init() sets variables.dao, and the others read it. nil for local and
+// arguments, which are each function's own.
+func varDeclElsewhere(vars []parser.VarDef, name string, scope parser.Scope, content string) *parser.VarDef {
+	if scope == parser.ScopeLocal || scope == parser.ScopeArguments {
+		return nil
+	}
+
+	var (
+		found []*parser.VarDef
+		own   = map[int]bool{} // the functions with a local or argument of the name
+	)
+
+	for i := range vars {
+		v := &vars[i]
+
+		switch {
+		case !strings.EqualFold(v.Name, name):
+		case v.Scope == scope:
+			found = append(found, v)
+		case v.Scope == parser.ScopeLocal || v.Scope == parser.ScopeArguments:
+			own[v.FuncStart] = true
+		}
+	}
+
+	slices.SortStableFunc(found, func(a, b *parser.VarDef) int { return cmp.Compare(a.Line, b.Line) })
+
+	var lines parser.LineTable
+
+	for _, v := range found {
+		// `i = i + 1` after `var i` sets the function's own, though it is
+		// recorded as a variables one: that takes the scope written out.
+		if scope == parser.ScopeVariables && v.FuncStart >= 0 && own[v.FuncStart] {
+			if lines == nil {
+				lines = parser.NewLineTable(content)
+			}
+
+			text, _ := lines.Line(content, int(v.Line))
+			if at, _ := scopedNameAt(text, v); at < 0 {
+				continue
+			}
+		}
+
+		return v
+	}
+
+	return nil
+}
+
+// scopedNameAt is where v's name starts in text, the line that declares it,
+// written with its scope: `variables.dao`. -1 where it is not.
+func scopedNameAt(text string, v *parser.VarDef) (start, end int) {
+	written := parser.ScopeName(v.Scope) + "." + v.Name
+
+	for at := 0; at+len(written) <= len(text); at++ {
+		end = at + len(written)
+		if strings.EqualFold(text[at:end], written) && (end == len(text) || !lex.IsIdent(text[end])) &&
+			(at == 0 || !lex.IsIdent(text[at-1]) && text[at-1] != '.') {
+			return end - len(v.Name), end
+		}
+	}
+
+	return -1, -1
 }
 
 // bestVarDeclPerScope returns the declaration in force at line for each scope in
@@ -365,7 +447,17 @@ func varLocation(docURI uri.URI, content string, v parser.VarDef, name string) *
 		}}
 	}
 
-	rng, _ := rangeInLine(parser.LineTextAt(content, int(v.Line)), v.Line, name)
+	text := parser.LineTextAt(content, int(v.Line))
+
+	// Not the argument of `function setDao( dao ) { variables.dao = dao; }`.
+	if start, end := scopedNameAt(text, &v); start >= 0 {
+		return &protocol.Location{URI: docURI, Range: protocol.Range{
+			Start: protocol.Position{Line: v.Line, Character: utf16Len(text[:start])},
+			End:   protocol.Position{Line: v.Line, Character: utf16Len(text[:end])},
+		}}
+	}
+
+	rng, _ := rangeInLine(text, v.Line, name)
 
 	return &protocol.Location{URI: docURI, Range: rng}
 }
