@@ -15,14 +15,45 @@ import (
 // asks it for the same include once per lookup through it, which made it a
 // quarter of the CPU of an unresolved scan: IncludePath memoises it beside
 // resolveCache, and InvalidatePaths drops both.
+//
+// A path in the wrong case names the file on Windows and macOS, and so in a
+// project written there, whatever clif runs on: with no exact match, the case
+// is let go, as a component's dot-path always is.
 func (r *Resolver) TemplatePath(raw, baseDir string) string {
-	for _, c := range r.templateCandidates(raw, baseDir) {
-		if info, err := r.fs().Stat(c); err == nil && !info.IsDir() {
+	candidates := r.templateCandidates(raw, baseDir)
+	for _, c := range candidates {
+		if r.isFile(c) {
 			return c
 		}
 	}
 
+	for _, c := range candidates {
+		if p := r.foldedPath(c); p != "" && r.isFile(p) {
+			return p
+		}
+	}
+
 	return ""
+}
+
+func (r *Resolver) isFile(path string) bool {
+	info, err := r.fs().Stat(path)
+
+	return err == nil && !info.IsDir()
+}
+
+// foldedPath is the path as the disk spells it, whatever case it is in, or "".
+// Only what is below the deepest folder that exists is looked for.
+func (r *Resolver) foldedPath(path string) string {
+	for dir, rest := filepath.Dir(path), filepath.Base(path); ; dir, rest = filepath.Dir(dir), filepath.Base(dir)+"/"+rest {
+		if info, err := r.fs().Stat(dir); err == nil && info.IsDir() {
+			return cfpath.FindFold(dir, rest, r.dirs())
+		}
+
+		if dir == filepath.Dir(dir) {
+			return ""
+		}
+	}
 }
 
 // templateCandidates is where the template or folder raw names from a page in

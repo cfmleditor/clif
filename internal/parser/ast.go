@@ -966,9 +966,57 @@ func ResolveFromCallMatch(expr string, resolvers []Resolver) (string, bool, int)
 // the javaStubsPath rule matched the createObject inside setPriority's
 // argument, and the variable assigned the chain was typed as the priority
 // rather than the builder setPriority returns.
+//
+// expr is the call as written. A rule is written without padding, so a call it
+// does not match is tried again as plainCall writes it.
 func ResolveCallHop(expr string, resolvers []Resolver) string {
 	expr = strings.TrimSpace(expr)
+	if comp := resolveCallHop(expr, resolvers); comp != "" {
+		return comp
+	}
 
+	if plain := plainCall(expr); plain != expr {
+		return resolveCallHop(plain, resolvers)
+	}
+
+	return ""
+}
+
+// plainCall is a call without its comments, or the space just inside its
+// parentheses: `getBean("x")` of `getBean( /* the one */ "x" )`.
+func plainCall(expr string) string {
+	open := strings.IndexByte(expr, '(')
+	if open < 0 || open+1 == len(expr) || expr[len(expr)-1] != ')' {
+		return expr
+	}
+
+	if inner := expr[open+1 : len(expr)-1]; strings.TrimSpace(inner) == inner && !strings.ContainsAny(inner, "/<") {
+		return expr
+	}
+
+	var b strings.Builder
+
+	last, prev := 0, TokEOF
+	sc := NewScanner(expr)
+
+	for tok := sc.NextSkipComments(); tok.Kind != TokEOF; tok = sc.NextSkipComments() {
+		if tok.Kind == TokNewline {
+			continue
+		}
+
+		if tok.Offset > last && prev != TokLParen && tok.Kind != TokRParen {
+			b.WriteByte(' ')
+		}
+
+		b.WriteString(expr[tok.Offset:sc.Pos()])
+
+		last, prev = sc.Pos(), tok.Kind
+	}
+
+	return b.String()
+}
+
+func resolveCallHop(expr string, resolvers []Resolver) string {
 	for i := range resolvers {
 		r := &resolvers[i]
 		if r.Prefix == "" || findPrefixPos(expr, r.Prefix, true) != 0 {

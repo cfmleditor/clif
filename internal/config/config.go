@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/abspath"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/route"
 )
@@ -387,10 +388,30 @@ func (r *Resolver) Parser() parser.Resolver {
 		}
 	}
 
+	if prefix == "" && matcher == nil {
+		prefix = matchStart(r.Match)
+	}
+
 	return parser.Resolver{
 		Match: r.Match, Resolve: r.Resolve, Prefix: prefix, Matcher: matcher,
 		NoFollow: r.NoFollow, Anchored: r.Anchored, DynamicIfMissing: r.DynamicIfMissing, NameOnly: r.NameOnly,
 	}
+}
+
+// matchStart is the name a match begins with, `getBean` of `getBean("$1")` and
+// `get` of `get$1()`: the prefix of a rule that gives none, which would
+// otherwise match nothing. "" for a pattern, or a match that opens with neither.
+func matchStart(match string) string {
+	if parser.IsRegexMatch(match) {
+		return ""
+	}
+
+	end := 0
+	for end < len(match) && (lex.IsWord(match[end]) || match[end] == '.') {
+		end++
+	}
+
+	return match[:end]
 }
 
 // PropResolver maps a property attribute to a component path.

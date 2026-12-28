@@ -31,7 +31,7 @@ func TestProblems(t *testing.T) {
 		{`{"componentResolvers": [{"match": "getX()"}]}`, `"componentResolvers[0]" has no "resolve"`},
 		{`{"componentResolvers": [{"match": "get$1()", "resolve": "a.${2:lower}"}]}`, `but its "match" has no $2`},
 		{`{"componentResolvers": [{"match": "(\\w+", "resolve": "a"}]}`, `is no regular expression`},
-		{`{"componentResolvers": [{"call": {"function": "getBean"}, "resolve": "$1"}, {"match": "get$1($2)", "resolve": "${2}.${1:lower}"}, {"match": "x(\\w+)", "resolve": "a.$1"}]}`, ""},
+		{`{"componentResolvers": [{"call": {"function": "getBean"}, "resolve": "$1"}, {"match": "get$1($2)", "resolve": "${2}.${1:lower}"}, {"match": "x(\\w+)", "resolve": "a.$1", "prefix": "x"}]}`, ""},
 		{`{"propertyResolvers": [{"match": "$1DAO", "resolve": "dao.$1"}]}`, `"propertyResolvers[0]" has no "attribute"`},
 		{`{"formatting": {"lineWidth": 0}}`, `"formatting.lineWidth" is 0, and is ignored: the least it takes is 1`},
 		{`{"formatting": {"paramBreakThreshold": 0, "attrBreakThreshold": 1}}`, ""},

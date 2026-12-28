@@ -1247,7 +1247,7 @@ Component resolvers teach the LSP how to resolve custom factory patterns to spec
 |---|---|---|
 | `match` | Yes | Pattern to match against the RHS of an assignment. Use `$1` as a capture placeholder. Without `$1`, acts as an exact variable name match. |
 | `resolve` | Yes | Component dot-path or file path template. `$1` is replaced with the captured value. File paths (with `/` or `.cfc`) are normalised to dot-paths. |
-| `prefix` | Yes | Fast-check string. Lines without this prefix are skipped entirely — avoids expensive matching on every line. Pipe-delimit multiple alternatives (e.g. `"createModel\|buildModel"`) to share one `match`/`resolve` pair across call-site shapes that don't start with a common substring. |
+| `prefix` | No | Fast-check string, by default the name the `match` starts with (`getService` above). A deprecated regular expression has no default and needs one. Lines without this prefix are skipped entirely — avoids expensive matching on every line. Pipe-delimit multiple alternatives (e.g. `"createModel\|buildModel"`) to share one `match`/`resolve` pair across call-site shapes that don't start with a common substring. |
 | `anchored` | No (default `false`) | Require `prefix` at the *start* of the expression rather than anywhere inside it. See below. |
 | `noFollow` | No (default `false`) | Accept a call through this resolver without checking that the method exists on the resolved component. Use it for dynamic factories, or Java objects whose stubs are incomplete. |
 
