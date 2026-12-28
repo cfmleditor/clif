@@ -3,12 +3,28 @@ package server
 import (
 	"runtime/debug"
 	"testing"
+	"time"
 )
 
 // An indexing scan collects more often while it runs and puts GOGC back when
 // the last scan running ends; a lower setting, or the collector off, is left
 // as the user set it.
 func TestIndexingLowersGOGCOnlyWhileAScanRuns(t *testing.T) {
+	// A scan an earlier test started may still be ending.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		indexingGCState.Lock()
+		running := indexingGCState.running
+		indexingGCState.Unlock()
+
+		if running == 0 {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("%d scans still running", running)
+		}
+	}
+
 	orig := debug.SetGCPercent(100)
 	defer debug.SetGCPercent(orig)
 

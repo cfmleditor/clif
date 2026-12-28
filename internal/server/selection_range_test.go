@@ -2,14 +2,15 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf16"
 
 	"github.com/cfmleditor/clif/internal/parser"
+	"github.com/cfmleditor/clif/internal/testutil"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 )
@@ -177,25 +178,32 @@ func TestSelectionRangeOnALongLineIsLinear(t *testing.T) {
 	s := newTestServer()
 	s.WorkspaceFolders = []string{dir}
 
-	const n = 16000
+	const n = 1000
 
-	src := "component {\nfunction f(a) {}\nfunction run() {\nx = " + strings.Repeat("f(", n) + "1" + strings.Repeat(")", n) + ";\n}\n}\n"
-	u := uri.File(filepath.Join(dir, "Deep.cfc"))
-	openDoc(t, s, u, src)
+	perCall := func(n int) float64 {
+		src := "component {\nfunction f(a) {}\nfunction run() {\nx = " + strings.Repeat("f(", n) + "1" + strings.Repeat(")", n) + ";\n}\n}\n"
+		u := uri.File(filepath.Join(dir, fmt.Sprintf("Deep%d.cfc", n)))
+		openDoc(t, s, u, src)
 
-	start := time.Now()
-	got := selectionRanges(t, s, u, protocol.Position{Line: 3, Character: uint32(4 + 2*n)})
+		var got []protocol.SelectionRange
 
-	if took := time.Since(start); took > 500*time.Millisecond {
-		t.Errorf("a %d-deep chain took %v, want well under a second", n, took)
+		cost := testutil.NsPerRun(func() {
+			got = selectionRanges(t, s, u, protocol.Position{Line: 3, Character: uint32(4 + 2*n)})
+		}) / float64(n)
+
+		depth := 0
+		for r := got[0].Parent; r != nil; r = r.Parent {
+			depth++
+		}
+
+		if depth < n {
+			t.Errorf("chain is %d ranges deep, want at least one per call (%d)", depth, n)
+		}
+
+		return cost
 	}
 
-	depth := 0
-	for r := got[0].Parent; r != nil; r = r.Parent {
-		depth++
-	}
-
-	if depth < n {
-		t.Errorf("chain is %d ranges deep, want at least one per call (%d)", depth, n)
-	}
+	testutil.AssertCostRatio(t, "per nested call, 24000 against 1000", 6, func() (small, large float64) {
+		return perCall(n), perCall(24 * n)
+	})
 }

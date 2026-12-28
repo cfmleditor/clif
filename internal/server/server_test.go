@@ -159,8 +159,15 @@ func TestHandleDidChange(t *testing.T) {
 
 func TestHandleDidClose(t *testing.T) {
 	srv := newTestServer()
-	cfcURI := uri.URI("file:///test.cfc")
 	cfcContent := "component {\nfunction hello() {}\n}"
+
+	// On disk: closing a document that is not takes it out of the index.
+	path := filepath.Join(t.TempDir(), "test.cfc")
+	if err := os.WriteFile(path, []byte(cfcContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfcURI := cfpath.ToURI(path)
 	srv.setDocument(cfcURI, cfcContent)
 	srv.index.IndexFile(cfcURI, cfcContent)
 
