@@ -36,7 +36,7 @@ candidates (`a|b`); the method lookups treat it as a set, accepting a method any
 declares and reporting one none does against the joined display.
 
 **How matching works** (`internal/parser/ast.go: matchResolverWithCache`):
-- Each resolver has a `prefix` (fast-rejection substring) and a `match` pattern.
+- Each resolver has a `prefix` (fast-rejection substring) and a `match` pattern. Without a `prefix`, a plain `match` takes the name it starts with (`matchStart`).
 - `prefix` is searched for anywhere in the expression unless the resolver sets `"anchored":
   true`, which requires it at position 0 (see "Resolver false-positive" below).
 - Resolvers are tried in **array order** — so when two resolvers could both match the same

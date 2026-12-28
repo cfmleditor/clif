@@ -84,6 +84,10 @@ func knownIssuesProblems(block *KnownIssuesConfig) []string {
 	return out
 }
 
+func noPrefixProblem(at string) string {
+	return fmt.Sprintf("%q has no \"prefix\", so it does nothing: its \"match\" starts with no name to take one from", at)
+}
+
 func resolverProblems(cfg *JSON) []string {
 	var out []string
 
@@ -101,7 +105,11 @@ func resolverProblems(cfg *JSON) []string {
 		case !call && parser.IsRegexMatch(r.Match):
 			if err := parser.CheckRegexMatch(r.Match); err != nil {
 				out = append(out, fmt.Sprintf("%q does nothing: its \"match\" is no regular expression: %v", at, err))
+			} else if r.Prefix == "" {
+				out = append(out, noPrefixProblem(at))
 			}
+		case r.Parser().Prefix == "":
+			out = append(out, noPrefixProblem(at))
 		default:
 			captured := parser.PlaceholdersIn(r.Match)
 			if call {

@@ -36,6 +36,16 @@
   `cfhttp` and the rest are read the same way.
 - **A suppression inside a component's or function's comment leaves that comment its hint**, and
   "Suppress AVOID_EMPTY_FILES" is no longer offered: the comment it adds makes the file not empty.
+- **A `componentResolvers` entry with no `prefix` works.** It did nothing and nothing said so; the
+  prefix is now the name the `match` starts with, and an entry whose match starts with none is reported
+  with the config's other problems.
+- **A call in a chain is typed however it is spaced.** With a rule or framework preset for
+  `getRequestService()`, `getController().getRequestService( ).getContext()` was dynamic, so
+  go-to-definition, find references and the code map lost what was called on it. A comment inside the
+  parentheses did the same.
+- **An include in the wrong letter case is followed on Linux.** `include "Header.cfm"` for `header.cfm`
+  works on Windows and macOS, but clif on Linux did not find it, so a scan there reported the
+  functions it declares as missing. The exact name still comes first, and component paths already did this.
 - **Changing `linting.engine` to a name clif does not know no longer leaves old findings on screen** in the editor.
 - **Uses the lint rules missed.** `ARG_VAR_MIXED` reads a tag function's `<cfif>`, `<cfreturn>` and `#...#`; `UNQUOTED_STRUCT_KEY` reads `<cfreturn { total = 1 }>`; `SCOPE_ALLCAPS_NAME` reports `return THIS`; and the variable naming rules check the variable of `for( item in list )` and those tags write (`<cfparam>`, `<cfsavecontent>`, `<cfdirectory>` and others). A project may see new findings.
 - **`GLOBAL_VAR` judges each function alone.** One `request.x` in a component's body hid every function's use of `request`. The body of a tag component is now read too. A project may see new findings.
