@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- **Completion offers nothing in comments and in a page's text.** Every `.` that ended a sentence of a comment, a string, a `hint` or a paragraph opened a list of hundreds of functions, as did a `.` in a page's CSS and JavaScript. `#…#` there, doc block tags and HTML comments, whose tags run, still have it.
 - **Completion offers the templates and folders an include can name:** in `<cfinclude template="">`, `<cfmodule template="">` and `include ""`, from the page's own folder, through a mapping or from the site's root.
 - **A template path that starts with `/` is looked for from the site's root.** `/header.cfm` in `admin/page.cfm` opened `admin/header.cfm` when there was one. A mapping of two parts, `/shared/ui`, is followed too, and go to definition, links and the unresolved report now read a path by the same rules.
 - **Completion offers the attributes of a tag written in script, and their values:** in `lock name="l" …`, `cfhttp( url="…", … )` or a component's header. The ones already given are left out.

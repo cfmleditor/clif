@@ -283,36 +283,6 @@ func (pr *ParseResult) scriptRegionAt(content string, line, char int) *Region {
 	return script
 }
 
-// InScriptCode reports whether the byte column char of line is in script and
-// inside no string of it. It is false when content is not the parse's Content.
-func (pr *ParseResult) InScriptCode(content string, line, char int) bool {
-	region := pr.scriptRegionAt(content, line, char)
-	if region == nil {
-		return false
-	}
-
-	cursor := pr.offsetAt(line, char)
-	start := region.Offset
-
-	if scope := pr.FuncScopeAt(line); scope.Start >= 0 {
-		from, _ := pr.lineStartsTable().Span(scope.Start, scope.End, len(content))
-		start = min(max(start, from), cursor)
-	}
-
-	scanner := NewScriptScanner(region.Text[start-region.Offset:])
-
-	for {
-		tok := scanner.NextSkipComments()
-		if tok.Kind == TokEOF || start+tok.Offset >= cursor {
-			return true
-		}
-
-		if tok.Kind == TokString && cursor < start+tok.Offset+len(tok.Value) {
-			return false
-		}
-	}
-}
-
 // scriptRegions is walkRegions' regions, which an edit inside a function
 // keeps, under its lock.
 func (pr *ParseResult) scriptRegions() []Region {
