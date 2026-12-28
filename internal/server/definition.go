@@ -61,7 +61,7 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 		return v, nil
 	}
 
-	if v, ok := s.frameworkSettingDefinitionStage(content, line, char); ok {
+	if v, ok := s.frameworkSettingDefinitionStage(cfpath.FromURI(string(params.TextDocument.URI)), content, line, char); ok {
 		outcome = "setting"
 
 		return v, nil

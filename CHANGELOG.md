@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- **Values shown in the code while debugging are those of the variables there.** For `save( name = x )`, `{ key: x }`, `getUser().name` or `catch( Custom.Type e )` the editor also showed the value of an unrelated variable called `name`, `key` or `type`. A `<cfset>` over several lines has its values, and a page's code no longer shows those of the functions above it.
+- **ColdBox and Wheels settings are found for an application below the workspace root**, each file by its own application's. Also read are `config/modules/*.cfc`, `settings.append( … )`, `box:setting:…` injections and the key in `getModuleSettings( "module", "key" )`; the defaults in Wheels' `set( functionName=… )` are no longer listed as settings.
+- **An element's id is not shown as a colour:** `url( #fade )`, or `#add` in a nested selector.
 - **The outline and symbol search.**
   - a blank route or setting name (`route( "" )`) made VS Code refuse the whole outline; it is now shown as `/`
   - a function inside another, or inside a `describe()` block, is listed under it, and functions on one line each have their own range

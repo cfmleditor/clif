@@ -75,6 +75,16 @@ func (s *Server) settingCompletionContext(content string, line, char int) settin
 	return settingCallCompletionContext(before, hasColdBox, hasWheels)
 }
 
+// coldBoxDSL is an injection as `coldbox:…` when it is written with WireBox's
+// other name for that, `box:…`, and how much longer that makes it.
+func coldBoxDSL(inject string) (dsl string, longer int) {
+	if lex.HasPrefixFold(inject, "box:") {
+		return "cold" + inject, len("cold")
+	}
+
+	return inject, 0
+}
+
 func coldBoxInjectCompletionContext(before string) settingCompCtx {
 	// Match `inject = "coldbox:..."` or `inject='coldbox:...'` (CFScript property or <cfproperty>).
 	quoteIdx, quoteChar := openStringQuoteOnLine(before)
@@ -87,7 +97,9 @@ func coldBoxInjectCompletionContext(before string) settingCompCtx {
 		return settingCompCtx{}
 	}
 
-	val := before[quoteIdx+1:]
+	val, alias := coldBoxDSL(before[quoteIdx+1:])
+	quoteIdx -= alias
+
 	if strings.ContainsRune(val, '#') || quoteChar == 0 {
 		return settingCompCtx{}
 	}
@@ -142,11 +154,22 @@ func coldBoxInjectCompletionContext(before string) settingCompCtx {
 		return settingCompCtx{
 			mode:      settingCompColdBoxInjectDSL,
 			prefix:    val,
-			editStart: quoteIdx + 1,
+			editStart: quoteIdx + 1 + alias,
 		}
 	}
 
 	return settingCompCtx{}
+}
+
+// moduleOfSettingArg is the module of `getModuleSettings( "cbauth", "key" )`
+// when the argument asked about is the key; "" for any other.
+func moduleOfSettingArg(fnName, args string, argIdx int, namedArg string) string {
+	if !strings.EqualFold(fnName, "getModuleSettings") ||
+		namedArg == "" && argIdx != 1 || namedArg != "" && !strings.EqualFold(namedArg, "setting") {
+		return ""
+	}
+
+	return extractFirstStringArg(args, "module", "name")
 }
 
 func settingCallCompletionContext(before string, hasColdBox, hasWheels bool) settingCompCtx {
@@ -197,6 +220,15 @@ func settingCallCompletionContext(before string, hasColdBox, hasWheels bool) set
 			return settingCompCtx{}
 		}
 
+		if module := moduleOfSettingArg(fnName, before[openParen+1:quoteIdx], argIdx, namedArg); module != "" {
+			return settingCompCtx{
+				mode:      settingCompColdBoxModuleKey,
+				module:    module,
+				prefix:    prefix,
+				editStart: quoteIdx + 1,
+			}
+		}
+
 		if namedArg != "" {
 			if !strings.EqualFold(namedArg, "module") && !strings.EqualFold(namedArg, "name") {
 				return settingCompCtx{}
@@ -234,8 +266,8 @@ func settingCallCompletionContext(before string, hasColdBox, hasWheels bool) set
 	return settingCompCtx{}
 }
 
-func (s *Server) settingCompletionItems(pos protocol.Position, content string, ctx settingCompCtx) []protocol.CompletionItem {
-	idx := s.frameworkSettings()
+func (s *Server) settingCompletionItems(file string, pos protocol.Position, content string, ctx settingCompCtx) []protocol.CompletionItem {
+	idx := s.frameworkSettings(file)
 	if idx == nil {
 		return nil
 	}
@@ -378,7 +410,7 @@ func (s *Server) moduleCompletionItems(idx *frameworkSettingsIndex, lowPrefix st
 
 // moduleSettingDotCompletion handles dot completion after
 // `getModuleSettings("cbauth").` or `<injectedModuleSettingsProp>.`.
-func (s *Server) moduleSettingDotCompletion(content string, line, char int) []protocol.CompletionItem {
+func (s *Server) moduleSettingDotCompletion(file, content string, line, char int) []protocol.CompletionItem {
 	if !s.hasFramework("coldbox") {
 		return nil
 	}
@@ -407,7 +439,7 @@ func (s *Server) moduleSettingDotCompletion(content string, line, char int) []pr
 		return nil
 	}
 
-	idx := s.frameworkSettings()
+	idx := s.frameworkSettings(file)
 	if idx == nil {
 		return nil
 	}
@@ -535,7 +567,7 @@ func trailingIdentOfReceiver(receiver string) string {
 
 func findInjectedModuleSettingsVar(content, varName string) string {
 	// Fast gate: skip scanning if the document never mentions moduleSettings.
-	if parser.IndexFold(content, "coldbox:modulesettings:") < 0 {
+	if parser.IndexFold(content, "box:modulesettings:") < 0 {
 		return ""
 	}
 
@@ -568,6 +600,8 @@ func findInjectedModuleSettingsVar(content, varName string) string {
 		}
 
 		const pfx = "coldbox:modulesettings:"
+
+		inject, _ = coldBoxDSL(inject)
 
 		low := strings.ToLower(inject)
 		if strings.HasPrefix(low, pfx) {
@@ -675,8 +709,9 @@ func coldBoxInjectTargetAt(lineText string, strStart int, val string, char int) 
 		return settingTarget{}
 	}
 
+	val, alias := coldBoxDSL(val)
 	low := strings.ToLower(val)
-	relChar := char - (strStart + 1)
+	relChar := char - (strStart + 1) + alias
 
 	const settingPrefix = "coldbox:setting:"
 	if strings.HasPrefix(low, settingPrefix) {
@@ -758,6 +793,10 @@ func settingCallTargetAt(lineText string, strStart, _ int, val string, hasColdBo
 			return settingTarget{}
 		}
 
+		if module := moduleOfSettingArg(fnName, lineText[openParen+1:strStart], argIdx, namedArg); module != "" {
+			return settingTarget{kind: settingTargetColdBoxModuleKey, module: module, key: val}
+		}
+
 		if (namedArg != "" && (strings.EqualFold(namedArg, "module") || strings.EqualFold(namedArg, "name"))) || (namedArg == "" && argIdx == 0) {
 			return settingTarget{kind: settingTargetColdBoxModule, module: val}
 		}
@@ -800,8 +839,8 @@ func moduleSettingMemberTargetAt(content, lineText string, char int) settingTarg
 	}
 }
 
-func (s *Server) resolveSettingTarget(t settingTarget) (decls []frameworkSettingDecl, mod *frameworkModuleDecl) {
-	idx := s.frameworkSettings()
+func (s *Server) resolveSettingTarget(file string, t settingTarget) (decls []frameworkSettingDecl, mod *frameworkModuleDecl) {
+	idx := s.frameworkSettings(file)
 	if idx == nil {
 		return nil, nil
 	}
@@ -825,13 +864,13 @@ func (s *Server) resolveSettingTarget(t settingTarget) (decls []frameworkSetting
 	return nil, nil
 }
 
-func (s *Server) frameworkSettingDefinitionStage(content string, line, char int) (any, bool) {
+func (s *Server) frameworkSettingDefinitionStage(file, content string, line, char int) (any, bool) {
 	target := s.frameworkSettingTargetAt(content, line, char)
 	if target.kind == settingTargetNone {
 		return nil, false
 	}
 
-	decls, mod := s.resolveSettingTarget(target)
+	decls, mod := s.resolveSettingTarget(file, target)
 	if mod != nil && mod.File != "" {
 		return s.settingDeclLocation(mod.File, mod.Line, mod.Col, mod.EndCol), true
 	}
@@ -878,19 +917,19 @@ func (s *Server) settingDeclLocation(file string, line, col, endCol int) protoco
 	}
 }
 
-func (s *Server) frameworkSettingHover(content string, line, char int) *protocol.Hover {
+func (s *Server) frameworkSettingHover(file, content string, line, char int) *protocol.Hover {
 	target := s.frameworkSettingTargetAt(content, line, char)
 	if target.kind == settingTargetNone {
 		return nil
 	}
 
-	decls, mod := s.resolveSettingTarget(target)
+	decls, mod := s.resolveSettingTarget(file, target)
 
 	var md string
 
 	switch {
 	case mod != nil:
-		md = s.formatModuleMarkdown(mod, s.frameworkSettings())
+		md = s.formatModuleMarkdown(mod, s.frameworkSettings(file))
 	case len(decls) > 0:
 		md = s.formatSettingMarkdown(decls)
 	default:
@@ -939,6 +978,10 @@ func (s *Server) formatSettingMarkdown(decls []frameworkSettingDecl) string {
 			env := d.Env
 			if env == "" {
 				env = "override"
+				// The module's own value, which the application's replaces.
+				if strings.EqualFold(filepath.Base(d.File), "ModuleConfig.cfc") {
+					env = "module default"
+				}
 			}
 
 			val := d.Value

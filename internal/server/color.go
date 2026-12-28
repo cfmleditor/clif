@@ -410,6 +410,8 @@ func findStyleAttrSpan(s string, tagStart, tagEnd int) (start, end int, ok bool)
 func scanStyleSheet(content string, from, to int, outSpans [][2]int, matches []cssColorMatch) []cssColorMatch {
 	depth := 0
 	inValue := false
+	// declared is how many matches there were where this declaration began.
+	declared := len(matches)
 
 	for i := from; i < to; {
 		if next, skipped := skipCSSNoise(content, i, to); skipped {
@@ -420,12 +422,15 @@ func scanStyleSheet(content string, from, to int, outSpans [][2]int, matches []c
 
 		switch content[i] {
 		case '{':
+			// What came before was a selector, `a:hover #add {`.
+			matches = matches[:declared]
 			depth++
 			inValue = false
 			i++
 		case '}':
 			depth = max(depth-1, 0)
 			inValue = false
+			declared = len(matches)
 			i++
 		case ':':
 			if depth > 0 {
@@ -435,6 +440,7 @@ func scanStyleSheet(content string, from, to int, outSpans [][2]int, matches []c
 			i++
 		case ';':
 			inValue = false
+			declared = len(matches)
 			i++
 		default:
 			if depth > 0 && inValue {
@@ -501,6 +507,13 @@ func skipCSSNoise(content string, i, to int) (int, bool) {
 		}
 
 		return to, true
+	}
+
+	// `url( #fade )` names an element.
+	if lex.HasPrefixFold(content[i:to], "url(") {
+		if closeIdx := strings.IndexByte(content[i:to], ')'); closeIdx >= 0 {
+			return i + closeIdx + 1, true
+		}
 	}
 
 	if content[i] == '"' || content[i] == '\'' {
