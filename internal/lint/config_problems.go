@@ -34,6 +34,12 @@ func ConfigProblems(engine, minSeverity string, o ConfigOverrides) []string {
 		}
 	}
 
+	if native {
+		for _, p := range unknownParams(o.Parameters) {
+			problems = append(problems, "linting.parameters "+p)
+		}
+	}
+
 	for _, code := range slices.Sorted(maps.Keys(o.Rules)) {
 		if native && !DefaultRegistry.Has(code) {
 			problems = append(problems, fmt.Sprintf("linting.rules names %s, which is not a rule", code))
@@ -116,6 +122,12 @@ func rcListProblems(path string, rc *rcFile, native bool) []string {
 
 	if len(unknown) > 0 {
 		problems = append(problems, "includes names what is not a rule: "+strings.Join(unknown, ", "))
+	}
+
+	if native {
+		for _, p := range unknownParams(rc.Parameters) {
+			problems = append(problems, "parameters "+p)
+		}
 	}
 
 	return problems

@@ -1419,14 +1419,15 @@ func checkArgVarConflict(fc *FileContext) []report.Issue {
 func checkArgVarMixed(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
-	for _, a := range fc.functionScopes() {
+	page := analyzeCFMScope(fc)
+	inTags := fc.readsInFunctions(page.bareReads)
+
+	for i, a := range fc.functionScopes() {
 		reported := map[string]bool{}
 
 		// Merge bareReads and localOrVarReads in source order so the first
 		// offending reference wins per argument (matching ArgVarChecker).
-		all := make([]identUse, 0, len(a.bareReads)+len(a.localOrVarReads))
-		all = append(all, a.bareReads...)
-		all = append(all, a.localOrVarReads...)
+		all := slices.Concat(a.bareReads, a.localOrVarReads, inTags[i])
 		slices.SortStableFunc(all, func(x, y identUse) int { return cmp.Compare(x.offset, y.offset) })
 
 		for _, r := range all {
@@ -1443,6 +1444,22 @@ func checkArgVarMixed(fc *FileContext) []report.Issue {
 	}
 
 	return out
+}
+
+// readsInFunctions is which of reads, a page's own, are inside each function,
+// by its place in functionScopes: those in a tag function's tags and text,
+// which the function's scan leaves out.
+func (fc *FileContext) readsInFunctions(reads []identUse) map[int][]identUse {
+	bodies := fc.functionBodies()
+	in := map[int][]identUse{}
+
+	for _, u := range reads {
+		if at := bodies.around(u.offset); at >= 0 {
+			in[at] = append(in[at], u)
+		}
+	}
+
+	return in
 }
 
 func checkImplicitScope(fc *FileContext) []report.Issue {
@@ -1477,14 +1494,7 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 
 	// The expressions in a tag function's tags and text, which its own scan
 	// leaves out.
-	bodies := fc.functionBodies()
-	inTags := map[int][]identUse{}
-
-	for _, u := range page.implicitReads {
-		if at := bodies.around(u.offset); at >= 0 {
-			inTags[at] = append(inTags[at], u)
-		}
-	}
+	inTags := fc.readsInFunctions(page.implicitReads)
 
 	for i, a := range fc.functionScopes() {
 		reported := map[string]bool{}

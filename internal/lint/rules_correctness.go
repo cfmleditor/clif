@@ -725,7 +725,7 @@ func isBooleanComparisonOp(toks []parser.Token, opIdx int) bool {
 // checkComplexBooleanCheck flags boolean expressions with more than
 // `ComplexBooleanExpressionChecker.max` (default 5) boolean operators.
 func checkComplexBooleanCheck(fc *FileContext) []report.Issue {
-	maxOps := rcIntParam(fc, "ComplexBooleanExpressionChecker.max", 5)
+	maxOps := rcIntParam(fc, 5, "ComplexBooleanExpressionChecker.max")
 
 	var out []report.Issue
 

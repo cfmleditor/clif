@@ -1546,6 +1546,30 @@ against the file's full path. They add to any `excludeFiles` in a `.cflintrc`:
 }
 ```
 
+`parameters` sets what the rules allow, and a `.cflintrc`'s `parameters` the
+same, under CFLint's names. A number may be written with quotes or without. One
+no rule reads changes nothing, and `clif lint` says so.
+
+```json
+{
+  "linting": { "parameters": { "FunctionLengthChecker.length": 150, "VariableNameChecker.minLength": 2 } }
+}
+```
+
+| Parameter | Default | |
+|---|---|---|
+| `FunctionLengthChecker.length`, `ComponentLengthChecker.length` | 100, 500 | Lines |
+| `TooManyFunctionsChecker.maximum`, `TooManyArgumentsChecker.maximum`, `SimpleComplexityChecker.maximum` | 10 | |
+| `ComplexBooleanExpressionChecker.max` | 5 | `AND`s, `OR`s and `NOT`s in one expression |
+| `VariableNameChecker.`, `ArgumentNameChecker.`, `MethodNameChecker.`, `ComponentNameChecker.` `minLength`, `maxLength`, `maxWords` | 3; 20, 20, 25, 20; 4, 4, 5, 3 | |
+| the same four, `case` | `camelCase`; `PascalCase` for components | |
+| `VariableNameChecker.FlagVariableNamePrefix`, `FlagVariableNameSuffix`, `ArgumentNameChecker.FlagArgumentNamePrefix`, `FlagArgumentNameSuffix` | `s,st,str,o,obj,…` | What a name may not start or end with, in place of the default list |
+| `VariableNameChecker.ignorePrefixPostfixOn`, `ExclusionList` | | Names that rule, or every variable naming rule, leaves alone |
+| `VariableNameChecker.ignoreUpperCaseScopes`, `ignoreAllCapsInScopes` | the shared scopes; `this,variables` | Scopes that may be written in capitals; scopes whose variables may |
+| `LocalLiteralChecker.`, `GlobalLiteralChecker.` `maximum`, `maxWarnings`, `ignoreWords` | 3, 5, `asc,desc,numeric,…` | Uses allowed, how many past that are reported (`-1` for all), words not counted. `LiteralChecker.` sets both |
+| `CFTagCaseChecker.PreferCase` | `lower` | |
+| `QueryParamChecker.allowVariableExpression`, `allowLineExpression`, `inferSafeVariables`, `trustedFunctions` | | What needs no `<cfqueryparam>` |
+
 Any other `engine` value is an error: linting stays off and the server logs why, and
 `clif lint` and `clif check` fail naming it, rather than quietly running CFLint.
 
