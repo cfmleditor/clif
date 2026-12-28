@@ -226,6 +226,7 @@ type Server struct {
 	routeDiag        map[uri.URI]*structureState     // the open documents' route checks; see scheduleRouteDiagnostics
 	routeDiagStopped bool                            // the server is going: no more route checks are scheduled
 	routeDiagSeq     uint64                          // the last route check started, over all documents
+	writtenSums      map[uri.URI]uint64              // WrittenVars' sum at each open document's last completion rebuild
 	reparsePending   map[uri.URI]bool                // documents whose ParseResult lags their text; see flushReparse
 	docLocks         map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
 	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
@@ -290,6 +291,7 @@ func (s *Server) Close() {
 	clear(s.editedDocs)
 	clear(s.changeWindowStart)
 	clear(s.reparsePending)
+	clear(s.writtenSums)
 	s.linter = nil
 	s.routeScanKey = ""
 	s.routeScanRefs = nil
@@ -384,6 +386,7 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		docVersions:              make(map[uri.URI]int32),
 		structure:                make(map[uri.URI]*structureState),
 		reparsePending:           make(map[uri.URI]bool),
+		writtenSums:              make(map[uri.URI]uint64),
 		docLocks:                 make(map[uri.URI]*sync.Mutex),
 		parseResults:             make(map[uri.URI]*parser.ParseResult),
 		changeCount:              make(map[uri.URI]int),
@@ -692,25 +695,38 @@ func (s *Server) scheduleReparse(docURI uri.URI) {
 	s.armReparseLocked(docURI)
 }
 
-// scheduleOutlineReparse arms the same timer for a document whose edits inside
-// a function may have changed its functions. Nothing waits for that reparse:
-// the parse is in step with the text otherwise, and the next request answers
-// from it as it is. The caller holds the document's lock.
-func (s *Server) scheduleOutlineReparse(docURI uri.URI) {
+// scheduleCatchUp arms the same timer for a document edited inside a function.
+// The edit may have changed its functions (OutlineDue), and nothing waits for
+// that reparse: the parse is in step with the text otherwise, and the next
+// request answers from it as it is. It may also have written a scoped variable,
+// `variables.total = 1`, which the other functions are offered once the timer
+// has read the names again; without it they waited for the next save. The
+// caller holds the document's lock.
+func (s *Server) scheduleCatchUp(docURI uri.URI) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.armReparseLocked(docURI)
 }
 
-// reparseOutline marks docURI for a reparse when its functions may have changed
-// and its text is whole enough to say how. The caller holds the document's lock.
+// reparseOutline marks docURI for a reparse when its functions may have changed,
+// or what a variable of the whole component is set to, and its text is whole
+// enough to say how. The caller holds the document's lock.
 func (s *Server) reparseOutline(docURI uri.URI) {
 	s.mu.RLock()
 	pr := s.parseResults[docURI]
+	last, known := s.writtenSums[docURI]
 	s.mu.RUnlock()
 
-	if pr == nil || !pr.OutlineDue() || !pr.OutlineSettled() {
+	if pr == nil {
+		return
+	}
+
+	if pr.OutlineDue() {
+		if !pr.OutlineSettled() {
+			return
+		}
+	} else if _, _, sum := pr.WrittenVars(); !known || sum == last {
 		return
 	}
 

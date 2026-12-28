@@ -7,9 +7,9 @@ import (
 )
 
 // outlineBytes are the characters that can move where a function, a comment or
-// a string ends. A `(` left open takes in what follows it, so the `)` that
-// closes it counts as much.
-const outlineBytes = "{}()\"'<>/*-"
+// a string ends. A `(` or `[` left open takes in what follows it, so what closes
+// it counts as much.
+const outlineBytes = "{}()[]\"'<>/*-"
 
 // noteOutlineEdit records whether an edit on line, inside the function idx, could have
 // changed the file's functions: where they end, how many there are, or this
@@ -104,7 +104,7 @@ func inArguments(head string) bool {
 // file's functions. The parse still answers from before them.
 func (pr *ParseResult) OutlineDue() bool { return pr.outlineDue }
 
-// OutlineSettled reports whether the text's braces, or its cffunction tags and
+// OutlineSettled reports whether the text's brackets, or its cffunction tags and
 // CFML comments, pair up. Code being typed often has one still open, and a
 // parse of it then takes the functions that follow for part of this one. A
 // text that did not pair up before it was edited either (`<!-- note --->`) is
@@ -112,16 +112,16 @@ func (pr *ParseResult) OutlineDue() bool { return pr.outlineDue }
 func (pr *ParseResult) OutlineSettled() bool {
 	now := pairing(pr.Content)
 
-	return now == [2]int{} || pr.outlineBase != nil && now == *pr.outlineBase
+	return now == [3]int{} || pr.outlineBase != nil && now == *pr.outlineBase
 }
 
 // pairing is zero for a text whose functions' ends pair up with their starts,
 // and otherwise by how much they do not: for tags, the cffunctions and the
-// comments left open; for script, the braces left open and the most closed
-// before they were opened.
-func pairing(text string) [2]int {
+// comments left open; for script, the braces left open, the most closed before
+// they were opened, and the other brackets left open.
+func pairing(text string) [3]int {
 	if !IsScriptSource(text) {
-		return [2]int{
+		return [3]int{
 			countCFTag(text, "cffunction") - countCFTag(text, "/cffunction"),
 			strings.Count(text, "<!---") - strings.Count(text, "--->"),
 		}
@@ -129,10 +129,14 @@ func pairing(text string) [2]int {
 
 	sc := NewScriptScanner(text)
 
-	for depth, lowest := 0, 0; ; {
+	for depth, lowest, brackets := 0, 0, 0; ; {
 		switch sc.NextSkipComments().Kind {
 		case TokEOF:
-			return [2]int{depth, lowest}
+			return [3]int{depth, lowest, brackets}
+		case TokLParen, TokLBracket:
+			brackets++
+		case TokRParen, TokRBracket:
+			brackets--
 		case TokLBrace:
 			depth++
 		case TokRBrace:

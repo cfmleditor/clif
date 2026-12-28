@@ -784,9 +784,7 @@ func (s *Server) afterEdit(docURI uri.URI, pr *parser.ParseResult, kind parser.E
 		// Only function body changed — shift index lines
 		s.shiftIndex(docURI, changes)
 
-		if pr.OutlineDue() {
-			s.scheduleOutlineReparse(docURI)
-		}
+		s.scheduleCatchUp(docURI)
 	}
 }
 
@@ -874,6 +872,7 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 
 	s.mu.Lock()
 	delete(s.parseResults, docURI)
+	delete(s.writtenSums, docURI)
 	delete(s.semTokenResults, docURI)
 	delete(s.changeCount, docURI)
 	delete(s.changeWindowStart, docURI)
