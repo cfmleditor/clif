@@ -1198,12 +1198,25 @@ func (s *Server) restoreOpenDocument(docURI uri.URI) {
 	}
 }
 
-// reindexFromParseResult updates the index using an existing ParseResult.
+// reindexFromParseResult updates the index using an existing ParseResult, and
+// parses it again when the component now extends another: a parse types what an
+// inherited function returns by the base the index has for the file, which was
+// the one before the edit. The types stayed the old base's until the next edit.
 func (s *Server) reindexFromParseResult(docURI uri.URI, pr *parser.ParseResult) {
 	if !cfpath.IsCFMLFile(string(docURI)) {
 		return
 	}
 
+	was, _ := s.index.ExtendsForFile(docURI)
+	s.indexParseResult(docURI, pr)
+
+	if !strings.EqualFold(was, pr.Extends) {
+		pr.ApplyFullReplace(pr.Content)
+		s.indexParseResult(docURI, pr)
+	}
+}
+
+func (s *Server) indexParseResult(docURI uri.URI, pr *parser.ParseResult) {
 	// The entity by the index's own rule. A component outside the workspace,
 	// which the workspace walk does not index either, adds none (an open file from
 	// another project would otherwise name entities for every client), but

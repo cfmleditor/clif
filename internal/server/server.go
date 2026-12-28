@@ -5,7 +5,6 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -558,63 +557,50 @@ func (s *Server) initLinter() {
 	s.log.Info("lint engine ready")
 }
 
-// ensureFuncRefsIndexed lazily indexes resolver refs for the function enclosing the given line.
-// Called when LookupComponentRefInFile returns nil and the cursor is inside a function.
+// refAt is what variable was last set to at line of an open document: a write
+// in the function around the line, or one the whole file sees. The caller holds
+// the document's lock.
 //
-// Callers hold the document's lock (see lockDoc): pr.FuncRefs memoises in place.
-func (s *Server) ensureFuncRefsIndexed(docURI uri.URI, line int) {
+// The function's own writes are read from the document's parse. They used to be
+// filed in the index beside the file's, once a hover landed in the function,
+// and a lookup then took the nearest line above whatever function it was in: a
+// `var importer` hovered over in one function was what another function's
+// importer held, in the file and in the components that extend it.
+func (s *Server) refAt(docURI uri.URI, variable string, line uint32) *parser.ComponentRef {
 	s.mu.RLock()
 	pr := s.parseResults[docURI]
 	s.mu.RUnlock()
 
-	if pr == nil {
-		return
-	}
+	var (
+		best *parser.ComponentRef
+		own  bool
+	)
 
-	for _, sc := range pr.Scopes {
-		if line > sc.Start && line < sc.End {
-			refs, _ := pr.FuncRefs(sc.Start, sc.End)
-			before := s.index.Generation()
-			s.index.SetFuncRefs(docURI, funcScopeKey(sc), refs)
-
-			// These are read off the document itself, so the parse kept for its
-			// calls stands, unless something else was written meanwhile.
-			s.mu.Lock()
-			if s.index.Generation() == before+1 {
-				for _, kept := range []*calledParse{&s.lastCalled, &s.lastFinished[asOpen], &s.lastFinished[asClosed]} {
-					if kept.generation == before {
-						kept.generation++
-					}
+	if pr != nil {
+		if sc := pr.FuncScopeAt(int(line)); sc.Start >= 0 {
+			refs := pr.FuncComponentRefsAt(sc.Start, sc.End, line)
+			for i := range refs {
+				r := &refs[i]
+				if r.Line <= line && strings.EqualFold(r.Variable, variable) && r.Component != "" &&
+					!strings.HasPrefix(r.Component, parser.NativeTypePrefix) && (best == nil || r.Line >= best.Line) {
+					best = r
 				}
 			}
-			s.mu.Unlock()
 
-			return
+			own = pr.FuncDeclares(sc.Start, sc.End, variable)
 		}
 	}
-}
 
-// funcScopeKey identifies a function within its file for SetFuncRefs, using the
-// function's name because that survives editing.
-//
-// The line range does not. It was the original key, and it moves the moment a
-// line is inserted anywhere above the function — so the next indexing wrote to a
-// new key instead of replacing the old entry, the refs accumulated exactly as
-// they had before SetFuncRefs existed, and the *stale* one won
-// LookupComponentRefInFile's tie-break. Hover and definition then answered with
-// the component the variable held before the edit.
-//
-// An unnamed scope falls back to the range: worth nothing across edits, but no
-// worse than what every scope used to get, and better than letting every
-// anonymous function share one key and evict each other. Two functions sharing
-// a name in one file — not legal CFML — collide and replace one another, which
-// is still bounded.
-func funcScopeKey(sc parser.FuncScope) string {
-	if sc.Name == "" {
-		return strconv.Itoa(sc.Start) + ":" + strconv.Itoa(sc.End)
+	// The function's own variable is not the file's of the same name.
+	if own {
+		return best
 	}
 
-	return strings.ToLower(sc.Name)
+	if ref := s.index.LookupComponentRefInFile(variable, docURI, line); best == nil || ref != nil && ref.Line > best.Line {
+		return ref
+	}
+
+	return best
 }
 
 // lockDoc serialises every access to one document's *parser.ParseResult, and

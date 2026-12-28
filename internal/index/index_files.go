@@ -297,13 +297,6 @@ func (idx *Index) ShiftLines(fileURI uri.URI, afterLine int, delta int) {
 	refSlab := make([]parser.ComponentRef, nShiftedRefs)
 	ri := 0
 
-	scopeMap := idx.scopeRefs[key]
-
-	var fileRefReps []refReplacement
-	if len(scopeMap) > 0 {
-		fileRefReps = make([]refReplacement, 0, nShiftedRefs)
-	}
-
 	var buf foldScratch
 
 	for i, r := range fileRefs {
@@ -328,14 +321,6 @@ func (idx *Index) ShiftLines(fileURI uri.URI, afterLine int, delta int) {
 		if j := slices.Index(bucket, r); j >= 0 {
 			bucket[j] = shifted
 		}
-
-		if len(scopeMap) > 0 {
-			fileRefReps = append(fileRefReps, refReplacement{old: r, new: shifted})
-		}
-	}
-
-	for _, refs := range scopeMap {
-		remap(refs, fileRefReps)
 	}
 }
 
@@ -362,34 +347,4 @@ func (f *foldScratch) lowerASCII(s string) ([]byte, bool) {
 	}
 
 	return f[:len(s)], true
-}
-
-// replacement pairs an entry with the shifted copy that supersedes it.
-type replacement[T comparable] struct {
-	old, new T
-}
-
-type refReplacement = replacement[*parser.ComponentRef]
-
-// remap substitutes replaced entries into a stored slice in place. Safe because
-// accessors hand out a copy (see snapshot), so the only slices this is called
-// on are the index's own.
-//
-// It searches the slice for each replacement rather than scanning the
-// replacements for each entry, which is the same comparisons in the other
-// order and matters because the two are not the same size. For a name bucket,
-// reps holds the entries of one file carrying one name — one of them, unless
-// that file declares the name twice — while entries is every declaration of
-// that name in the workspace. A workspace where 5,000 files declare `init`
-// therefore ran 5,000 iterations of an outer loop to do one substitution;
-// inverted it is one pass of slices.Index. 120us a line-changing keystroke
-// under the write lock, against 6us.
-//
-// For the per-file slices the two sizes are the same and so is the cost.
-func remap[T comparable](entries []T, reps []replacement[T]) {
-	for _, r := range reps {
-		if i := slices.Index(entries, r.old); i >= 0 {
-			entries[i] = r.new
-		}
-	}
 }

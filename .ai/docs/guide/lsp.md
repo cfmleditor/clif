@@ -413,9 +413,9 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   site by its byte offset and follows it with `ResolveCallTarget`, the unresolved report's answer.
   `resolveUserFunc`, which goes by the text before the name and cannot follow a chain, is the
   fallback. Inside a function the calls come from the document's own parse; outside one from a
-  parse of its own (`lastCalled`), kept until the text or the index changes. A write the server
-  makes about the same document (`ensureFuncRefsIndexed`) must not discard it: each hover then
-  parsed the whole file. `TestACallIsFollowedAlikeByEveryFeature`,
+  parse of its own (`lastCalled`), kept until the text or the index changes. What a function's
+  own variables hold is read from that parse (`refAt`) and never written to the index, where a
+  hover in one function typed the same name in another. `TestACallIsFollowedAlikeByEveryFeature`,
   `TestCallsOutsideFunctionsKeepTheirParse`.
 - **Members after a dot** (`dotCompletionMethods`): every list goes through `memberItemsOf` over
   `Resolver.ExtendsChain`, so inherited methods are in it, the nearest of two with one name. After

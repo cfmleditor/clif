@@ -217,12 +217,11 @@ func (s *Server) doResolveUserFunc(qualifier, funcName string, docURI uri.URI, l
 	case strings.HasPrefix(qualifier, "~"):
 		comp = qualifier[1:]
 	default:
-		s.ensureFuncRefsIndexed(docURI, int(line))
-		ref := s.index.LookupComponentRefInFile(qualifier, docURI, line)
+		ref := s.refAt(docURI, qualifier, line)
 
 		if ref == nil {
 			if name, _, _ := parser.MemberReceiverName(qualifier); name != "" && name != qualifier {
-				ref = s.index.LookupComponentRefInFile(name, docURI, line)
+				ref = s.refAt(docURI, name, line)
 			}
 		}
 
