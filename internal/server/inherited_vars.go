@@ -71,11 +71,15 @@ func (s *Server) baseFiles(docURI uri.URI) []*baseFile {
 	return out
 }
 
-// withProperties is the declarations of pr, a parse of content, and its
-// properties, which are variables of the component: `property name="dao"` is
+// withProperties is the declarations of pr, a parse of content, those of the
+// variables its tags fill (<cfquery name="rs">), and its properties, which are variables of the component: `property name="dao"` is
 // what variables.dao is declared by.
 func withProperties(pr *parser.ParseResult, content string) []parser.VarDef {
 	vars, properties := pr.AllVars(), pr.PropertySymbols()
+	if filled := pr.FilledVars(content); len(filled) > 0 {
+		vars = append(slices.Clip(vars), filled...)
+	}
+
 	if len(properties) == 0 {
 		return vars
 	}

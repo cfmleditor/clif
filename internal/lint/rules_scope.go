@@ -121,60 +121,26 @@ type identUse struct {
 	offset int
 }
 
-var scriptTagOutputAttrs = map[string]map[string]bool{
-	"cfloop":        {"index": true, "item": true, "key": true, "value": true}, // key and value are Lucee's
-	"cfquery":       {"name": true, "result": true},
-	"cfhttp":        {"result": true, "name": true},
-	"cffile":        {"variable": true, "result": true},
-	"cfsavecontent": {"variable": true},
-	"cfdirectory":   {"name": true},
-	"cfprocresult":  {"name": true},
-	"cfstoredproc":  {"result": true},
-	"cfinvoke":      {"returnvariable": true},
-	"cfmodule":      {"returnvariable": true},
-	"cfwddx":        {"output": true},
-	"cfxml":         {"variable": true},
-	"cfpdf":         {"name": true},
-	"cfimage":       {"name": true, "structname": true},
-	"cfldap":        {"name": true},
-	"cfsearch":      {"name": true},
-	"cfpop":         {"name": true},
-	"cfimap":        {"name": true},
-	"cfregistry":    {"variable": true, "name": true},
-	"cfzip":         {"name": true, "variable": true},
-	"cfexecute":     {"variable": true, "errorvariable": true},
-	"cfdbinfo":      {"name": true},
-	"cfobject":      {"name": true},
-	"cfdocument":    {"name": true},
-	"cfprocparam":   {"variable": true},
-	"cfspreadsheet": {"query": true, "name": true},
-	"cfcollection":  {"name": true},
-	"cffeed":        {"name": true, "query": true, "properties": true, "xmlvar": true},
-	"cfftp":         {"name": true, "result": true},
-	"cfcache":       {"name": true, "metadata": true},
-	"cfchart":       {"name": true},
-	"cfreport":      {"name": true},
-	"cfhtmltopdf":   {"name": true},
-	"cfsharepoint":  {"name": true},
-	"cfoauth":       {"result": true},
+// scriptTagOutputAttrs is the attributes naming the variables each tag sets. A
+// <cfcatch>'s is left out: the engine declares that one (catchVars).
+var scriptTagOutputAttrs = func() map[string]map[string]bool {
+	outputs := map[string]map[string]bool{}
 
-	"cfntauthenticate":   {"result": true},
-	"cfexchangemail":     {"name": true, "result": true},
-	"cfexchangecalendar": {"name": true, "result": true},
-	"cfexchangecontact":  {"name": true, "result": true},
-	"cfexchangetask":     {"name": true, "result": true},
-}
+	for _, tag := range parser.OutputTagNames() {
+		if tag == "cfcatch" {
+			continue
+		}
 
-var outputBindingTagNames = []string{
-	"cfloop", "cfquery", "cfhttp", "cffile", "cfsavecontent",
-	"cfdirectory", "cfprocresult", "cfstoredproc", "cfinvoke",
-	"cfwddx", "cfxml", "cfpdf", "cfimage", "cfldap", "cfsearch",
-	"cfpop", "cfimap", "cfregistry", "cfzip", "cfspreadsheet", "cfcollection",
-	"cfexecute", "cfdbinfo", "cfobject", "cfdocument", "cfprocparam",
-	"cffeed", "cfftp", "cfcache", "cfchart", "cfreport", "cfhtmltopdf",
-	"cfsharepoint", "cfoauth", "cfntauthenticate", "cfexchangemail",
-	"cfexchangecalendar", "cfexchangecontact", "cfexchangetask",
-}
+		outputs[tag] = map[string]bool{}
+		for _, attr := range parser.TagOutputs(tag) {
+			outputs[tag][attr] = true
+		}
+	}
+
+	return outputs
+}()
+
+var outputBindingTagNames = slices.Sorted(maps.Keys(scriptTagOutputAttrs))
 
 func hasModernLocalMode(header string) bool {
 	low := strings.ToLower(header)
@@ -625,6 +591,8 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 			}
 		case parser.TokString:
 			scanStringForScope(text, cur, baseOffset, a, closureDepth)
+		case parser.TokLBracket:
+			skipUntil = max(skipUntil, destructuringWrite(text, toks, i, baseOffset, a))
 		case parser.TokIdent:
 			if end := tryDestructuringScopeVar(toks, i, baseOffset, cur, next, a); end >= 0 {
 				skipUntil = end
@@ -656,6 +624,14 @@ func scanStringForScope(text string, str parser.Token, baseOffset int, a *funcSc
 }
 
 func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, braceKinds []braceKind, parens []parenFrame, parenBase int, tagStmtName *string, inClosure bool, a *funcScopeAnalysis) bool {
+	// `param numeric total;`, which gives no default.
+	if next.Kind == parser.TokSemicolon && prev.Kind == parser.TokIdent && prev2.Kind == parser.TokIdent &&
+		strings.EqualFold(prev2.Value, "param") && tokAt(toks, idx-3).Kind != parser.TokDot {
+		recordParamName(cur.Value, baseOffset+cur.Offset, a)
+
+		return true
+	}
+
 	// Single-parameter arrow closure `item => ...`.
 	if next.Kind == parser.TokEquals && tokAt(toks, idx+2).Kind == parser.TokGT && tokAt(toks, idx+2).Offset == next.Offset+1 {
 		a.catchVars[strings.ToLower(cur.Value)] = true
@@ -971,7 +947,13 @@ func recordScopedMemberIdent(toks []parser.Token, idx, baseOffset int, prev2, pr
 
 		return true
 	case strings.EqualFold(prev2.Value, "local"):
-		if isAssignLHS(toks, idx) {
+		next := tokAt(toks, idx+1)
+		inFor := next.Kind == parser.TokIdent && strings.EqualFold(next.Value, "in") && // for ( local.x in …
+			tokAt(toks, idx-3).Kind == parser.TokLParen && strings.EqualFold(tokAt(toks, idx-4).Value, "for")
+
+		inParam := next.Kind == parser.TokSemicolon && strings.EqualFold(tokAt(toks, idx-4).Value, "param") // param numeric local.x;
+
+		if inFor || inParam || isAssignLHS(toks, idx) {
 			a.localAssign[strings.ToLower(cur.Value)] = true
 		} else {
 			a.localOrVarReads = append(a.localOrVarReads, identUse{name: cur.Value, offset: baseOffset + cur.Offset})

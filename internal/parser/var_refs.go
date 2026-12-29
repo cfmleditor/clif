@@ -189,6 +189,10 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 
 	markArrowParams(toks, &st)
 
+	if !expr {
+		f.matchScriptTags(text, toks, base)
+	}
+
 	// Collect closures/arrows that shadow f.name via their own params or var decls.
 	var shadowedClosures [][2]int
 
@@ -288,7 +292,7 @@ func (f *varRefFinder) walkScriptWord(toks []Token, i int, st *bracketState, bas
 		return
 	}
 
-	if prev.Kind == TokDot {
+	if prev.Kind == TokDot && !rest(toks, i) {
 		if i >= 2 && toks[i-2].Kind == TokIdent && (i < 3 || toks[i-3].Kind != TokDot) && f.matchesPrefix(toks[i-2].Value) {
 			// Inside a closure or arrow function, `local.x` belongs to the closure.
 			if f.scope == ScopeLocal && (st.fnDepth > 0 || st.inArrow(i)) {
@@ -895,18 +899,38 @@ func isVarBindingAttr(tagLower, attrLower string, scope Scope) bool {
 	switch tagLower {
 	case "cfargument":
 		return attrLower == "name" && scope == ScopeArguments
-	case "cfparam", "cfpdf", "cfregistry":
-		return attrLower == "name" || attrLower == "variable"
+	case "cfparam":
+		return attrLower == "name"
 	case "cfoutput", "cfmail", "cfchartseries", "cfgrid", "cftable":
 		return attrLower == "query"
 	case "cfloop":
-		return attrLower == "query" || attrLower == "key" || attrLower == "value" || attrLower == "index" || attrLower == "item"
-	case "cfspreadsheet":
-		return attrLower == "query" || attrLower == "name"
-	case "cfexecute":
-		return attrLower == "variable" || attrLower == "errorvariable"
+		return attrLower == "query" || slices.Contains(TagOutputs(tagLower), attrLower)
 	default:
-		return slices.Contains(collectionOutputAttributes(tagLower), attrLower)
+		return slices.Contains(TagOutputs(tagLower), attrLower)
+	}
+}
+
+// matchScriptTags matches the variables that the tags written in script name,
+// `query name="rs" {` or `cfhttp( url = "a", result = "local.r" )`. toks are
+// text's tokens, and text stands at base in the page.
+func (f *varRefFinder) matchScriptTags(text string, toks []Token, base int) {
+	w := assignmentWalk{src: text, lines: LineTable{0}, toks: toks}
+
+	list := w.walk(nil)
+	for i := range list {
+		a := &list[i]
+		if a.Op != AssignAttribute || !a.HasLiteral || f.inNested(base+a.At) {
+			continue
+		}
+
+		tag := a.Tag
+		if !strings.HasPrefix(tag, "cf") {
+			tag = "cf" + tag
+		}
+
+		if isVarBindingAttr(tag, a.Target, f.scope) {
+			f.matchAttrBinding(a.Literal, base+a.Value[0]+1)
+		}
 	}
 }
 

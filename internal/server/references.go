@@ -143,7 +143,20 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 	}
 
 	if occs == nil {
-		return s.inheritedReferences(docURI, q, scoped, scope, includeDecl)
+		if locs, ok := s.inheritedReferences(docURI, q, scoped, scope, includeDecl); ok {
+			return locs, true
+		}
+
+		// One the document writes and nothing declares: `rc.total = 1`.
+		writes := s.documentParse(docURI, content).Writes(word)
+		if len(writes) == 0 {
+			return nil, false
+		}
+
+		q.vars = append(slices.Clip(q.vars), writes...)
+		if occs, declIdx = q.occurrences(scoped, scope); occs == nil {
+			return nil, false
+		}
 	}
 
 	pos := rangePositioner(content, lines)

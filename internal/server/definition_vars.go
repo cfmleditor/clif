@@ -97,7 +97,7 @@ func (s *Server) resolveVariableDef(content string, line, char int, word string,
 	// Only the shared scopes are worth another file: they are the ones declared
 	// somewhere other than where they are read.
 	if !scoped {
-		return nil
+		return s.writtenVarDef(docURI, content, word, line, scoped, scope)
 	}
 
 	// This is the one path here that reads files it was not given, and it does
@@ -126,7 +126,21 @@ func (s *Server) resolveVariableDef(content string, line, char int, word string,
 			cflog.Int("roots", len(s.searchRoots())))
 	}
 
+	if len(locs) == 0 {
+		return s.writtenVarDef(docURI, content, word, line, scoped, scope)
+	}
+
 	return locs
+}
+
+// writtenVarDef is where the document writes a variable that nothing declares:
+// `rc.total = 1` in a view, or `param numeric n = 0;`.
+func (s *Server) writtenVarDef(docURI uri.URI, content, word string, line int, scoped bool, scope parser.Scope) []protocol.Location {
+	if loc := matchVarInFile(s.documentParse(docURI, content).Writes(word), word, line, scoped, scope, docURI, content); loc != nil {
+		return []protocol.Location{*loc}
+	}
+
+	return nil
 }
 
 // matchVarInFile finds the declaration in this document, if it is here.
@@ -479,15 +493,20 @@ func varLocation(docURI uri.URI, content string, v parser.VarDef, name string) *
 // parse result when there is one. A definition request on a file the server has
 // not parsed is rare but not impossible, and re-parsing beats declining.
 func (s *Server) documentVars(docURI uri.URI, content string) []parser.VarDef {
+	return withProperties(s.documentParse(docURI, content), content)
+}
+
+// documentParse is the parse documentVars reads.
+func (s *Server) documentParse(docURI uri.URI, content string) *parser.ParseResult {
 	s.mu.RLock()
 	pr := s.parseResults[docURI]
 	s.mu.RUnlock()
 
 	if pr != nil {
-		return withProperties(pr, content)
+		return pr
 	}
 
-	return withProperties(parser.ParseWithOptions("", content, &parser.ParseOptions{Shallow: true, KeepVars: true}), content)
+	return parser.ParseWithOptions("", content, &parser.ParseOptions{Shallow: true, KeepVars: true})
 }
 
 // isCallAt reports whether the word at the cursor is immediately followed by an

@@ -54,9 +54,9 @@ func collectCollectionTagsAt(text string, sites []int, offset int, functionAt fu
 }
 
 // collectionTagName reports whether a tag named name can hold a collection
-// write: <cfset>, <cfparam>, or one with collectionOutputAttributes.
+// write: <cfset>, <cfparam>, or one with TagOutputs.
 func collectionTagName(name string) bool {
-	return strings.EqualFold(name, "cfset") || strings.EqualFold(name, "cfparam") || collectionOutputAttributes(name) != nil
+	return strings.EqualFold(name, "cfset") || strings.EqualFold(name, "cfparam") || TagOutputs(name) != nil
 }
 
 // collectCollectionTag reads the writes of the tag opening at ends.s[idx],
@@ -79,7 +79,7 @@ func collectCollectionTag(ends *tagEnds, idx, offset int, functionAt func(int) s
 		writes = placeWrites(cache.scan(body), offset+idx+strings.Index(tag, body), functionAt, writes)
 	}
 
-	for _, attribute := range collectionOutputAttributes(name) {
+	for _, attribute := range TagOutputs(name) {
 		if root, element := collectionRead(getAttr(tag, attribute)); root != "" {
 			writes = append(writes, collectionWrite{offset: offset + idx, target: root, element: element, function: functionAt(offset + idx), unknown: true})
 		}
@@ -384,31 +384,6 @@ func collectionMemberMutator(name string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-// Output bindings assign non-element contracts. Their contents are not modeled.
-func collectionOutputAttributes(name string) []string {
-	var buf foldScratch
-	switch string(buf.lowerFold(name)) {
-	case "cfquery", "cfstoredproc":
-		return []string{"name", "result"}
-	case "cfobject", "cfsearch", "cfldap", "cfdbinfo", "cfprocresult", "cfpop", "cfimap", "cfspreadsheet", "cfdocument":
-		return []string{"name"}
-	case "cfsavecontent", "cfxml", "cfexecute", "cfprocparam":
-		return []string{"variable"}
-	case "cfwddx":
-		return []string{"output"}
-	case "cfinvoke":
-		return []string{"returnvariable"}
-	case "cfhttp":
-		return []string{"result", "name"}
-	case "cffile", "cfdirectory", "cfimage", "cfzip":
-		return []string{"variable", "name", "result"}
-	case "cfloop":
-		return []string{"index", "item"}
-	default:
-		return nil
 	}
 }
 
