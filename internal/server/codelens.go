@@ -184,7 +184,7 @@ func (s *Server) usageCounts(ctx context.Context, docURI uri.URI, names []string
 		return known
 	}
 
-	found := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRoots(), names, sourceFile, also, skip, r)
+	found := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRootsFor(sourceFile), names, sourceFile, also, skip, r)
 	totals := make(map[string]int, len(names))
 
 	for file, counts := range byFile {

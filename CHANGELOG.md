@@ -30,6 +30,11 @@
 - **Accepting a completion no longer repeats what is written after it.** A function's name before a `(` gave `getUser()( id )`, and a tag's name before its attributes gave `<cfset> x = 1>`. The name alone is inserted there.
 - **An editor that takes no snippets is sent none.** It was sent `save(${1:user})` to insert as it stands.
 - **Go to definition on a built-in function stays out of other components.** `now()` went to a method named `now` in an unrelated component.
+- **A callback's own names end with the callback.** With `rows.each( function( item ){ … } )` in a function, every other `item` in it was taken for the callback's: go to definition and hover showed the callback, find references left out the function, property or shared variable that `item` really is, and rename refused. Renaming a property left those uses with the old name.
+- **Renaming a method leaves a call of a callback's own parameter alone**, `list.each( function( save ){ save(); } )`, which calls what the callback was passed.
+- **`clif unresolved` reports a missing function that has the name of a callback's parameter**, when the call is outside the callback.
+- **Incoming calls and the count above a function look in the function's own package** when a scan leaves it out (`vendor/`), as find references does. So does the "Find uses" report. Incoming calls of a function in a framework or beside the workspace also cover the folder you asked in: `expect` in a Wheels spec listed 3 callers of 10,351.
+- **Editors share one server on a Mac whose user id is long**, as on a company-managed one. The socket's path was over macOS's limit, so each editor indexed the project for itself.
 
 ## [0.9.11]
 

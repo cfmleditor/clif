@@ -145,6 +145,7 @@ type ParseResult struct {
 	// funcVarSets holds each function's funcVars as a set, for FuncDeclares,
 	// with the list it was built from so a list replaced is noticed.
 	funcVarSets map[fnKey]funcVarSet
+	callbacks   *callbackRead // see DeclaresFor
 
 	// callsByName indexes the calls AllCalls returns by lowercased name, for
 	// CallsNamed: where each is, in Calls (key "") or a funcCallsMap bucket.

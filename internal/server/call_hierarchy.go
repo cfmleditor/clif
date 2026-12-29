@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"path/filepath"
@@ -22,7 +23,43 @@ import (
 // On-demand only (zero idle or per-keystroke overhead): prepares a
 // CallHierarchyItem for the function declaration, called function, or enclosing
 // function at the cursor position.
-func (s *Server) handlePrepareCallHierarchy(_ context.Context, rawParams []byte) (any, error) {
+func (s *Server) handlePrepareCallHierarchy(ctx context.Context, rawParams []byte) (any, error) {
+	found, err := s.prepareCallHierarchy(ctx, rawParams)
+
+	if items, ok := found.([]protocol.CallHierarchyItem); ok {
+		var params protocol.CallHierarchyPrepareParams
+
+		_ = json.Unmarshal(rawParams, &params)
+
+		for i := range items {
+			setAskedFrom(&items[i], cfpath.FromURI(string(params.TextDocument.URI)))
+		}
+	}
+
+	return found, err
+}
+
+// setAskedFrom keeps with item, a function of another file, the file the
+// hierarchy was asked for in. A function of the bundled framework, or of a
+// package beside the workspace, has its callers where that file is, which may be
+// a folder a search leaves out.
+func setAskedFrom(item *protocol.CallHierarchyItem, file string) {
+	if file != "" && file != cfpath.FromURI(string(item.URI)) {
+		item.Data = protocol.LSPAny(mustMarshal(file))
+	}
+}
+
+// askedFrom is what setAskedFrom kept with item, or "".
+func askedFrom(item *protocol.CallHierarchyItem) string {
+	var file string
+	if len(item.Data) == 0 || json.Unmarshal(item.Data, &file) != nil {
+		return ""
+	}
+
+	return file
+}
+
+func (s *Server) prepareCallHierarchy(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.CallHierarchyPrepareParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil, err
@@ -107,13 +144,13 @@ func (s *Server) handleCallHierarchyIncomingCalls(ctx context.Context, rawParams
 		return []protocol.CallHierarchyIncomingCall{}, nil
 	}
 
-	sourceFile := s.shownFile(params.Item.URI)
+	sourceFile, asked := s.shownFile(params.Item.URI), askedFrom(&params.Item)
 	also := map[string][]string{strings.ToLower(name): s.relatedSources(sourceFile, name)}
 	// Nothing below reads a document's cached parse (callHierarchyItemForFunc
 	// parses the text), so the editor may go on, and cancel, meanwhile.
 	releaseReadLoop(ctx)
 
-	byName := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRoots(), []string{name}, sourceFile, also, nil, s.getResolver())
+	byName := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRootsFor(sourceFile, asked), []string{name}, sourceFile, also, nil, s.getResolver())
 	entries := byName[strings.ToLower(name)]
 
 	if len(entries) == 0 {
@@ -177,6 +214,8 @@ func (s *Server) handleCallHierarchyIncomingCalls(ctx context.Context, rawParams
 		call, exists := grouped[k]
 		if !exists {
 			from := s.callerHierarchyItem(e.File, e.Function)
+			setAskedFrom(&from, asked)
+
 			call = &protocol.CallHierarchyIncomingCall{From: from}
 			grouped[k] = call
 			order = append(order, k)
@@ -277,6 +316,8 @@ func (s *Server) handleCallHierarchyOutgoingCalls(_ context.Context, rawParams [
 			}
 
 			to := s.callHierarchyItemForFunc(def, itemPR)
+			setAskedFrom(&to, cmp.Or(askedFrom(&params.Item), file))
+
 			outCall = &protocol.CallHierarchyOutgoingCall{To: to}
 			grouped[k] = outCall
 			order = append(order, k)

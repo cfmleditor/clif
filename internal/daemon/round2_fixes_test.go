@@ -12,12 +12,13 @@ import (
 	"github.com/cfmleditor/clif/internal/index"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/server"
+	"github.com/cfmleditor/clif/internal/testutil"
 )
 
 func TestServeDoesNotClobberLiveDaemon(t *testing.T) {
 	t.Parallel()
 
-	sock := filepath.Join(t.TempDir(), "clif.sock")
+	sock := filepath.Join(testutil.SocketDir(t, "cfc"), "d.sock")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -525,6 +525,21 @@ func eachParamToken(toks []Token, from, to int, yield func(int) bool) {
 // name for itself, with `var` or as `local.name = …`. What a function inside it
 // declares is that function's own.
 func bodyDeclaresVar(toks []Token, from, to int, name string) bool {
+	for declared := range declaredIn(toks, from, to) {
+		if strings.EqualFold(declared, name) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// declaredIn are the names bodyDeclaresVar finds declared.
+func declaredIn(toks []Token, from, to int) iter.Seq[string] {
+	return func(yield func(string) bool) { eachDeclaredIn(toks, from, to, yield) }
+}
+
+func eachDeclaredIn(toks []Token, from, to int, yield func(string) bool) {
 	for j := from; j+1 < to; j++ {
 		if end := functionBodyEnd(toks, j); end > j {
 			j = end
@@ -538,17 +553,15 @@ func bodyDeclaresVar(toks []Token, from, to int, name string) bool {
 
 		switch strings.ToLower(toks[j].Value) {
 		case "var":
-			if at := varNameAt(toks, j, to); at >= 0 && strings.EqualFold(toks[at].Value, name) {
-				return true
+			if at := varNameAt(toks, j, to); at >= 0 && !yield(toks[at].Value) {
+				return
 			}
 		case "local":
-			if j+3 < to && toks[j+1].Kind == TokDot && strings.EqualFold(toks[j+2].Value, name) && toks[j+3].Kind == TokEquals && !equalsPair(toks, j+3) {
-				return true
+			if j+3 < to && toks[j+1].Kind == TokDot && toks[j+3].Kind == TokEquals && !equalsPair(toks, j+3) && !yield(toks[j+2].Value) {
+				return
 			}
 		}
 	}
-
-	return false
 }
 
 // varNameAt is the token of the name the `var` at toks[at] declares, or -1.

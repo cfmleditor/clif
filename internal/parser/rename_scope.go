@@ -18,6 +18,13 @@ type renameScope struct {
 // name: the next scope out may.
 var errUndeclared = refuse("not declared")
 
+// undeclaredError is errUndeclared for a name with a use the walk refuses, why,
+// which says more than that the name is declared nowhere.
+type undeclaredError struct{ why error }
+
+func (e undeclaredError) Error() string        { return e.why.Error() }
+func (e undeclaredError) Is(target error) bool { return target == errUndeclared }
+
 func planScope(content string, spans []FunctionSpan, sc renameScope, at int) (*LocalRename, error) {
 	if at >= sc.paramsAt && at <= sc.paramsEnd && sc.paramsAt >= 0 {
 		return nil, refuse("an argument is renamed by its callers too, and a variable is renamed in a function's body")
@@ -45,6 +52,14 @@ func planScope(content string, spans []FunctionSpan, sc renameScope, at int) (*L
 	w := &renameWalk{name: name, taken: map[string]string{}, nested: nestedRanges(spans, sc.body, sc.bodyEnd)}
 	w.params(sc.params, sc.paramsAt)
 	w.walk(body, sc.body, false)
+
+	if w.err != nil && !w.declared {
+		// A name the scope does not declare is not its variable, whatever a
+		// callback in it calls its own: it may be a function's.
+		if toks := scriptTokens(body); !bodyDeclaresVar(toks, 0, len(toks), name) {
+			return nil, undeclaredError{w.err}
+		}
+	}
 
 	switch {
 	case w.err != nil:

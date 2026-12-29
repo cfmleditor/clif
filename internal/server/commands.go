@@ -501,7 +501,7 @@ func (s *Server) cmdFindRefs(ctx context.Context, args []protocol.LSPAny) (any, 
 		findOpts.AlsoSources = s.relatedSources(sourceFile, funcName)
 	}
 
-	entries := refs.Trace(s.FS, s.searchRoots(), &findOpts)
+	entries := refs.Trace(s.FS, s.searchRootsFor(sourceFile), &findOpts)
 
 	// Cancelled: what was found so far is not the answer, and no report of it
 	// is written.
