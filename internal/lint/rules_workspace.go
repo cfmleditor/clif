@@ -255,7 +255,9 @@ func collectPrivateMethodRefs[T interface {
 
 	used := map[string]bool{}
 
-	scanScript := func(text string, baseOffset int) {
+	var scanScript func(text string, baseOffset int)
+
+	scanScript = func(text string, baseOffset int) {
 		sc := parser.NewSourceScanner(text)
 
 		for {
@@ -265,9 +267,13 @@ func collectPrivateMethodRefs[T interface {
 			}
 
 			if tok.Kind == parser.TokString {
-				text := unquoteCFMLString(tok.Value)
-				scanHashForTargets(text, targets, used)
-				namedInList(text, targets, used)
+				strText := unquoteCFMLString(tok.Value)
+				if parser.IsLoopCondition(text, tok.Offset) {
+					scanScript(strText, baseOffset+tok.Offset+1)
+				} else {
+					scanHashForTargets(strText, targets, used)
+					namedInList(strText, targets, used)
+				}
 
 				continue
 			}

@@ -485,7 +485,7 @@ func checkArgHintMissingScript(fc *FileContext) []report.Issue {
 
 		doc := precedingDocComment(src, sp.Start)
 		a := &unusedFuncAnalysis{localSeen: map[string]bool{}, used: map[string]bool{}, paramNames: map[string]bool{}}
-		collectUnusedScriptParams(pText, sp.Params+1, a)
+		collectUnusedScriptParams(pText, sp.Params, a)
 
 		for _, p := range a.params {
 			if hasDocArgTag(doc, p.name) {
@@ -559,7 +559,7 @@ func checkArgDefaultMissing(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		out = append(out, checkScriptArgDefaults(fc, pText, sp.Params+1, sp.Name)...)
+		out = append(out, checkScriptArgDefaults(fc, pText, sp.Params, sp.Name)...)
 	}
 
 	return out
@@ -670,7 +670,7 @@ func checkArgTypeAny(fc *FileContext) []report.Issue {
 			continue
 		}
 
-		out = append(out, checkScriptArgTypeAny(fc, pText, sp.Params+1, sp.Name)...)
+		out = append(out, checkScriptArgTypeAny(fc, pText, sp.Params, sp.Name)...)
 	}
 
 	return out

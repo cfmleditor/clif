@@ -166,6 +166,9 @@ type FileContext struct {
 	scopesOnce sync.Once
 	scopes     []*funcScopeAnalysis
 
+	cfmScopeOnce sync.Once
+	cfmScope     *funcScopeAnalysis
+
 	unusedOnce sync.Once
 	unused     []*unusedFuncAnalysis
 
