@@ -88,6 +88,14 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 
 	s.log.Debug("definition: request", cflog.String("word", word), cflog.Int("line", line), cflog.Int("char", char))
 
+	if def := s.calledByName(docURI, content, line, char); def != nil {
+		outcome = "calledByName"
+
+		return funcDefLocation(def), nil
+	}
+
+	dt.mark("calledByName")
+
 	if v, stage, handled := s.cursorContextStage(content, word, line, char, docURI, dt); handled {
 		outcome = stage
 

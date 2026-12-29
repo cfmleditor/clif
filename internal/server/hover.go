@@ -48,6 +48,10 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 
 	docURI := params.TextDocument.URI
 
+	if def := s.calledByName(docURI, content, line, char); def != nil {
+		return userFuncHover(def), nil
+	}
+
 	// `new Log()` names a component, not the built-in log().
 	if h, ok := s.componentHover(content, line, char, docURI); ok {
 		return h, nil

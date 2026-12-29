@@ -10,6 +10,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"go.lsp.dev/uri"
 )
@@ -499,6 +500,26 @@ func (s *Server) calledFuncAt(docURI uri.URI, content string, line, char int) *p
 // calledAt is what the call to the word at a line and byte column reaches.
 func (s *Server) calledAt(docURI uri.URI, content string, line, char int) callee {
 	return s.callsOf(docURI, content).calleeAt(wordStart(content, line, char), true)
+}
+
+// calledByName is the function that the string at a line and byte column names
+// for something to call: the method of a <cfinvoke>, `invoke( o, "save" )` or
+// `o[ "save" ]()`. nil where it names none.
+func (s *Server) calledByName(docURI uri.URI, content string, line, char int) *parser.FunctionDef {
+	at := wordStart(content, line, char)
+	if at < 1 || content[at-1] != '"' && content[at-1] != '\'' {
+		return nil
+	}
+
+	file := cfpath.FromURI(string(docURI))
+	pr := s.callsParse(docURI, file, content)
+
+	call := refs.CallByName(file, pr, parser.WordAtPosition(content, line, char), at)
+	if call == nil {
+		return nil
+	}
+
+	return s.calleeOf(call, pr, filepath.Dir(file), false).def
 }
 
 // wordStart is the byte the word at a line and byte column starts at, or -1

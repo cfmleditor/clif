@@ -94,6 +94,22 @@ func OtherUses(r *resolve.Resolver, file string, pr *parser.ParseResult, known f
 	return out
 }
 
+// CallByName is the call of the function name, by name, whose name starts at
+// byte at of pr, the parse of file: `method="save"` of a <cfinvoke>, or
+// `invoke( o, "save" )`. nil when there is none.
+func CallByName(file string, pr *parser.ParseResult, name string, at int) *parser.CallSite {
+	m := &matcher{file: file, content: pr.Content, pr: pr, names: []string{name}}
+	m.addOtherUses()
+
+	for i := range m.calls {
+		if call := &m.calls[i]; int(call.StartByte) == at && m.other[call.StartByte] == useByName {
+			return call
+		}
+	}
+
+	return nil
+}
+
 // byName collects the calls by name of one file.
 type byName struct {
 	m     *matcher
@@ -285,6 +301,9 @@ func (b *byName) code(text string, base int) {
 		prev := win[2]
 
 		switch {
+		case t.Kind == parser.TokIdent && strings.EqualFold(t.Value, "cfinvoke") && next.Kind == parser.TokLParen,
+			t.Kind == parser.TokIdent && strings.EqualFold(t.Value, "invoke") && next.Kind == parser.TokIdent && prev.Kind != parser.TokDot:
+			b.scriptInvoke(text[t.Offset+len(t.Value):], base+t.Offset+len(t.Value))
 		case t.Kind == parser.TokIdent && next.Kind == parser.TokLParen:
 			if strings.EqualFold(t.Value, "invoke") && prev.Kind != parser.TokDot {
 				win[1] = next
@@ -417,6 +436,87 @@ func (b *byName) invoke(sc *parser.Scanner, text string, base int) (prev, t pars
 			return t, method
 		default:
 		}
+	}
+}
+
+// scriptInvoke reads the attributes of a <cfinvoke> written in script, which
+// start text: `component="A" method="save";` or `( component = o, method =
+// "save" )`.
+func (b *byName) scriptInvoke(text string, base int) {
+	sc := parser.NewSourceScanner(text)
+
+	var (
+		method    parser.Token
+		component string
+		isPath    = true
+	)
+
+	t := sc.NextSkipComments()
+	paren := t.Kind == parser.TokLParen
+
+	if paren {
+		t = sc.NextSkipComments()
+	}
+
+	for t.Kind == parser.TokIdent {
+		name := t.Value
+
+		if sc.NextSkipComments().Kind != parser.TokEquals {
+			break
+		}
+
+		first := sc.NextSkipComments()
+
+		var end parser.Token
+
+		if end, t = attributeEnd(sc, first, paren); t.Kind == parser.TokComma {
+			t = sc.NextSkipComments()
+		}
+
+		switch {
+		case strings.EqualFold(name, "method"):
+			method = first
+		case strings.EqualFold(name, "component"):
+			component, isPath = literal(first)
+			if !isPath {
+				component = strings.TrimSpace(strings.Trim(text[first.Offset:end.Offset+len(end.Value)], "\"'#"))
+			}
+		}
+	}
+
+	if name, ok := literal(method); ok {
+		b.add(useByName, name, component, isPath, base+method.Offset+1)
+	}
+}
+
+// attributeEnd is the last token of the value that starts with first, and the
+// one after it: a comma between parentheses, and the next attribute's name
+// outside them.
+func attributeEnd(sc *parser.Scanner, first parser.Token, paren bool) (last, next parser.Token) {
+	last = first
+	depth := 0
+
+	for {
+		switch last.Kind {
+		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
+			depth++
+		case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
+			depth--
+		default:
+		}
+
+		next = sc.NextSkipComments()
+
+		switch {
+		case next.Kind == parser.TokEOF, next.Kind == parser.TokSemicolon, depth < 0:
+			return last, next
+		case depth > 0:
+		case next.Kind == parser.TokComma, next.Kind == parser.TokRParen, next.Kind == parser.TokLBrace,
+			!paren && next.Kind == parser.TokIdent && last.Kind != parser.TokDot:
+			return last, next
+		}
+
+		last = next
 	}
 }
 

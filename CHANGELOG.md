@@ -8,6 +8,9 @@
 - **Every attribute that names a variable is known in one place**, so completion, the scope lint rules and find references agree on it. `<cfadmin returnvariable>`, `<cflock result>`, `<cfschedule result>`, `<cfindex status>`, `<cftimer variable>`, `<cfsetting info>` and `<cfexecute result>` were unknown to lint: `IMPLICIT_SCOPE` reported their variables and `MISSING_VAR` missed the undeclared ones.
 - **The scope lint rules follow `param numeric total;`, `[ a, b ] = list;` and `for ( local.row in rows )`** as setting those variables.
 - **A rename follows `f( ...rows )`**, which it left with the old name.
+- **A method named in a script `invoke` is a use of it**: `invoke component="Svc" method="save";` and `cfinvoke( component = "Svc", method = "save" )` count in find references and the code map, and a rename that cannot follow one says so. It left the old name there, which then called nothing.
+- **Hover and go to definition on a method named in a string follow the component it is called on**, in `invoke( svc, "save" )`, `svc[ "save" ]()` and `<cfinvoke method="save">`. Hover showed nothing, and go to definition could answer with a function or variable of the same name in the file.
+- **Find references from `this.save = function() {}` lists the calls of the method in other files.**
 - **Completion works in `<cfreturn …>`.** It offered one item, `expr`, and no variable, argument or function.
 - **A loop's condition completes as an expression**, `<cfloop condition="…">`: your variables and arguments are offered with the built-in functions, and signature help answers in it.
 - **`IMPLICIT_SCOPE` and `UNSCOPED_ARGUMENT` see a loop's condition**, in tags and in script.

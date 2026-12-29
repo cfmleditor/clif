@@ -79,6 +79,12 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 	}
 
 	if locs, ok := s.argumentReferences(ctx, word, content, docURI, line, char, params.Context.IncludeDeclaration); ok {
+		// `this.save = function() {}` sets a variable and declares a method.
+		if s.isMethodVariable(word, content, docURI, line, char) {
+			calls := s.functionReferences(ctx, word, content, docURI, line, char, false)
+			locs = dedupeLocations(append(locs, calls...))
+		}
+
 		s.log.Debug("references: variable", cflog.String("word", word), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 		return locs, nil
@@ -88,6 +94,19 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 	s.log.Debug("references: function", cflog.String("word", word), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 	return locs, nil
+}
+
+// isMethodVariable reports whether the variable at line and char is one that
+// declares a method of the file, `this.save = function() {}`.
+func (s *Server) isMethodVariable(word, content string, docURI uri.URI, line, char int) bool {
+	def := s.index.FunctionInFile(docURI, word)
+	if def == nil {
+		return false
+	}
+
+	uses, _ := s.variableReferences(word, content, docURI, line, char, true)
+
+	return slices.ContainsFunc(uses, func(use protocol.Location) bool { return use.Range.Start == defLocation(def).Range.Start })
 }
 
 // componentPathAt is parser.ComponentPathAtCursor, unless the cursor is on a
@@ -631,6 +650,10 @@ func (s *Server) componentReferences(ctx context.Context, component, dir string)
 // same-named functions is meant.
 func (s *Server) declarationOf(word, content string, docURI uri.URI, line, char int) *protocol.Location {
 	if def := s.calledFuncAt(docURI, content, line, char); def != nil {
+		return defLocation(def)
+	}
+
+	if def := s.calledByName(docURI, content, line, char); def != nil {
 		return defLocation(def)
 	}
 
