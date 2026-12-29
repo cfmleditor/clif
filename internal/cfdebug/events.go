@@ -50,7 +50,7 @@ func (s *Session) eventLoop() {
 		stopCh <- es
 	}
 
-	if !s.detaching.Load() {
+	if !s.detaching.Load() && s.attached.Load() {
 		s.emit(Event{Kind: EventExited, Message: "The connection to the server closed."})
 	}
 
@@ -228,8 +228,8 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	h := s.collectHit(es)
 
 	// A step event on a thread being paused is the pause itself arriving.
-	if s.pausing[h.thread] && h.reason == "step" {
-		delete(s.pausing, h.thread)
+	if _, pausing := s.pausing[h.thread]; pausing && h.reason == "step" {
+		s.clearPausing(h.thread)
 
 		h.reason = "pause"
 	}
@@ -308,7 +308,7 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	}
 
 	// Any stop ends a pause still waiting for its step.
-	delete(s.pausing, h.thread)
+	s.clearPausing(h.thread)
 	s.clearStep(h.thread)
 	delete(s.stepFrom, h.thread)
 
@@ -862,7 +862,7 @@ func (s *Session) Pause(t ThreadID) error {
 		}
 	}
 
-	if s.pausing[th] {
+	if _, pausing := s.pausing[th]; pausing {
 		return errors.New("that thread is already pausing")
 	}
 
@@ -894,15 +894,29 @@ func (s *Session) Pause(t ThreadID) error {
 		return nil
 	}
 
-	s.pausing[th] = true
+	s.pauseGen++
+	gen := s.pauseGen
+
+	timer := time.AfterFunc(pauseGrace, func() {
+		cflog.Guard(nil, "debugger pause panic", func() { s.pauseTimedOut(th, gen) })
+	})
+
+	s.pausing[th] = pauseState{gen: gen, timer: timer}
 
 	_ = s.conn.ResumeThread(th)
 
-	time.AfterFunc(pauseGrace, func() {
-		cflog.Guard(nil, "debugger pause panic", func() { s.pauseTimedOut(th) })
-	})
-
 	return nil
+}
+
+// clearPausing cancels and forgets an in-flight pause on th; the caller holds mu.
+func (s *Session) clearPausing(th jdwp.ThreadID) {
+	if ps, ok := s.pausing[th]; ok {
+		if ps.timer != nil {
+			ps.timer.Stop()
+		}
+
+		delete(s.pausing, th)
+	}
 }
 
 // nearestCFML finds the innermost frame in a CFML template.
@@ -917,12 +931,13 @@ func (s *Session) nearestCFML(frames []jdwp.Frame) (int, bool) {
 }
 
 // pauseTimedOut suspends a thread that never reached its step event.
-func (s *Session) pauseTimedOut(th jdwp.ThreadID) {
+func (s *Session) pauseTimedOut(th jdwp.ThreadID, gen uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if !s.pausing[th] {
-		return // it stopped, or was let go, meanwhile
+	ps, ok := s.pausing[th]
+	if !ok || ps.gen != gen {
+		return // it stopped, was let go, or a newer Pause superseded this one
 	}
 
 	delete(s.pausing, th)

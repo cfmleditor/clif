@@ -25,7 +25,17 @@ func (r *Resolver) BeanResolvers(beanPaths map[string]string) []parser.Resolver 
 	}()
 
 	if assumed := r.assumedMuraBeans(beanPaths); len(assumed) > 0 {
-		return append(slices.Clone(r.Resolvers), assumed...)
+		out := make([]parser.Resolver, 0, len(r.Resolvers)+len(assumed))
+		for i := range r.Resolvers {
+			rule := &r.Resolvers[i]
+			out = append(out, parser.Resolver{
+				Match: rule.Match, Resolve: rule.Resolve, Prefix: rule.Prefix, Matcher: rule.Matcher,
+				NoFollow: rule.NoFollow, Anchored: rule.Anchored,
+				DynamicIfMissing: rule.DynamicIfMissing, NameOnly: rule.NameOnly,
+			})
+		}
+
+		return append(out, assumed...)
 	}
 
 	insertion := -1

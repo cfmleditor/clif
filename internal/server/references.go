@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cfmleditor/clif/internal/conv"
@@ -53,10 +54,13 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 
 	unlock := s.lockDoc(docURI)
 
+	var releaseOnce sync.Once
+
+	release := func() { releaseOnce.Do(unlock) }
+	defer release()
+
 	content, ok := s.getDocument(docURI)
 	if !ok {
-		unlock()
-
 		return nil, nil
 	}
 
@@ -67,7 +71,7 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 	)
 
 	if comp := s.componentPathAt(content, line, char, docURI); comp != "" {
-		unlock()
+		release()
 
 		locs := s.componentReferences(ctx, comp, filepath.Dir(cfpath.FromURI(string(docURI))))
 		s.log.Debug("references: component", cflog.String("component", comp), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
@@ -77,8 +81,6 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 
 	word := parser.WordAtPosition(content, line, char)
 	if word == "" {
-		unlock()
-
 		return nil, nil
 	}
 
@@ -91,7 +93,7 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 			methodDecl = s.declarationOf(word, content, docURI, line, char)
 		}
 
-		unlock()
+		release()
 
 		locs := s.finishArgumentReferences(ctx, plan)
 		if isMethod {
@@ -106,7 +108,7 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 
 	decl := s.declarationOf(word, content, docURI, line, char)
 
-	unlock()
+	release()
 
 	locs := s.findFunctionReferences(ctx, word, docURI, decl, params.Context.IncludeDeclaration)
 	s.log.Debug("references: function", cflog.String("word", word), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))

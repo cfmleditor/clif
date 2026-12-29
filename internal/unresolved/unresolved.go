@@ -152,6 +152,10 @@ type Report struct {
 func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 	defer resolve.BatchTextCaches()()
 
+	if opt == nil {
+		opt = &Options{}
+	}
+
 	// A batch scan assumes its input tree is stable until it completes. Reuse
 	// metadata across indexing, resolution and any speculative passes.
 	fsys = vfs.CacheMetadata(fsys)
@@ -197,6 +201,18 @@ func Scan(fsys vfs.FS, files, targets []string, opt *Options) Report {
 	return rep
 }
 
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.w.Write(p)
+}
+
 // ScanWithResolver runs an unresolved-call scan using an already-indexed
 // resolver. It copies opt locally before attaching per-scan tally/suppression
 // state so long-lived callers (such as the MCP server) can reuse a workspace
@@ -206,6 +222,10 @@ func ScanWithResolver(fsys vfs.FS, resolver *resolve.Resolver, files, targets []
 	var scanOpt Options
 	if opt != nil {
 		scanOpt = *opt
+	}
+
+	if scanOpt.Verbose != nil {
+		scanOpt.Verbose = &syncWriter{w: scanOpt.Verbose}
 	}
 
 	scanOpt.tally = &ruleTally{}
@@ -308,7 +328,7 @@ func scanFileRecovered(fsys vfs.FS, resolver *resolve.Resolver, file string, opt
 		if rec := recover(); rec != nil {
 			cflog.Recovered(nil, "unresolved scan panic", rec, cflog.String("file", file))
 
-			out = []Call{{File: file, Line: 1, Reason: fmt.Sprintf("%s: %v", ScanFailedReason, rec)}}
+			out = []Call{{File: file, Line: 0, Reason: fmt.Sprintf("%s: %v", ScanFailedReason, rec)}}
 			resolved = 0
 			open = nil
 			err = fmt.Errorf("scanning %s: %s: %v", file, ScanFailedReason, rec)
@@ -329,6 +349,10 @@ const ScanFailedReason = "clif could not scan this file (an internal error, reco
 // report accepted. Speculative batch scans add their own fallback snapshot;
 // explain retains strict behavior.
 func NewResolver(fsys vfs.FS, files []string, opt *Options) *resolve.Resolver {
+	if opt == nil {
+		opt = &Options{}
+	}
+
 	settings := opt.Settings
 	if opt.InferArgs {
 		settings.InferArgsFiles = files

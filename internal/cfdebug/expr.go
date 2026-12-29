@@ -620,37 +620,39 @@ func (p *exprParser) bracket() (pathPart, error) {
 		return pathPart{seg: seg}, nil
 	}
 
-	depth, quote := 0, byte(0)
-
-	for i := p.pos; i < len(p.src); i++ {
-		c := p.src[i]
-
-		switch {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '[':
-			depth++
-		case c == ']':
-			depth--
-
-			if depth == 0 {
-				inner, err := parseExpr(p.src[p.pos+1 : i])
-				if err != nil {
-					return pathPart{}, err
-				}
-
-				p.pos = i + 1
-
-				return pathPart{dyn: inner}, nil
-			}
-		}
+	if p.pos >= len(p.src) || p.src[p.pos] != '[' {
+		return pathPart{}, fmt.Errorf("expected [ in %q", truncate(p.src, 60))
 	}
 
-	return pathPart{}, fmt.Errorf("unclosed [ in %q", truncate(p.src, 60))
+	p.pos++ // consume '['
+	p.space()
+
+	if p.pos >= len(p.src) {
+		return pathPart{}, fmt.Errorf("unclosed [ in %q", truncate(p.src, 60))
+	}
+
+	if p.src[p.pos] == ']' {
+		return pathPart{}, errors.New("empty expression")
+	}
+
+	inner, err := p.ternary()
+	if err != nil {
+		return pathPart{}, err
+	}
+
+	p.space()
+
+	if p.pos >= len(p.src) {
+		return pathPart{}, fmt.Errorf("unclosed [ in %q", truncate(p.src, 60))
+	}
+
+	if p.src[p.pos] != ']' {
+		return pathPart{}, fmt.Errorf("unexpected %q in %q", truncate(p.src[p.pos:], 20), truncate(p.src, 60))
+	}
+
+	p.pos++ // consume ']'
+
+	return pathPart{dyn: inner}, nil
 }
 
 func (p *exprParser) call(name string) (*expr, error) {

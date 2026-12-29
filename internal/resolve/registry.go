@@ -136,7 +136,7 @@ type registryText struct {
 // registryFamily is the fact for container, where the template's own text or
 // one includer's holds the recipe that fills it.
 func (r *Resolver) registryFamily(container string, pr *parser.ParseResult) (registryFact, bool) {
-	name := strings.ToLower(strings.TrimPrefix(container, "variables."))
+	name := strings.ToLower(lex.TrimPrefixFold(container, "variables."))
 	if name == "" {
 		return registryFact{}, false
 	}
@@ -165,7 +165,7 @@ func (r *Resolver) registryFamily(container string, pr *parser.ParseResult) (reg
 // listing[key]) — is the recipes' own construction of their listing's keys,
 // a member of the family the recipes' guards serve.
 func (r *Resolver) registryListingFamily(name string, pr *parser.ParseResult) (registryFact, bool) {
-	name = strings.ToLower(strings.TrimPrefix(name, "variables."))
+	name = strings.ToLower(lex.TrimPrefixFold(name, "variables."))
 
 	for _, fact := range r.registriesOf(pr) {
 		if fact.listing == name {
@@ -220,7 +220,7 @@ func (r *Resolver) findRegistries(content, file string) []registryFact {
 			}
 		}
 
-		name := strings.ToLower(strings.TrimPrefix(container, "variables."))
+		name := strings.ToLower(lex.TrimPrefixFold(container, "variables."))
 
 		if slices.ContainsFunc(facts, func(x registryFact) bool { return x.container == name }) {
 			continue

@@ -741,17 +741,28 @@ func (f *Formatter) formatQueryCFIfAlt(n *sitter.Node) {
 
 // formatQueryCFTag handles block CF tags like <cfloop>...</cfloop> inside cfquery.
 func (f *Formatter) formatQueryCFTag(n *sitter.Node) {
+	for i := range n.ChildCount() {
+		if n.Child(i).Kind() == "cf_start_tag_with_selfclose" {
+			f.formatCFSelfCloseAttrTag(n)
+
+			return
+		}
+	}
+
 	if !f.lastNL {
 		f.write("\n")
 	}
 
 	name := f.tagName(n)
 	attrs := f.collectAttrs(n)
+	closed := f.hasRealCFEndTag(n)
 
 	f.writeIndent()
 	f.write("<" + f.openTagName(n) + f.renderAttrs(name, attrs) + ">\n")
 
-	f.level++
+	if closed {
+		f.level++
+	}
 
 	// Emit body children (skip start/end tags)
 	first := true
@@ -759,7 +770,7 @@ func (f *Formatter) formatQueryCFTag(n *sitter.Node) {
 	for i := range n.ChildCount() {
 		c := n.Child(i)
 		switch c.Kind() {
-		case "cf_start_tag", "cf_end_tag":
+		case "cf_start_tag", "cf_end_tag", "implicit_cf_end_tag":
 			continue
 		default:
 			f.formatQueryNode(c, &first)
@@ -770,9 +781,11 @@ func (f *Formatter) formatQueryCFTag(n *sitter.Node) {
 		f.write("\n")
 	}
 
-	f.level--
-	f.writeIndent()
-	f.write("</" + f.closeTagName(n) + ">\n")
+	if closed {
+		f.level--
+		f.writeIndent()
+		f.write("</" + f.closeTagName(n) + ">\n")
+	}
 }
 
 // formatQueryParenthesized handles parenthesized expressions like VALUES (...).
@@ -890,7 +903,9 @@ func (f *Formatter) writeParenExpanded(n *sitter.Node) {
 		case "(", ")":
 			continue
 		case "query_comma":
-			f.writeParenComma()
+			if f.writeParenComma() {
+				firstInner = true
+			}
 		default:
 			if !firstInner {
 				f.write(" ")
@@ -912,18 +927,25 @@ func (f *Formatter) writeParenExpanded(n *sitter.Node) {
 }
 
 // writeParenComma writes a comma in an expanded parenthesized node, and a line
-// break beside it once the line is past the width.
-func (f *Formatter) writeParenComma() {
+// break beside it once the line is past the width. Reports whether it ended on
+// a newline so the caller knows to indent the next item instead of writing a
+// leading space.
+func (f *Formatter) writeParenComma() bool {
 	switch {
 	case f.lineLen <= f.opts.QueryLineWidth:
 		f.write(",")
+
+		return false
 	case f.opts.queryCommaLeading():
 		f.write("\n")
 		f.writeIndent()
 		f.write(",")
+
+		return false
 	default:
 		f.write(",\n")
-		f.writeIndent()
+
+		return true
 	}
 }
 
@@ -1184,6 +1206,12 @@ func (f *Formatter) queryNodeHasTag(n *sitter.Node) bool {
 func (f *Formatter) formatQueryContent(c *sitter.Node, querySrc []byte) {
 	tree := f.opts.ParseQuery(querySrc)
 	if tree == nil {
+		trimmed := trimSpace(string(querySrc))
+		if trimmed != "" {
+			f.writeIndent()
+			f.write(trimmed + "\n")
+		}
+
 		return
 	}
 

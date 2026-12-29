@@ -449,19 +449,52 @@ func tagBodiesOf(src []byte, tags ...string) scriptSpans {
 				continue
 			}
 
-			body := indexBytesFrom(lower, after, ">")
-			if body < 0 {
+			bodyStart := headerEnd(src, start)
+			if bodyStart > len(src) || bodyStart == start {
 				break
 			}
 
-			end := indexBytesFrom(lower, body+1, closeTag)
+			// Self-closing tag (e.g. <script src="app.js" />) has no body.
+			if bodyStart >= 2 && src[bodyStart-1] == '>' && src[bodyStart-2] == '/' {
+				pos = bodyStart
+
+				continue
+			}
+
+			end := indexBytesFrom(lower, bodyStart, closeTag)
 			if end < 0 {
 				end = len(src)
 			}
 
-			spans = append(spans, struct{ start, end int }{body + 1, end})
+			spans = append(spans, struct{ start, end int }{bodyStart, end})
 			pos = end
 		}
+	}
+
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+
+		return spans[i].end < spans[j].end
+	})
+
+	// Merge overlapping or adjacent spans so containsSorted can binary-search
+	// by end offset without missing an outer span that wraps an inner one.
+	if len(spans) > 1 {
+		merged := spans[:1]
+		for _, sp := range spans[1:] {
+			last := &merged[len(merged)-1]
+			if sp.start <= last.end {
+				if sp.end > last.end {
+					last.end = sp.end
+				}
+			} else {
+				merged = append(merged, sp)
+			}
+		}
+
+		spans = merged
 	}
 
 	return spans
@@ -594,14 +627,7 @@ func headerEnd(src []byte, start int) int {
 
 			i = end + 4
 		case src[i] == '"' || src[i] == '\'':
-			q := src[i]
-			i++
-
-			for i < len(src) && src[i] != q {
-				i++
-			}
-
-			i++
+			i = endOfString(src, i)
 		case src[i] == '>':
 			return i + 1
 		default:
@@ -783,7 +809,7 @@ func skipWSAndComments(src []byte, pos int, sink *[]byte, script scriptSpans, st
 
 			collectCommentBody(sink, src[pos+4:end])
 			pos = end + 3
-		case script.contains(pos) && hasBytesAt(src, pos, "/*"):
+		case hasBytesAt(src, pos, "/*") && script.containsSorted(pos):
 			end := indexBytesFrom(src, pos+2, "*/")
 			if end < 0 {
 				return pos
@@ -791,7 +817,7 @@ func skipWSAndComments(src []byte, pos int, sink *[]byte, script scriptSpans, st
 
 			collectCommentBody(sink, src[pos+2:end])
 			pos = end + 2
-		case script.contains(pos) && isLineCommentStart(src, pos):
+		case isLineCommentStart(src, pos) && script.containsSorted(pos):
 			// A "//" comment ends at the end of its line, and a line does not
 			// always end in "\n": classic Mac files separate lines with a bare
 			// "\r", and CFML written on one is not rare — TestBox ships a

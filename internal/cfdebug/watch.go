@@ -420,6 +420,11 @@ func (s *Session) DeleteWatch(id int) int {
 	return n
 }
 
+const (
+	watchOutTimeout  = 2 * time.Second
+	maxWatchOutSteps = 64
+)
+
 // watchMutation is a watched container's method being entered. The thread
 // steps out of it, into the CFML that called it, to see what changed.
 // The caller holds mu.
@@ -435,8 +440,23 @@ func (s *Session) watchMutation(es *jdwp.EventSet, th jdwp.ThreadID) {
 		return
 	}
 
+	// Only step out if a CFML frame is actually on this thread's stack; a pure
+	// Java mutation has no CFML caller to land in and would StepOut endlessly.
+	frames, err := s.conn.Frames(th, 0, -1)
+	if err != nil {
+		s.resume(es.SuspendPolicy, th)
+
+		return
+	}
+
+	if _, ok := s.nearestCFML(frames); !ok {
+		s.resume(es.SuspendPolicy, th)
+
+		return
+	}
+
 	if s.armWatchOut(th) == nil {
-		s.watchOut[th] = time.Now()
+		s.watchOut[th] = watchOutState{since: time.Now()}
 	}
 
 	s.resume(es.SuspendPolicy, th)
@@ -448,7 +468,7 @@ func (s *Session) watchMutation(es *jdwp.EventSet, th jdwp.ThreadID) {
 // line step, which would run on to the start of the next line and report the
 // wrong one.
 func (s *Session) armWatchOut(th jdwp.ThreadID) error {
-	since, had := s.watchOut[th]
+	state, had := s.watchOut[th]
 
 	s.clearStep(th)
 
@@ -461,7 +481,7 @@ func (s *Session) armWatchOut(th jdwp.ThreadID) error {
 	s.stepReqs[th] = req
 
 	if had {
-		s.watchOut[th] = since
+		s.watchOut[th] = state
 	}
 
 	return nil
@@ -474,11 +494,25 @@ func (s *Session) watchStep(es *jdwp.EventSet, h *hit) (*watch, string) {
 	th := h.thread
 
 	if !s.location(h.loc).CFML {
-		if s.armWatchOut(th) == nil {
-			s.resume(es.SuspendPolicy, th)
+		st := s.watchOut[th]
+		st.steps++
+		s.watchOut[th] = st
 
-			return nil, ""
+		if st.steps <= maxWatchOutSteps && time.Since(st.since) < watchOutTimeout {
+			if s.armWatchOut(th) == nil {
+				s.resume(es.SuspendPolicy, th)
+
+				return nil, ""
+			}
 		}
+
+		// Exceeded depth/time budget without reaching a CFML frame: abandon cleanly.
+		delete(s.watchOut, th)
+		s.clearStep(th)
+		s.releasePins(th)
+		s.resume(es.SuspendPolicy, th)
+
+		return nil, ""
 	}
 
 	delete(s.watchOut, th)

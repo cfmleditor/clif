@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -181,7 +182,7 @@ func (s *Session) unscoped(t cfdebug.ThreadID, frame int, name string) (cfdebug.
 func cfmlLiteral(v string) string {
 	v = strings.TrimSpace(v)
 
-	if _, err := strconv.ParseFloat(v, 64); err == nil {
+	if isCFMLNumber(v) {
 		return v
 	}
 
@@ -195,6 +196,16 @@ func cfmlLiteral(v string) string {
 	}
 
 	return `"` + strings.NewReplacer(`"`, `""`, `#`, `##`).Replace(v) + `"`
+}
+
+func isCFMLNumber(v string) bool {
+	if v == "" || strings.ContainsAny(v, "_xXbBoO") {
+		return false
+	}
+
+	f, err := strconv.ParseFloat(v, 64)
+
+	return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 func findChild(kids []cfdebug.Variable, name string) *cfdebug.Variable {

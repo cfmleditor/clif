@@ -372,26 +372,50 @@ const maxNamedTemplates = 3
 func (r *Resolver) templatesNamed(name string) []string {
 	o := r.owner()
 
-	// The file system is read before the lock: fs takes the resolver's own
-	// lock, and when o is r that is this one, which a sync.RWMutex does not let
-	// its holder take again.
-	fsys := r.fs()
+	o.mu.RLock()
+	names := o.templateNames
+	o.mu.RUnlock()
 
-	o.mu.Lock()
-	defer o.mu.Unlock()
+	if names == nil {
+		// The file system is read before any lock: fs takes the resolver's own
+		// lock, and when o is r that is this one, which a sync.RWMutex does not
+		// let its holder take again.
+		fsys := r.fs()
 
-	if o.templateNames == nil {
-		o.templateNames = map[string][]string{}
+		o.templateNamesBuild.Lock()
 
-		for _, f := range cfpath.CollectCFML(fsys, r.WorkspaceFolders) {
-			if strings.EqualFold(filepath.Ext(f), ".cfm") {
-				key := strings.ToLower(filepath.Base(f))
-				o.templateNames[key] = append(o.templateNames[key], f)
+		o.mu.RLock()
+		names = o.templateNames
+		epoch := o.pathCacheEpoch
+		o.mu.RUnlock()
+
+		if names == nil {
+			built := map[string][]string{}
+
+			for _, f := range cfpath.CollectCFML(fsys, r.WorkspaceFolders) {
+				if strings.EqualFold(filepath.Ext(f), ".cfm") {
+					key := strings.ToLower(filepath.Base(f))
+					built[key] = append(built[key], f)
+				}
 			}
+
+			o.mu.Lock()
+			if o.templateNames == nil && o.pathCacheEpoch == epoch {
+				o.templateNames = built
+			}
+
+			if o.templateNames != nil {
+				names = o.templateNames
+			} else {
+				names = built
+			}
+			o.mu.Unlock()
 		}
+
+		o.templateNamesBuild.Unlock()
 	}
 
-	found := o.templateNames[strings.ToLower(name)]
+	found := names[strings.ToLower(name)]
 
 	if len(found) == 0 || len(found) > maxNamedTemplates {
 		return nil

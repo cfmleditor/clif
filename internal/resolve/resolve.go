@@ -97,17 +97,19 @@ type Resolver struct {
 	// scan of several configs (ShareCallerHomes); nil parses a caller under
 	// the resolver asking. Outside pathCaches, as the caller index's sharing is
 	// for the whole run. Read and written under mu, on the owner.
-	callerHome     func(path string) *Resolver
-	tagSitesBuild  sync.Mutex        // one customTagSites build at a time
-	exprKeys       []string          // ExpressionMappings' keys in the order they apply
-	resolverSets   sync.Map          // resolverSetKey → *parser.ResolverSet, every parse with that slice sharing it (parseResolverSet)
-	attached       sync.Map          // what other packages keep with the resolver (Attached)
-	mappingsKey    string            // a view's callerMappings as a key; see leafSubclasses
-	beanPathsCache map[string]string // merged application/configured bean roots
-	diOnce         sync.Once
-	diCache        *diSharedCache
-	diPolicies     []diPolicy // source-backed DI/1 injection contracts
-	discoveringDI  bool       // private policy discovery never re-enters injection lookup
+	callerHome         func(path string) *Resolver
+	tagSitesBuild      sync.Mutex        // one customTagSites build at a time
+	requestWriterBuild sync.Mutex        // one requestWriters build at a time
+	templateNamesBuild sync.Mutex        // one templatesNamed walk at a time
+	exprKeys           []string          // ExpressionMappings' keys in the order they apply
+	resolverSets       sync.Map          // resolverSetKey → *parser.ResolverSet, every parse with that slice sharing it (parseResolverSet)
+	attached           sync.Map          // what other packages keep with the resolver (Attached)
+	mappingsKey        string            // a view's callerMappings as a key; see leafSubclasses
+	beanPathsCache     map[string]string // merged application/configured bean roots
+	diOnce             sync.Once
+	diCache            *diSharedCache
+	diPolicies         []diPolicy // source-backed DI/1 injection contracts
+	discoveringDI      bool       // private policy discovery never re-enters injection lookup
 	// commandTasks are the CommandBox tasks the workspace's scripts name, read
 	// once by NewResolver. Outside pathCaches: nothing reads them again.
 	commandTasks map[string]bool
@@ -119,7 +121,8 @@ type Resolver struct {
 	// under a lookup panicked it while it held mu.
 	resolveCache sync.Map                 // component+"\t"+baseDir → file path; read on every call, so lock-free
 	funcCache    funcCache                // lookupFunc answers, for one index generation
-	funcMu       sync.RWMutex             // guards funcCache alone; see lookupFunc
+	funcEpoch    uint64                   // advances on path invalidation, under funcMu
+	funcMu       sync.RWMutex             // guards funcCache and funcEpoch alone; see lookupFunc
 	returnCache  returnCache              // ReturnComponentOf answers, for one index generation
 	returnEpoch  uint64                   // advances on path invalidation, under returnMu
 	returnMu     sync.RWMutex             // guards returnCache and returnEpoch alone
@@ -160,7 +163,7 @@ type pathCaches struct {
 	computedIncludes    map[string]computedIncludeFile        // file → its computed includes (computedIncludesOf)
 	argCache            map[string]string                     // an argument → what its callers pass (argumentFromCallers)
 	requestWriterIdx    map[string][]string                   // request key → files writing it (requestWriters)
-	requestWriterOnce   sync.Once                             // builds requestWriterIdx
+	requestWriterBuilt  bool                                  // requestWriterIdx has been built
 	ownedKeys           map[string]string                     // file and function → what its owned-key factory returns (ownedKeyReturn)
 	keyPrefixes         map[string]string                     // literal key prefix → what every factory spelling it stores, "" when they differ (prefixComponent)
 	handlerCache        map[string]*parser.ParseResult        // handler path → its parse (handlerParse)
@@ -176,9 +179,7 @@ type pathCaches struct {
 	lazyGetters         map[string]string                     // file and function → what its lazy getter returns (lazyGetterReturn)
 	lazyFiles           map[string]bool                       // file → it holds an isObject() guard at all
 	viewArgCache        map[string]map[string][]viewArgSite   // module → view → its renders (viewArgSites)
-	muraSites           []muraObjectSite                      // the workspace's dspObject_include calls (muraObjectSites)
-	muraSitesBuilt      bool                                  // muraSites has been read
-	muraSiteIdx         sync.Map                              // template path → positions in muraSites that could include it (muraSitesFor)
+	muraSites           *muraSitesBundle                      // the workspace's dspObject_include calls and per-template index (muraObjectSites)
 	muraSets            map[muraSetsKey]bool                  // template, name and scope → the template sets it (muraTemplateSets)
 	collectionFields    map[string]string                     // file, field and index generation → emptyCollectionField's kind
 	leafSubs            map[string]map[string][]string        // mappings scope → base file and index generation → leafSubclasses
@@ -231,6 +232,7 @@ func (r *Resolver) returnStamp(gen uint64, path string) fileStamp {
 	r.returnMu.RLock()
 	stamp, ok := r.returnCache.stamps[path]
 	ok = ok && r.returnCache.gen == gen
+	epoch := r.returnEpoch
 	r.returnMu.RUnlock()
 
 	if ok {
@@ -244,6 +246,12 @@ func (r *Resolver) returnStamp(gen uint64, path string) fileStamp {
 	}
 
 	r.returnMu.Lock()
+	if r.returnEpoch != epoch || r.returnCache.gen > gen || (r.Index != nil && r.Index.Generation() != gen) {
+		r.returnMu.Unlock()
+
+		return stamp
+	}
+
 	if r.returnCache.gen != gen || r.returnCache.entries == nil {
 		r.returnCache = returnCache{gen: gen, entries: make(map[*parser.FunctionDef]returnEntry)}
 	}

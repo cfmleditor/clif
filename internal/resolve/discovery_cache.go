@@ -251,6 +251,7 @@ func (r *Resolver) InvalidatePaths() {
 	r.mu.Unlock()
 
 	r.funcMu.Lock()
+	r.funcEpoch++
 	r.funcCache = funcCache{}
 	r.funcMu.Unlock()
 

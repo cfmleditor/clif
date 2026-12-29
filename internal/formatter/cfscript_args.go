@@ -192,20 +192,10 @@ func (f *Formatter) exprArgs(args *sitter.Node) string {
 	// change, so the guard rejected the file and format-on-save did nothing.
 	useCommas := !tagStyleArgs(args)
 
-	sep := ", "
-	if !useCommas {
-		sep = " "
-	}
-
 	// Space-separated tag-style attributes have no comma to preserve.
 	trailing := useCommas && hasTrailingComma(args)
 
-	inlineJoined := strings.Join(parts, sep)
-	// Only when the final entry is the final argument: a comma written after a
-	// trailing comment lands inside it, or turns it into an empty argument.
-	if last := lastArgument(isComment); trailing && last >= 0 && last == len(parts)-1 {
-		inlineJoined += ","
-	}
+	inlineJoined := joinInlineParts(parts, isComment, useCommas, trailing)
 
 	inline := "(" + f.padded(inlineJoined) + ")"
 	// Break onto separate lines if >3 arguments or inline exceeds line width.
@@ -222,6 +212,29 @@ func (f *Formatter) exprArgs(args *sitter.Node) string {
 	}
 
 	return inline
+}
+
+// joinInlineParts joins inline argument or parameter entries with spaces and,
+// when useCommas is true, places commas only after actual entries (never after
+// comment nodes) that precede another entry or carry a trailing comma.
+func joinInlineParts(parts []string, isComment []bool, useCommas, trailing bool) string {
+	last := lastArgument(isComment)
+
+	var sb strings.Builder
+
+	for i, part := range parts {
+		if i > 0 {
+			sb.WriteByte(' ')
+		}
+
+		sb.WriteString(part)
+
+		if useCommas && !isComment[i] && (i < last || (trailing && i == last)) {
+			sb.WriteByte(',')
+		}
+	}
+
+	return sb.String()
 }
 
 // splitArgs is brokenArgs for a list whose entries and separators have not been

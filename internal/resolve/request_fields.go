@@ -26,14 +26,48 @@ func (r *Resolver) requestWrittenBy(name, file string) bool {
 // which was the largest regex cost in a MuraCMS scan.
 func (r *Resolver) requestWriters() map[string][]string {
 	o := r.owner()
-	o.requestWriterOnce.Do(o.buildRequestWriters)
 
-	return o.requestWriterIdx
+	o.mu.RLock()
+
+	if o.requestWriterBuilt {
+		idx := o.requestWriterIdx
+		o.mu.RUnlock()
+
+		return idx
+	}
+
+	o.mu.RUnlock()
+
+	o.requestWriterBuild.Lock()
+	defer o.requestWriterBuild.Unlock()
+
+	o.mu.RLock()
+
+	if o.requestWriterBuilt {
+		idx := o.requestWriterIdx
+		o.mu.RUnlock()
+
+		return idx
+	}
+
+	epoch := o.pathCacheEpoch
+	o.mu.RUnlock()
+
+	idx := o.buildRequestWriters()
+
+	o.mu.Lock()
+	if o.pathCacheEpoch == epoch {
+		o.requestWriterIdx = idx
+		o.requestWriterBuilt = true
+	}
+	o.mu.Unlock()
+
+	return idx
 }
 
 // buildRequestWriters reads the files at once, since the first file the editor
 // opened waited for them, and parses none that never names the scope.
-func (r *Resolver) buildRequestWriters() {
+func (r *Resolver) buildRequestWriters() map[string][]string {
 	written := make([]map[string]int, len(r.InferArgsFiles))
 
 	failed := forEachFile(r.InferArgsFiles, func(i int, path string) {
@@ -44,16 +78,18 @@ func (r *Resolver) buildRequestWriters() {
 
 	// A key's writers have to agree, and what a failed file writes is unknown.
 	if len(failed) > 0 {
-		return
+		return nil
 	}
 
-	r.requestWriterIdx = map[string][]string{}
+	idx := map[string][]string{}
 
 	for i, path := range r.InferArgsFiles {
 		for key := range written[i] {
-			r.requestWriterIdx[key] = append(r.requestWriterIdx[key], path)
+			idx[key] = append(idx[key], path)
 		}
 	}
+
+	return idx
 }
 
 // requestWritesIn is how many writes of each lowercased request key the

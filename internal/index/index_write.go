@@ -262,11 +262,15 @@ func (idx *Index) indexFileFromResult(fileURI uri.URI, funcs []parser.FunctionDe
 	funcs = parser.CompactDefs(funcs)
 	refs = parser.CompactRefs(refs)
 
+	key := uriKey(fileURI)
+
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
+	mark := idx.shapeBegin(key)
 	idx.removeFileEntries(fileURI)
-	idx.storeFileLocked(fileURI, uriKey(fileURI), funcs, refs, disk)
+	idx.storeFileLocked(fileURI, key, funcs, refs, disk)
+	idx.shapeEnd(key, &mark)
 }
 
 // RemoveFile drops every entry the index holds for one file — its functions,
@@ -437,6 +441,8 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 			delete(idx.entityRead, key)
 		}
 	}
+
+	maps.DeleteFunc(idx.writers, func(key string, _ uint64) bool { return remove(key) })
 }
 
 // sweepHierarchyLocked drops extends, delegates, and implements entries for

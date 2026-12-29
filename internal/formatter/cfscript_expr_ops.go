@@ -134,12 +134,10 @@ func (f *Formatter) exprTernary(n *sitter.Node) string {
 
 	inline := fmt.Sprintf("%s ? %s : %s", condStr, consStr, altStr)
 
-	// A `//` comment parked before the `:` — a common way to say why the
-	// alternative is what it is — belongs to none of the three fields above
-	// and was dropped outright. Reproduce the expression as written rather
-	// than lose it; a line comment could not be re-inlined into either
-	// branch anyway, since it runs to end of line.
-	if !f.keptLineComments(n, inline) {
+	// A comment parked between condition, consequence, and alternative belongs
+	// to none of the three fields above and would be dropped outright. Reproduce
+	// the expression as written rather than lose it.
+	if f.delimitedComments(n) != "" || !f.keptLineComments(n, inline) {
 		return f.text(n)
 	}
 
@@ -165,8 +163,14 @@ func (f *Formatter) exprCall(n *sitter.Node) string {
 
 	argsStr := f.exprArgs(args)
 	result := fnStr + argsStr
-	// If the full call exceeds line width and args are inline, split args.
-	if !strings.Contains(argsStr, "\n") && len(result) > f.opts.LineWidth && args != nil && args.NamedChildCount() > 0 && !mixedArgSeparators(args) {
+
+	lineLen := len(result)
+	if idx := strings.LastIndexByte(result, '\n'); idx >= 0 {
+		lineLen = len(result) - idx - 1
+	}
+
+	// If the call's line exceeds line width and args are inline, split args.
+	if !strings.Contains(argsStr, "\n") && lineLen > f.opts.LineWidth && args != nil && args.NamedChildCount() > 0 && !mixedArgSeparators(args) {
 		argsStr = f.splitArgs(args)
 	}
 

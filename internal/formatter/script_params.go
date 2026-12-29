@@ -45,12 +45,8 @@ func (f *Formatter) exprParams(params *sitter.Node) string {
 		}
 	}
 
-	joined := strings.Join(parts, ", ")
-	// The comma belongs after the last parameter, never after a trailing
-	// comment — writing it there puts the separator inside the comment.
-	if last := lastArgument(isComment); last >= 0 && last == len(parts)-1 && hasTrailingComma(params) {
-		joined += ","
-	}
+	trailing := hasTrailingComma(params)
+	joined := joinInlineParts(parts, isComment, true, trailing)
 
 	return "(" + f.padded(joined) + ")"
 }
@@ -215,9 +211,20 @@ func lastParameter(parts []paramPart) int {
 // entirely of untyped parameters took the non-flat path, which iterates named
 // children only and silently dropped every "required" it found.
 func (f *Formatter) hasFlatParams(params *sitter.Node) bool {
+	if params.Kind() == "formal_parameters" {
+		for i := range params.NamedChildCount() {
+			switch params.NamedChild(i).Kind() {
+			case "required_parameter", "optional_parameter":
+				return false
+			}
+		}
+
+		return true
+	}
+
 	for i := range params.ChildCount() {
 		switch params.Child(i).Kind() {
-		case "parameter_type", "required":
+		case "parameter_type", "required", "parameter_attribute":
 			return true
 		}
 	}
@@ -367,6 +374,9 @@ func (pc *paramCollector) add(c *sitter.Node) {
 		right := c.ChildByFieldName("right")
 		pc.current = append(pc.current, fmt.Sprintf("%s = %s", f.expr(left), f.expr(right)))
 		pc.hasName = true
+	case "rest_pattern":
+		pc.current = append(pc.current, "..."+f.expr(c.NamedChild(0)))
+		pc.hasName = true
 	default:
 		pc.addOther(c, kind)
 	}
@@ -409,7 +419,7 @@ func (pc *paramCollector) addOther(c *sitter.Node, kind string) {
 // a parameter, which is what makes it a boundary when one is already in hand.
 func startsParameter(kind string) bool {
 	switch kind {
-	case "required", "parameter_type", "identifier", "assignment_pattern":
+	case "required", "parameter_type", "identifier", "assignment_pattern", "rest_pattern":
 		return true
 	default:
 		return false

@@ -122,7 +122,7 @@ func (r *Resolver) returnComponentOfCached(fd *parser.FunctionDef, startupVisiti
 	r.returnMu.Lock()
 	defer r.returnMu.Unlock()
 
-	if r.returnEpoch != epoch {
+	if r.returnEpoch != epoch || r.Index.Generation() != gen || r.returnCache.gen > gen {
 		return component
 	}
 

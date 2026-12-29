@@ -234,14 +234,14 @@ func literalCallback(value, key, method string) bool {
 func (a *annotator) runtimeReceiver(site *parser.CallSite) *Inference {
 	if len(site.Chain) > 0 {
 		hop, ok := parser.CallExpression(site.Chain[len(site.Chain)-1])
-		if ok && site.FuncName == "getName" && evidenceTokens(hop) == evidenceTokens("getClass()") {
+		if ok && strings.EqualFold(site.FuncName, "getName") && evidenceTokens(hop) == evidenceTokens("getClass()") {
 			return inferred(ConfidenceLow, "java-reflection", "java.lang.Class", "getClass().getName()", "A user-defined getClass could return a different type")
 		}
 
 		return nil
 	}
 
-	switch site.FuncName {
+	switch strings.ToLower(site.FuncName) {
 	case "gensalt", "hashpw", "checkpw":
 	default:
 		return nil

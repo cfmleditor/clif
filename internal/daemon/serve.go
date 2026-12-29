@@ -4,12 +4,15 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
+	"github.com/cfmleditor/clif/internal/flock"
 	"github.com/cfmleditor/clif/internal/index"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/server"
@@ -24,11 +27,7 @@ func Serve(ctx context.Context, sockPath string, log cflog.Logger, idx *index.In
 		return fmt.Errorf("not serving on %s: %w", sockPath, err)
 	}
 
-	_ = os.Remove(sockPath)
-
-	var lc net.ListenConfig
-
-	ln, err := lc.Listen(ctx, "unix", sockPath)
+	ln, err := bindUnixSocket(ctx, sockPath)
 	if err != nil {
 		return err
 	}
@@ -140,4 +139,72 @@ func Serve(ctx context.Context, sockPath string, log cflog.Logger, idx *index.In
 			}
 		})
 	}
+}
+
+// bindUnixSocket binds sockPath without clobbering a live daemon. It tries to
+// listen directly first; if the path is already in use, it acquires a sibling
+// lock file, probes the existing socket to verify whether another daemon is
+// alive, and removes the socket file only when the probe fails.
+func bindUnixSocket(ctx context.Context, sockPath string) (net.Listener, error) {
+	var lc net.ListenConfig
+
+	if ln, err := lc.Listen(ctx, "unix", sockPath); err == nil {
+		return ln, nil
+	}
+
+	lockPath := sockPath + ".lock"
+
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // sibling of validated private socket path
+	if err == nil {
+		defer func() { _ = lockFile.Close() }()
+
+		locked := false
+
+		for range 20 {
+			ok, lockErr := flock.TryLock(lockFile)
+			if errors.Is(lockErr, flock.ErrUnsupported) {
+				break
+			}
+
+			if ok {
+				locked = true
+
+				break
+			}
+
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+
+		if locked {
+			defer flock.Unlock(lockFile)
+		} else {
+			// Another daemon is actively binding; probe to see if it succeeded.
+			if c, dialErr := (&net.Dialer{Timeout: 200 * time.Millisecond}).DialContext(ctx, "unix", sockPath); dialErr == nil {
+				_ = c.Close()
+
+				return nil, fmt.Errorf("daemon already listening on %s", sockPath)
+			}
+		}
+	}
+
+	// Retry once under the lock in case the previous holder unlinked and exited.
+	ln, listenErr := lc.Listen(ctx, "unix", sockPath)
+	if listenErr == nil {
+		return ln, nil
+	}
+
+	// Probe the existing socket before removing it: never unlink a live daemon's socket.
+	if c, dialErr := (&net.Dialer{Timeout: 200 * time.Millisecond}).DialContext(ctx, "unix", sockPath); dialErr == nil {
+		_ = c.Close()
+
+		return nil, fmt.Errorf("daemon already listening on %s: %w", sockPath, listenErr)
+	}
+
+	_ = os.Remove(sockPath)
+
+	return lc.Listen(ctx, "unix", sockPath)
 }

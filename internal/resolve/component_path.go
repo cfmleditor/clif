@@ -32,6 +32,10 @@ func (r *Resolver) describeResolver(idx int) string {
 // using the standard fallback chain: baseDir → Application.cfc root → workspace folders.
 // If component contains pipe characters, each alternative is tried left-to-right.
 func (r *Resolver) ComponentPath(component, baseDir string) string {
+	return r.componentPath(component, baseDir, nil)
+}
+
+func (r *Resolver) componentPath(component, baseDir string, visiting map[string]bool) string {
 	// Apply expression mappings (replace runtime expressions with static values).
 	// A key may list multiple pipe-delimited alternatives that all map to the same value.
 	for _, key := range r.expressionKeys() {
@@ -54,21 +58,33 @@ func (r *Resolver) ComponentPath(component, baseDir string) string {
 		}
 	}
 
+	epoch := r.PathEpoch()
+
 	var result string
 
 	if strings.Contains(component, "|") {
 		for alt := range strings.SplitSeq(component, "|") {
-			if p := r.componentPathUncached(alt, baseDir); p != "" {
+			if p := r.componentPathUncached(alt, baseDir, visiting); p != "" {
 				result = p
 
 				break
 			}
 		}
 	} else {
-		result = r.componentPathUncached(component, baseDir)
+		result = r.componentPathUncached(component, baseDir, visiting)
 	}
 
-	r.resolveCache.Store(key, result)
+	// Skip caching while resolving through an active WireBox cycle-guard set
+	// (an empty result may be cycle-broken) or after a concurrent invalidation.
+	if len(visiting) == 0 {
+		r.mu.RLock()
+
+		if r.pathCacheEpoch == epoch {
+			r.resolveCache.Store(key, result)
+		}
+
+		r.mu.RUnlock()
+	}
 
 	return result
 }
@@ -161,7 +177,7 @@ func (r *Resolver) fs() vfs.FS {
 	return r.stubFS
 }
 
-func (r *Resolver) componentPathUncached(component, baseDir string) string {
+func (r *Resolver) componentPathUncached(component, baseDir string, visiting map[string]bool) string {
 	// Explicit relative component paths retain declaring-directory identity.
 	// A missing parent must not borrow another application's same-named file.
 	if cfpath.IsRelativeComponentPath(component) {
@@ -182,12 +198,12 @@ func (r *Resolver) componentPathUncached(component, baseDir string) string {
 			return p
 		}
 
-		return r.ComponentPath(name, baseDir)
+		return r.componentPath(name, baseDir, visiting)
 	}
 
 	// A WireBox id with its module: `Name@module`.
 	if strings.Contains(component, "@") {
-		p, _ := r.wireboxID(component, baseDir)
+		p, _ := r.wireboxID(component, baseDir, visiting)
 
 		return p
 	}
@@ -258,7 +274,7 @@ func (r *Resolver) componentPathUncached(component, baseDir string) string {
 
 	// An id a WireBox binder maps, `map( "Mailer" ).to( … )`: asked only
 	// once no path answered, since reading the binders lists the index.
-	if p, ok := r.wireboxID(component, baseDir); ok && p != "" {
+	if p, ok := r.wireboxID(component, baseDir, visiting); ok && p != "" {
 		return p
 	}
 

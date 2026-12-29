@@ -12,12 +12,13 @@ func TestMuraSitesForAreThoseThatCouldIncludeThePath(t *testing.T) {
 	t.Parallel()
 
 	r := &Resolver{
-		muraSitesBuilt: true,
-		muraSites: []muraObjectSite{
-			{target: &wildPattern{pieces: []string{"display_objects/a.cfm"}, atSegment: true}},
-			{target: nil},
-			{target: &wildPattern{pieces: []string{"b.cfm"}, atSegment: true}},
-			{target: &wildPattern{pieces: []string{"display_objects/", ""}, kind: wildSegment, atSegment: true}},
+		muraSites: &muraSitesBundle{
+			sites: []muraObjectSite{
+				{target: &wildPattern{pieces: []string{"display_objects/a.cfm"}, atSegment: true}},
+				{target: nil},
+				{target: &wildPattern{pieces: []string{"b.cfm"}, atSegment: true}},
+				{target: &wildPattern{pieces: []string{"display_objects/", ""}, kind: wildSegment, atSegment: true}},
+			},
 		},
 	}
 
@@ -44,7 +45,7 @@ func TestMuraSitesForAreThoseThatCouldIncludeThePath(t *testing.T) {
 		t.Error("the sites for a path were worked out again")
 	}
 
-	none := &Resolver{muraSitesBuilt: true, muraSites: []muraObjectSite{{target: &wildPattern{pieces: []string{"x.cfm"}, atSegment: true}}}}
+	none := &Resolver{muraSites: &muraSitesBundle{sites: []muraObjectSite{{target: &wildPattern{pieces: []string{"x.cfm"}, atSegment: true}}}}}
 	if none.muraObjectMayInclude("/w/y.cfm") {
 		t.Error("a pattern that does not match the template counted")
 	}

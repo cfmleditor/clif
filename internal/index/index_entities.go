@@ -49,8 +49,10 @@ func (idx *Index) indexEntity(fileURI uri.URI, pr *parser.ParseResult, onlyIfRea
 		return
 	}
 
+	mark := idx.shapeBegin(key)
 	idx.setFileEntityLocked(fileURI, persistent, entityName)
 	idx.entityRead[key] = struct{}{}
+	idx.shapeEnd(key, &mark)
 }
 
 // entityOf is what a parsed file declares as an ORM entity: whether it is a
@@ -110,10 +112,11 @@ func isComponent(fileURI uri.URI) bool {
 // its parse (IndexParsedFile), or alone through IndexEntity or RefreshEntity;
 // each reads both from the parse (entityOf).
 func (idx *Index) setFileEntityLocked(fileURI uri.URI, persistent bool, entityName string) {
+	fileURI = uri.URI(strings.Clone(string(fileURI)))
 	key := uriKey(fileURI)
 	idx.dropEntitiesLocked(key)
 
-	byFile := strings.ToLower(strings.TrimSuffix(path.Base(string(fileURI)), path.Ext(string(fileURI))))
+	byFile := strings.Clone(strings.ToLower(strings.TrimSuffix(path.Base(string(fileURI)), path.Ext(string(fileURI)))))
 	if list := slices.DeleteFunc(idx.defaultEntities[byFile], func(u uri.URI) bool { return uriKey(u) == key }); len(list) > 0 {
 		idx.defaultEntities[byFile] = list
 	} else {
@@ -131,7 +134,10 @@ func (idx *Index) setFileEntityLocked(fileURI uri.URI, persistent bool, entityNa
 
 // addEntityLocked records that fileURI declares entity name; idx.mu is held.
 func (idx *Index) addEntityLocked(name string, fileURI uri.URI) {
-	name, key := strings.ToLower(name), uriKey(fileURI)
+	// Clone so a lowercase entityname sliced from pr.Content does not pin the
+	// entire .cfc source buffer on the heap.
+	name = strings.Clone(strings.ToLower(name))
+	key := uriKey(fileURI)
 
 	if !slices.ContainsFunc(idx.entities[name], func(u uri.URI) bool { return uriKey(u) == key }) {
 		idx.entities[name] = append(idx.entities[name], fileURI)
