@@ -135,9 +135,19 @@ type byName struct {
 	vars map[string]bool
 }
 
-// markupHashes scans #expr# interpolations in markup outside CF tags (such as
-// `<cfoutput>#invoke(svc, "save")#</cfoutput>`).
+// markupHashes reads the #expr# interpolations in markup outside CF tags (such
+// as `<cfoutput>#invoke(svc, "save")#</cfoutput>`).
 func (b *byName) markupHashes(text string, base int) {
+	MarkupHashes(text, func(from, to int) bool {
+		b.code(text[from:to], base+from)
+
+		return true
+	})
+}
+
+// MarkupHashes gives each #expr# in text, markup between two CF tags, by where
+// the expression begins and ends, until yield returns false.
+func MarkupHashes(text string, yield func(from, to int) bool) {
 	for i := 0; i < len(text); i++ {
 		if text[i] != '#' {
 			continue
@@ -184,8 +194,8 @@ func (b *byName) markupHashes(text string, base int) {
 			break
 		}
 
-		if end > start {
-			b.code(text[start:end], base+start)
+		if end > start && !yield(start, end) {
+			return
 		}
 
 		i = end
