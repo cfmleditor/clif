@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`<cfloop condition="it.hasNext()">` is read as the expression it is.** Its calls and variables were seen only inside `#...#`: find references, the code map and the unresolved report left them out, and a rename left them behind.
+- **Accepting a completion no longer repeats what is written after it.** A function's name before a `(` gave `getUser()( id )`, and a tag's name before its attributes gave `<cfset> x = 1>`. The name alone is inserted there.
+- **An editor that takes no snippets is sent none.** It was sent `save(${1:user})` to insert as it stands.
+- **Go to definition on a built-in function stays out of other components.** `now()` went to a method named `now` in an unrelated component.
+
 ## [0.9.11]
 
 ### Added

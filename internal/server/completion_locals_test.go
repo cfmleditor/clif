@@ -129,7 +129,7 @@ func TestDefinitionsOfABareNameAreOrdered(t *testing.T) {
 		srv.reindexFromParseResult(docURI, srv.parseContent(docURI, "component { function shared() {} }"))
 	}
 
-	locations, ok := srv.unqualifiedDefinition("shared", "file:///ws/app/Page.cfm").([]protocol.Location)
+	locations, ok := srv.unqualifiedDefinition("shared", "file:///ws/app/Page.cfm", true).([]protocol.Location)
 	if !ok || len(locations) != 4 {
 		t.Fatalf("locations = %v", locations)
 	}

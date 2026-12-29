@@ -77,6 +77,19 @@ func clientSupportsSnippetDefault(caps protocol.ClientCapabilities) bool {
 	return slices.Contains(td.Completion.CompletionList.ItemDefaults, "insertTextFormat")
 }
 
+// clientRefusesSnippets reports whether the client says what completions it
+// takes and leaves snippets out. One that says nothing is sent them.
+func clientRefusesSnippets(caps protocol.ClientCapabilities) bool {
+	td := caps.TextDocument
+	if td == nil || td.Completion == nil || td.Completion.CompletionItem == nil {
+		return false
+	}
+
+	snippets := td.Completion.CompletionItem.SnippetSupport
+
+	return snippets == nil || !*snippets
+}
+
 // deferredItems holds a list in each of its eight shapes (documentation,
 // detail, and hoisted insertTextFormat). Each is built once per process and
 // shared by every session that asks for it, like the full list it is derived
@@ -144,7 +157,7 @@ var (
 )
 
 func (s *Server) hoistCompletionSnippets() bool {
-	return s.completionDefaultSnippet && s.FunctionSnippets
+	return s.completionDefaultSnippet && s.FunctionSnippets && !s.plainCompletions
 }
 
 // builtinFuncItems is getBuiltinFuncItems in the shape this session's client

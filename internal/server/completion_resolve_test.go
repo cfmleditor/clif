@@ -246,6 +246,7 @@ func TestCompletionItemDefaultsHoistsInsertTextFormat(t *testing.T) {
 			"textDocument": map[string]any{
 				"completion": map[string]any{
 					"completionItem": map[string]any{
+						"snippetSupport": true,
 						"resolveSupport": map[string]any{"properties": []string{"documentation", "detail"}},
 					},
 					"completionList": map[string]any{

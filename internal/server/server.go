@@ -61,6 +61,10 @@ type Server struct {
 	// completionList.itemDefaults containing "insertTextFormat" at initialize,
 	// so built-in snippet completions hoist insertTextFormat into itemDefaults.
 	completionDefaultSnippet bool
+	// plainCompletions is true when the client lists what it does with
+	// completions and snippets are not among it: it would insert a snippet's
+	// `${1:value}` as written.
+	plainCompletions bool
 	// workspaceSymbolDefer is true when the client advertised resolveSupport
 	// for location.range at initialize, so workspace/symbol omits per-symbol
 	// ranges and workspaceSymbol/resolve fills them in on selection.

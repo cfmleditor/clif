@@ -799,6 +799,13 @@ func (f *varRefFinder) walkTagAttrs(tagLower, tag string, base int) {
 			f.matchAttrBinding(valText, valStart)
 		}
 
+		// The one attribute that is an expression, hashes or none.
+		if tagLower == "cfloop" && attrName == "condition" {
+			f.walkScript(valText, valStart, true)
+
+			continue
+		}
+
 		if strings.ContainsRune(valText, '#') {
 			for _, seg := range hashSegments(valText) {
 				f.walkScript(valText[seg[0]:seg[1]], valStart+seg[0], true)

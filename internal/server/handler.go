@@ -378,6 +378,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.stubContent = clientFetchesContent(params.Capabilities)
 	s.clientConfiguration = params.Capabilities.Workspace != nil && params.Capabilities.Workspace.Configuration != nil && *params.Capabilities.Workspace.Configuration
 	s.completionDefaultSnippet = clientSupportsSnippetDefault(params.Capabilities)
+	s.plainCompletions = clientRefusesSnippets(params.Capabilities)
 	s.workspaceSymbolDefer = clientDefersWorkspaceSymbol(params.Capabilities)
 	s.clientDocChanges = clientTakesDocumentChanges(params.Capabilities)
 
