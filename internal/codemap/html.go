@@ -175,17 +175,6 @@ func writeJSONForScript(w *bufio.Writer, data []byte) error {
 	return nil
 }
 
-// escapeJSONForScript makes a JSON payload safe inside a <script> element. A "</"
-// anywhere in the data — a component path, a file name, a line of source in a label
-// — closes the element early and turns the rest of the map into markup. Written as
-// a JSON unicode escape, "<" reads the same to a parser and is inert to the HTML
-// tokenizer. json.Marshal does this itself unless told not to.
-func escapeJSONForScript(s string) string {
-	r := strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "&", `\u0026`, "\u2028", `\u2028`, "\u2029", `\u2029`)
-
-	return r.Replace(s)
-}
-
 func escapeHTMLText(s string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 

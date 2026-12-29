@@ -1,6 +1,7 @@
 package codemap
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"strings"
@@ -9,7 +10,19 @@ import (
 
 func TestReviewViewerEscaping(t *testing.T) {
 	in := "\"</script><!--&\u2028\u2029\""
-	out := escapeJSONForScript(in)
+
+	var escaped bytes.Buffer
+
+	bw := bufio.NewWriter(&escaped)
+	if err := writeJSONForScript(bw, []byte(in)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := bw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	out := escaped.String()
 
 	if strings.ContainsAny(out, "<>&\u2028\u2029") {
 		t.Errorf("unescaped: %q", out)

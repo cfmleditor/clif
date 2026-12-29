@@ -733,6 +733,8 @@ func writeCheckResults(w io.Writer, results []checkResult, format string) error 
 		}{results, passed})
 	}
 
+	dp := newPathDisplayer()
+
 	for i := range results {
 		r := &results[i]
 
@@ -740,9 +742,9 @@ func writeCheckResults(w io.Writer, results []checkResult, format string) error 
 			f := &r.Findings[j]
 
 			if format == "github" {
-				_, _ = fmt.Fprintln(w, githubAnnotation(r.Name, f))
+				_, _ = fmt.Fprintln(w, githubAnnotationWith(r.Name, f, dp))
 			} else {
-				_, _ = fmt.Fprintln(w, findingLine(r.Name, f))
+				_, _ = fmt.Fprintln(w, findingLineWith(r.Name, f, dp))
 			}
 		}
 	}
@@ -764,9 +766,9 @@ func writeCheckResults(w io.Writer, results []checkResult, format string) error 
 	return nil
 }
 
-// findingLine is path:line[:col]: [check rule] message, the shape a
+// findingLineWith is path:line[:col]: [check rule] message, the shape a
 // known-issues report and an editor's problem matcher read.
-func findingLine(check string, f *checkFinding) string {
+func findingLineWith(check string, f *checkFinding, dp pathDisplayer) string {
 	pos := strconv.Itoa(f.Line)
 	if f.Column > 0 {
 		pos += ":" + strconv.Itoa(f.Column)
@@ -774,12 +776,16 @@ func findingLine(check string, f *checkFinding) string {
 
 	tag := strings.TrimSpace(check + " " + f.Rule)
 
-	return fmt.Sprintf("%s:%s: [%s] %s", displayPath(f.File), pos, tag, strings.Join(strings.Fields(f.Message), " "))
+	return fmt.Sprintf("%s:%s: [%s] %s", dp.display(f.File), pos, tag, strings.Join(strings.Fields(f.Message), " "))
 }
 
 // githubAnnotation is an ::error workflow command for f.
 func githubAnnotation(check string, f *checkFinding) string {
-	props := "file=" + githubEscape(displayPath(f.File), true) + ",line=" + strconv.Itoa(f.Line)
+	return githubAnnotationWith(check, f, newPathDisplayer())
+}
+
+func githubAnnotationWith(check string, f *checkFinding, dp pathDisplayer) string {
+	props := "file=" + githubEscape(dp.display(f.File), true) + ",line=" + strconv.Itoa(f.Line)
 	if f.Column > 0 {
 		props += ",col=" + strconv.Itoa(f.Column)
 	}
@@ -789,15 +795,19 @@ func githubAnnotation(check string, f *checkFinding) string {
 	return "::error " + props + ",title=" + githubEscape(title, true) + "::" + githubEscape(f.Message, false)
 }
 
+var (
+	githubMsgReplacer  = strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	githubPropReplacer = strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C")
+)
+
 // githubEscape escapes s for a workflow command's message, or, with prop, for
 // one of its properties.
 func githubEscape(s string, prop bool) string {
-	s = strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(s)
 	if prop {
-		s = strings.NewReplacer(":", "%3A", ",", "%2C").Replace(s)
+		return githubPropReplacer.Replace(s)
 	}
 
-	return s
+	return githubMsgReplacer.Replace(s)
 }
 
 func summaryLine(r *checkResult) string {
@@ -828,26 +838,45 @@ func summaryLine(r *checkResult) string {
 	return s
 }
 
-// displayPath is p relative to the working directory when it is beneath it,
-// with forward slashes, so CI annotations name files as the repository does.
-func displayPath(p string) string {
+// pathDisplayer resolves the working directory (and its symlink-resolved form)
+// once per report so formatting thousands of findings does not repeat os.Getwd
+// and EvalSymlinks on every line.
+type pathDisplayer struct {
+	wd    string
+	rwd   string
+	hasWD bool
+}
+
+func newPathDisplayer() pathDisplayer {
 	wd, err := os.Getwd()
-	if err != nil || !filepath.IsAbs(p) {
+	if err != nil {
+		return pathDisplayer{}
+	}
+
+	rwd, err := filepath.EvalSymlinks(wd)
+	if err != nil {
+		rwd = ""
+	}
+
+	return pathDisplayer{wd: wd, rwd: rwd, hasWD: true}
+}
+
+func (d pathDisplayer) display(p string) string {
+	if !d.hasWD || !filepath.IsAbs(p) {
 		return filepath.ToSlash(p)
 	}
 
-	if rel, ok := relativeBeneath(wd, p); ok {
+	if rel, ok := relativeBeneath(d.wd, p); ok {
 		return rel
 	}
 
 	// The working directory may be reported through a symlink the path was
 	// not, as macOS's /var is /private/var.
-	rwd, err1 := filepath.EvalSymlinks(wd)
-	rp, err2 := filepath.EvalSymlinks(p)
-
-	if err1 == nil && err2 == nil {
-		if rel, ok := relativeBeneath(rwd, rp); ok {
-			return rel
+	if d.rwd != "" {
+		if rp, err := filepath.EvalSymlinks(p); err == nil {
+			if rel, ok := relativeBeneath(d.rwd, rp); ok {
+				return rel
+			}
 		}
 	}
 

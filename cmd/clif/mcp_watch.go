@@ -144,7 +144,7 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 	}
 
 	retryReady := w.nextRetry.IsZero() || !now.Before(w.nextRetry)
-	shouldSync := len(w.pending) > 0 && !w.syncing && !w.dirtySince.IsZero() && now.Sub(w.dirtySince) >= w.debounce && retryReady
+	shouldSync := ctx.Err() == nil && len(w.pending) > 0 && !w.syncing && !w.dirtySince.IsZero() && now.Sub(w.dirtySince) >= w.debounce && retryReady
 
 	if shouldSync {
 		w.syncing = true
@@ -152,7 +152,7 @@ func (w *mcpMapWatcher) tick(ctx context.Context) {
 
 	w.mu.Unlock()
 
-	if !shouldSync || ctx.Err() != nil {
+	if !shouldSync {
 		return
 	}
 

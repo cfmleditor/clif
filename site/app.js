@@ -1,7 +1,7 @@
 "use strict";
 
 // Editor tabs. Without JavaScript every panel stays visible.
-document.querySelectorAll("[data-tabs]").forEach(function (box) {
+document.querySelectorAll("[data-tabs]").forEach(function (box, group) {
   const panels = Array.from(box.querySelectorAll(".panel"));
   const list = document.createElement("div");
   list.className = "tablist";
@@ -10,12 +10,13 @@ document.querySelectorAll("[data-tabs]").forEach(function (box) {
 
   const tabs = panels.map(function (panel, i) {
     const tab = document.createElement("button");
+    const prefix = group === 0 ? "" : group + "-";
     tab.type = "button";
-    tab.id = "tab-" + i;
+    tab.id = "tab-" + prefix + i;
     tab.textContent = panel.dataset.label;
     tab.setAttribute("role", "tab");
-    tab.setAttribute("aria-controls", "panel-" + i);
-    panel.id = "panel-" + i;
+    tab.setAttribute("aria-controls", "panel-" + prefix + i);
+    panel.id = "panel-" + prefix + i;
     panel.setAttribute("role", "tabpanel");
     panel.setAttribute("aria-labelledby", tab.id);
     list.appendChild(tab);
