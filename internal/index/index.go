@@ -16,22 +16,25 @@ import (
 
 // Index is a concurrency-safe store of function definitions keyed by name.
 type Index struct {
-	mu            writeCountingMutex
-	funcGen       uint64                            // protected by mu; advances when function buckets change
-	funcs         map[string][]*parser.FunctionDef  // lowercase name -> definitions
-	cfcByBase     map[string]basenameBucket         // lowercased CFC filename -> fileFuncs keys
-	fileFuncs     map[string][]*parser.FunctionDef  // lowercase URI -> definitions in that file
-	comprefs      map[string][]*parser.ComponentRef // lowercase variable -> refs
-	fileRefs      map[string][]*parser.ComponentRef // lowercase URI -> refs in that file
-	thisVars      map[string][]string               // lowercase URI -> this-scoped var names
-	extends       map[string]string                 // lowercase URI -> that component's extends, "" for none
-	implements    map[string][]string               // lowercase URI -> the interfaces it implements; kept and dropped with extends
-	delegates     map[string][]parser.Delegate      // lowercase URI -> the WireBox delegations it declares; kept and dropped with extends
-	fileURIs      map[string]uri.URI                // lowercase URI -> the file's URI as indexed, in its real case; kept with fileFuncs
-	diskStamps    map[string]diskStampEntry         // each file's size, time, and original URI when last read; see DiskStampOf
-	diskRevisions map[string]uint64                 // disk source revisions; kept with fileURIs
-	writers       map[string]uint64                 // lowercase URI -> the ParsedFile.Writer its entries came from
-	beans         map[string]string                 // lowercase bean name -> dot-path
+	mu         writeCountingMutex
+	funcGen    uint64                            // protected by mu; advances when function buckets change
+	funcs      map[string][]*parser.FunctionDef  // lowercase name -> definitions
+	cfcByBase  map[string]basenameBucket         // lowercased CFC filename -> fileFuncs keys
+	fileFuncs  map[string][]*parser.FunctionDef  // lowercase URI -> definitions in that file
+	comprefs   map[string][]*parser.ComponentRef // lowercase variable -> refs
+	fileRefs   map[string][]*parser.ComponentRef // lowercase URI -> refs in that file
+	thisVars   map[string][]string               // lowercase URI -> this-scoped var names
+	extends    map[string]string                 // lowercase URI -> that component's extends, "" for none
+	implements map[string][]string               // lowercase URI -> the interfaces it implements; kept and dropped with extends
+	delegates  map[string][]parser.Delegate      // lowercase URI -> the WireBox delegations it declares; kept and dropped with extends
+	fileURIs   map[string]uri.URI                // lowercase URI -> the file's URI as indexed, in its real case; kept with fileFuncs
+	// onDemand holds the files a lookup indexed because something named them by
+	// path, outside what the workspace's scan covers: see IndexOnDemand.
+	onDemand      map[string]struct{}       // lowercase URI
+	diskStamps    map[string]diskStampEntry // each file's size, time, and original URI when last read; see DiskStampOf
+	diskRevisions map[string]uint64         // disk source revisions; kept with fileURIs
+	writers       map[string]uint64         // lowercase URI -> the ParsedFile.Writer its entries came from
+	beans         map[string]string         // lowercase bean name -> dot-path
 	// entities holds every file declaring an entity name: several
 	// applications in one workspace may each declare one (Lucee's tests
 	// declare Author three times), and which file indexed last is not an
@@ -121,6 +124,7 @@ func New() *Index {
 	return &Index{
 		funcs:           make(map[string][]*parser.FunctionDef),
 		cfcByBase:       make(map[string]basenameBucket),
+		onDemand:        make(map[string]struct{}),
 		fileFuncs:       make(map[string][]*parser.FunctionDef),
 		comprefs:        make(map[string][]*parser.ComponentRef),
 		fileRefs:        make(map[string][]*parser.ComponentRef),

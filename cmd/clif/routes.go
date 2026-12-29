@@ -376,23 +376,8 @@ func resolveDeclarativeRoute(root, base string, scanRoots []string, rel string, 
 		return f
 	}
 
-	var targetPath string
-
-	for _, cand := range []string{"handlers." + dr.Handler, dr.Handler} {
-		p := cfg.Resolver.ComponentPath(cand, base)
-		if p == "" {
-			continue
-		}
-
-		owner := routerWorkspaceDir(p, scanRoots, "")
-		if owner == "" || owner == base {
-			targetPath = p
-
-			break
-		}
-	}
-
-	if targetPath == "" {
+	targetPath := cfg.Resolver.RouteHandler(filepath.Join(root, filepath.FromSlash(rel)), dr.Handler, base)
+	if owner := routerWorkspaceDir(targetPath, scanRoots, ""); targetPath == "" || owner != "" && owner != base {
 		return f
 	}
 

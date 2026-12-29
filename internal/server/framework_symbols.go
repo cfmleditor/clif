@@ -473,7 +473,7 @@ func (sc *fwSymbolScanner) scanColdBoxRouterSymbols(start, end, depth int) []pro
 				out = append(out, *sym)
 				i = next
 			}
-		case "route", "get", "post", "put", "patch", "delete", "options", "head", "any", "resources", "addroute":
+		case "route", "get", "post", "put", "patch", "delete", "options", "head", "any", "resources", "apiresources", "addroute":
 			sym, next := sc.scanColdBoxRouteCall(i, end, low)
 			if sym != nil {
 				out = append(out, *sym)
@@ -602,12 +602,8 @@ func formatColdBoxRouteName(low, pattern, asName string) string {
 	}
 
 	switch low {
-	case "resources":
-		if strings.HasPrefix(pattern, "/") {
-			base = "resources " + pattern
-		} else {
-			base = "resources /" + pattern
-		}
+	case "resources", "apiresources":
+		base = "resources /" + strings.TrimPrefix(pattern, "/")
 	case "route", "any", "addroute":
 		base = pattern
 	default:

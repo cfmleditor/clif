@@ -10,7 +10,8 @@ import (
 )
 
 // FindFilesByBasename returns absolute file paths for all indexed CFC files whose
-// filename (without extension) matches name case-insensitively.
+// filename (without extension) matches name case-insensitively, but for one
+// only a lookup has read (IndexOnDemand).
 func (idx *Index) FindFilesByBasename(name string) []string {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
@@ -23,7 +24,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 	// Narrow by filename first, then enforce the entire path boundary.
 	base := suffix[strings.LastIndexByte(suffix, '/')+1:]
 	for key := range idx.cfcByBase[base].keys {
-		if !strings.HasSuffix(key, suffix) {
+		if _, unscanned := idx.onDemand[key]; unscanned || !strings.HasSuffix(key, suffix) {
 			continue
 		}
 

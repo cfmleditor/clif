@@ -184,7 +184,7 @@ func (idx *Index) EntityChoices(name string) (declared, all []uri.URI) {
 	defer idx.mu.RUnlock()
 
 	name = strings.ToLower(name)
-	named, byFile := idx.entities[name], idx.defaultEntities[name]
+	named, byFile := idx.scannedLocked(idx.entities[name]), idx.scannedLocked(idx.defaultEntities[name])
 
 	all = make([]uri.URI, 0, len(named)+len(byFile))
 	all = append(all, named...)
@@ -195,13 +195,29 @@ func (idx *Index) EntityChoices(name string) (declared, all []uri.URI) {
 	return all[:len(named):len(named)], all
 }
 
+// scannedLocked is uris without the files only a lookup has read
+// (IndexOnDemand): uris itself when it holds none.
+func (idx *Index) scannedLocked(uris []uri.URI) []uri.URI {
+	unscanned := func(u uri.URI) bool {
+		_, ok := idx.onDemand[uriKey(u)]
+
+		return ok
+	}
+
+	if len(idx.onDemand) == 0 || !slices.ContainsFunc(uris, unscanned) {
+		return uris
+	}
+
+	return slices.DeleteFunc(slices.Clone(uris), unscanned)
+}
+
 // NamedEntities are the files whose entityname is name (case-insensitive),
 // sorted, for the caller to choose the nearest.
 func (idx *Index) NamedEntities(name string) []uri.URI {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
-	out := slices.Clone(idx.entities[strings.ToLower(name)])
+	out := slices.Clone(idx.scannedLocked(idx.entities[strings.ToLower(name)]))
 	slices.Sort(out)
 
 	return out
