@@ -344,7 +344,7 @@ func (d *docCalls) receiverAt(dot int) resolve.Receiver {
 			start--
 		}
 
-		call.Variable = d.content[start:end]
+		call.Variable = strings.TrimPrefix(d.content[start:end], "...") // `{ ...svc.`
 		if call.Variable == "" || call.Variable[0] == '.' {
 			return resolve.Receiver{}
 		}

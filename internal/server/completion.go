@@ -1265,6 +1265,12 @@ func queryReceiverQualifier(content string, line, char int) string {
 	return "."
 }
 
+// isLoopTag reports whether name is a tag whose condition attribute is an
+// expression.
+func isLoopTag(name string) bool {
+	return strings.EqualFold(name, "cfloop") || strings.EqualFold(name, "cfwhile")
+}
+
 // attrValueCompletion is what completes in an attribute's value, and whether
 // functions are among it.
 func (s *Server) attrValueCompletion(params *protocol.CompletionParams, cc *completionContext, content string, hasDoc bool) ([]protocol.CompletionItem, bool) {
@@ -1275,6 +1281,11 @@ func (s *Server) attrValueCompletion(params *protocol.CompletionParams, cc *comp
 		if items := s.dotCompletionMethods(content, params.TextDocument.URI, line, cc.dot, false); len(items) > 0 {
 			return items, false
 		}
+	}
+
+	// A loop's condition is an expression, hashes or none.
+	if !cc.triggeredByDot && isLoopTag(cc.tagName) && strings.EqualFold(parser.FindCurrentAttr(content, line, cc.char), "condition") {
+		return s.expressionItems(params, content, cc.char), true
 	}
 
 	var items []protocol.CompletionItem

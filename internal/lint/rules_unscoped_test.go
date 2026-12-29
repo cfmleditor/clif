@@ -54,12 +54,14 @@ func TestUnscopedRules(t *testing.T) {
 		"a name nothing sets":         {"A.cfc", script("h( other );"), ""},
 		"localmode modern":            {"A.cfc", strings.Replace(script("flag = 2;\nh( flag );"), "n ) {", "n ) localmode=\"modern\" {", 1), ""},
 
-		"tag expressions": {"A.cfc", tag("<cfif title>a</cfif>\n<cfreturn dao>"), "5:arguments.title 6:variables.dao"},
-		"tag output":      {"A.cfc", tag("<cfoutput>#title#</cfoutput>\n<cfset x = title>"), "5:arguments.title"},
-		"text not output": {"A.cfc", tag("#title#"), ""},
-		"a tag attribute": {"A.cfc", tag("<cfloop list=\"#title#\" index=\"local.i\">#i#</cfloop>"), "5:arguments.title"},
-		"a query's body":  {"A.cfc", tag("<cfquery name=\"local.q\">select 1 where a = #title#</cfquery>\n<!--- #dao# --->"), "5:arguments.title"},
-		"two functions":   {"A.cfc", tag("<cfreturn title>\n</cffunction>\n<cffunction name=\"g\">\n<cfreturn title>"), "5:arguments.title"},
+		"tag expressions":    {"A.cfc", tag("<cfif title>a</cfif>\n<cfreturn dao>"), "5:arguments.title 6:variables.dao"},
+		"tag output":         {"A.cfc", tag("<cfoutput>#title#</cfoutput>\n<cfset x = title>"), "5:arguments.title"},
+		"a loop's condition": {"A.cfc", tag("<cfloop condition=\"title lt 3 and #dao.x()#\"></cfloop>"), "5:arguments.title 5:variables.dao"},
+		"a loop's in script": {"A.cfc", script("loop condition=\"title lt n\" {}"), "6:arguments.title 6:arguments.n"},
+		"text not output":    {"A.cfc", tag("#title#"), ""},
+		"a tag attribute":    {"A.cfc", tag("<cfloop list=\"#title#\" index=\"local.i\">#i#</cfloop>"), "5:arguments.title"},
+		"a query's body":     {"A.cfc", tag("<cfquery name=\"local.q\">select 1 where a = #title#</cfquery>\n<!--- #dao# --->"), "5:arguments.title"},
+		"two functions":      {"A.cfc", tag("<cfreturn title>\n</cffunction>\n<cffunction name=\"g\">\n<cfreturn title>"), "5:arguments.title"},
 
 		"known columns": {"p.cfm", "<cfquery name=\"rs\">select id, name as n from t</cfquery>\n<cfoutput query=\"rs\">#id# #n# #name# #rs.id# #currentRow#</cfoutput>\n<cfoutput>#id#</cfoutput>", "2:rs.id 2:rs.n 2:rs.currentRow"},
 		"unknown columns": {
