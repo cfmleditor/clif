@@ -5,6 +5,8 @@
 ### Fixed
 
 - **`<cfloop condition="it.hasNext()">` is read as the expression it is.** Its calls and variables were seen only inside `#...#`: find references, the code map and the unresolved report left them out, and a rename left them behind.
+- **`loop condition="it.hasNext()" {` in script is read as an expression too**, and so are `cfloop( condition = "…" )` and `<cfwhile>`. A rename left the names in it behind, and a variable used only there was reported as unused.
+- **Find references misses no use that rename changes.** It left out a variable in the default value of a function written inside another (`function( a = rows ){}`), in an unquoted value with spaces (`to=#count( rows, 1 )#`), and in a `<script>` block that is output. An arrow function's own parameter (`rows => …`) no longer counts as a use of the `rows` around it.
 - **Accepting a completion no longer repeats what is written after it.** A function's name before a `(` gave `getUser()( id )`, and a tag's name before its attributes gave `<cfset> x = 1>`. The name alone is inserted there.
 - **An editor that takes no snippets is sent none.** It was sent `save(${1:user})` to insert as it stands.
 - **Go to definition on a built-in function stays out of other components.** `now()` went to a method named `now` in an unrelated component.

@@ -170,15 +170,16 @@ func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) 
 		scanScriptForUnused(txt[innerStart:len(txt)-1], sp.Body+tag.Start+innerStart, a)
 	}
 
-	forEachLoopCondition(parser.CFTags(code.tags, "cfloop"), func(cond string, at int) {
+	forEachLoopCondition(parser.CFTags(code.tags, "cfloop", "cfwhile"), func(cond string, at int) {
 		scanScriptForUnused(cond, sp.Body+at, a)
 	})
 
 	return a
 }
 
-// forEachLoopCondition gives fn the condition of each <cfloop condition="..."> in
-// tags, with where its tag starts: an expression written without #...#.
+// forEachLoopCondition gives fn the condition of each <cfloop condition="..."> or
+// <cfwhile condition="..."> in tags, with where its tag starts: an expression
+// written without #...#.
 func forEachLoopCondition(tags []parser.CFTag, fn func(cond string, at int)) {
 	for i := range tags {
 		if cond, ok := tags[i].Attr("condition"); ok && !tags[i].Close {
@@ -356,6 +357,12 @@ func scanScriptForUnused(text string, baseOffset int, a *unusedFuncAnalysis) {
 	toks := a.tokens.of(text)
 
 	scanTokensForUnused(toks, baseOffset, a)
+
+	for i := range toks {
+		if toks[i].Kind == parser.TokString && parser.IsLoopCondition(text, toks[i].Offset) {
+			scanScriptForUnused(unquoteCFMLString(toks[i].Value), baseOffset+toks[i].Offset+1, a)
+		}
+	}
 }
 
 // scanTokensForUnused records the locals toks declare and the variables they

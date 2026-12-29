@@ -26,8 +26,18 @@ func (p *scriptParser) scanInterpolation(tok Token) {
 	// this records — `"#user.name#"` and `"#i#"` are most of the interpolation
 	// in any CFML file, so rejecting them on one byte scan is what keeps this
 	// off the profile.
-	if strings.IndexByte(tok.Value, '#') < 0 || strings.IndexByte(tok.Value, '(') < 0 ||
-		p.argNesting >= maxArgNesting {
+	if strings.IndexByte(tok.Value, '(') < 0 || p.argNesting >= maxArgNesting {
+		return
+	}
+
+	var spans []hashSpan
+
+	switch {
+	case IsLoopCondition(p.sc.src, tok.Offset):
+		spans = []hashSpan{{start: 1, end: 1 + len(stringContent(tok.Value))}}
+	case strings.IndexByte(tok.Value, '#') >= 0:
+		spans = interpolatedSpans(tok.Value)
+	default:
 		return
 	}
 
@@ -48,7 +58,7 @@ func (p *scriptParser) scanInterpolation(tok Token) {
 	// string holding thousands of them.
 	lines, counted := 0, 0
 
-	for _, span := range interpolatedSpans(tok.Value) {
+	for _, span := range spans {
 		// A string token can span lines — CFML's `""` escape is what makes a
 		// multi-line one ordinary — so the span's own line is the token's start
 		// plus the newlines before it, not the token's start.

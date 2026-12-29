@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"iter"
 	"slices"
 	"strings"
 
@@ -109,6 +110,8 @@ func (f *varRefFinder) walkFunction(fn *FunctionSpan) {
 		case RegionTag:
 			f.walkTagRegion(sub, rStart)
 		case RegionSkip:
+			// A <script> block's #...# is evaluated in output as any other text's.
+			f.walkOutputText(sub, rStart)
 		}
 	}
 }
@@ -121,6 +124,7 @@ func (f *varRefFinder) walkDocument() {
 		case RegionTag:
 			f.walkTagRegion(r.Text, r.Offset)
 		case RegionSkip:
+			f.walkOutputText(r.Text, r.Offset)
 		}
 	}
 }
@@ -183,6 +187,8 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 		f.called = holdsFunction(toks, f.name)
 	}
 
+	markArrowParams(toks, &st)
+
 	// Collect closures/arrows that shadow f.name via their own params or var decls.
 	var shadowedClosures [][2]int
 
@@ -231,7 +237,7 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 				top.inDefault = true
 			}
 		case TokString:
-			f.walkString(t, base, shadowedClosures, i)
+			f.walkString(text, t, base, shadowedClosures, i)
 		case TokIdent:
 			f.walkScriptWord(toks, i, &st, base, &shadowedClosures)
 		default:
@@ -311,12 +317,19 @@ func (f *varRefFinder) walkScriptWord(toks []Token, i int, st *bracketState, bas
 	f.occs = append(f.occs, VarOccurrence{Start: base + t.Offset, End: base + t.Offset + len(t.Value)})
 }
 
-func (f *varRefFinder) walkString(t Token, base int, shadowed [][2]int, tokIdx int) {
+func (f *varRefFinder) walkString(text string, t Token, base int, shadowed [][2]int, tokIdx int) {
 	if len(t.Value) < 2 || inTokenSpans(shadowed, tokIdx) {
 		return
 	}
 
 	inner := stringContent(t.Value)
+
+	if IsLoopCondition(text, t.Offset) {
+		f.walkScript(inner, base+t.Offset+1, true)
+
+		return
+	}
+
 	for _, seg := range hashSegments(inner) {
 		f.walkScript(inner[seg[0]:seg[1]], base+t.Offset+1+seg[0], true)
 	}
@@ -399,14 +412,7 @@ func closureShadowSpan(toks []Token, fnIdx int, name string) ([2]int, bool) {
 		return [2]int{}, false
 	}
 
-	// Check parameters or `var name` inside closure body.
-	for j := fnIdx + 2; j < rparen; j++ {
-		if toks[j].Kind == TokIdent && strings.EqualFold(toks[j].Value, name) {
-			return [2]int{open, end}, true
-		}
-	}
-
-	if bodyDeclaresVar(toks, open+1, end, name) {
+	if paramNamed(toks, fnIdx+2, rparen, name) || bodyDeclaresVar(toks, open+1, end, name) {
 		return [2]int{open, end}, true
 	}
 
@@ -417,19 +423,88 @@ func arrowShadowsName(toks []Token, arrowIdx, bodyEnd int, name string) bool {
 	if arrowIdx > 0 {
 		lo := arrowIdx - 1
 		if toks[lo].Kind == TokRParen {
-			if open := matchingBack(toks, lo, TokLParen, TokRParen); open >= 0 {
+			if open := matchingBack(toks, lo); open >= 0 {
 				lo = open
 			}
 		}
 
-		for _, t := range toks[lo:arrowIdx] {
-			if t.Kind == TokIdent && strings.EqualFold(t.Value, name) {
-				return true
-			}
+		if toks[lo].Kind == TokLParen {
+			lo++
+		}
+
+		if paramNamed(toks, lo, arrowIdx, name) {
+			return true
 		}
 	}
 
 	return bodyDeclaresVar(toks, arrowIdx+3, bodyEnd, name)
+}
+
+// paramNamed reports whether the parameters toks[from:to] have one called name.
+// The words of a default value, `a = count( b )`, are none.
+func paramNamed(toks []Token, from, to int, name string) bool {
+	for i := range paramTokens(toks, from, to) {
+		if strings.EqualFold(toks[i].Value, name) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// markArrowParams marks the parameters of the arrow functions of toks, which
+// are names of their own: their `=>` comes after them.
+func markArrowParams(toks []Token, st *bracketState) {
+	for i := range toks {
+		if i == 0 || !isArrow(toks, i) {
+			continue
+		}
+
+		from := i - 1
+		if toks[from].Kind == TokRParen {
+			if from = matchingBack(toks, from); from < 0 {
+				continue
+			}
+
+			from++
+		}
+
+		for j := range paramTokens(toks, from, i) {
+			st.types[j] = true
+		}
+	}
+}
+
+// paramTokens are the words of the parameters toks[from:to] outside their
+// default values: the names, and the types before them.
+func paramTokens(toks []Token, from, to int) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		eachParamToken(toks, from, to, yield)
+	}
+}
+
+func eachParamToken(toks []Token, from, to int, yield func(int) bool) {
+	depth, inDefault := 0, false
+
+	for i := from; i < to; i++ {
+		switch toks[i].Kind {
+		case TokLParen, TokLBracket, TokLBrace:
+			depth++
+		case TokRParen, TokRBracket, TokRBrace:
+			depth--
+		case TokEquals:
+			inDefault = true
+		case TokComma:
+			if depth == 0 {
+				inDefault = false
+			}
+		case TokIdent:
+			if depth == 0 && !inDefault && !yield(i) {
+				return
+			}
+		default:
+		}
+	}
 }
 
 // bodyDeclaresVar reports whether toks[from:to], a function's body, declares
@@ -800,7 +875,7 @@ func (f *varRefFinder) walkTagAttrs(tagLower, tag string, base int) {
 		}
 
 		// The one attribute that is an expression, hashes or none.
-		if tagLower == "cfloop" && attrName == "condition" {
+		if attrName == "condition" && (tagLower == "cfloop" || tagLower == "cfwhile") {
 			f.walkScript(valText, valStart, true)
 
 			continue

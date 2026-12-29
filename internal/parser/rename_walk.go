@@ -226,7 +226,7 @@ func (w *renameWalk) walk(text string, base int, hash bool) {
 				f.inDefault = false
 			}
 		case TokString:
-			w.checkString(t, base)
+			w.checkString(text, t, base)
 		case TokIdent:
 			w.word(toks, i, &st, base)
 		case TokEquals:

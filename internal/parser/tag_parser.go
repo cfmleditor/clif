@@ -427,7 +427,10 @@ func (p *tagParser) handleCFTag(idx int) int {
 	// scanned past anyway.
 	ch := lex.LowerASCII(p.src[idx+3])
 	if ch != 'c' && ch != 'f' && ch != 'l' && ch != 'p' && ch != 's' && ch != 'o' && ch != 'i' && ch != 'r' && ch != 'e' && ch != '/' {
-		return p.stepOverEvaluatedTag(idx)
+		// Of Lucee's <cfwhile>, only the condition is read.
+		if ch != 'w' || !hasCFTagPrefix(p.src[idx:], "<cfwhile") {
+			return p.stepOverEvaluatedTag(idx)
+		}
 	}
 
 	tagEnd := p.tagEnds().at(idx)

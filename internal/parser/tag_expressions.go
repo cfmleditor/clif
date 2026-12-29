@@ -436,12 +436,13 @@ func holdsOnlyAnExpression(tag string) bool {
 	return hasCFTagPrefix(tag, "<cfif") || hasCFTagPrefix(tag, "<cfelseif") || hasCFTagPrefix(tag, "<cfreturn")
 }
 
-// loopCondition records the calls of `<cfloop condition="it.hasNext()">`,
+// loopCondition records the calls of `<cfloop condition="it.hasNext()">`, or of
+// Lucee's `<cfwhile condition="...">`,
 // whose value is an expression with or without hashes, and is the tag with that
 // value blanked, for its other attributes to be read. Any other tag is
 // answered as it is.
 func (p *tagParser) loopCondition(ch byte, tag string, idx, line int) string {
-	if ch != 'l' || !p.extractCalls || !hasCFTagPrefix(tag, "<cfloop") {
+	if ch != 'l' && ch != 'w' || !p.extractCalls || !hasCFTagPrefix(tag, "<cfloop") && !hasCFTagPrefix(tag, "<cfwhile") {
 		return tag
 	}
 

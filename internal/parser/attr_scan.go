@@ -206,6 +206,13 @@ func unquotedValueEnd(s string, k int, mode attrMode) int {
 
 	for k < len(s) && !endsUnquotedValue(s, k) {
 		switch {
+		case mode == cfAttrs && s[k] == '#':
+			// `to=#count( rows, 1 )#` is one value, spaces and all.
+			if end := hashExprEnd(s, k, 0); end > k {
+				k = end
+			}
+
+			k++
 		case mode != markupAttrs:
 			k++
 		case opensCFTag(s[k:]):
