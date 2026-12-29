@@ -161,7 +161,7 @@ func Category(reason string) string {
 // run. Every file is indexed first, and each file with findings is parsed
 // again; the findings themselves are the scan's, untouched.
 func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls []Call, opt *Options) {
-	parallel(files, func(f string) { resolver.EnsureIndexed(f) })
+	parallel(files, func(f string) { opt.resolverFor(resolver, f).EnsureIndexed(f) })
 
 	byFile := map[string][]int{}
 
@@ -188,9 +188,10 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 			return
 		}
 
-		pr := Parse(resolver, file, content)
+		fileResolver := opt.resolverFor(resolver, file)
+		pr := Parse(fileResolver, file, content)
 		sites := pr.AllCalls()
-		a := &annotator{resolver: resolver, pr: pr, calls: sites, file: file, receiverRoles: opt.receiverRoles, unlimitedCandidates: opt.unlimitedCandidates}
+		a := &annotator{resolver: fileResolver, pr: pr, calls: sites, file: file, receiverRoles: opt.receiverRoles, unlimitedCandidates: opt.unlimitedCandidates}
 
 		for _, i := range byFile[file] {
 			c := &calls[i]
@@ -210,7 +211,7 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 				c.Category = CategoryObject
 
 				for name := range strings.SplitSeq(names, ", ") {
-					path := resolver.ComponentPath(name, filepath.Dir(file))
+					path := fileResolver.ComponentPath(name, filepath.Dir(file))
 					if path != "" {
 						c.Candidates = append(c.Candidates, Candidate{File: path, Confidence: ConfidenceLow, Basis: []string{"Wildcard import matches " + name}})
 					}
@@ -227,11 +228,11 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 				c.methodTargets = a.methodCandidates(&parser.CallSite{FuncName: c.Function}, "")
 			}
 
-			if site := matchingSite(sites, c); site != nil {
+			if site := a.matchingSite(c); site != nil {
 				a.annotate(c, site)
 
 				if opt.Confidence {
-					c.Inference = a.infer(c, site, fsys, resolver.NativeEngine)
+					c.Inference = a.infer(c, site, fsys, fileResolver.NativeEngine)
 				}
 			} else {
 				c.Category = Category(c.Reason)
@@ -242,15 +243,25 @@ func annotateAll(fsys vfs.FS, resolver *resolve.Resolver, files []string, calls 
 }
 
 // matchingSite is the call site a finding was made from.
-func matchingSite(sites []parser.CallSite, c *Call) *parser.CallSite {
-	for i := range sites {
-		s := &sites[i]
-		if s.Line == c.Line && s.FuncName == c.Function && s.Variable == c.Variable && s.Caller == c.Caller {
+func (a *annotator) matchingSite(c *Call) *parser.CallSite {
+	var first *parser.CallSite
+
+	for _, idx := range a.callsOnLine(c.Line) {
+		s := &a.calls[idx]
+		if s.FuncName != c.Function || s.Variable != c.Variable || s.Caller != c.Caller {
+			continue
+		}
+
+		if c.Text != "" && s.Text == c.Text {
 			return s
+		}
+
+		if first == nil {
+			first = s
 		}
 	}
 
-	return nil
+	return first
 }
 
 func parallel(items []string, fn func(string)) {
@@ -297,6 +308,8 @@ type annotator struct {
 	pr                  *parser.ParseResult
 	calls               []parser.CallSite
 	callsByLine         map[uint32][]int
+	baseSites           []parser.CallSite
+	baseSitesBuilt      bool
 	localDICache        map[string]string
 	file                string
 }
@@ -326,23 +339,29 @@ func (a *annotator) baseReceiverCandidates(call *parser.CallSite) []Candidate {
 		base.Chain = nil
 	}
 
-	sites := make([]parser.CallSite, 0, len(a.calls))
-	for i := range a.calls {
-		site := a.calls[i]
-		if len(site.Chain) > 0 {
-			if strings.HasPrefix(site.Chain[0], "$property:") {
-				continue
+	if !a.baseSitesBuilt {
+		sites := make([]parser.CallSite, 0, len(a.calls))
+		for i := range a.calls {
+			site := a.calls[i]
+			if len(site.Chain) > 0 {
+				if strings.HasPrefix(site.Chain[0], "$property:") {
+					continue
+				}
+
+				site.FuncName = parser.CallHopName(site.Chain[0])
+				site.Chain = nil
 			}
 
-			site.FuncName = parser.CallHopName(site.Chain[0])
-			site.Chain = nil
+			sites = append(sites, site)
 		}
 
-		sites = append(sites, site)
+		a.baseSites = sites
+		a.baseSitesBuilt = true
 	}
 
 	baseAnnotator := *a
-	baseAnnotator.calls = sites
+	baseAnnotator.calls = a.baseSites
+	baseAnnotator.callsByLine = nil
 
 	return baseAnnotator.receiverCandidates(&base)
 }
@@ -546,43 +565,62 @@ func (a *annotator) objectCandidates(reason string) []Candidate {
 // is preferred, medium for a sole candidate otherwise or the one preferred
 // among several, low for the rest.
 func rank(out []Candidate, from string, evidence int, preferred func(*Candidate) bool) []Candidate {
-	slices.SortStableFunc(out, func(x, y Candidate) int {
-		px, py := preferred(&x), preferred(&y)
-		if px != py {
-			if px {
+	if len(out) == 0 {
+		return out
+	}
+
+	type ranked struct {
+		cand Candidate
+		pref bool
+		dist int
+	}
+
+	fromParts := strings.Split(filepath.ToSlash(filepath.Dir(from)), "/")
+	items := make([]ranked, len(out))
+	preferredCount := 0
+
+	for i := range out {
+		pref := preferred(&out[i])
+		if pref {
+			preferredCount++
+		}
+
+		items[i] = ranked{
+			cand: out[i],
+			pref: pref,
+			dist: distanceParts(fromParts, out[i].File),
+		}
+	}
+
+	slices.SortStableFunc(items, func(x, y ranked) int {
+		if x.pref != y.pref {
+			if x.pref {
 				return -1
 			}
 
 			return 1
 		}
 
-		dx, dy := distance(from, x.File), distance(from, y.File)
-		if dx != dy {
-			return dx - dy
+		if x.dist != y.dist {
+			return x.dist - y.dist
 		}
 
-		return strings.Compare(x.File, y.File)
+		return strings.Compare(x.cand.File, y.cand.File)
 	})
 
-	preferredCount := 0
-
-	for i := range out {
-		if preferred(&out[i]) {
-			preferredCount++
-		}
-	}
-
-	for i := range out {
-		c := &out[i]
+	for i := range items {
+		c := &items[i].cand
 
 		switch {
-		case len(out) == 1 && (evidence > 1 || preferred(c)):
+		case len(items) == 1 && (evidence > 1 || items[i].pref):
 			c.Confidence = ConfidenceHigh
-		case len(out) == 1, preferredCount == 1 && preferred(c):
+		case len(items) == 1, preferredCount == 1 && items[i].pref:
 			c.Confidence = ConfidenceMedium
 		default:
 			c.Confidence = ConfidenceLow
 		}
+
+		out[i] = *c
 	}
 
 	return out
@@ -590,7 +628,10 @@ func rank(out []Candidate, from string, evidence int, preferred func(*Candidate)
 
 // distance is how many directories separate two files.
 func distance(a, b string) int {
-	x := strings.Split(filepath.ToSlash(filepath.Dir(a)), "/")
+	return distanceParts(strings.Split(filepath.ToSlash(filepath.Dir(a)), "/"), b)
+}
+
+func distanceParts(x []string, b string) int {
 	y := strings.Split(filepath.ToSlash(filepath.Dir(b)), "/")
 
 	common := 0

@@ -7,6 +7,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -413,7 +414,7 @@ func dottedLocalName(tokens []parser.Token) string {
 		return name
 	}
 
-	if !strings.EqualFold(name, "variables."+strings.TrimPrefix(name, "variables.")) {
+	if !lex.HasPrefixFold(name, "variables.") {
 		return ""
 	}
 

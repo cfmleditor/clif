@@ -960,13 +960,18 @@ func argumentOf(pr *parser.ParseResult, caller, name string) *parser.Argument {
 func (r *Resolver) walkExtendsRefs(extends, baseDir, name string, visit func(ref *parser.ComponentRef, parent string) bool) {
 	seen := make(map[string]bool)
 
-	for extends != "" && !seen[extends] {
-		seen[extends] = true
-
+	for extends != "" {
 		cfcPath := r.ComponentPath(extends, baseDir)
 		if cfcPath == "" {
 			return
 		}
+
+		pk := pathKey(cfcPath)
+		if seen[pk] {
+			return
+		}
+
+		seen[pk] = true
 
 		parentURI := cfpath.ToURI(cfcPath)
 
@@ -1003,6 +1008,7 @@ func (r *Resolver) walkExtendsRefs(extends, baseDir, name string, visit func(ref
 			return
 		}
 
+		baseDir = filepath.Dir(cfcPath)
 		extends = next
 	}
 }

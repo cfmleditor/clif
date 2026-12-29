@@ -46,6 +46,10 @@ func (r *Resolver) ensureFileIndexed(cfcPath string) (*index.Index, uri.URI, boo
 		return r.indexer.ensureFileIndexed(cfcPath)
 	}
 
+	if r.Index == nil {
+		return nil, "", false
+	}
+
 	cfcURI := cfpath.ToURI(cfcPath)
 
 	if !r.Index.HasFile(cfcURI) && !r.indexOnce(cfcPath, cfcURI) {
@@ -187,6 +191,7 @@ func (r *Resolver) lookupFunc(cfcPath, funcName string, depth int) *parser.Funct
 	r.funcMu.RLock()
 	def, ok := r.funcCache.entries[key]
 	ok = ok && (r.SnapshotScan || r.funcCache.gen == gen)
+	epoch := r.funcEpoch
 	r.funcMu.RUnlock()
 
 	if ok {
@@ -200,6 +205,12 @@ func (r *Resolver) lookupFunc(cfcPath, funcName string, depth int) *parser.Funct
 	}
 
 	r.funcMu.Lock()
+	if r.funcEpoch != epoch || (!r.SnapshotScan && (r.Index.Generation() != gen || r.funcCache.gen > gen)) {
+		r.funcMu.Unlock()
+
+		return def
+	}
+
 	if r.funcCache.entries == nil || !r.SnapshotScan && (r.funcCache.gen != gen || len(r.funcCache.entries) >= maxFuncCache) {
 		r.funcCache = funcCache{gen: gen, entries: map[funcKey]*parser.FunctionDef{}}
 	}

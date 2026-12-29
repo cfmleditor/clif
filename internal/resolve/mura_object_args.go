@@ -4,11 +4,41 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
+
+// muraSitesBundle pairs the workspace's dspObject_include sites with its
+// per-template index map on the heap so InvalidatePaths can replace the
+// pointer without overwriting an in-use sync.Map or letting cached indices
+// outlive the slice they index.
+type muraSitesBundle struct {
+	sites []muraObjectSite
+	idx   sync.Map // template path → positions in sites
+}
+
+func (b *muraSitesBundle) sitesFor(slashed string) []int {
+	if v, ok := b.idx.Load(slashed); ok {
+		if idx, isInts := v.([]int); isInts {
+			return idx
+		}
+	}
+
+	idx := []int{}
+
+	for i := range b.sites {
+		if b.sites[i].target == nil || b.sites[i].target.match(slashed) {
+			idx = append(idx, i)
+		}
+	}
+
+	b.idx.Store(slashed, idx)
+
+	return idx
+}
 
 // Mura's display objects are templates a renderer includes on request:
 //
@@ -89,9 +119,10 @@ func (r *Resolver) muraObjectArg(variable string, pr *parser.ParseResult, tr *ca
 		passed int
 	)
 
-	sites := r.muraObjectSites()
+	bundle := r.muraObjectSitesBundle()
+	sites := bundle.sites
 
-	for _, i := range r.muraSitesFor(slashed) {
+	for _, i := range bundle.sitesFor(slashed) {
 		s := &sites[i]
 
 		value, ok := s.named[strings.ToLower(name)]
@@ -190,26 +221,7 @@ func (r *Resolver) muraObjectMayInclude(slashed string) bool {
 // template matches its path against every call's theFile pattern once: those
 // matches were 0.6 s of a MasaCMS scan's 9 s of CPU.
 func (r *Resolver) muraSitesFor(slashed string) []int {
-	o := r.owner()
-
-	if v, ok := o.muraSiteIdx.Load(slashed); ok {
-		if idx, isInts := v.([]int); isInts {
-			return idx
-		}
-	}
-
-	sites := r.muraObjectSites()
-	idx := []int{}
-
-	for i := range sites {
-		if sites[i].target == nil || sites[i].target.match(slashed) {
-			idx = append(idx, i)
-		}
-	}
-
-	o.muraSiteIdx.Store(slashed, idx)
-
-	return idx
+	return r.muraObjectSitesBundle().sitesFor(slashed)
 }
 
 // muraIncludeDeclares reports whether a dspObject_Include in the index
@@ -228,20 +240,22 @@ func (r *Resolver) muraIncludeDeclares(name string) bool {
 	return false
 }
 
-// muraObjectSites are the workspace's dspObject_include calls, read once per
-// scan from the files the caller index says call it.
-func (r *Resolver) muraObjectSites() []muraObjectSite {
+// muraObjectSitesBundle returns the workspace's dspObject_include calls paired
+// with its per-template index map, read once per pathCacheEpoch from the files
+// the caller index says call it.
+func (r *Resolver) muraObjectSitesBundle() *muraSitesBundle {
 	o := r.owner()
 
 	o.mu.RLock()
-	sites, built := o.muraSites, o.muraSitesBuilt
+	bundle := o.muraSites
+	epoch := o.pathCacheEpoch
 	o.mu.RUnlock()
 
-	if built {
-		return sites
+	if bundle != nil {
+		return bundle
 	}
 
-	sites = []muraObjectSite{}
+	sites := []muraObjectSite{}
 
 	for _, file := range r.callerFiles("dspObject_include") {
 		text, err := r.readText(file)
@@ -252,15 +266,19 @@ func (r *Resolver) muraObjectSites() []muraObjectSite {
 		sites = append(sites, muraObjectSitesIn(r.muraObjectParse(file, text), file)...)
 	}
 
+	built := &muraSitesBundle{sites: sites}
+
 	o.mu.Lock()
-	if !o.muraSitesBuilt {
-		o.muraSites, o.muraSitesBuilt = sites, true
+	if o.muraSites == nil && o.pathCacheEpoch == epoch {
+		o.muraSites = built
 	}
 
-	sites = o.muraSites
+	if o.muraSites != nil {
+		built = o.muraSites
+	}
 	o.mu.Unlock()
 
-	return sites
+	return built
 }
 
 // muraObjectSitesIn reads the dspObject_include calls the parse pr of file

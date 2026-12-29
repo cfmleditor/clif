@@ -447,6 +447,8 @@ func (r *Resolver) parseHandler(path, key string) (*parser.ParseResult, bool) {
 
 	defer leaveHandlerParse(frame)
 
+	epoch := r.PathEpoch()
+
 	handlerParses.Add(1)
 
 	content, err := r.readText(path)
@@ -463,6 +465,12 @@ func (r *Resolver) parseHandler(path, key string) (*parser.ParseResult, bool) {
 	}
 
 	r.mu.Lock()
+	if r.pathCacheEpoch != epoch {
+		r.mu.Unlock()
+
+		return pr, false
+	}
+
 	// A batch run inferring arguments keeps every caller it parsed; a resolver
 	// whose files change under it (the editor's) holds 512 at most.
 	if r.handlerCache == nil || len(r.handlerCache) >= 512 && (len(r.InferArgsFiles) == 0 || r.IndexTracksFiles) {

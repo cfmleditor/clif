@@ -47,7 +47,7 @@ type idTarget struct {
 // holds, remembered until that set of files changes, as applicationHelpers
 // is.
 func (r *Resolver) wirebox() *wireboxWorkspace {
-	if r.Index == nil || r.FS == nil {
+	if r.Index == nil {
 		return nil
 	}
 
@@ -208,15 +208,27 @@ func binderMaps(pr *parser.ParseResult) [][2]string {
 // target, and `Name@namespace` the Name in that module's models. It reports
 // whether component was an id it answers for; a plain dot-path is not, and
 // is left to the lookups after it.
-func (r *Resolver) wireboxID(component, baseDir string) (string, bool) {
+func (r *Resolver) wireboxID(component, baseDir string, visiting map[string]bool) (string, bool) {
 	wb := r.wirebox()
 
-	// Ids are looked up only for a component with no dot: a mapped target is
-	// a dot-path, so resolving one cannot come back here, and `map( "X" ).to(
-	// "X" )` is not an id worth the loop.
+	// Ids are looked up only for a component with no dot: a mapped target may
+	// still alias another bare id (`map("A").to("B")`, `map("B").to("A")`), so
+	// track visited ids to break cycles without overflowing the stack.
 	if wb != nil && !strings.Contains(component, ".") {
-		if t, ok := wb.ids[strings.ToLower(component)]; ok && !strings.EqualFold(t.path, component) {
-			return r.idTargetPath(t, wb), true
+		id := strings.ToLower(component)
+		if visiting[id] {
+			return "", true
+		}
+
+		if t, ok := wb.ids[id]; ok && !strings.EqualFold(t.path, component) {
+			if visiting == nil {
+				visiting = map[string]bool{}
+			}
+
+			visiting[id] = true
+			defer delete(visiting, id)
+
+			return r.idTargetPath(t, wb, visiting), true
 		}
 	}
 
@@ -244,24 +256,24 @@ func (r *Resolver) wireboxID(component, baseDir string) (string, bool) {
 }
 
 // idTargetPath is the file a `map( id ).to( path )` names.
-func (r *Resolver) idTargetPath(t idTarget, wb *wireboxWorkspace) string {
+func (r *Resolver) idTargetPath(t idTarget, wb *wireboxWorkspace, visiting map[string]bool) string {
 	path := t.path
 
 	for _, token := range []string{"#moduleMapping#.", "#moduleMapping#/"} {
 		if len(path) > len(token) && strings.EqualFold(path[:len(token)], token) {
-			return r.ComponentPath(path[len(token):], t.dir)
+			return r.componentPath(path[len(token):], t.dir, visiting)
 		}
 	}
 
 	if first, rest, ok := strings.Cut(path, "."); ok {
 		if dir, mapped := wb.cfmappings[strings.ToLower(first)]; mapped {
-			if p := r.ComponentPath(rest, dir); p != "" {
+			if p := r.componentPath(rest, dir, visiting); p != "" {
 				return p
 			}
 		}
 	}
 
-	return r.ComponentPath(path, t.dir)
+	return r.componentPath(path, t.dir, visiting)
 }
 
 // inModuleModels is the component called name among the models of any of

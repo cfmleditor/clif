@@ -152,6 +152,7 @@ func (r *Resolver) EndBatchMode(fsys vfs.FS) {
 
 	r.mu.Lock()
 	r.FS = fsys
+	r.stubFS = nil
 	r.SnapshotScan = false
 	views := r.contextViews
 	r.mu.Unlock()

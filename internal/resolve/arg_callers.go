@@ -71,14 +71,47 @@ type callerIndex struct {
 	// when that fails too, withholds rather than typing an argument from
 	// the callers that were read.
 	failed []string
-	// prefetchWG tracks background parseCallers worker goroutines so
-	// WaitPrefetch can drain them before Pending.Settle reads declaration
-	// counts from r.Index.
-	prefetchWG sync.WaitGroup
+	// prefetchMu/prefetchCond/prefetchActive track background parseCallers
+	// worker goroutines so WaitPrefetch can drain them concurrently with new
+	// parseCallers starts without hitting sync.WaitGroup's Add/Wait reuse race.
+	prefetchMu     sync.Mutex
+	prefetchCond   *sync.Cond
+	prefetchActive int
 }
 
 func newCallerIndex() *callerIndex {
-	return &callerIndex{byName: map[string][]uint32{}, ids: map[string]uint32{}, sorted: map[string]bool{}}
+	idx := &callerIndex{byName: map[string][]uint32{}, ids: map[string]uint32{}, sorted: map[string]bool{}}
+	idx.prefetchCond = sync.NewCond(&idx.prefetchMu)
+
+	return idx
+}
+
+func (idx *callerIndex) prefetchAdd(n int) {
+	idx.prefetchMu.Lock()
+	idx.prefetchActive += n
+	idx.prefetchMu.Unlock()
+}
+
+func (idx *callerIndex) prefetchDone() {
+	idx.prefetchMu.Lock()
+
+	idx.prefetchActive--
+	if idx.prefetchActive == 0 && idx.prefetchCond != nil {
+		idx.prefetchCond.Broadcast()
+	}
+	idx.prefetchMu.Unlock()
+}
+
+func (idx *callerIndex) prefetchWait() {
+	idx.prefetchMu.Lock()
+	if idx.prefetchCond == nil {
+		idx.prefetchCond = sync.NewCond(&idx.prefetchMu)
+	}
+
+	for idx.prefetchActive > 0 {
+		idx.prefetchCond.Wait()
+	}
+	idx.prefetchMu.Unlock()
 }
 
 // add lists path under each of names. The caller holds idx.mu, or is the
@@ -1473,7 +1506,7 @@ func (r *Resolver) WaitPrefetch() {
 	o.mu.RUnlock()
 
 	if idx != nil {
-		idx.prefetchWG.Wait()
+		idx.prefetchWait()
 	}
 }
 
@@ -1523,7 +1556,7 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 
 	workers := min(len(files), prefetchWorkers)
 	if idx != nil {
-		idx.prefetchWG.Add(workers)
+		idx.prefetchAdd(workers)
 	}
 
 	var wg sync.WaitGroup
@@ -1531,7 +1564,7 @@ func (r *Resolver) parseCallers(files []string) (next func() (parsedFile, bool),
 	for range workers {
 		wg.Go(func() {
 			if idx != nil {
-				defer idx.prefetchWG.Done()
+				defer idx.prefetchDone()
 			}
 
 			for path := range work {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
+	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/uri"
@@ -182,8 +183,11 @@ func speculativeSites(fsys vfs.FS, cache map[string][]parser.CallSite, file stri
 	}
 
 	var sites []parser.CallSite
-	if data, err := fsys.ReadFile(file); err == nil {
-		sites = parser.ParseWithOptions(uri.File(file), string(data), &parser.ParseOptions{ExtractCalls: true}).AllCalls()
+
+	if data, err := vfs.ReadString(fsys, file); err == nil {
+		if content, isText := cfpath.AsTextString(data); isText {
+			sites = parser.ParseWithOptions(uri.File(file), content, &parser.ParseOptions{ExtractCalls: true}).AllCalls()
+		}
 	}
 
 	cache[file] = sites
