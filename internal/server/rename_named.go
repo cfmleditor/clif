@@ -138,7 +138,7 @@ func (n *namedRename) invoke(tag *parser.CFTag, start int) error {
 }
 
 // namedUse finds the first use of the method name in code that names it other
-// than by calling it: invoke( o, "name" ), o[ "name" ](), and, in a component
+// than by calling it: invoke( o, "name" ), cfinvoke( method = "name" ), o[ "name" ](), and, in a component
 // that has the method, this.name or variables.name as a value. why is "" when
 // there is none.
 func namedUse(code, name string, own bool) (at int, why string) {
@@ -148,8 +148,9 @@ func namedUse(code, name string, own bool) (at int, why string) {
 	}
 
 	var (
-		stack []frame
-		win   [4]parser.Token // the last tokens read, the newest last
+		stack  []frame
+		win    [4]parser.Token // the last tokens read, the newest last
+		invoke bool            // in the attributes of `invoke component="A" method="name";`
 	)
 
 	sc := parser.NewSourceScanner(code)
@@ -173,6 +174,10 @@ func namedUse(code, name string, own bool) (at int, why string) {
 		switch t.Kind {
 		case parser.TokEOF:
 			return 0, ""
+		case parser.TokIdent:
+			invoke = invoke || prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "invoke") && before.Kind != parser.TokDot
+		case parser.TokSemicolon:
+			invoke = false
 		case parser.TokLParen:
 			f := frame{}
 			if prev.Kind == parser.TokIdent && before.Kind != parser.TokDot {
@@ -191,7 +196,13 @@ func namedUse(code, name string, own bool) (at int, why string) {
 				stack[len(stack)-1].arg++
 			}
 		case parser.TokString:
-			if n := len(stack); n > 0 && stack[n-1].call == "invoke" && stack[n-1].arg == 1 && isStringOf(t, name) {
+			var in frame
+			if len(stack) > 0 {
+				in = stack[len(stack)-1]
+			}
+
+			method := prev.Kind == parser.TokEquals && strings.EqualFold(before.Value, "method") && (invoke || in.call == "cfinvoke")
+			if (method || in.call == "invoke" && in.arg == 1) && isStringOf(t, name) {
 				return t.Offset, "a call of it by name"
 			}
 		default:
