@@ -1,0 +1,89 @@
+name: Retry macOS
+
+# GitHub cancels a job it finds no machine for after about 15 minutes, with no
+# step run, which for a while happened to a third or more of the macOS jobs. This
+# runs such a job again, up to twice, and what waits on it (a release's publish).
+#
+# Only that: a job that ran and failed, or that someone cancelled, is left as it
+# is, and so is a run in which anything else went wrong.
+#
+# GitHub runs this file as it is on main, whichever branch or tag the other
+# workflow ran on.
+on:
+  workflow_run:
+    workflows: [macOS, Release]
+    types: [completed]
+
+permissions:
+  actions: write # run a job again
+  checks: read # why GitHub cancelled it
+
+concurrency:
+  group: retry-macos-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Run again if no machine was free
+    # A run with a job that got no machine ends as a failure, not as cancelled.
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      # It waits for each new attempt rather than for this workflow to be started
+      # by its end: GitHub does not start one for most of what a workflow's own
+      # token sets off. Should it start one all the same, that one waits for this
+      # (concurrency, above) and then finds nothing left to do.
+      - name: Run again if no machine was free
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          CHECKS: repos/${{ github.repository }}/check-runs
+          ATTEMPTS: "3"
+          POLL_SECONDS: "60"
+        run: |
+          set -euo pipefail
+
+          while :; do
+            # A request that fails is made again, until the job's time is up.
+            if ! run=$(gh api "$RUN" --jq '"\(.status) \(.conclusion) \(.run_attempt)"') || [[ $run != "completed "* ]]; then
+              sleep "$POLL_SECONDS"
+              continue
+            fi
+
+            read -r _ conclusion attempt <<<"$run"
+            echo "Attempt $attempt: $conclusion"
+            [ "$conclusion" = failure ] || exit 0
+
+            jobs=$(gh api "$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.conclusion) \(.name)"')
+            [ -n "$jobs" ] || { echo "No job to run again"; exit 0; }
+
+            while read -r id result name; do
+              why=$(gh api "$CHECKS/$id/annotations" --jq '.[].message')
+
+              if [ "$result" != cancelled ] || ! grep -q "was not acquired by Runner" <<<"$why"; then
+                echo "$name: $result, not for want of a machine; left as it is"
+                exit 0
+              fi
+
+              echo "$name: no machine was free"
+            done <<<"$jobs"
+
+            if [ "$attempt" -ge "$ATTEMPTS" ]; then
+              echo "::warning::No machine was free in $attempt attempts"
+              exit 0
+            fi
+
+            gh api -X POST "$RUN/rerun-failed-jobs" --silent
+            echo "Running it again"
+
+            # Until the new attempt is there, the run still reads as completed.
+            for _ in {1..20}; do
+              [ "$(gh api "$RUN" --jq .run_attempt)" = "$attempt" ] || continue 2
+              sleep 5
+            done
+
+            echo "::error::The new attempt did not start"
+            exit 1
+          done

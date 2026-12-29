@@ -471,6 +471,8 @@ It embeds the tag as `main.version`, and the built-in docs from the committed
 `internal/docs/generated_docs.go` rather than a fresh `make docs`, so a tag always builds the
 docs that were reviewed (a release fails if that file lacks the Lucee-only entries). The publish
 job attests SLSA build provenance for every asset and `checksums.txt`.
+A macOS job GitHub found no machine for (cancelled after 15 minutes, no step run) is run again, up to
+twice, by `.github/workflows/retry-macos.yml`, for both workflows; a job that ran and failed is not.
 
 **`make vuln` gates the release.** Every check runs *after* `CHANGELOG.md`/`VERSION` are
 rewritten but before anything is committed, so a failure leaves those two files modified and

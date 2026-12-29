@@ -207,6 +207,8 @@ jobs:
   # The test suite runs here first, for the same reason: pull requests do not
   # test on macOS (macos.yml runs nightly), so this is what stops a release that
   # is broken there. publish needs this job, so a failure publishes nothing.
+  # When GitHub has no machine free, retry-macos.yml runs this job again, and
+  # publish after it.
   build-darwin:
     needs: docs
     name: Test and build darwin (arm64 + amd64)
