@@ -136,3 +136,12 @@ footer { border-top: 1px solid var(--line); padding: 1.5rem 0; color: var(--mute
 .bench tbody th { white-space: normal; font-weight: 600; }
 .bench small, .method { color: var(--muted); font-weight: 400; font-size: .85rem; }
 .bench td { white-space: nowrap; }
+
+.tools th { font-weight: 400; white-space: normal; width: 14rem; }
+.tools code { overflow-wrap: normal; }
+.scroll + h3 { margin-top: 1.75rem; }
+@media (max-width: 40rem) {
+  .tools th, .tools td { display: block; width: auto; }
+  .tools th { border-bottom: 0; padding-bottom: 0; }
+  .tools td { padding-top: .2rem; }
+}
