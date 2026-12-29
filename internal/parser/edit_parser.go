@@ -545,11 +545,35 @@ func FilePathAtCursor(content string, line, char int) string {
 		return ""
 	}
 
-	value := lineText[qStart+1 : qEnd]
+	value := PagePath(lineText[qStart+1 : qEnd])
 	before := strings.ToLower(strings.TrimRight(lineText[:qStart], " \t"))
 
-	if strings.HasSuffix(before, "template=") || strings.HasSuffix(before, "include") ||
-		strings.HasSuffix(before, "href=") || strings.HasSuffix(before, "action=") {
+	if attr, ok := strings.CutSuffix(before, "="); ok {
+		attr = strings.TrimRight(attr, " \t")
+
+		for _, name := range []string{"template", "href", "action"} {
+			if strings.HasSuffix(attr, name) {
+				return value
+			}
+		}
+
+		if strings.HasSuffix(attr, "url") && strings.Contains(attr, "location") {
+			return value
+		}
+
+		return ""
+	}
+
+	if call, ok := strings.CutSuffix(before, "("); ok {
+		call = strings.TrimRight(call, " \t")
+		if strings.HasSuffix(call, "expandpath") || strings.HasSuffix(call, "location") || strings.HasSuffix(call, "include") {
+			return value
+		}
+
+		return ""
+	}
+
+	if strings.HasSuffix(before, "include") {
 		return value
 	}
 

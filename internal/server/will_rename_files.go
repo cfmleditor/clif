@@ -31,7 +31,8 @@ type fileRenamePlan struct {
 // Before the client renames or moves .cfc/.cfm/.cfml files, or folders that hold
 // them, we scan workspace CFML files and return a WorkspaceEdit updating:
 //   - Component names, as parser.ComponentNames finds them
-//   - Template include paths: <cfinclude template="..."> and script include "..."
+//   - Template paths: <cfinclude template="...">, script include "...", cfmodule
+//   - Custom tag calls: <cf_layout>, <ui:layout>, cf_layout()
 func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.RenameFilesParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
@@ -54,6 +55,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 
 	renames := newComponentRenames(plans, roots)
 	res := s.getResolver()
+	tags := newTagRenames(plans)
 
 	processFile := func(filePath, content string) {
 		filePath = filepath.Clean(filePath)
@@ -68,6 +70,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		root := renameRoot(filePath, roots)
 		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, renames)
 		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, []string{root, res.FindApplicationRoot(filepath.Dir(filePath))}, moves, res.IncludePath)...)
+		editsByURI[fileURI] = append(editsByURI[fileURI], tags.edits(filePath, content, res)...)
 	}
 
 	// Scan open documents first (unsaved buffer contents win over disk).
@@ -95,6 +98,8 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 			processFile(p, lex.NormalizeLineBreaks(raw))
 		}
 	}
+
+	tags.unresolved(editsByURI)
 
 	return s.buildFileRenameWorkspaceEdit(editsByURI), nil
 }
@@ -297,6 +302,7 @@ func movedInclude(raw, file string, roots []string, moves *pathMoves, resolve fu
 	newFile, _ := moves.of(file)
 	newBase := filepath.Dir(newFile)
 
+	raw = strings.ReplaceAll(raw, "\\", "/")
 	rooted := strings.HasPrefix(raw, "/")
 	rel := filepath.FromSlash(strings.TrimPrefix(raw, "/"))
 	beside := filepath.Join(base, rel)
@@ -325,7 +331,12 @@ func movedInclude(raw, file string, roots []string, moves *pathMoves, resolve fu
 			return ""
 		}
 
-		return filepath.ToSlash(updated)
+		updated = filepath.ToSlash(updated)
+		if strings.HasPrefix(raw, "./") && !strings.HasPrefix(updated, ".") {
+			return "./" + updated
+		}
+
+		return updated
 	}
 
 	if !moved {
