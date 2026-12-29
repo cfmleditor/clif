@@ -23,11 +23,6 @@ type tool struct {
 // confirmation, and nothing in this server writes.
 var readOnly = map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true}
 
-// runsCFLint marks lint, which writes nothing either but, where the config's
-// linting.engine asks for CFLint, starts its process and may download it first:
-// open-world, in MCP's terms.
-var runsCFLint = map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}
-
 func strList(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
@@ -284,7 +279,7 @@ func (s *Server) taskTools() []tool {
 				"paths": strList("Files or directories, absolute or relative to the server's working directory."),
 				"limit": num("Maximum findings listed (default 200). The result gives the total."),
 			}, "paths"),
-			Annotations: runsCFLint,
+			Annotations: readOnly,
 		})
 	}
 

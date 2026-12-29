@@ -502,7 +502,7 @@ func (s *Server) documentParse(docURI uri.URI, content string) *parser.ParseResu
 	pr := s.parseResults[docURI]
 	s.mu.RUnlock()
 
-	if pr != nil {
+	if pr != nil && pr.Content == content {
 		return pr
 	}
 

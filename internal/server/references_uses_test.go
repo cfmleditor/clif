@@ -32,7 +32,7 @@ func usesAt(t *testing.T, src string) ([]string, string) {
 	line := strings.Count(content[:at], "\n")
 	char := at - (strings.LastIndexByte(content[:at], '\n') + 1)
 
-	locs, ok := srv.variableReferences(parser.WordAtPosition(content, line, char), content, docURI, line, char, true)
+	locs, ok := srv.variableReferences(parser.WordAtPosition(content, line, char), content, docURI, line, char)
 	if !ok {
 		return nil, content
 	}

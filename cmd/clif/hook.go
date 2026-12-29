@@ -705,12 +705,7 @@ func fillCommitLog(path, repoName, hash, subject string) error {
 
 		lines[i] = strings.Join(f, " | ")
 
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
-			return err
-		}
-
-		return os.Rename(tmp, path)
+		return confine.Replace(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	}
 
 	return nil

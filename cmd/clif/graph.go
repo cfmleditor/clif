@@ -480,13 +480,21 @@ func applyGraphViews(m *codemap.Map, f *graphFlags) (*codemap.Map, error) {
 func writeGraph(m *codemap.Map, f *graphFlags) error {
 	out := os.Stdout
 
+	var file *os.File
+
 	if f.out != "" {
-		file, err := os.Create(f.out)
+		var err error
+
+		file, err = os.Create(f.out)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", f.out, err)
 		}
 
-		defer func() { _ = file.Close() }()
+		defer func() {
+			if file != nil {
+				_ = file.Close()
+			}
+		}()
 
 		out = file
 	}
@@ -523,6 +531,15 @@ func writeGraph(m *codemap.Map, f *graphFlags) error {
 	// deferred flush would discard that error and report success.
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("writing output: %w", err)
+	}
+
+	if file != nil {
+		err := file.Close()
+		file = nil
+
+		if err != nil {
+			return fmt.Errorf("closing %s: %w", f.out, err)
+		}
 	}
 
 	if f.out != "" && !f.quiet {

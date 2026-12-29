@@ -23,14 +23,23 @@ import (
 // addOtherUses adds the uses of the names searched for that are no call to
 // calls, in the order they stand.
 func (m *matcher) addOtherUses() {
-	b := byName{m: m, lines: parser.NewLineTable(m.content)}
+	regions := parser.ClassifyRegions(m.content)
+	b := byName{m: m, lines: parser.NewLineTable(m.content), regions: regions}
 
-	for _, r := range parser.ClassifyRegions(m.content) {
+	for _, r := range regions {
 		switch r.Kind {
 		case parser.RegionScript:
 			b.code(r.Text, r.Offset)
 		case parser.RegionTag:
+			pos := 0
+
 			for _, tag := range parser.CFTags(r.Text) {
+				if tag.Start > pos {
+					b.markupHashes(r.Text[pos:tag.Start], r.Offset+pos)
+				}
+
+				pos = max(pos, tag.End)
+
 				switch {
 				case tag.Close:
 				case tag.Name == "cfinvoke":
@@ -38,6 +47,10 @@ func (m *matcher) addOtherUses() {
 				default:
 					b.code(tag.Text(), r.Offset+tag.Start)
 				}
+			}
+
+			if pos < len(r.Text) {
+				b.markupHashes(r.Text[pos:], r.Offset+pos)
 			}
 		case parser.RegionSkip:
 		}
@@ -112,13 +125,71 @@ func CallByName(file string, pr *parser.ParseResult, name string, at int) *parse
 
 // byName collects the calls by name of one file.
 type byName struct {
-	m     *matcher
-	lines parser.LineTable
-	calls []parser.CallSite
-	kinds []useKind
+	m       *matcher
+	lines   parser.LineTable
+	regions []parser.Region
+	calls   []parser.CallSite
+	kinds   []useKind
 
 	// vars is whether the file gives each name a value, by the name lowercased.
 	vars map[string]bool
+}
+
+// markupHashes scans #expr# interpolations in markup outside CF tags (such as
+// `<cfoutput>#invoke(svc, "save")#</cfoutput>`).
+func (b *byName) markupHashes(text string, base int) {
+	for i := 0; i < len(text); i++ {
+		if text[i] != '#' {
+			continue
+		}
+
+		if i+1 < len(text) && text[i+1] == '#' {
+			i++
+
+			continue
+		}
+
+		start := i + 1
+		end := -1
+		quote := byte(0)
+
+		for j := start; j < len(text); j++ {
+			c := text[j]
+			if quote != 0 {
+				if c == quote {
+					if j+1 < len(text) && text[j+1] == quote {
+						j++
+					} else {
+						quote = 0
+					}
+				}
+
+				continue
+			}
+
+			if c == '"' || c == '\'' {
+				quote = c
+
+				continue
+			}
+
+			if c == '#' {
+				end = j
+
+				break
+			}
+		}
+
+		if end < 0 {
+			break
+		}
+
+		if end > start {
+			b.code(text[start:end], base+start)
+		}
+
+		i = end
+	}
 }
 
 // isVariable reports whether the file gives name a value anywhere: a word of
@@ -132,7 +203,7 @@ func (b *byName) isVariable(name string) bool {
 	}
 
 	all := b.m.pr.AllVars()
-	is = slices.ContainsFunc(all, func(v parser.VarDef) bool { return strings.EqualFold(v.Name, name) }) || isAssigned(b.m.content, name)
+	is = slices.ContainsFunc(all, func(v parser.VarDef) bool { return strings.EqualFold(v.Name, name) }) || isAssignedInRegions(b.regions, name)
 
 	if b.vars == nil {
 		b.vars = map[string]bool{}
@@ -143,53 +214,124 @@ func (b *byName) isVariable(name string) bool {
 	return is
 }
 
-// isAssigned reports whether content gives name a value as the parse's
-// variables do not show: `variables.name =`, a loop's `name in`, an attribute
-// that names it (`item="local.name"`), a closure's parameter.
-func isAssigned(content, name string) bool {
-	for from := 0; ; {
-		i := lex.IndexFold(content[from:], name)
-		if i < 0 {
-			return false
+// isAssignedInRegions reports whether any script block or CF tag in regions
+// gives name a value as the parse's variables do not show: `variables.name =`,
+// a loop's `name in`, a CF tag attribute that names it (`item="local.name"`),
+// or a closure's parameter. Comments and HTML tags are ignored.
+func isAssignedInRegions(regions []parser.Region, name string) bool {
+	for _, r := range regions {
+		switch r.Kind {
+		case parser.RegionScript:
+			if isAssignedInScript(r.Text, name) {
+				return true
+			}
+		case parser.RegionTag:
+			for _, tag := range parser.CFTags(r.Text) {
+				if tag.Close || tag.Name == "cffunction" {
+					continue
+				}
+
+				switch tag.Name {
+				case "cfset", "cfif", "cfelseif":
+					if isAssignedInScript(tag.Text(), name) {
+						return true
+					}
+				default:
+					if isAssignedInTagAttrs(&tag, name) {
+						return true
+					}
+				}
+			}
+		case parser.RegionSkip:
 		}
+	}
 
-		start := from + i
-		end := start + len(name)
-		from = start + 1
+	return false
+}
 
-		if start > 0 && lex.IsIdent(content[start-1]) || end < len(content) && lex.IsIdent(content[end]) {
+// isAssignedInTagAttrs reports whether any non-method attribute on a CF tag
+// names name (directly or under a dotted prefix like `local.name`).
+func isAssignedInTagAttrs(tag *parser.CFTag, name string) bool {
+	for k, v := range tag.Attrs() {
+		if strings.EqualFold(k, "method") && tag.Name == "cfinvoke" {
 			continue
 		}
 
-		if next := lex.SkipSpace(content, end); next < len(content) {
-			rest := content[next:]
-
-			switch {
-			case rest[0] == '=' && !strings.HasPrefix(rest, "=="),
-				next > end && lex.HasPrefixFold(rest, "in ") || strings.HasPrefix(rest, "=>"),
-				next == end && (rest[0] == '"' || rest[0] == '\'') && attributeNames(content[:start]):
-				return true
-			}
+		val := strings.TrimSpace(v)
+		if val == "" {
+			continue
 		}
 
-		if isParameter(content, start) {
+		if strings.EqualFold(val, name) {
+			return true
+		}
+
+		if dot := strings.LastIndexByte(val, '.'); dot >= 0 && strings.EqualFold(val[dot+1:], name) {
 			return true
 		}
 	}
+
+	return false
 }
 
-// attributeNames reports whether before ends in `attr="`, or `attr="local.`,
-// of an attribute that names a variable: any but a <cffunction>'s name and the
-// method of a <cfinvoke>.
-func attributeNames(before string) bool {
-	open := before[:dottedStart(before)]
-
-	value := strings.TrimRight(open, "\"'")
-	if value == open || !strings.HasSuffix(trimSpaceRight(value), "=") || isMethodAttr(trimSpaceRight(value)) {
+// isAssignedInScript scans script tokens (skipping comments) for assignments,
+// loop variables, script-tag output attributes, or closure parameters naming name.
+func isAssignedInScript(text, name string) bool {
+	if lex.IndexFold(text, name) < 0 {
 		return false
 	}
 
-	return !lex.HasPrefixFold(before[max(strings.LastIndexByte(before, '<'), 0):], "<cffunction")
+	sc := parser.NewSourceScanner(text)
+
+	var toks []parser.Token
+
+	for t := sc.NextSkipComments(); t.Kind != parser.TokEOF; t = sc.NextSkipComments() {
+		toks = append(toks, t)
+	}
+
+	for i, t := range toks {
+		switch t.Kind {
+		case parser.TokIdent:
+			if !strings.EqualFold(t.Value, name) {
+				continue
+			}
+
+			if i+1 < len(toks) {
+				next := toks[i+1]
+				if next.Kind == parser.TokEquals && (next.Offset+1 >= len(text) || text[next.Offset+1] != '=') {
+					return true
+				}
+
+				if next.Kind == parser.TokIdent && strings.EqualFold(next.Value, "in") {
+					return true
+				}
+			}
+
+			if isParameter(text, t.Offset) {
+				return true
+			}
+		case parser.TokString:
+			if len(t.Value) < 2 || i < 2 || toks[i-1].Kind != parser.TokEquals || toks[i-2].Kind != parser.TokIdent {
+				continue
+			}
+
+			if strings.EqualFold(toks[i-2].Value, "method") {
+				continue
+			}
+
+			val := strings.TrimSpace(t.Value[1 : len(t.Value)-1])
+			if strings.EqualFold(val, name) {
+				return true
+			}
+
+			if dot := strings.LastIndexByte(val, '.'); dot >= 0 && strings.EqualFold(val[dot+1:], name) {
+				return true
+			}
+		default:
+		}
+	}
+
+	return false
 }
 
 // isParameter reports whether the word at start is in the parameter list of a
@@ -301,8 +443,9 @@ func (b *byName) code(text string, base int) {
 		prev := win[2]
 
 		switch {
-		case t.Kind == parser.TokIdent && strings.EqualFold(t.Value, "cfinvoke") && next.Kind == parser.TokLParen,
-			t.Kind == parser.TokIdent && strings.EqualFold(t.Value, "invoke") && next.Kind == parser.TokIdent && prev.Kind != parser.TokDot:
+		case t.Kind == parser.TokIdent && prev.Kind != parser.TokDot &&
+			(strings.EqualFold(t.Value, "cfinvoke") && (next.Kind == parser.TokLParen || next.Kind == parser.TokIdent) ||
+				strings.EqualFold(t.Value, "invoke") && next.Kind == parser.TokIdent):
 			b.scriptInvoke(text[t.Offset+len(t.Value):], base+t.Offset+len(t.Value))
 		case t.Kind == parser.TokIdent && next.Kind == parser.TokLParen:
 			if strings.EqualFold(t.Value, "invoke") && prev.Kind != parser.TokDot {
@@ -329,8 +472,10 @@ func (b *byName) passed(prev, next parser.Token, text string) bool {
 	switch next.Kind {
 	case parser.TokRParen, parser.TokComma, parser.TokSemicolon, parser.TokRBracket, parser.TokRBrace:
 	default:
-		// The `>` that ends a <cfset>.
-		if next.Kind != parser.TokGT || next.Offset != len(text)-1 {
+		// The `>` or `/>` that ends a <cfset> or <cfreturn>.
+		isTagEnd := next.Kind == parser.TokGT && next.Offset == len(text)-1 ||
+			next.Kind == parser.TokSlash && next.Offset+2 == len(text) && text[next.Offset+1] == '>'
+		if !isTagEnd {
 			return false
 		}
 	}
@@ -339,7 +484,7 @@ func (b *byName) passed(prev, next parser.Token, text string) bool {
 	case parser.TokDot, parser.TokLParen, parser.TokComma, parser.TokEquals, parser.TokColon, parser.TokLBracket:
 		return true
 	case parser.TokIdent:
-		return strings.EqualFold(prev.Value, "return")
+		return strings.EqualFold(prev.Value, "return") || strings.EqualFold(prev.Value, "cfreturn")
 	default:
 		return false
 	}
@@ -480,6 +625,9 @@ func (b *byName) scriptInvoke(text string, base int) {
 			component, isPath = literal(first)
 			if !isPath {
 				component = strings.TrimSpace(strings.Trim(text[first.Offset:end.Offset+len(end.Value)], "\"'#"))
+				if path, ok := constructed(component); ok {
+					component, isPath = path, true
+				}
 			}
 		}
 	}
@@ -512,7 +660,7 @@ func attributeEnd(sc *parser.Scanner, first parser.Token, paren bool) (last, nex
 			return last, next
 		case depth > 0:
 		case next.Kind == parser.TokComma, next.Kind == parser.TokRParen, next.Kind == parser.TokLBrace,
-			!paren && next.Kind == parser.TokIdent && last.Kind != parser.TokDot:
+			!paren && next.Kind == parser.TokIdent && last.Kind != parser.TokDot && !strings.EqualFold(last.Value, "new"):
 			return last, next
 		}
 

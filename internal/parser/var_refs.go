@@ -189,12 +189,12 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 
 	markArrowParams(toks, &st)
 
-	if !expr {
-		f.matchScriptTags(text, toks, base)
-	}
-
-	// Collect closures/arrows that shadow f.name via their own params or var decls.
-	var shadowedClosures [][2]int
+	// Collect closures/arrows that shadow f.name via their own params or var decls,
+	// and all closure/arrow bodies so script-syntax tags respect closure scoping.
+	var (
+		shadowedClosures [][2]int
+		closureBodies    [][2]int
+	)
 
 	for i, t := range toks {
 		if f.inNested(base + t.Offset) {
@@ -232,6 +232,8 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 					st.arrows = append(st.arrows, [2]int{from, end})
 				}
 
+				closureBodies = append(closureBodies, [2]int{from, end})
+
 				if arrowShadowsName(toks, i, end, f.name) {
 					shadowedClosures = append(shadowedClosures, [2]int{from, end})
 				}
@@ -243,13 +245,17 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 		case TokString:
 			f.walkString(text, t, base, shadowedClosures, i)
 		case TokIdent:
-			f.walkScriptWord(toks, i, &st, base, &shadowedClosures)
+			f.walkScriptWord(toks, i, &st, base, &shadowedClosures, &closureBodies)
 		default:
 		}
 	}
+
+	if !expr {
+		f.matchScriptTags(text, toks, base, shadowedClosures, closureBodies)
+	}
 }
 
-func (f *varRefFinder) walkScriptWord(toks []Token, i int, st *bracketState, base int, shadowedClosures *[][2]int) {
+func (f *varRefFinder) walkScriptWord(toks []Token, i int, st *bracketState, base int, shadowedClosures, closureBodies *[][2]int) {
 	t := toks[i]
 	lower := strings.ToLower(t.Value)
 
@@ -266,6 +272,10 @@ func (f *varRefFinder) walkScriptWord(toks []Token, i int, st *bracketState, bas
 	case "function":
 		if prev.Kind != TokDot {
 			st.pendFunc = true
+
+			if body, ok := closureBodySpan(toks, i); ok {
+				*closureBodies = append(*closureBodies, body)
+			}
 
 			if span, ok := closureShadowSpan(toks, i, f.name); ok {
 				*shadowedClosures = append(*shadowedClosures, span)
@@ -875,7 +885,7 @@ func (f *varRefFinder) walkTagAttrs(tagLower, tag string, base int) {
 		valText := tag[a.valStart:a.valEnd]
 
 		if isVarBindingAttr(tagLower, attrName, f.scope) {
-			f.matchAttrBinding(valText, valStart)
+			f.matchAttrBinding(valText, valStart, false, false)
 		}
 
 		// The one attribute that is an expression, hashes or none.
@@ -910,10 +920,44 @@ func isVarBindingAttr(tagLower, attrLower string, scope Scope) bool {
 	}
 }
 
+// closureBodySpan returns the token-index span [open, close] of a closure's
+// brace body starting at the `function` token at fnIdx.
+func closureBodySpan(toks []Token, fnIdx int) ([2]int, bool) {
+	params := fnIdx + 1
+	if params < len(toks) && toks[params].Kind == TokIdent {
+		params++
+	}
+
+	if params >= len(toks) || toks[params].Kind != TokLParen {
+		return [2]int{}, false
+	}
+
+	rparen := matching(toks, params, TokLParen, TokRParen)
+	if rparen < 0 {
+		return [2]int{}, false
+	}
+
+	open := rparen + 1
+	for open < len(toks) && toks[open].Kind != TokLBrace && toks[open].Kind != TokSemicolon && toks[open].Kind != TokRParen {
+		open++
+	}
+
+	if open >= len(toks) || toks[open].Kind != TokLBrace {
+		return [2]int{}, false
+	}
+
+	closeBrace := matching(toks, open, TokLBrace, TokRBrace)
+	if closeBrace < 0 {
+		closeBrace = len(toks)
+	}
+
+	return [2]int{open, closeBrace}, true
+}
+
 // matchScriptTags matches the variables that the tags written in script name,
 // `query name="rs" {` or `cfhttp( url = "a", result = "local.r" )`. toks are
 // text's tokens, and text stands at base in the page.
-func (f *varRefFinder) matchScriptTags(text string, toks []Token, base int) {
+func (f *varRefFinder) matchScriptTags(text string, toks []Token, base int, shadowedClosures, closureBodies [][2]int) {
 	w := assignmentWalk{src: text, lines: LineTable{0}, toks: toks}
 
 	list := w.walk(nil)
@@ -929,21 +973,41 @@ func (f *varRefFinder) matchScriptTags(text string, toks []Token, base int) {
 		}
 
 		if isVarBindingAttr(tag, a.Target, f.scope) {
-			f.matchAttrBinding(a.Literal, base+a.Value[0]+1)
+			tokIdx, _ := slices.BinarySearchFunc(toks, a.At, func(t Token, off int) int {
+				return t.Offset - off
+			})
+			shadowed := inTokenSpans(shadowedClosures, tokIdx)
+			inClosure := inTokenSpans(closureBodies, tokIdx)
+
+			f.matchAttrBinding(a.Literal, base+a.Value[0]+1, shadowed, inClosure)
 		}
 	}
 }
 
 // matchAttrBinding matches the variable an attribute names: `rs`, `local.rs`,
 // or `result` in `result.body`.
-func (f *varRefFinder) matchAttrBinding(val string, valStart int) {
+func (f *varRefFinder) matchAttrBinding(val string, valStart int, shadowed, inClosure bool) {
 	for i := range len(val) {
 		if c := val[i]; !lex.IsIdent(c) && c != '.' && c != '[' && c != ']' && c != ' ' && c != '\t' {
 			return
 		}
 	}
 
-	if trimmed := strings.TrimSpace(val); !strings.ContainsAny(trimmed, " \t") {
-		f.walkScript(val, valStart, true)
+	trimmed := strings.TrimSpace(val)
+	if strings.ContainsAny(trimmed, " \t") {
+		return
 	}
+
+	head, _, dotted := strings.Cut(trimmed, ".")
+	scope, isScoped := ScopeForPrefix(head)
+
+	if inClosure && f.scope == ScopeLocal && isScoped && dotted && scope == ScopeLocal {
+		return
+	}
+
+	if shadowed && (!isScoped || !dotted) {
+		return
+	}
+
+	f.walkScript(val, valStart, true)
 }

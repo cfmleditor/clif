@@ -73,13 +73,25 @@ func newScopeCalls(pr *parser.ParseResult, calls []parser.CallSite) *scopeCalls 
 func (s *Server) callsOf(docURI uri.URI, content string) *docCalls {
 	return &docCalls{
 		s: s, docURI: docURI, file: cfpath.FromURI(string(docURI)), content: content,
-		lines: parser.NewLineTable(content), scopes: map[int]*scopeCalls{},
+		scopes: map[int]*scopeCalls{},
 	}
+}
+
+func (d *docCalls) lineTable() parser.LineTable {
+	if d.lines == nil {
+		if live := d.s.parseResultOf(d.docURI); live != nil && live.Content == d.content {
+			d.lines = live.LineTable()
+		} else {
+			d.lines = parser.NewLineTable(d.content)
+		}
+	}
+
+	return d.lines
 }
 
 // around is the calls of the function around byte at, or those outside any.
 func (d *docCalls) around(at int) *scopeCalls {
-	line := d.lines.LineOf(at)
+	line := d.lineTable().LineOf(at)
 	start := -1
 
 	live := d.s.parseResultOf(d.docURI)
@@ -249,12 +261,14 @@ func (d *docCalls) onCallbackParameter(variable string, at int) bool {
 		return false
 	}
 
-	scope := pr.FuncScopeAt(d.lines.LineOf(at))
+	lines := d.lineTable()
+
+	scope := pr.FuncScopeAt(lines.LineOf(at))
 	if scope.Start < 0 {
 		return false
 	}
 
-	from, to := d.lines.Span(scope.Start, scope.End, len(d.content))
+	from, to := lines.Span(scope.Start, scope.End, len(d.content))
 
 	return namesCallbackParameter(d.content[from:min(to, at)], name)
 }
@@ -318,7 +332,7 @@ func (d *docCalls) receiverAt(dot int) resolve.Receiver {
 	}
 
 	found := d.around(end - 1)
-	line := d.lines.LineOf(dot)
+	line := d.lineTable().LineOf(dot)
 
 	call := parser.CallSite{
 		FuncName: resolve.AnyMethod, Resolved: true, HasSpan: true,
@@ -364,7 +378,7 @@ func (d *docCalls) receiverAt(dot int) resolve.Receiver {
 // constructedBefore is the file of the component made by the `new X()` or
 // createObject( "component", "X" ) that ends before byte dot.
 func (d *docCalls) constructedBefore(line, dot int) []string {
-	start, _ := d.lines.Start(line)
+	start, _ := d.lineTable().Start(line)
 
 	comp, ok := strings.CutPrefix(parser.QualifierBeforeWord(d.content, line, dot+1-start), "~")
 	if !ok || comp == "" || comp[0] == '?' {
@@ -436,12 +450,13 @@ func (s *Server) callsAround(docURI uri.URI, file, content string, line int) (*p
 // while neither the text nor anything indexed has changed.
 func (s *Server) callsParse(docURI uri.URI, file, content string) *parser.ParseResult {
 	generation := s.index.Generation()
+	resolver := s.getResolver()
 
 	s.mu.RLock()
 	last := s.lastCalled
 	s.mu.RUnlock()
 
-	if last.pr != nil && last.docURI == docURI && last.generation == generation && last.content == content {
+	if last.pr != nil && last.docURI == docURI && last.generation == generation && last.resolver == resolver && last.content == content {
 		return last.pr
 	}
 
@@ -452,10 +467,10 @@ func (s *Server) callsParse(docURI uri.URI, file, content string) *parser.ParseR
 		text = ""
 	}
 
-	pr := s.getResolver().ParseFile(file, text, resolve.ParseSpec{Calls: true})
+	pr := resolver.ParseFile(file, text, resolve.ParseSpec{Calls: true})
 
 	s.mu.Lock()
-	s.lastCalled = calledParse{docURI: docURI, content: content, generation: generation, pr: pr}
+	s.lastCalled = calledParse{docURI: docURI, content: content, generation: generation, resolver: resolver, pr: pr}
 	s.mu.Unlock()
 
 	return pr

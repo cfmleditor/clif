@@ -174,7 +174,11 @@ func buildSelectionChain(content string, lines parser.LineTable, columns *utf16C
 		}
 
 		if lEnd > lStart {
-			cands = append(cands, trimmedSpan(content, lStart, lEnd), byteSpan{start: lStart, end: lEnd})
+			if trimmed := trimmedSpan(content, lStart, lEnd); trimmed.end > trimmed.start && trimmed.start <= off && off <= trimmed.end {
+				cands = append(cands, trimmed)
+			}
+
+			cands = append(cands, byteSpan{start: lStart, end: lEnd})
 		}
 	}
 

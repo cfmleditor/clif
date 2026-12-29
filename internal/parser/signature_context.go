@@ -270,7 +270,11 @@ func (pr *ParseResult) scriptRegionAt(content string, line, char int) *Region {
 
 	var script *Region
 
-	regions, cursor := pr.scriptRegions(), pr.offsetAt(line, char)
+	regions, cursor := pr.scriptRegions(), pr.byteOffsetAt(line, char)
+	if cursor < 0 {
+		return nil
+	}
+
 	for i := range regions {
 		r := &regions[i]
 		if cursor < r.Offset || cursor > r.Offset+len(r.Text) {

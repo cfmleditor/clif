@@ -74,7 +74,7 @@ func destructuringWrite(text string, toks []parser.Token, i, baseOffset int, a *
 			continue // or the `first` of `local.first`
 		}
 
-		if low := strings.ToLower(toks[j].Value); low == "local" && toks[j+1].Kind == parser.TokDot {
+		if low := strings.ToLower(toks[j].Value); low == "local" && j+2 < end && toks[j+1].Kind == parser.TokDot && toks[j+2].Kind == parser.TokIdent {
 			a.localAssign[strings.ToLower(toks[j+2].Value)] = true
 		} else if !reservedName(low) {
 			a.bareWrites = append(a.bareWrites, identUse{name: toks[j].Value, offset: baseOffset + toks[j].Offset})

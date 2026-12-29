@@ -4,10 +4,9 @@
 // references, lint).
 //
 // It writes nothing. The map tools query an already-built map, and the task
-// tools parse source and report. The one tool that runs another program, lint,
-// is offered only when the server is started with it switched on. A server that
-// can only answer questions is one that can be pointed at a production checkout
-// without a conversation about blast radius.
+// tools parse source and report in-process. A server that can only answer
+// questions is one that can be pointed at a production checkout without a
+// conversation about blast radius.
 //
 // The transport is JSON-RPC 2.0 over stdio with newline-delimited messages, which
 // is what MCP specifies. That is deliberately not the Content-Length framing the

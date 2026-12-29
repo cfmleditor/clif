@@ -105,7 +105,7 @@ func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) 
 	// 1. Collect script parameters or <cfargument> tags.
 	if sp.Params >= 0 {
 		if pText := sp.ParamsText(src); pText != "" {
-			collectUnusedScriptParams(pText, sp.Params+1, a)
+			collectUnusedScriptParams(pText, sp.Params, a)
 		}
 	} else {
 		for _, tag := range parser.CFTags(body, "cfargument") {
@@ -291,20 +291,38 @@ func scanTagsForUnused(body string, baseOffset int, a *unusedFuncAnalysis) {
 				continue
 			}
 
-			trimmed := strings.TrimSpace(val)
-			if trimmed == "" || strings.Contains(trimmed, "#") {
-				continue
-			}
-
-			if prefix, after, found := strings.Cut(trimmed, "."); found {
-				if strings.EqualFold(prefix, "local") && after != "" {
-					a.addLocal(after, baseOffset+tag.Start)
-				}
-			} else {
-				a.used[strings.ToLower(trimmed)] = true
-			}
+			recordUnusedOutputVar(val, baseOffset+tag.Start, a)
 		}
 	}
+}
+
+// recordUnusedOutputVar records a tag/script-tag output attribute value (e.g.
+// `local.res`, `local.out.html`, `out.html`, `res`) in unused-variable analysis:
+// `local.x` declares local `x`, `local.x.y` and `x.y` mark `x` as used, and
+// bare `x` marks `x` as used.
+func recordUnusedOutputVar(val string, offset int, a *unusedFuncAnalysis) {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" || strings.Contains(trimmed, "#") {
+		return
+	}
+
+	if prefix, after, found := strings.Cut(trimmed, "."); found {
+		if strings.EqualFold(prefix, "local") && after != "" {
+			if root, _, hasDot := strings.Cut(after, "."); hasDot {
+				if root != "" {
+					a.used[strings.ToLower(root)] = true
+				}
+			} else {
+				a.addLocal(after, offset)
+			}
+		} else if prefix != "" {
+			a.used[strings.ToLower(prefix)] = true
+		}
+
+		return
+	}
+
+	a.used[strings.ToLower(trimmed)] = true
 }
 
 // useQueriedInTags is useQueried for the SQL of each <cfquery> in tags, body
@@ -445,11 +463,10 @@ func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnaly
 			continue
 		}
 
-		// 4. Script-tag call `cfhttp(..., result="local.httpResponse")`
-		if prevKind != parser.TokDot && i+1 < len(toks) && toks[i+1].Kind == parser.TokLParen {
-			if attrs := scriptTagOutputAttrs[low]; len(attrs) > 0 {
-				scanScriptTagCallForUnused(toks, i+2, baseOffset, attrs, a)
-			}
+		// 4. Script-tag call `cfhttp(..., result="local.httpResponse")` or
+		// statement-form script tag `http url="..." result="local.httpResponse";`.
+		if prevKind != parser.TokDot {
+			scanScriptTagOutputForUnused(toks, i, low, baseOffset, a)
 		}
 
 		// 5. Member access after `.` does not count as a standalone variable use.
@@ -519,6 +536,23 @@ func isDirectAssignLHS(toks []parser.Token, idx int) bool {
 	return true
 }
 
+func scanScriptTagOutputForUnused(toks []parser.Token, i int, low string, baseOffset int, a *unusedFuncAnalysis) {
+	attrs := scriptTagOutputAttrs[low]
+	if len(attrs) == 0 && !strings.HasPrefix(low, "cf") {
+		attrs = scriptTagOutputAttrs["cf"+low]
+	}
+
+	if len(attrs) == 0 {
+		return
+	}
+
+	if i+1 < len(toks) && toks[i+1].Kind == parser.TokLParen {
+		scanScriptTagCallForUnused(toks, i+2, baseOffset, attrs, a)
+	} else if i+2 < len(toks) && toks[i+1].Kind == parser.TokIdent && toks[i+2].Kind == parser.TokEquals {
+		scanScriptTagStmtForUnused(toks, i+1, baseOffset, attrs, a)
+	}
+}
+
 func scanScriptTagCallForUnused(toks []parser.Token, startIdx, baseOffset int, attrs map[string]bool, a *unusedFuncAnalysis) {
 	depth := 1
 	for j := startIdx; j < len(toks) && depth > 0; j++ {
@@ -530,10 +564,34 @@ func scanScriptTagCallForUnused(toks []parser.Token, startIdx, baseOffset int, a
 		case parser.TokIdent:
 			if depth == 1 && attrs[strings.ToLower(toks[j].Value)] &&
 				j+2 < len(toks) && toks[j+1].Kind == parser.TokEquals && toks[j+2].Kind == parser.TokString {
-				val := strings.TrimSpace(unquoteCFMLString(toks[j+2].Value))
-				if prefix, after, found := strings.Cut(val, "."); found && strings.EqualFold(prefix, "local") && after != "" {
-					a.addLocal(after, baseOffset+toks[j].Offset)
-				}
+				val := unquoteCFMLString(toks[j+2].Value)
+				recordUnusedOutputVar(val, baseOffset+toks[j].Offset, a)
+			}
+		default:
+		}
+	}
+}
+
+func scanScriptTagStmtForUnused(toks []parser.Token, startIdx, baseOffset int, attrs map[string]bool, a *unusedFuncAnalysis) {
+	depth := 0
+
+	for j := startIdx; j < len(toks); j++ {
+		switch toks[j].Kind {
+		case parser.TokLParen, parser.TokLBracket:
+			depth++
+		case parser.TokRParen, parser.TokRBracket:
+			if depth > 0 {
+				depth--
+			}
+		case parser.TokSemicolon, parser.TokLBrace:
+			if depth == 0 {
+				return
+			}
+		case parser.TokIdent:
+			if depth == 0 && attrs[strings.ToLower(toks[j].Value)] &&
+				j+2 < len(toks) && toks[j+1].Kind == parser.TokEquals && toks[j+2].Kind == parser.TokString {
+				val := unquoteCFMLString(toks[j+2].Value)
+				recordUnusedOutputVar(val, baseOffset+toks[j].Offset, a)
 			}
 		default:
 		}

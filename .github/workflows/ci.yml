@@ -90,10 +90,9 @@ jobs:
   # Releases are built for Windows and macOS (release.yml), so platform code
   # (the Windows file lock, Windows paths in the debugger's remote mapping, the
   # daemon's socket, config ownership checks that apply on unix only) needs
-  # non-Linux coverage. macOS tests run in .github/workflows/macos.yml (nightly
-  # + manual) while GitHub's hosted macOS arm64 pool is capacity-constrained
-  # and routinely cancels queued jobs after 15 minutes with zero steps; restore
-  # macos-15 to this matrix once hosted macOS capacity recovers.
+  # non-Linux coverage. macOS tests run on macos-latest in
+  # .github/workflows/macos.yml (nightly + manual) and on every release in
+  # .github/workflows/release.yml to keep PR CI fast.
   test-other-os:
     name: Test (${{ matrix.os }})
     timeout-minutes: 25

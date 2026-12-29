@@ -760,31 +760,36 @@ func namesIslandTag(prev2, prev, cur parser.Token, low string) bool {
 	return opens && isScriptTagStatement(name)
 }
 
+// inCatchHeader reports whether toks[idx] sits inside a `catch (...)` header,
+// walking back over optional dotted exception type identifiers to `catch (`.
+func inCatchHeader(toks []parser.Token, idx int) bool {
+	j := idx - 1
+	for j >= 0 && (toks[j].Kind == parser.TokIdent || toks[j].Kind == parser.TokDot) {
+		j--
+	}
+
+	return j >= 1 && toks[j].Kind == parser.TokLParen &&
+		toks[j-1].Kind == parser.TokIdent && strings.EqualFold(toks[j-1].Value, "catch")
+}
+
 // recordCatchIdent handles a name in a catch's parentheses, `catch (e)` or
 // `catch (NotFound e)`, and reports whether it was one: the variable is
 // declared, and the type is no variable.
-func recordCatchIdent(prev2, prev, next parser.Token, low string, a *funcScopeAnalysis) bool {
-	if prev.Kind == parser.TokLParen && prev2.Kind == parser.TokIdent && strings.EqualFold(prev2.Value, "catch") {
-		switch next.Kind {
-		case parser.TokIdent:
-			return true
-		case parser.TokRParen:
-			a.catchVars[low] = true
-
-			return true
-		default:
-			return false
-		}
+func recordCatchIdent(toks []parser.Token, idx int, next parser.Token, low string, a *funcScopeAnalysis) bool {
+	if !inCatchHeader(toks, idx) {
+		return false
 	}
 
-	// `catch (any e)`: prev is `any`, and this is `e`.
-	if prev.Kind == parser.TokIdent && next.Kind == parser.TokRParen && prev2.Kind == parser.TokLParen {
+	switch next.Kind {
+	case parser.TokIdent, parser.TokDot:
+		return true
+	case parser.TokRParen:
 		a.catchVars[low] = true
 
 		return true
+	default:
+		return false
 	}
-
-	return false
 }
 
 func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, inStructLit, inClosure bool, topParen parenFrame, tagStmtName string, a *funcScopeAnalysis) {
@@ -817,7 +822,7 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 		return
 	}
 
-	if recordCatchIdent(prev2, prev, next, low, a) {
+	if recordCatchIdent(toks, idx, next, low, a) {
 		return
 	}
 
@@ -1526,8 +1531,17 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 
 // analyzeCFMScope reads a template's writes and unscoped reads: the tags
 // binding a name, its script blocks, its expression tags and its `#expr#`
-// interpolations, as ImplicitScopeChecker's file-wide mode does.
+// interpolations, as ImplicitScopeChecker's file-wide mode does. The result is
+// cached on fc so multiple scope rules share one pass per file.
 func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
+	fc.cfmScopeOnce.Do(func() {
+		fc.cfmScope = computeCFMScope(fc)
+	})
+
+	return fc.cfmScope
+}
+
+func computeCFMScope(fc *FileContext) *funcScopeAnalysis {
 	src := fc.Text()
 	a := &funcScopeAnalysis{
 		tokens:      &fc.tokens,

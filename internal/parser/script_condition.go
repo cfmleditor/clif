@@ -3,6 +3,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -29,43 +30,64 @@ func IsLoopCondition(src string, at int) bool {
 	}
 
 	before := src[max(0, name-maxConditionTag):name]
-	if cut := strings.LastIndexAny(before, ";{}"); cut >= 0 {
-		before = before[cut+1:]
+
+	sc := NewSourceScanner(before)
+
+	var toks []Token
+
+	for t := sc.NextSkipComments(); t.Kind != TokEOF; t = sc.NextSkipComments() {
+		toks = append(toks, t)
 	}
 
-	for end := len(before) - 1; end >= len("loop"); end-- {
-		if lex.IsWord(before[end]) {
-			continue
-		}
+	depth := 0
 
-		var start int
+	for j := range slices.Backward(toks) {
+		switch toks[j].Kind {
+		case TokRParen, TokRBracket:
+			depth++
+		case TokLParen:
+			if depth > 0 {
+				depth--
 
-		switch word := before[:end]; {
-		case hasSuffixFold(word, "cfloop"):
-			start = end - len("cfloop")
-		case hasSuffixFold(word, "loop"):
-			start = end - len("loop")
-		case hasSuffixFold(word, "cfwhile"):
-			start = end - len("cfwhile")
+				continue
+			}
+
+			return j > 0 && toks[j-1].Kind == TokIdent &&
+				(j < 2 || toks[j-2].Kind != TokDot) &&
+				isLoopTagName(toks[j-1].Value)
+		case TokLBracket:
+			if depth > 0 {
+				depth--
+			} else {
+				return false
+			}
+		case TokSemicolon, TokLBrace, TokRBrace:
+			if depth == 0 {
+				return false
+			}
+		case TokIdent:
+			if depth != 0 || !isLoopTagName(toks[j].Value) {
+				continue
+			}
+
+			if j > 0 && (toks[j-1].Kind == TokDot || toks[j-1].Kind == TokEquals || toks[j-1].Kind == TokColon) {
+				continue
+			}
+
+			// Statement-form loop (`loop label="x" condition="i lt 3"` or `<cfloop condition="...">`):
+			// the loop keyword is immediately followed by an attribute identifier or precedes `condition`.
+			if j == len(toks)-1 || toks[j+1].Kind == TokIdent {
+				return true
+			}
 		default:
-			continue
 		}
-
-		if start > 0 && (lex.IsWord(before[start-1]) || before[start-1] == '.') {
-			continue
-		}
-
-		// An attribute or the ( follows the tag's name: `loop = 1` is a value.
-		rest := strings.TrimLeft(before[end:], " \t\r\n")
-
-		return rest == "" || rest[0] == '(' || lex.IsIdent(rest[0])
 	}
 
 	return false
 }
 
-func hasSuffixFold(s, suffix string) bool {
-	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
+func isLoopTagName(word string) bool {
+	return strings.EqualFold(word, "loop") || strings.EqualFold(word, "cfloop") || strings.EqualFold(word, "cfwhile")
 }
 
 // trimSpaceBack is where the space before src[at:] begins.

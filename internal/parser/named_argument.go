@@ -130,7 +130,8 @@ func eachNamed(text string, f func(label string, at, value int)) {
 	for {
 		t := sc.NextSkipComments()
 
-		if label != "" && (t.Kind == TokEquals || t.Kind == TokColon) {
+		if label != "" && ((t.Kind == TokEquals && (t.Offset+1 >= len(text) || text[t.Offset+1] != '=' && text[t.Offset+1] != '>')) ||
+			(t.Kind == TokColon && (t.Offset+1 >= len(text) || text[t.Offset+1] != ':'))) {
 			f(label, at, t.Offset+1)
 		}
 

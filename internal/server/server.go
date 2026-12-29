@@ -290,6 +290,7 @@ func (s *Server) Close() {
 	clear(s.docVersions)
 	clear(s.lifecycleCache)
 	clear(s.inheritedCache)
+	clear(s.usageCache)
 	clear(s.changeCount)
 	clear(s.editedDocs)
 	clear(s.changeWindowStart)
@@ -515,26 +516,36 @@ func (s *Server) capabilities() protocol.ServerCapabilities {
 }
 
 func (s *Server) initLinter() {
-	if !s.Linting || s.closed.Load() {
+	if s.closed.Load() {
 		return
 	}
 
+	s.mu.RLock()
+	linting := s.Linting
+	engine := s.LintEngine
+	minSeverity := s.LintMinSeverity
 	overrides := lint.ConfigOverrides{
 		Includes:     s.LintIncludes,
 		Rules:        s.LintRules,
 		Parameters:   s.LintParameters,
 		ExcludeFiles: s.LintExcludeFiles,
 	}
+	cfmlEngine := s.CFMLEngine
+	s.mu.RUnlock()
 
-	for _, problem := range lint.ConfigProblems(s.LintMinSeverity, overrides) {
+	if !linting {
+		return
+	}
+
+	for _, problem := range lint.ConfigProblems(minSeverity, overrides) {
 		s.log.Warn(problem)
 	}
 
-	if notice := config.LintEngineRemoved(s.LintEngine); notice != "" {
+	if notice := config.LintEngineRemoved(engine); notice != "" {
 		s.log.Warn(notice)
 	}
 
-	runner, err := lint.NewEngine(s.LintEngine, s.LintMinSeverity, s.Version)
+	runner, err := lint.NewEngine(engine, minSeverity, s.Version)
 	if err != nil {
 		s.log.Warn("lint engine unavailable", cflog.Err(err))
 
@@ -551,7 +562,7 @@ func (s *Server) initLinter() {
 	runner.SetResolverSource(s.getResolver)
 	runner.SetUnresolvedChecker(s.unresolvedChecker())
 	runner.SetConfigOverrides(overrides)
-	runner.SetCFMLEngine(s.CFMLEngine)
+	runner.SetCFMLEngine(cfmlEngine)
 
 	s.mu.Lock()
 	if !s.closed.Load() {
@@ -912,6 +923,9 @@ func (s *Server) invalidateResolver() {
 	s.mu.Lock()
 	clear(s.inheritedCache)
 	s.lastFinished = [2]calledParse{}
+	s.lastCalled = calledParse{}
+	s.lastResolveKey = ""
+	s.lastResolveDef = nil
 	s.mu.Unlock()
 
 	s.resolverMu.Lock()

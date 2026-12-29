@@ -5,20 +5,18 @@ issues, scheduled deprecations, and the per-subsystem backlogs in `.ai/docs/`.
 Each subsystem doc remains the source of truth for its measurements and design
 notes.
 
-Last updated: 2026-12-23 (against `main` at `e138f6d`, `VERSION` `0.9.7`).
+Last updated: 2026-12-28 (against `main` past `v0.9.11`).
 
-## Release readiness
+## Recent milestones shipped (through `v0.9.11`)
 
-- `main` is ~50 commits ahead of `v0.9.7` with all user-facing changes recorded
-  under `## [Unreleased]` in [`CHANGELOG.md`](../../CHANGELOG.md):
-  - `cflint` and `hybrid` lint engine deprecation warning
-  - Native lint parity fixes and `UNRESOLVED` CLI/editor parity
-  - Resolver inference improvements (`isInstanceOf` negative guards, array
-    literal / `filter` / `map` / `reduce`, inline cborm queries, cbvalidation
-    targets)
-  - Security hardening (PR #712; all F-01–F-08 findings resolved)
-  - Hot-path performance wins (PR #714: semantic tokens, native lint,
-    `returnCache` lock split)
+- Native linter replaced CFLint (`#818`): CFLint runner, JAR download, and
+  `hybrid` engine removed; `clif check` / `clif lint` / LSP / MCP run purely
+  in-process.
+- Security hardening (PR #712; F-01–F-08 resolved, `govulncheck` clean) and
+  LSP/MCP/codemap resource & race hardening (PRs #727, #728, #749, #750).
+- Hot-path performance improvements across semantic tokens, zero-copy file
+  reads, formatter line splits, parser/resolver hot paths, and code-map
+  streaming/WAL pool.
 - Release procedure (`CLAUDE.md` § Release): run `make release-dry <version>`
   first, then `make release <version>` (runs build, full tests, lint, and
   `make vuln` before committing and tagging).

@@ -285,10 +285,23 @@ func (s *Server) writtenItems(docURI uri.URI, line int, have []protocol.Completi
 		return nil
 	}
 
+	undeclared := pr.UndeclaredFuncVars(scope)
+	if len(undeclared) == 0 {
+		return nil
+	}
+
+	var haveSet map[string]struct{}
+	if len(have) > 0 {
+		haveSet = make(map[string]struct{}, len(have))
+		for i := range have {
+			haveSet[strings.ToLower(have[i].Label)] = struct{}{}
+		}
+	}
+
 	var items []protocol.CompletionItem
 
-	for _, v := range pr.UndeclaredFuncVars(scope) {
-		if !slices.ContainsFunc(have, func(it protocol.CompletionItem) bool { return strings.EqualFold(it.Label, v) }) {
+	for _, v := range undeclared {
+		if _, exists := haveSet[strings.ToLower(v)]; !exists {
 			items = append(items, protocol.CompletionItem{Label: v, Kind: protocol.CompletionItemKindVariable, SortText: optStr(SortLocalVariables + v)})
 		}
 	}
@@ -399,9 +412,13 @@ func (s *Server) rebuildFileCompletionCacheFromPR(docURI uri.URI, pr *parser.Par
 	globals, thisVarNames, sum := pr.WrittenVars()
 
 	s.mu.Lock()
-	if s.parseResults[docURI] == pr { // not once the document is closed
-		s.writtenSums[docURI] = sum
+	if s.parseResults[docURI] != pr { // closed or superseded by a newer parse
+		s.mu.Unlock()
+
+		return
 	}
+
+	s.writtenSums[docURI] = sum
 	s.mu.Unlock()
 
 	items := make([]protocol.CompletionItem, 0, len(globals)+len(thisVarNames)+len(pr.Funcs))

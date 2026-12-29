@@ -125,7 +125,7 @@ func (pr *ParseResult) FilledVars(content string) []VarDef {
 				scope = ScopeVariables
 			}
 
-			at := a.nameStart(content, name)
+			at := a.nameStart(content, name, scoped)
 			if at < 0 {
 				continue
 			}
@@ -171,12 +171,24 @@ func (pr *ParseResult) Writes(name string) []VarDef {
 		}
 
 		// Target is spelled as written but for the space around its dots.
-		at := strings.Index(pr.Content[a.At:], written)
+		// For a scoped target (e.g. `variables.a = 1`, `local.c = 1`), skip past
+		// the scope prefix and its dot so we never match inside the scope keyword.
+		base := a.At
+		if scoped {
+			dot := strings.IndexByte(pr.Content[base:], '.')
+			if dot < 0 {
+				continue
+			}
+
+			base += dot + 1
+		}
+
+		at := strings.Index(pr.Content[base:], written)
 		if at < 0 {
 			continue
 		}
 
-		def := VarDef{Name: written, Scope: scope, Line: conv.Uint32(a.Line), NameStart: a.At + at, FuncStart: -1, FuncEnd: -1}
+		def := VarDef{Name: written, Scope: scope, Line: conv.Uint32(a.Line), NameStart: base + at, FuncStart: -1, FuncEnd: -1}
 		if fn.Start >= 0 {
 			def.FuncStart, def.FuncEnd = fn.Start, fn.End
 		}
@@ -188,14 +200,26 @@ func (pr *ParseResult) Writes(name string) []VarDef {
 }
 
 // nameStart is where name, the variable an attribute names, is in content, or
-// -1.
-func (a *Assignment) nameStart(content, name string) int {
-	at := strings.Index(a.ValueText(content), name)
+// -1. When scoped is true, the search starts after the scope prefix's dot.
+func (a *Assignment) nameStart(content, name string, scoped bool) int {
+	val := a.ValueText(content)
+	offset := 0
+
+	if scoped {
+		dot := strings.IndexByte(val, '.')
+		if dot < 0 {
+			return -1
+		}
+
+		offset = dot + 1
+	}
+
+	at := strings.Index(val[offset:], name)
 	if at < 0 {
 		return -1
 	}
 
-	return a.Value[0] + at
+	return a.Value[0] + offset + at
 }
 
 // written is the variable a sets and the scope it is written with, if any; no

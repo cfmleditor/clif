@@ -52,11 +52,11 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 	docURI := params.TextDocument.URI
 
 	unlock := s.lockDoc(docURI)
+
 	content, ok := s.getDocument(docURI)
-
-	unlock()
-
 	if !ok {
+		unlock()
+
 		return nil, nil
 	}
 
@@ -66,8 +66,10 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 		start = time.Now()
 	)
 
-	if comp := s.componentPathAt(content, line, char, params.TextDocument.URI); comp != "" {
-		locs := s.componentReferences(ctx, comp, filepath.Dir(cfpath.FromURI(string(params.TextDocument.URI))))
+	if comp := s.componentPathAt(content, line, char, docURI); comp != "" {
+		unlock()
+
+		locs := s.componentReferences(ctx, comp, filepath.Dir(cfpath.FromURI(string(docURI))))
 		s.log.Debug("references: component", cflog.String("component", comp), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 		return locs, nil
@@ -75,13 +77,25 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 
 	word := parser.WordAtPosition(content, line, char)
 	if word == "" {
+		unlock()
+
 		return nil, nil
 	}
 
-	if locs, ok := s.argumentReferences(ctx, word, content, docURI, line, char, params.Context.IncludeDeclaration); ok {
+	if plan, ok := s.prepareArgumentReferences(word, content, docURI, line, char, params.Context.IncludeDeclaration); ok {
 		// `this.save = function() {}` sets a variable and declares a method.
-		if s.isMethodVariable(word, content, docURI, line, char) {
-			calls := s.functionReferences(ctx, word, content, docURI, line, char, false)
+		var methodDecl *protocol.Location
+
+		isMethod := s.isMethodVariable(word, content, docURI, line, char)
+		if isMethod {
+			methodDecl = s.declarationOf(word, content, docURI, line, char)
+		}
+
+		unlock()
+
+		locs := s.finishArgumentReferences(ctx, plan)
+		if isMethod {
+			calls := s.findFunctionReferences(ctx, word, docURI, methodDecl, false)
 			locs = dedupeLocations(append(locs, calls...))
 		}
 
@@ -90,7 +104,11 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 		return locs, nil
 	}
 
-	locs := s.functionReferences(ctx, word, content, docURI, line, char, params.Context.IncludeDeclaration)
+	decl := s.declarationOf(word, content, docURI, line, char)
+
+	unlock()
+
+	locs := s.findFunctionReferences(ctx, word, docURI, decl, params.Context.IncludeDeclaration)
 	s.log.Debug("references: function", cflog.String("word", word), cflog.Int("results", len(locs)), cflog.Any("dur", time.Since(start)))
 
 	return locs, nil
@@ -104,7 +122,7 @@ func (s *Server) isMethodVariable(word, content string, docURI uri.URI, line, ch
 		return false
 	}
 
-	uses, _ := s.variableReferences(word, content, docURI, line, char, true)
+	uses, _ := s.variableReferences(word, content, docURI, line, char)
 
 	return slices.ContainsFunc(uses, func(use protocol.Location) bool { return use.Range.Start == defLocation(def).Range.Start })
 }
@@ -122,7 +140,7 @@ func (s *Server) componentPathAt(content string, line, char int, docURI uri.URI)
 		return comp
 	}
 
-	if _, variable := s.variableReferences(comp, content, docURI, line, char, true); variable {
+	if _, variable := s.variableReferences(comp, content, docURI, line, char); variable {
 		return ""
 	}
 
@@ -184,11 +202,18 @@ func mayNameComponent(content string, at int) bool {
 }
 
 // variableReferences finds every occurrence of the scoped variable binding
-// under the cursor within docURI. It returns ok=false when the cursor is not on
-// a declared variable (e.g. a function call, function declaration, comment,
-// markup text, or another object's member) so handleReferences falls through to
-// function references.
-func (s *Server) variableReferences(word, content string, docURI uri.URI, line, char int, includeDecl bool) ([]protocol.Location, bool) {
+// under the cursor within docURI (including its declaration). It returns ok=false
+// when the cursor is not on a declared variable (e.g. a function call, function
+// declaration, comment, markup text, or another object's member) so
+// handleReferences falls through to function references.
+func (s *Server) variableReferences(word, content string, docURI uri.URI, line, char int) ([]protocol.Location, bool) {
+	return s.variableReferencesWithPR(word, content, docURI, s.documentParse(docURI, content), line, char, true)
+}
+
+// variableReferencesWithPR is variableReferences using pr directly without
+// touching s.parseResults[docURI], safe for cross-file snapshots where the
+// caller does not hold docURI's document lock.
+func (s *Server) variableReferencesWithPR(word, content string, docURI uri.URI, pr *parser.ParseResult, line, char int, includeDecl bool) ([]protocol.Location, bool) {
 	qualifier := parser.QualifierBeforeWord(content, line, char)
 
 	// A call is of a function, unless it is of a variable that holds one, which
@@ -205,9 +230,14 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 		}
 	}
 
-	lines := parser.NewLineTable(content)
+	var lines parser.LineTable
+	if pr.Content == content {
+		lines = pr.LineTable()
+	} else {
+		lines = parser.NewLineTable(content)
+	}
 
-	q, ok := s.newVarQuery(word, content, docURI, lines, line, char)
+	q, ok := s.newVarQueryFromPR(word, content, docURI, pr, lines, line, char)
 	if !ok {
 		return nil, false
 	}
@@ -225,7 +255,7 @@ func (s *Server) variableReferences(word, content string, docURI uri.URI, line, 
 		}
 
 		// One the document writes and nothing declares: `rc.total = 1`.
-		writes := s.documentParse(docURI, content).Writes(word)
+		writes := pr.Writes(word)
 		if len(writes) == 0 {
 			return nil, false
 		}
@@ -292,6 +322,13 @@ type varQuery struct {
 }
 
 func (s *Server) newVarQuery(word, content string, docURI uri.URI, lines parser.LineTable, line, char int) (*varQuery, bool) {
+	return s.newVarQueryFromPR(word, content, docURI, s.documentParse(docURI, content), lines, line, char)
+}
+
+// newVarQueryFromPR builds a varQuery from pr directly without reading
+// s.parseResults[docURI], so it is safe to use on immutable text snapshots
+// without holding docURI's document lock.
+func (s *Server) newVarQueryFromPR(word, content string, docURI uri.URI, pr *parser.ParseResult, lines parser.LineTable, line, char int) (*varQuery, bool) {
 	lineStart, ok := lines.Start(line)
 	if !ok {
 		return nil, false
@@ -299,9 +336,16 @@ func (s *Server) newVarQuery(word, content string, docURI uri.URI, lines parser.
 
 	_, function := docs.LookupFunction(word)
 
+	var spans []parser.FunctionSpan
+	if pr != nil && pr.Content == content {
+		spans = pr.FunctionSpans()
+	} else {
+		spans = parser.FunctionSpansOf(cfpath.FromURI(string(docURI)), content)
+	}
+
 	return &varQuery{
 		word: word, content: content, lines: lines, line: line, at: lineStart + char,
-		vars: s.documentVars(docURI, content), spans: s.functionSpansOfDoc(docURI, content),
+		vars: withProperties(pr, content), spans: spans,
 		function: function || s.index.FunctionInFile(docURI, word) != nil,
 	}, true
 }
@@ -486,6 +530,20 @@ func enclosingFuncSpan(spans []parser.FunctionSpan, at int) *parser.FunctionSpan
 }
 
 func functionsShadowingVar(vars []parser.VarDef, spans []parser.FunctionSpan, lines parser.LineTable, name string) []parser.FunctionSpan {
+	var localStarts []int
+
+	for j := range vars {
+		v := &vars[j]
+		if (v.Scope == parser.ScopeLocal || v.Scope == parser.ScopeArguments) &&
+			v.FuncStart >= 0 && strings.EqualFold(v.Name, name) {
+			localStarts = append(localStarts, v.FuncStart)
+		}
+	}
+
+	if len(localStarts) == 0 {
+		return nil
+	}
+
 	var out []parser.FunctionSpan
 
 	for i := range spans {
@@ -493,11 +551,8 @@ func functionsShadowingVar(vars []parser.VarDef, spans []parser.FunctionSpan, li
 		startLine := lines.LineOf(sp.Start)
 		endLine := lines.LineOf(sp.End)
 
-		for j := range vars {
-			v := &vars[j]
-			if (v.Scope == parser.ScopeLocal || v.Scope == parser.ScopeArguments) &&
-				strings.EqualFold(v.Name, name) &&
-				v.FuncStart >= 0 && v.FuncStart >= startLine && v.FuncStart <= endLine {
+		for _, fnStart := range localStarts {
+			if fnStart >= startLine && fnStart <= endLine {
 				out = append(out, *sp)
 
 				break
@@ -625,10 +680,10 @@ func (s *Server) refsFS() vfs.FS {
 	return openDocFS{FS: s.FS, srv: s}
 }
 
-// functionReferences finds the call sites of the function under the cursor.
-func (s *Server) functionReferences(ctx context.Context, word, content string, docURI uri.URI, line, char int, includeDecl bool) []protocol.Location {
-	decl := s.declarationOf(word, content, docURI, line, char)
-
+// findFunctionReferences finds the call sites of the function declared at decl
+// (or in docURI when decl is nil). Must be called without holding any doc lock
+// because it calls releaseReadLoop(ctx).
+func (s *Server) findFunctionReferences(ctx context.Context, word string, docURI uri.URI, decl *protocol.Location, includeDecl bool) []protocol.Location {
 	// Which file declares the function decides two things inside refs.Find: a
 	// qualified call matches only when its receiver resolves to that file, and
 	// a bare call matches only when it sits in that file. Taking it from the

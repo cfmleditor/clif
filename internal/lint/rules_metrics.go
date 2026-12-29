@@ -105,7 +105,7 @@ func checkExcessiveArguments(fc *FileContext) []report.Issue {
 		if sp.Params >= 0 {
 			if pText := sp.ParamsText(src); pText != "" {
 				a := &unusedFuncAnalysis{localSeen: map[string]bool{}, used: map[string]bool{}, paramNames: map[string]bool{}}
-				collectUnusedScriptParams(pText, sp.Params+1, a)
+				collectUnusedScriptParams(pText, sp.Params, a)
 				count = len(a.params)
 			}
 		} else {

@@ -26,7 +26,7 @@ func (s *Server) nameHover(content string, line, char int, word string, docURI u
 		// A word of a string or a comment, or a struct's key, is asked about by
 		// a pointer that only rests there.
 		if qualifier == "" {
-			if _, used := s.variableReferences(word, content, docURI, line, char, true); !used {
+			if _, used := s.variableReferences(word, content, docURI, line, char); !used {
 				return nil
 			}
 		}
@@ -74,12 +74,32 @@ func (s *Server) variableHover(content string, line, char int, docURI uri.URI, l
 
 	at := int(loc.Range.Start.Line)
 
-	start, ok := parser.NewLineTable(declared).Start(at)
+	start, ok := lineStartAt(declared, at)
 	if !ok {
 		return nil
 	}
 
 	return declarationHover(declared, start+byteCol(declared, at, loc.Range.Start.Character), strings.Join(notes, "  \n"))
+}
+
+// lineStartAt returns the byte offset where 0-based line begins in content
+// without allocating a full parser.LineTable.
+func lineStartAt(content string, line int) (int, bool) {
+	if line < 0 {
+		return 0, false
+	}
+
+	off := 0
+	for range line {
+		nl := strings.IndexByte(content[off:], '\n')
+		if nl < 0 {
+			return 0, false
+		}
+
+		off += nl + 1
+	}
+
+	return off, true
 }
 
 // declarationHover shows the declaration around offset at of content, and

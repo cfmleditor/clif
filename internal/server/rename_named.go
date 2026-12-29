@@ -23,7 +23,7 @@ import (
 // renameNamedCalls adds the edits for every <cfinvoke> of name on one of
 // family's components, and refuses a use by name that it cannot follow.
 func (s *Server) renameNamedCalls(name, newName string, family []string, edits map[uri.URI][]protocol.TextEdit) error {
-	for _, file := range cfpath.CollectCFML(s.refsFS(), s.searchRoots()) {
+	for _, file := range cfpath.CollectCFML(s.refsFS(), s.searchRootsFor(family...)) {
 		ef := s.entryFile(file)
 		if ef == nil || lex.IndexFold(ef.text, name) < 0 {
 			continue
@@ -230,6 +230,19 @@ func (s *Server) propertyOccurrences(docURI uri.URI, content, name string) []par
 	return append(occs, parser.FindVariableOccurrences(content, name, parser.ScopeThis, nil, spans, shadows, false)...)
 }
 
+// propertyOccurrencesFromSnapshot is propertyOccurrences over an immutable
+// text snapshot without touching s.parseResults[otherURI], safe when the caller
+// does not hold that document's lock.
+func propertyOccurrencesFromSnapshot(filePath, content, name string) []parser.VarOccurrence {
+	pr := parser.ParseWithOptions(cfpath.ToURI(filePath), content, &parser.ParseOptions{Shallow: true, KeepVars: true})
+	spans := pr.FunctionSpans()
+	shadows := functionsShadowingVar(withProperties(pr, content), spans, pr.LineTable(), name)
+
+	occs := parser.FindVariableOccurrences(content, name, parser.ScopeVariables, nil, spans, shadows, false)
+
+	return append(occs, parser.FindVariableOccurrences(content, name, parser.ScopeThis, nil, spans, shadows, false)...)
+}
+
 // propertyRenameBlocker refuses to rename a property used where the rename does
 // not reach: read by name, in the tags of its component, or in a component that
 // shares its variables scope through extends.
@@ -295,7 +308,7 @@ func (s *Server) propertyRenameBlocker(docURI uri.URI, t *crossFileRenameTarget,
 			continue
 		}
 
-		if len(s.propertyOccurrences(cfpath.ToURI(path), ef.text, t.name)) > 0 {
+		if len(propertyOccurrencesFromSnapshot(path, ef.text, t.name)) > 0 {
 			return fmt.Errorf("cannot safely rename property '%s': %s, related by extends, uses it too", t.name, filepath.Base(path))
 		}
 	}

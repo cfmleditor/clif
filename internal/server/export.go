@@ -222,7 +222,19 @@ func (s *Server) unresolvedReports(files, targets []string) ([]report, int, erro
 // `clif.exportUnresolved`), built lazily on first UNRESOLVED check so projects
 // that do not enable UNRESOLVED pay no extra indexing cost.
 func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]report, int, error) {
-	runner, err := lint.NewEngine(s.LintEngine, s.LintMinSeverity, s.Version)
+	s.mu.RLock()
+	engine := s.LintEngine
+	minSeverity := s.LintMinSeverity
+	overrides := lint.ConfigOverrides{
+		Includes:     s.LintIncludes,
+		Rules:        s.LintRules,
+		Parameters:   s.LintParameters,
+		ExcludeFiles: s.LintExcludeFiles,
+	}
+	cfmlEngine := s.CFMLEngine
+	s.mu.RUnlock()
+
+	runner, err := lint.NewEngine(engine, minSeverity, s.Version)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -234,13 +246,8 @@ func (s *Server) cflintReports(ctx context.Context, files, targets []string) ([]
 
 	runner.SetResolver(res)
 	runner.SetUnresolvedChecker(s.batchUnresolvedChecker(files))
-	runner.SetConfigOverrides(lint.ConfigOverrides{
-		Includes:     s.LintIncludes,
-		Rules:        s.LintRules,
-		Parameters:   s.LintParameters,
-		ExcludeFiles: s.LintExcludeFiles,
-	})
-	runner.SetCFMLEngine(s.CFMLEngine)
+	runner.SetConfigOverrides(overrides)
+	runner.SetCFMLEngine(cfmlEngine)
 
 	found, err := runner.ScanFiles(ctx, files)
 	if err != nil {

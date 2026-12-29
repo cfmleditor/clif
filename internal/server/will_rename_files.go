@@ -89,12 +89,17 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	}
 
 	// Scan remaining workspace CFML files on disk.
-	for _, p := range cfpath.CollectCFML(vfs.OS{}, roots) {
+	fsys := s.FS
+	if fsys == nil {
+		fsys = vfs.OS{}
+	}
+
+	for _, p := range cfpath.CollectCFML(fsys, roots) {
 		if visited[filepath.Clean(p)] {
 			continue
 		}
 
-		if raw, err := (vfs.OS{}).ReadFileString(p); err == nil {
+		if raw, err := vfs.ReadString(fsys, p); err == nil {
 			processFile(p, lex.NormalizeLineBreaks(raw))
 		}
 	}
