@@ -528,6 +528,8 @@ func (p *scriptParser) parseStaticOrFinalTopLevel(tok Token) {
 	switch {
 	case peek.Kind == TokIdent && startsDeclaration(p.sc):
 		p.parseAccessModified(tok, "")
+	case peek.Kind == TokIdent && identEq(peek.Value, "component"):
+		// `final component extends="Base" {`: the header is read from there.
 	case peek.Kind == TokIdent && identEq(peek.Value, "var"):
 		varTok := p.sc.NextSkipComments()
 		p.parseVarDecl(varTok)

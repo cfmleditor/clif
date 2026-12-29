@@ -102,11 +102,15 @@ func extractCreateObjectArg(s string) string {
 	}
 
 	first := s[1 : 1+end]
+	rest := s[2+end:]
+
 	if !strings.EqualFold(first, "component") {
+		if strings.HasPrefix(strings.TrimSpace(rest), ")") {
+			return first // `createObject( "models.User" )`
+		}
+
 		return ""
 	}
-
-	rest := s[2+end:]
 
 	ci := strings.IndexByte(rest, ',')
 	if ci < 0 {

@@ -15,8 +15,9 @@ type ComponentName struct {
 }
 
 // ComponentNames is every place content names a component, in order: what it
-// extends, implements, imports and constructs, what isInstanceOf asks, and the
-// types of its properties, arguments and returns. It reads the text alone, so
+// extends, implements, imports, constructs and calls statically, what
+// isInstanceOf asks, the types of its properties, arguments and returns, and
+// the entity a property relates to. It reads the text alone, so
 // a type is anything that is no type of the language's own; whether a
 // component has the name is the caller's to ask.
 func ComponentNames(content string) []ComponentName {
@@ -51,6 +52,12 @@ func ComponentNames(content string) []ComponentName {
 					continue
 				case "cfargument", "cfproperty":
 					typeAttribute(tag.Text(), "type", start, add)
+
+					if tag.Name == "cfproperty" {
+						if cfc := attributeValue(allTokens(tag.Text()), "cfc"); cfc != nil {
+							componentLiteral(cfc, start, false, add)
+						}
+					}
 
 					continue
 				}
@@ -95,8 +102,21 @@ func componentTokens(src string, base, header, open int, add func(name string, s
 				componentOperand(src, rest, base, strings.EqualFold(t.Value, "new"), add)
 			}
 		case "createobject":
-			if isComponentCreation(rest) {
-				componentLiteral(&rest[3], base, false, add)
+			createdComponent(rest, base, add)
+		case "invoke", "getcomponentmetadata":
+			// The other form of invoke takes an object: `invoke( user, "save" )`.
+			if len(rest) > 2 && rest[0].Kind == TokLParen && rest[1].Kind == TokString {
+				componentLiteral(&rest[1], base, false, add)
+			} else if len(rest) > 1 && rest[0].Kind == TokIdent && rest[1].Kind == TokEquals {
+				componentAttribute(rest, base, add)
+			}
+		case "object":
+			if len(rest) > 1 && rest[0].Kind == TokIdent && rest[1].Kind == TokEquals {
+				componentAttribute(rest, base, add)
+			}
+		case "cfinvoke", "cfobject":
+			if last := closingParen(rest); last > 0 {
+				componentAttribute(rest[1:last], base, add)
 			}
 		case "isinstanceof":
 			if last := closingParen(rest); last > 1 && rest[last-1].Kind == TokString && rest[last-2].Kind == TokComma {
@@ -130,6 +150,88 @@ func componentTokens(src string, base, header, open int, add func(name string, s
 			componentLiteral(&rest[1], base, !component, add)
 		}
 	}
+
+	staticComponents(src, tokens, base, add)
+}
+
+// staticComponents adds the component of each `models.User::find()`.
+func staticComponents(src string, tokens []Token, base int, add func(name string, start int)) {
+	for i := 1; i < len(tokens); i++ {
+		if tokens[i].Kind != TokDoubleColon || tokens[i-1].Kind != TokIdent {
+			continue
+		}
+
+		at := i - 1
+		for at > 1 && tokens[at-1].Kind == TokDot && tokens[at-2].Kind == TokIdent {
+			at -= 2
+		}
+
+		// `super::x()` and `static::x()` are the component itself, and `java:`
+		// names a class.
+		if at == i-1 && (identEq(tokens[at].Value, "super") || identEq(tokens[at].Value, "static")) || at > 1 && tokens[at-1].Kind == TokColon && identEq(tokens[at-2].Value, "java") {
+			continue
+		}
+
+		start, end := tokens[at].Offset, tokens[i-1].Offset+len(tokens[i-1].Value)
+		add(src[start:end], base+start)
+	}
+}
+
+// createdComponent adds what createObject makes, given the tokens after the
+// word: `( "component", "models.User" )`, `( "models.User" )` or
+// `( type="component", component="models.User" )`.
+func createdComponent(rest []Token, base int, add func(name string, start int)) {
+	switch last := closingParen(rest); {
+	case isComponentCreation(rest):
+		componentLiteral(&rest[3], base, false, add)
+	case last == 2 && rest[1].Kind == TokString:
+		if !identEq(unquote(rest[1].Value), "component") {
+			componentLiteral(&rest[1], base, false, add)
+		}
+	case last > 3 && rest[1].Kind == TokIdent:
+		args := rest[1:last]
+		if kind := attributeValue(args, "type", "componenttype"); kind != nil && identEq(unquote(kind.Value), "component") {
+			componentAttribute(args, base, add)
+		}
+	}
+}
+
+// componentAttribute adds the string tokens give as `component=`, looking no
+// further than the statement or argument list they are the attributes of.
+func componentAttribute(tokens []Token, base int, add func(name string, start int)) {
+	if value := attributeValue(tokens, "component", "classname", "class"); value != nil {
+		componentLiteral(value, base, false, add)
+	}
+}
+
+// attributeValue is the string given to the first attribute with one of names,
+// or nil.
+func attributeValue(tokens []Token, names ...string) *Token {
+	depth := 0
+
+	for i := 0; i+2 < len(tokens); i++ {
+		switch tokens[i].Kind {
+		case TokSemicolon, TokLBrace:
+			return nil
+		case TokLParen, TokLBracket:
+			depth++
+		case TokRParen, TokRBracket:
+			depth--
+		case TokIdent:
+			if depth != 0 || tokens[i+1].Kind != TokEquals && tokens[i+1].Kind != TokColon || tokens[i+2].Kind != TokString {
+				continue
+			}
+
+			for _, name := range names {
+				if identEq(tokens[i].Value, name) {
+					return &tokens[i+2]
+				}
+			}
+		default:
+		}
+	}
+
+	return nil
 }
 
 func isComponentCreation(rest []Token) bool {
@@ -363,10 +465,16 @@ func propertyType(src string, tokens []Token, base int, add func(name string, st
 				return
 			}
 
-			if strings.EqualFold(tokens[i].Value, "type") && tokens[i+1].Kind == TokEquals && tokens[i+2].Kind == TokString {
-				typeLiteral(&tokens[i+2], base, add)
+			// An ORM relationship names the entity in cfc: `fieldtype="many-to-one" cfc="User"`.
+			if tokens[i+1].Kind != TokEquals || tokens[i+2].Kind != TokString {
+				continue
+			}
 
-				return
+			switch {
+			case identEq(tokens[i].Value, "type"):
+				typeLiteral(&tokens[i+2], base, add)
+			case identEq(tokens[i].Value, "cfc"):
+				componentLiteral(&tokens[i+2], base, false, add)
 			}
 		default:
 		}

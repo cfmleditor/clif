@@ -22,6 +22,14 @@ func TestComponentNames(t *testing.T) {
 		{`component { property a.B b; property name="c" type="a.C[]"; property name="d" inject="no"; property e; }`, "a.B a.C"},
 		{`component { property name="a"` + "\n" + `property name="b" type="B"` + "\n" + ` }`, "B"},
 		{`<cfcomponent><cfproperty name="p" type="a.P"><cffunction name="f" returntype="a.B" output="no"><cfargument name="type" type="C"><cfreturn new D()></cffunction></cfcomponent>`, "a.P a.B C D"},
+		// The entity a property relates to.
+		{`component { property name="u" fieldtype="many-to-one" cfc="Node"; property name="s" cfc="a.C" type="array"; }`, "Node a.C"},
+		{`<cfcomponent><cfproperty name="u" fieldtype="many-to-one" cfc="a.B"></cfcomponent>`, "a.B"},
+		// Static calls, and every way to create, invoke or ask about one.
+		{`component { x = a.B::make(); C::run( D::all() ); super::x(); static::y(); java.util.List::of(); z = a ? b : E::f(); java:java.util.Map::of(); }`, "a.B C D java.util.List E"},
+		{`component { createObject( "a.B" ); createObject( "component" ); createObject( type="component", component="a.C" ); createObject( type = "java", class = "a.D" ); createObject( "java", "a.E" ); createObject( x ); }`, "a.B a.C"},
+		{`component { invoke( "a.B", "f" ); invoke( o, "f" ); getComponentMetadata( "a.C" ); invoke component="a.D" method="f"; object name="o" component="a.E"; }`, "a.B a.C a.D a.E"},
+		{`component { cfinvoke( method = "f", component = "a.B" ); cfobject( name = "o", component = "a.C" ); cfhttp( component = "a.D" ); invoke method="g"; f( component = "a.E" ); }`, "a.B a.C"},
 		// Text, and names that only look like references.
 		{`component { s = "new a.B()"; /* new a.C() */ x.extends = "a.D"; x.new( y ); }`, ""},
 	} {
