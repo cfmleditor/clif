@@ -116,13 +116,19 @@ func (s *Server) publishRouteDiagnostics(docURI uri.URI) {
 	st := s.routeDiag[docURI]
 	content, open := s.documents[docURI]
 	version := s.docVersions[docURI]
+
+	var gen uint64
+	if st != nil {
+		gen = st.latest
+	}
+
 	s.mu.RUnlock()
 
 	if !open || st == nil {
 		return
 	}
 
-	run := structureRun{st: st, gen: st.latest, version: version}
+	run := structureRun{st: st, gen: gen, version: version}
 	found := s.routeDiagnosticsFor(cfpath.FromURI(string(docURI)), content)
 
 	s.setDiagnosticsIf(context.Background(), docURI, sourceRoute, found, func() bool {

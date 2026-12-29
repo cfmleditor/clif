@@ -37,7 +37,7 @@ func openTagsAt(lineText string, end int) []openTag {
 				tags = append(tags, openTag{})
 			}
 		case c == '<' && startsTag(lineText[i:]):
-			tags = append(tags, openTag{comment: lineText[i+1] == '!'})
+			tags = append(tags, openTag{comment: len(lineText)-i >= 4 && lineText[i:i+4] == "<!--"})
 		case top != nil && lex.IsQuote(c):
 			top.quote = c
 		case top != nil && c == '>' && lineText[i-1] != '=':

@@ -41,7 +41,7 @@ func (s *Server) handleDeclaration(ctx context.Context, rawParams []byte) (any, 
 			return s.stubLocations(locationsAnswer(decls)), nil
 		}
 
-		return s.stubLocations(protocol.Location{URI: docURI, Range: functionNameRange(fn)}), nil
+		return s.stubLocations(protocol.Location{URI: docURI, Range: functionNameRange(&fn)}), nil
 	}
 
 	def, err := s.definitionAnswer(ctx, rawParams)
@@ -53,16 +53,16 @@ func (s *Server) handleDeclaration(ctx context.Context, rawParams []byte) (any, 
 }
 
 // methodNameAt is the method whose name the cursor is on, in a component.
-func (s *Server) methodNameAt(docURI uri.URI, pos protocol.Position) (*parser.FunctionDef, bool) {
+func (s *Server) methodNameAt(docURI uri.URI, pos protocol.Position) (parser.FunctionDef, bool) {
 	if !strings.EqualFold(filepath.Ext(cfpath.FromURI(string(docURI))), ".cfc") {
-		return nil, false
+		return parser.FunctionDef{}, false
 	}
 
 	defer s.lockDoc(docURI)()
 
 	content, ok := s.getDocument(docURI)
 	if !ok {
-		return nil, false
+		return parser.FunctionDef{}, false
 	}
 
 	pr := s.parseResultOf(docURI)
@@ -77,11 +77,11 @@ func (s *Server) methodNameAt(docURI uri.URI, pos protocol.Position) (*parser.Fu
 		}
 
 		if pos.Line == fn.NameLine && pos.Character >= fn.NameCol && pos.Character <= fn.NameEndCol {
-			return fn, true
+			return *fn, true
 		}
 	}
 
-	return nil, false
+	return parser.FunctionDef{}, false
 }
 
 // liftToDeclarations replaces each location of a definition answer that is a

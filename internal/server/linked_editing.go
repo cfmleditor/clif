@@ -21,7 +21,11 @@ func (s *Server) handleLinkedEditingRange(_ context.Context, rawParams []byte) (
 		return nil, err
 	}
 
-	content, ok := s.getDocument(params.TextDocument.URI)
+	docURI := params.TextDocument.URI
+
+	defer s.lockDocOnly(docURI)()
+
+	content, ok := s.getDocument(docURI)
 	if !ok || content == "" {
 		return nil, nil
 	}
@@ -35,7 +39,7 @@ func (s *Server) handleLinkedEditingRange(_ context.Context, rawParams []byte) (
 
 	cursor := lineStart + byteCol(content, int(params.Position.Line), params.Position.Character)
 
-	openSpan, closeSpan, found := findLinkedTagPair(regionsOf(s.parseResultOf(params.TextDocument.URI), content), cursor)
+	openSpan, closeSpan, found := findLinkedTagPair(regionsOf(s.parseResultOf(docURI), content), cursor)
 	if !found {
 		return nil, nil
 	}

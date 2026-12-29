@@ -177,15 +177,33 @@ func buildDocumentSymbolsWithFrameworks(docURI uri.URI, pr *parser.ParseResult, 
 // range is otherwise whole lines, which no two functions on one line can have.
 func exactSharedLines(pr *parser.ParseResult, columns *utf16Columns, methods []protocol.DocumentSymbol, component protocol.Range, isComp bool) {
 	shared := false
-	lastLine := uint32(0)
+	seenLines := make(map[uint32]struct{}, len(methods)*2)
 
 	for i := range methods {
 		r := &methods[i].Range
-		if i > 0 && r.Start.Line == lastLine || isComp && (r.Start.Line == component.Start.Line || r.End.Line == component.End.Line) {
+		if isComp && (r.Start.Line == component.Start.Line || r.End.Line == component.End.Line) {
 			shared = true
+
+			break
 		}
 
-		lastLine = max(lastLine, r.End.Line)
+		if _, dup := seenLines[r.Start.Line]; dup {
+			shared = true
+
+			break
+		}
+
+		seenLines[r.Start.Line] = struct{}{}
+
+		if r.End.Line != r.Start.Line {
+			if _, dup := seenLines[r.End.Line]; dup {
+				shared = true
+
+				break
+			}
+
+			seenLines[r.End.Line] = struct{}{}
+		}
 	}
 
 	if !shared {

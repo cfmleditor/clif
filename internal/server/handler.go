@@ -1061,13 +1061,32 @@ func (s *Server) scheduleLiveLint(docURI uri.URI) {
 		t.Stop()
 	}
 
-	s.lintTimers[docURI] = time.AfterFunc(liveLintDebounce, func() {
+	var timer *time.Timer
+
+	timer = time.AfterFunc(liveLintDebounce, func() {
 		s.mu.Lock()
-		delete(s.lintTimers, docURI)
+		if s.lintTimers[docURI] == timer {
+			delete(s.lintTimers, docURI)
+		}
+
+		_, open := s.documents[docURI]
+		closed := s.closed.Load()
 		s.mu.Unlock()
 
-		s.safeGo("liveLint", func() { s.runDiagnostics(context.Background(), docURI) })
+		if !open || closed {
+			return
+		}
+
+		s.safeGo("liveLint", func() {
+			if _, stillOpen := s.getDocument(docURI); !stillOpen {
+				return
+			}
+
+			s.runDiagnostics(context.Background(), docURI)
+		})
 	})
+
+	s.lintTimers[docURI] = timer
 }
 
 // lintScan is one lint pass's entry in lintCancels.

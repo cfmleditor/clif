@@ -85,7 +85,13 @@ func withProperties(pr *parser.ParseResult, content string) []parser.VarDef {
 	}
 
 	vars = slices.Clip(vars)
-	lines := parser.NewLineTable(content)
+
+	var lines parser.LineTable
+	if pr.Content == content {
+		lines = pr.LineTable()
+	} else {
+		lines = parser.NewLineTable(content)
+	}
 
 	for i := range properties {
 		p := &properties[i]

@@ -23,9 +23,10 @@ import (
 // It parses the file, so it asks only where that can answer more than the text
 // as it is did.
 func (d *docCalls) receiverWhenFinished(dot int) resolve.Receiver {
-	line := d.lines.LineOf(dot)
+	lines := d.lineTable()
+	line := lines.LineOf(dot)
 
-	start, ok := d.lines.Start(line)
+	start, ok := lines.Start(line)
 	if !ok || dot < start {
 		return resolve.Receiver{}
 	}
@@ -176,7 +177,7 @@ func editBody(pr *parser.ParseResult, content string) bool {
 		same--
 	}
 
-	lines := parser.NewLineTable(old)
+	lines := pr.LineTable()
 	startLine, endLine := lines.LineOf(from), lines.LineOf(len(old)-same)
 	lineStart, _ := lines.Start(startLine)
 	startChar := lex.UTF16Len(old[lineStart:from])
@@ -206,14 +207,16 @@ func (s *Server) calledAround(docURI uri.URI, content string, call *parser.Signa
 		return reached
 	}
 
+	lines := d.lineTable()
+
 	end := len(content)
-	if next, ok := d.lines.Start(line + 1); ok && next > 0 {
+	if next, ok := lines.Start(line + 1); ok && next > 0 {
 		end = next - 1
 	}
 
-	nameLine := d.lines.LineOf(max(at, 0))
+	nameLine := lines.LineOf(max(at, 0))
 
-	start, ok := d.lines.Start(nameLine)
+	start, ok := lines.Start(nameLine)
 	if !ok || d.file == "" || at < start || end < at+len(call.Name) || closersOf(content[at:end], true) == "" {
 		return callee{}
 	}

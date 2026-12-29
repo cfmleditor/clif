@@ -256,7 +256,7 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 		}
 
 		// `href="#base#/x.css"`: a variable.
-		if _, ok := s.variableReferences(word, content, docURI, line, char, true); ok {
+		if _, ok := s.variableReferences(word, content, docURI, line, char); ok {
 			if locs := s.resolveVariableDef(content, line, char, word, docURI); len(locs) > 0 {
 				return locs[0], "variable", true
 			}
