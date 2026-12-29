@@ -29,6 +29,7 @@
       <a href="#formatting">Formatting</a>
       <a href="#performance">Performance</a>
       <a href="#editors">Editors</a>
+      <a href="#mcp">MCP</a>
       <a href="#install">Install</a>
       <a href="#interest">Pro &amp; development</a>
       <a href="https://github.com/cfmleditor/clif">GitHub</a>
@@ -115,7 +116,7 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
       <article>
         <h3>Ready for AI assistants</h3>
         <p><code>clif mcp</code> lets an assistant ask about callers, references and outlines
-          instead of searching text.</p>
+          instead of searching text. <a href="#mcp">See the tools</a>.</p>
       </article>
     </div>
   </div>
@@ -337,6 +338,7 @@ page.cfm:2: svc.getUsr (method 'getUsr' not found
 
       <section class="panel" data-label="AI assistants">
         <h3>Claude Code and other MCP clients</h3>
+        <p><a href="#mcp">What the MCP server offers</a>.</p>
         <p>Run this in your project:</p>
 <pre><code>claude mcp add clif -- clif mcp --allow-lint</code></pre>
         <p>Or, for clients configured with JSON:</p>
@@ -363,6 +365,75 @@ clif lint --changed origin/main --strict --format sarif --out lint.sarif
 clif check --format github .</code></pre>
       </section>
     </div>
+  </div>
+</section>
+
+<section id="mcp">
+  <div class="wrap">
+    <h2>MCP server for AI assistants</h2>
+    <p><code>clif mcp</code> serves your project over the
+      <a href="https://modelcontextprotocol.io">Model Context Protocol</a> on stdio. An assistant
+      gets answers from clif’s parser and resolver, the same ones behind the editor and command
+      line, instead of guessing from text search. <a href="#editors">Set it up</a> under
+      “AI assistants”; the Zed extension registers it, ready to turn on.</p>
+
+    <h3>Always available</h3>
+    <div class="scroll">
+      <table class="tools">
+        <tbody>
+          <tr><th scope="row"><code>explore</code></th><td>One symbol or file in one go: source, callers, callees and impact</td></tr>
+          <tr><th scope="row"><code>find_unresolved_calls</code></th><td>Calls to methods or components that cannot be resolved</td></tr>
+          <tr><th scope="row"><code>find_references</code></th><td>Where a component or function is used</td></tr>
+          <tr><th scope="row"><code>explain_call</code></th><td>Step by step, how a call was resolved or why it was not</td></tr>
+          <tr><th scope="row"><code>get_outline</code></th><td>A component’s declaration, properties and function signatures</td></tr>
+          <tr><th scope="row"><code>get_type_hierarchy</code></th><td>What a component extends, and what extends it</td></tr>
+          <tr><th scope="row"><code>lookup_docs</code></th><td>Built-in CFML tag, function and member documentation</td></tr>
+          <tr><th scope="row"><code>check_structure</code></th><td>Unclosed or misplaced tags and duplicate arguments</td></tr>
+          <tr><th scope="row"><code>resolve_route</code></th><td>The file and method a framework route leads to</td></tr>
+          <tr><th scope="row"><code>check_format</code></th><td>Whether a file is formatted, with a diff on request</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>With a code map</h3>
+    <div class="scroll">
+      <table class="tools">
+        <tbody>
+          <tr><th scope="row"><code>search_symbols, get_symbol</code></th><td>Find a function or file and its details</td></tr>
+          <tr><th scope="row"><code>get_callers, get_callees</code></th><td>Who calls it, and what it calls</td></tr>
+          <tr><th scope="row"><code>find_path</code></th><td>How one part of the code reaches another</td></tr>
+          <tr><th scope="row"><code>impact_analysis</code></th><td>What a change could affect</td></tr>
+          <tr><th scope="row"><code>list_islands, list_orphans</code></th><td>Code nothing appears to reach</td></tr>
+          <tr><th scope="row"><code>get_stats</code></th><td>How much of the project the map could resolve</td></tr>
+        </tbody>
+      </table>
+    </div>
+<pre><code>clif graph --db .clif/codemap.db .
+clif mcp --db .clif/codemap.db --watch</code></pre>
+    <p>A map only has the calls clif could resolve, so treat “nothing calls this” as a lead to
+      check, not proof. <code>get_stats</code> shows how much to trust it.</p>
+
+    <h3>Opt-in tools and options</h3>
+    <div class="scroll">
+      <table class="tools">
+        <tbody>
+          <tr><th scope="row"><code>--allow-lint</code></th><td>Adds <code>lint</code>: clif’s lint findings as JSON</td></tr>
+          <tr><th scope="row"><code>--allow-debug</code></th><td>Adds <code>debug</code>: step through a running Adobe ColdFusion or Lucee server. It stops requests and can change variables, so use it only on a server you may debug, never production</td></tr>
+          <tr><th scope="row"><code>--daemon</code></th><td>Share a running language server’s index</td></tr>
+          <tr><th scope="row"><code>--tools slim</code></th><td>Offer only <code>explore</code>, <code>find_unresolved_calls</code> and <code>explain_call</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The server does not edit your source. It writes to disk only to update the code map, with
+      <code>--watch</code>, and file paths given to its tools must be inside the project.</p>
+
+    <h3>Example</h3>
+    <p>Asked why line 2 of a page fails, an assistant can call <code>explain_call</code> and get:</p>
+<pre><code>page.cfm:2: svc.getUsr
+  - call.Component already set to "UserService" (resolved earlier
+    via chained new/createObject)
+  - checking whether "UserService" defines method "getUsr"
+  =&gt; unresolved: method 'getUsr' not found in UserService
+  report: reported as unresolved</code></pre>
   </div>
 </section>
 
