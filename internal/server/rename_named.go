@@ -12,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/refs"
 )
 
 // Uses of a method or a property that name it without calling or reading it by
@@ -87,7 +88,17 @@ func (n *namedRename) code(text string, base int) error {
 }
 
 func (n *namedRename) tags(text string, base int) error {
+	pos := 0
+
 	for _, tag := range parser.CFTags(text) {
+		if tag.Start > pos {
+			if err := n.markup(text[pos:tag.Start], base+pos); err != nil {
+				return err
+			}
+		}
+
+		pos = max(pos, tag.End)
+
 		if tag.Close {
 			continue
 		}
@@ -104,7 +115,18 @@ func (n *namedRename) tags(text string, base int) error {
 		}
 	}
 
-	return nil
+	return n.markup(text[min(pos, len(text)):], base+pos)
+}
+
+// markup refuses a use by name in the #expr# of the page between two tags.
+func (n *namedRename) markup(text string, base int) (err error) {
+	refs.MarkupHashes(text, func(from, to int) bool {
+		err = n.code(text[from:to], base+from)
+
+		return err == nil
+	})
+
+	return err
 }
 
 // invoke finds the method's name in a <cfinvoke> of it.

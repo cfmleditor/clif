@@ -27,6 +27,9 @@ func TestIsLoopCondition(t *testing.T) {
 		`condition = "@";`:                                false,
 		`loop list="@" {}`:                                false,
 		strings.Repeat(" ", 600) + `x; condition = "@"; `: false,
+		`loop index=loop.a condition="@" {}`:              true,
+		`loop from=f( a, "(;" ) condition="@" {}`:         true,
+		`f( a[ 1 ], condition = "@" );`:                   false,
 	} {
 		at := strings.Index(src, "@") - 1
 		if got := IsLoopCondition(src, at); got != want {
@@ -93,6 +96,21 @@ func TestOccurrencesInEveryExpression(t *testing.T) {
 	} {
 		if got := len(FindVariableOccurrences(src, "rows", ScopeVariables, nil, nil, nil, false)); got != want {
 			t.Errorf("%s: %d uses, want %d", src, got, want)
+		}
+	}
+}
+
+// What stands before the loop does not hide it, wherever the 512 bytes that are
+// read begin: in a string, or after the // of a comment with an apostrophe.
+func TestIsLoopConditionAfterAnything(t *testing.T) {
+	for _, loop := range []string{`loop condition="@" {}`, `cfloop( label = "it's", condition = "@" ) {}`, `<cfloop condition="@">`} {
+		for _, before := range []string{`x = "%";`, `x = 'a "%';`, "// it isn't %\n", "/* don't % */", `<p class="a %">it's</p>`, `<!--- don't % --->`} {
+			for n := range 560 {
+				src := strings.Replace(before, "%", strings.Repeat("y", n), 1) + loop
+				if at := strings.Index(src, "@") - 1; !IsLoopCondition(src, at) {
+					t.Fatalf("%s after %s with %d bytes in it is not read", loop, before, n)
+				}
+			}
 		}
 	}
 }

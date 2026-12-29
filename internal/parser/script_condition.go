@@ -3,7 +3,6 @@
 package parser
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -29,61 +28,74 @@ func IsLoopCondition(src string, at int) bool {
 		return false
 	}
 
-	before := src[max(0, name-maxConditionTag):name]
+	return inLoopTag(src[max(0, name-maxConditionTag):name])
+}
 
-	sc := NewSourceScanner(before)
-
-	var toks []Token
-
-	for t := sc.NextSkipComments(); t.Kind != TokEOF; t = sc.NextSkipComments() {
-		toks = append(toks, t)
-	}
-
+// inLoopTag reports whether before, which ends in the attributes of a tag or
+// the arguments of a call, ends in a loop's. It reads backwards from that end,
+// known to be code: before may begin inside a string or a comment, where a read
+// from its start would take code for text.
+func inLoopTag(before string) bool {
 	depth := 0
+	next := byte(0) // what follows the word being read, white space aside
 
-	for j := range slices.Backward(toks) {
-		switch toks[j].Kind {
-		case TokRParen, TokRBracket:
+	for i := len(before) - 1; i >= 0; i-- {
+		c := before[i]
+
+		switch {
+		case lex.IsRegexpSpace(c):
+			continue
+		case lex.IsQuote(c):
+			open := strings.LastIndexByte(before[:i], c)
+			if open < 0 {
+				return false
+			}
+
+			i = open
+		case c == ')' || c == ']':
 			depth++
-		case TokLParen:
-			if depth > 0 {
-				depth--
-
-				continue
-			}
-
-			return j > 0 && toks[j-1].Kind == TokIdent &&
-				(j < 2 || toks[j-2].Kind != TokDot) &&
-				isLoopTagName(toks[j-1].Value)
-		case TokLBracket:
-			if depth > 0 {
-				depth--
-			} else {
-				return false
-			}
-		case TokSemicolon, TokLBrace, TokRBrace:
+		case c == '(' || c == '[':
 			if depth == 0 {
-				return false
-			}
-		case TokIdent:
-			if depth != 0 || !isLoopTagName(toks[j].Value) {
-				continue
+				word, prev := wordBefore(before, trimSpaceBack(before, i))
+
+				return c == '(' && isLoopTagName(word) && prev != '.'
 			}
 
-			if j > 0 && (toks[j-1].Kind == TokDot || toks[j-1].Kind == TokEquals || toks[j-1].Kind == TokColon) {
-				continue
-			}
+			depth--
+		case depth == 0 && (c == ';' || c == '{' || c == '}'):
+			return false
+		case lex.IsWord(c):
+			word, prev := wordBefore(before, i+1)
+			i -= len(word) - 1
 
-			// Statement-form loop (`loop label="x" condition="i lt 3"` or `<cfloop condition="...">`):
-			// the loop keyword is immediately followed by an attribute identifier or precedes `condition`.
-			if j == len(toks)-1 || toks[j+1].Kind == TokIdent {
+			// An attribute follows the tag's name: `loop = 1` is a value, and
+			// so is the `loop` of `index=loop`.
+			if depth == 0 && isLoopTagName(word) && (next == 0 || lex.IsIdent(next)) && prev != '.' && prev != '=' && prev != ':' {
 				return true
 			}
-		default:
+
+			c = before[i]
 		}
+
+		next = c
 	}
 
 	return false
+}
+
+// wordBefore is the word that ends at end of s, and the byte before it, white
+// space aside; 0 at the start of s.
+func wordBefore(s string, end int) (word string, prev byte) {
+	start := end
+	for start > 0 && lex.IsWord(s[start-1]) {
+		start--
+	}
+
+	if at := trimSpaceBack(s, start); at > 0 {
+		prev = s[at-1]
+	}
+
+	return s[start:end], prev
 }
 
 func isLoopTagName(word string) bool {

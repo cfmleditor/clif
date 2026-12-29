@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **A cross-file rename stops at `#invoke( svc, "save" )#` in a page's output**, naming the line, as it does in script. The call kept the old name and nothing said so.
+- **The formatter keeps more of what it is given**: a comment inside an argument list, a `while`, a `for` or a `? :`, `...rest` in a parameter list, and the case of a member or a key that is named as a scope is (`event.Session`). It leaves no space at the end of a broken condition, adds no blank line after a tag with no closing tag, and no longer breaks a short last call of a chain over three lines. Files formatted before can change once.
+- **`UNUSED_LOCAL_VARIABLE` sees what a script tag sets**, `query name="local.rs" { … }`, as it does for `<cfquery>`.
 - **Go to definition and find references work on a variable that a tag sets.** `<cfquery name="rs">`, `<cfloop … item="row">`, `<cfsavecontent variable="html">`, `cfhttp( result = "r" )` and the like gave nothing; nor did one set only by `rc.total = 1`, `n += 1` or `param total = 0;`.
 - **Every attribute that names a variable is known in one place**, so completion, the scope lint rules and find references agree on it. `<cfadmin returnvariable>`, `<cflock result>`, `<cfschedule result>`, `<cfindex status>`, `<cftimer variable>`, `<cfsetting info>` and `<cfexecute result>` were unknown to lint: `IMPLICIT_SCOPE` reported their variables and `MISSING_VAR` missed the undeclared ones.
 - **The scope lint rules follow `param numeric total;`, `[ a, b ] = list;` and `for ( local.row in rows )`** as setting those variables.
