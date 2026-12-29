@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,12 @@ import (
 	"github.com/cfmleditor/clif/internal/codemap"
 	"github.com/cfmleditor/clif/internal/conv"
 )
+
+type sqlQuerier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+var likeEscapeReplacer = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 const symbolCols = `id, kind, name, file, line, access, component, entry, reachable, utility, island, in_degree, out_degree`
 
@@ -115,7 +122,7 @@ func (s *Store) SearchSymbols(opts *SearchOptions) ([]Symbol, error) {
 	if opts.File != "" {
 		// "_" is common in CFML file names, and a wildcard to LIKE.
 		where = append(where, `n.file LIKE ? ESCAPE '\'`)
-		args = append(args, strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(opts.File)+"%")
+		args = append(args, likeEscapeReplacer.Replace(opts.File)+"%")
 	}
 
 	if opts.Island != nil {
@@ -160,7 +167,11 @@ func (s *Store) SearchSymbols(opts *SearchOptions) ([]Symbol, error) {
 
 // Node returns one symbol by id.
 func (s *Store) Node(id string) (Symbol, error) {
-	rows, err := s.db.Query("SELECT "+symbolCols+" FROM nodes WHERE id = ?", id)
+	return nodeOn(s.db, id)
+}
+
+func nodeOn(q sqlQuerier, id string) (Symbol, error) {
+	rows, err := q.Query("SELECT "+symbolCols+" FROM nodes WHERE id = ?", id)
 	if err != nil {
 		return Symbol{}, fmt.Errorf("reading node %s: %w", id, err)
 	}
@@ -294,8 +305,15 @@ func (s *Store) Path(from, to string, maxDepth int) ([]Symbol, error) {
 
 	maxDepth = min(maxDepth, maxPathDepth)
 
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("starting read transaction for path: %w", err)
+	}
+
+	defer func() { _ = tx.Rollback() }()
+
 	if from == to {
-		sym, err := s.Node(from)
+		sym, err := nodeOn(tx, from)
 		if err != nil {
 			return nil, err
 		}
@@ -307,13 +325,13 @@ func (s *Store) Path(from, to string, maxDepth int) ([]Symbol, error) {
 	frontier := []string{from}
 
 	for depth := 0; depth < maxDepth && len(frontier) > 0; depth++ {
-		next, found, err := s.expand(frontier, to, came)
+		next, found, err := expandOn(tx, frontier, to, came)
 		if err != nil {
 			return nil, err
 		}
 
 		if found {
-			return s.rebuild(came, from, to)
+			return rebuildOn(tx, came, from, to)
 		}
 
 		frontier = next
@@ -333,9 +351,9 @@ const sqlBatch = 400
 const expandQuery = `SELECT from_id, to_id FROM edges
                      WHERE kind != 'contains' AND from_id IN (SELECT value FROM json_each(?))`
 
-// expand reads every edge out of the frontier in batched queries, recording how
-// each newly-seen node was reached. It stops as soon as the target appears.
-func (s *Store) expand(frontier []string, target string, came map[string]string) ([]string, bool, error) {
+// expandOn reads every edge out of the frontier in batched queries, recording
+// how each newly-seen node was reached. It stops as soon as the target appears.
+func expandOn(q sqlQuerier, frontier []string, target string, came map[string]string) ([]string, bool, error) {
 	var next []string
 
 	for start := 0; start < len(frontier); start += sqlBatch {
@@ -347,7 +365,7 @@ func (s *Store) expand(frontier []string, target string, came map[string]string)
 			return nil, false, fmt.Errorf("encoding path frontier: %w", err)
 		}
 
-		rows, err := s.db.Query(expandQuery, string(ids))
+		rows, err := q.Query(expandQuery, string(ids))
 		if err != nil {
 			return nil, false, fmt.Errorf("expanding path frontier: %w", err)
 		}
@@ -390,8 +408,8 @@ func collectFrontier(rows *sql.Rows, target string, came map[string]string, next
 	return false, rows.Err()
 }
 
-// rebuild walks the predecessor map backwards from the target and loads each hop.
-func (s *Store) rebuild(came map[string]string, from, to string) ([]Symbol, error) {
+// rebuildOn walks the predecessor map backwards from the target and loads each hop.
+func rebuildOn(q sqlQuerier, came map[string]string, from, to string) ([]Symbol, error) {
 	var ids []string
 
 	for id := to; id != ""; id = came[id] {
@@ -407,7 +425,7 @@ func (s *Store) rebuild(came map[string]string, from, to string) ([]Symbol, erro
 	out := make([]Symbol, 0, len(ids))
 
 	for _, id := range ids {
-		sym, err := s.Node(id)
+		sym, err := nodeOn(q, id)
 		if err != nil {
 			return nil, err
 		}
@@ -432,7 +450,14 @@ func (s *Store) Impact(id string, maxDepth, limit int) (*ImpactResult, error) {
 
 	limit = clampLimit(limit, 100)
 
-	target, err := s.Node(id)
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("starting read transaction for impact: %w", err)
+	}
+
+	defer func() { _ = tx.Rollback() }()
+
+	target, err := nodeOn(tx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -459,7 +484,7 @@ func (s *Store) Impact(id string, maxDepth, limit int) (*ImpactResult, error) {
 				return nil, fmt.Errorf("encoding impact frontier: %w", merr)
 			}
 
-			rows, qerr := s.db.Query(reverseExpandQuery, string(ids))
+			rows, qerr := tx.Query(reverseExpandQuery, string(ids))
 			if qerr != nil {
 				return nil, fmt.Errorf("expanding impact frontier: %w", qerr)
 			}
@@ -484,7 +509,7 @@ func (s *Store) Impact(id string, maxDepth, limit int) (*ImpactResult, error) {
 		allIDs = append(allIDs, nid)
 	}
 
-	syms, err := s.nodesByIDs(allIDs)
+	syms, err := nodesByIDsOn(tx, allIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -596,7 +621,7 @@ func collectReverseFrontier[M ~struct {
 	return false, rows.Err()
 }
 
-func (s *Store) nodesByIDs(ids []string) ([]Symbol, error) {
+func nodesByIDsOn(q sqlQuerier, ids []string) ([]Symbol, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -611,7 +636,7 @@ func (s *Store) nodesByIDs(ids []string) ([]Symbol, error) {
 			return nil, fmt.Errorf("encoding node ids: %w", err)
 		}
 
-		rows, err := s.db.Query(`SELECT `+nodeCols+` FROM nodes n WHERE n.id IN (SELECT value FROM json_each(?))`, string(encoded))
+		rows, err := q.Query(`SELECT `+nodeCols+` FROM nodes n WHERE n.id IN (SELECT value FROM json_each(?))`, string(encoded))
 		if err != nil {
 			return nil, fmt.Errorf("reading impact nodes: %w", err)
 		}
@@ -633,6 +658,13 @@ func (s *Store) nodesByIDs(ids []string) ([]Symbol, error) {
 func (s *Store) Islands(detachedOnly bool, limit int) ([]IslandSummary, error) {
 	limit = clampLimit(limit, 50)
 
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("starting read transaction for islands: %w", err)
+	}
+
+	defer func() { _ = tx.Rollback() }()
+
 	query := `SELECT island, COUNT(*),
 	                 SUM(kind = 'function'), SUM(kind = 'file'), MAX(reachable)
 	          FROM nodes GROUP BY island`
@@ -642,7 +674,7 @@ func (s *Store) Islands(detachedOnly bool, limit int) ([]IslandSummary, error) {
 
 	query += ` ORDER BY COUNT(*) DESC LIMIT ?`
 
-	rows, err := s.db.Query(query, limit)
+	rows, err := tx.Query(query, limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing islands: %w", err)
 	}
@@ -669,12 +701,12 @@ func (s *Store) Islands(detachedOnly bool, limit int) ([]IslandSummary, error) {
 		return nil, err
 	}
 
-	// Release the cursor before running nested islandRoots queries on the single
-	// writer connection (database/sql rows.Close is idempotent with the defer).
+	// Release the cursor before running nested islandRoots queries on the same
+	// transaction connection (database/sql rows.Close is idempotent with defer).
 	_ = rows.Close()
 
 	for i := range out {
-		roots, err := s.islandRoots(out[i].ID)
+		roots, err := islandRootsOn(tx, out[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -685,8 +717,8 @@ func (s *Store) Islands(detachedOnly bool, limit int) ([]IslandSummary, error) {
 	return out, nil
 }
 
-func (s *Store) islandRoots(island int) ([]string, error) {
-	rows, err := s.db.Query(`SELECT id FROM nodes WHERE island = ? AND root = 1 ORDER BY id LIMIT 5`, island)
+func islandRootsOn(q sqlQuerier, island int) ([]string, error) {
+	rows, err := q.Query(`SELECT id FROM nodes WHERE island = ? AND root = 1 ORDER BY id LIMIT 5`, island)
 	if err != nil {
 		return nil, fmt.Errorf("reading island %d roots: %w", island, err)
 	}

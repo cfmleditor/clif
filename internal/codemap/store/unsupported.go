@@ -43,6 +43,9 @@ func (*Store) SetMeta(string, string) error { return errUnsupported }
 // PruneCache always fails.
 func (*Store) PruneCache(string) error { return errUnsupported }
 
+// PruneCacheNoVacuum always fails.
+func (*Store) PruneCacheNoVacuum(string) error { return errUnsupported }
+
 // SearchSymbols always fails.
 func (*Store) SearchSymbols(*SearchOptions) ([]Symbol, error) { return nil, errUnsupported }
 

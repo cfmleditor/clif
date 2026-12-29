@@ -402,49 +402,31 @@ func configVersion(cfg *daemon.Config) string {
 // that needs it, since one indexes the workspace, and a server most sessions
 // never ask to lint should not pay that at startup.
 func newMCPLinterWithWorkspace(ws *mcpWorkspace, root string) mcp.Linter {
-	const maxNestedRunners = 8
-
-	type cachedRunner struct {
-		runner *lint.NativeRunner
-		shared bool
-	}
-
 	var (
 		mu sync.Mutex
-		// runners caches the live workspace's project runner and up to
-		// maxNestedRunners nested-project runners keyed by configVersion(cfg),
-		// so repeated lint calls on a nested project do not rebuild its
-		// WorkspaceResolver and include index on every invocation.
-		runners = map[string]cachedRunner{}
+		// runner caches only the live workspace's shared runner, refreshed via
+		// ws.get() on every call and replaced when .clif.json changes (madeFor).
+		// Non-shared nested-project runners use a one-shot WorkspaceResolver
+		// snapshot and must not be cached across disk edits.
+		runner  *lint.NativeRunner
+		madeFor string
 	)
 
 	engineFor := func(cfg *daemon.Config) (*lint.NativeRunner, error) {
 		made := configVersion(cfg)
-		if entry, ok := runners[made]; ok {
-			if entry.shared {
-				// Refresh the shared live workspace before linting so edited files
-				// on disk are reflected without rebuilding a separate index.
-				if env, _, wsErr := ws.get(); wsErr == nil && env != nil {
-					attachMCPLintWorkspace(entry.runner, env)
-				}
+		if runner != nil && made == madeFor {
+			// Refresh the shared live workspace before linting so edited files
+			// on disk are reflected without rebuilding a separate index.
+			if env, _, wsErr := ws.get(); wsErr == nil && env != nil {
+				attachMCPLintWorkspace(runner, env)
 			}
 
-			return entry.runner, nil
+			return runner, nil
 		}
 
 		r, shared, err := initMCPLintEngine(ws, root, cfg)
-		if err == nil {
-			if len(runners) >= maxNestedRunners {
-				for k, v := range runners {
-					if !v.shared {
-						delete(runners, k)
-
-						break
-					}
-				}
-			}
-
-			runners[made] = cachedRunner{runner: r, shared: shared}
+		if err == nil && shared {
+			runner, madeFor = r, made
 		}
 
 		return r, err
