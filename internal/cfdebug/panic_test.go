@@ -10,7 +10,7 @@ import (
 	"github.com/cfmleditor/clif/internal/jdwp"
 )
 
-// resumedThreads is a JVM that answers the handshake and ID sizes, accepts any
+// resumedThreads is a JVM that answers the handshake, ID sizes and event requests, accepts any
 // other command, and sends the thread of each ThreadReference.Resume.
 func resumedThreads(t *testing.T) (*jdwp.Conn, <-chan uint64) {
 	t.Helper()
@@ -52,6 +52,8 @@ func resumedThreads(t *testing.T) (*jdwp.Conn, <-chan uint64) {
 				}
 			case hdr[9] == 11 && hdr[10] == 3:
 				resumed <- binary.BigEndian.Uint64(body)
+			case hdr[9] == 15 && hdr[10] == 1: // EventRequest.Set: the request's id
+				data = binary.BigEndian.AppendUint32(data, 9)
 			}
 
 			out := binary.BigEndian.AppendUint32(nil, uint32(11+len(data)))

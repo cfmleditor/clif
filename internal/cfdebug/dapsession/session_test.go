@@ -609,3 +609,41 @@ func TestAttachNilOptionsReturnsError(t *testing.T) {
 		t.Fatal("expected error for nil options")
 	}
 }
+
+// The adapter keeps the last list it is sent for a file, so one is sent, and
+// answered, before the next is made: two breakpoints set at once could leave it
+// with the older, shorter list.
+func TestBreakpointsSetAtOnceAreSentInTurn(t *testing.T) {
+	const file = "/home/me/app/index.cfm"
+
+	s, a, _ := attach(t)
+
+	var wg sync.WaitGroup
+
+	s.bpSyncMu.Lock() // as while another list is sent
+
+	for line := range 2 {
+		wg.Go(func() {
+			if _, err := s.SetBreakpoint(file, line+1, ""); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+
+	for deadline := time.Now().Add(5 * time.Second); len(s.Breakpoints()) < 2 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+
+	if a.called("setBreakpoints") {
+		t.Error("a list was sent while another was on its way")
+	}
+
+	s.bpSyncMu.Unlock()
+	wg.Wait()
+
+	if last, _ := a.argsOf("setBreakpoints")["breakpoints"].([]any); len(last) != 2 {
+		t.Errorf("the adapter was left with %d breakpoints, want 2", len(last))
+	}
+}
