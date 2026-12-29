@@ -531,21 +531,11 @@ func (s *Server) resolveDeclarativeRoute(query string) map[string]any {
 		if m.Framework == "coldbox" && m.Handler != "" {
 			base := routerWorkspace(m.File, roots)
 
-			candidates := []string{
-				"handlers." + m.Handler,
-				m.Handler,
-			}
-			for _, cand := range candidates {
-				// ComponentPath falls back to every workspace. A handler
-				// from another project must not replace the router location.
-				resolved := s.getResolver().ComponentPath(cand, base)
-				owner := routerWorkspace(resolved, roots)
-
-				if resolved != "" && (owner == "" || owner == base) {
-					targetPath = resolved
-
-					break
-				}
+			// A handler from another project, which a mapping may lead to, must
+			// not replace the router location.
+			resolved := s.getResolver().RouteHandler(m.File, m.Handler, base)
+			if owner := routerWorkspace(resolved, roots); resolved != "" && (owner == "" || owner == base) {
+				targetPath = resolved
 			}
 		}
 

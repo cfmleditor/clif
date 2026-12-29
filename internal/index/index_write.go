@@ -28,7 +28,21 @@ func (idx *Index) IndexParsed(fileURI uri.URI, content string, pr *parser.ParseR
 	idx.indexParseResult(fileURI, content, pr)
 }
 
+// IndexOnDemand is IndexParsed for a file a lookup reached by its path before
+// any scan did. One no scan covers, a vendored framework's say, is read or not
+// by what else has been resolved, so finding it by its bare name
+// (FindFilesByBasename, EntityChoices) gave a parallel scan's calls a target in
+// one run and none in the next. It stays out of those until a scan or the
+// editor indexes it.
+func (idx *Index) IndexOnDemand(fileURI uri.URI, content string, pr *parser.ParseResult) {
+	idx.indexParse(fileURI, content, pr, true)
+}
+
 func (idx *Index) indexParseResult(fileURI uri.URI, content string, pr *parser.ParseResult) {
+	idx.indexParse(fileURI, content, pr, false)
+}
+
+func (idx *Index) indexParse(fileURI uri.URI, content string, pr *parser.ParseResult, onDemand bool) {
 	// The includes the parse's walk recorded, when it parsed this text.
 	var includes []string
 	if pr.Content == content {
@@ -37,7 +51,7 @@ func (idx *Index) indexParseResult(fileURI uri.URI, content string, pr *parser.P
 		includes = parser.ExtractIncludes(content)
 	}
 
-	idx.indexWhole(fileURI, ParsedFile{PR: pr, Disk: true, DelegatesKnown: true}, includes)
+	idx.indexWhole(fileURI, ParsedFile{PR: pr, Disk: true, DelegatesKnown: true, onDemand: onDemand}, includes)
 }
 
 func (idx *Index) storeFileFunctionsLocked(fk string, funcs []parser.FunctionDef) {
@@ -89,6 +103,9 @@ type ParsedFile struct {
 	// Writer names the editor session whose buffer PR is of; 0 for a file read
 	// from disk. See WrittenByOther.
 	Writer uint64
+
+	// onDemand is a file IndexOnDemand indexes.
+	onDemand bool
 }
 
 // IndexParsedFile indexes a file from a parse the caller made: its functions
@@ -170,6 +187,10 @@ func (idx *Index) indexWhole(fileURI uri.URI, f ParsedFile, includes []string) {
 		if component {
 			idx.entityRead[fk] = struct{}{}
 		}
+	}
+
+	if f.onDemand {
+		idx.onDemand[fk] = struct{}{}
 	}
 
 	idx.storeFileLocked(fileURI, fk, funcs, refs, f.Disk)
@@ -443,6 +464,7 @@ func (idx *Index) RemoveFilesUnder(prefix string, retained ...uri.URI) {
 	}
 
 	maps.DeleteFunc(idx.writers, func(key string, _ uint64) bool { return remove(key) })
+	maps.DeleteFunc(idx.onDemand, func(key string, _ struct{}) bool { return remove(key) })
 }
 
 // sweepHierarchyLocked drops extends, delegates, and implements entries for
@@ -501,6 +523,7 @@ func (idx *Index) removeFileEntries(fileURI uri.URI) {
 	key := uriKey(fileURI)
 	delete(idx.thisVars, key)
 	delete(idx.writers, key)
+	delete(idx.onDemand, key)
 	// Dropped with everything else, which is what makes the extends record
 	// self-invalidating: a re-index of any kind forgets it, and the next
 	// lookup re-establishes it from the file as it now stands.

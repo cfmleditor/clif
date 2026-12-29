@@ -459,7 +459,8 @@ func hasLineComment(s string) bool {
 // condBreakOperators are CFML logical operators where long conditions should break.
 var condBreakOperators = []string{"&&", "||", "AND", "OR", "XOR", "EQV", "IMP"}
 
-// matchWord checks if s[pos:] starts with word preceded and followed by a space.
+// matchWord checks if s[pos:] starts with word, in any letter case, preceded and
+// followed by a space.
 func matchWord(s string, pos int, word string) bool {
 	if pos == 0 || s[pos-1] != ' ' {
 		return false
@@ -469,7 +470,7 @@ func matchWord(s string, pos int, word string) bool {
 		return false
 	}
 
-	if s[pos:pos+len(word)] != word {
+	if !strings.EqualFold(s[pos:pos+len(word)], word) {
 		return false
 	}
 

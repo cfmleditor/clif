@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **`clif routes`, and a route looked up in the editor, find a ColdBox module's own handler.** `/entries` in one module's router led to another module's `entries.cfc`, and in some runs to nothing. Of ContentBox's routes 12 or 15 in 111 resolved, by the run; now all do.
+- **ColdBox routes are read with everything they say**: `apiResources()`, `route( "/home", "main.index" )`, `withVerbs`, `withAction`, and the `pattern`, `only`, `except`, `parameterName` and positional arguments of `resources()`, written out or held in a variable. `resources()` also lists its `new` and `edit` routes.
+- **The code map is the same on every run.** A call could gain or lose its target by whether another file had already loaded a vendored component of that name.
+- **The formatter breaks a long condition at `and` and `or`** as it does at `AND` and `OR`. Files formatted before can change once.
 - **A cross-file rename stops at `#invoke( svc, "save" )#` in a page's output**, naming the line, as it does in script. The call kept the old name and nothing said so.
 - **The formatter keeps more of what it is given**: a comment in the header of a `while`, `do`, `for`, `switch` or `try`, or inside a `? :`, which it could delete, and the case of a member or a key that is named as a scope is (`event.Session`). It leaves no space at the end of a broken condition, adds no blank line after a tag with no closing tag, and no longer breaks a short last call of a chain over three lines. Files formatted before can change once.
 - **`UNUSED_LOCAL_VARIABLE` sees what a script tag sets**, `query name="local.rs" { … }`, as it does for `<cfquery>`.
