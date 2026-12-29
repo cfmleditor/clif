@@ -207,6 +207,8 @@ type Server struct {
 	reloadNotified string
 	lintCancels    map[uri.URI]*lintScan
 	lintTimers     map[uri.URI]*time.Timer
+	lintedAt       map[uri.URI]uint64 // open document -> sourceChanges when its last lint pass began
+	sourceChanges  atomic.Uint64      // changes to other files a document's diagnostics may read; see scheduleRefresh
 	// shadowChecked holds the directories whose .cflintrc was compared with
 	// linting.includes, and shadowWarned the .cflintrc files reported, so
 	// each is checked and reported once (see warnIncludesShadow).
@@ -383,6 +385,7 @@ func NewServer(conn jsonrpc2.Conn, log cflog.Logger, sharedIndex ...*index.Index
 		sharedIndex:              isShared,
 		lintCancels:              make(map[uri.URI]*lintScan),
 		lintTimers:               make(map[uri.URI]*time.Timer),
+		lintedAt:                 make(map[uri.URI]uint64),
 		compCache:                cache.New(),
 		reindexTimers:            make(map[uri.URI]*time.Timer),
 		lifecycleCache:           make(map[uri.URI]lifecycleCached),

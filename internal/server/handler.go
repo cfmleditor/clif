@@ -898,6 +898,8 @@ func (s *Server) handleDidClose(ctx context.Context, rawParams []byte) (any, err
 		delete(s.lintCancels, docURI)
 	}
 
+	delete(s.lintedAt, docURI)
+
 	if strings.HasPrefix(s.lastResolveKey, string(docURI)+":") {
 		s.lastResolveKey = ""
 		s.lastResolveDef = nil
@@ -1027,16 +1029,17 @@ func (s *Server) handleDidSave(_ context.Context, rawParams []byte) (any, error)
 	if cfpath.IsCFMLFile(filePath) {
 		s.restoreOpenDocument(docURI)
 
+		// Other open documents' hints, tokens, lenses and diagnostics may read
+		// what the saved file declares. Before this file's own lint pass, which
+		// then counts as made since the change.
+		s.scheduleRefresh()
+
 		// runDiagnostics outlives this handler, so it must not carry the
 		// request-scoped ctx: jsonrpc2 pools/resets incoming request contexts
 		// once the handler returns, and using the stale context afterward
 		// panics ("cannot create context from nil parent").
 		s.safeGo("runDiagnostics", func() { s.runDiagnostics(context.Background(), docURI) })
 		s.safeGo("rebuildFileCompletionCache", func() { s.rebuildFileCompletionCache(docURI) })
-
-		// Other open documents' hints, tokens and lenses may read what the
-		// saved file declares.
-		s.scheduleRefresh()
 	}
 
 	return nil, nil
@@ -1109,6 +1112,7 @@ func (s *Server) beginLintScan(ctx context.Context, docURI uri.URI) (context.Con
 	scanCtx, cancel := context.WithCancel(ctx)
 	mine := &lintScan{cancel: cancel}
 	s.lintCancels[docURI] = mine
+	s.lintedAt[docURI] = s.sourceChanges.Load()
 
 	return scanCtx, func() {
 		s.mu.Lock()

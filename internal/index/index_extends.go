@@ -24,7 +24,7 @@ func (idx *Index) FindFilesByBasename(name string) []string {
 	// Narrow by filename first, then enforce the entire path boundary.
 	base := suffix[strings.LastIndexByte(suffix, '/')+1:]
 	for key := range idx.cfcByBase[base].keys {
-		if _, unscanned := idx.onDemand[key]; unscanned || !strings.HasSuffix(key, suffix) {
+		if !strings.HasSuffix(key, suffix) {
 			continue
 		}
 

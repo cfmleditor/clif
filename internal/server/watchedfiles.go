@@ -12,6 +12,7 @@ import (
 
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -319,7 +320,8 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 	// a worktree edited under a dot-directory, added its components beside the
 	// project's until the next start. The resolver may have read it all the
 	// same, so what was read of it is still dropped.
-	if !s.index.HasFile(fileURI) && s.scanSkips(path) {
+	unscanned := s.scanSkips(path)
+	if unscanned && !s.index.HasFile(fileURI) {
 		return watchedNotIndexed
 	}
 
@@ -338,7 +340,21 @@ func (s *Server) applyWatchedFileChange(path string, kind protocol.FileChangeTyp
 		return s.removeWatchedFile(fileURI)
 	}
 
-	s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content), stamp)
+	switch {
+	case unscanned:
+		// A whole parse: a shallow one may not know the component's delegates.
+		s.index.IndexOnDemand(fileURI, content, s.parseContent(fileURI, content))
+	case cfpath.IsCFCFile(path):
+		s.applyIndexResult(fileURI, s.parseContentForIndex(fileURI, content), stamp)
+	default:
+		// Of a template the workspace walk keeps the includes alone, and a
+		// lookup reads the rest. Indexed whole here, a changed one's functions
+		// joined the workspace's symbols until the next start.
+		s.index.RemoveFile(fileURI)
+		s.index.SetIncludes(fileURI, parser.ExtractIncludes(content))
+		s.index.SetDiskStamp(fileURI, stamp)
+	}
+
 	s.dropFileCaches(fileURI)
 
 	return watchedIndexed

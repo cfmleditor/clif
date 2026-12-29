@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Lint and route warnings in open files follow the other files.** After a component was created, saved or changed by a branch switch, an open file that extends it or calls it kept its old warnings (`Extended component "Base" could not be resolved`) until it was edited itself. So did a file opened while the workspace was still being indexed.
+- **What the editor finds by name no longer depends on what it was asked before.** Hover, signature help, go to definition, workspace symbols and component completion included a file under `vendor` or `node_modules` once some call had read it. A template changed on disk no longer adds its functions to the workspace symbols.
+- **`set()` resolves in Wheels' `config/settings.cfm`, `services.cfm` and `environment.cfm`**, the ones for each environment too, with the `wheels` preset.
 - **`clif routes`, and a route looked up in the editor, find a ColdBox module's own handler.** `/entries` in one module's router led to another module's `entries.cfc`, and in some runs to nothing. Of ContentBox's routes 12 or 15 in 111 resolved, by the run; now all do.
 - **ColdBox routes are read with everything they say**: `apiResources()`, `route( "/home", "main.index" )`, `withVerbs`, `withAction`, and the `pattern`, `only`, `except`, `parameterName` and positional arguments of `resources()`, written out or held in a variable. `resources()` also lists its `new` and `edit` routes.
 - **The code map is the same on every run.** A call could gain or lose its target by whether another file had already loaded a vendored component of that name.
