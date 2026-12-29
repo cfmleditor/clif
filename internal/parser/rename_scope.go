@@ -146,7 +146,7 @@ func closuresIn(content string, from, to int) []renameScope {
 
 		switch toks[i-1].Kind {
 		case TokRParen:
-			open := matchingBack(toks, i-1, TokLParen, TokRParen)
+			open := matchingBack(toks, i-1)
 			if open < 0 {
 				continue
 			}

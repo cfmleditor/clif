@@ -60,6 +60,8 @@ func (p *scriptParser) instantiationsFound() []Instantiation {
 func (p *scriptParser) readNewComponentPath() string {
 	tok := p.sc.NextSkipComments()
 	if tok.Kind == TokString {
+		p.scanInterpolation(tok) // new "#path()#"()
+
 		return unquote(tok.Value)
 	}
 

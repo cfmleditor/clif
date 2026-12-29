@@ -297,7 +297,7 @@ func collectPrivateMethodRefs[T interface {
 		}
 	}
 
-	forEachLoopCondition(fc.Tags("cfloop"), scanScript)
+	forEachLoopCondition(fc.Tags("cfloop", "cfwhile"), scanScript)
 
 	for _, tag := range fc.Tags("cfset", "cfif", "cfelseif", "cfreturn", "cfinvoke") {
 		if tag.Close {

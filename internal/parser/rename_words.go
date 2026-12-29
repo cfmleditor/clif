@@ -191,7 +191,7 @@ func (w *renameWalk) arrowParams(toks []Token, i int) {
 
 	lo := i - 1
 	if toks[lo].Kind == TokRParen {
-		if open := matchingBack(toks, lo, TokLParen, TokRParen); open >= 0 {
+		if open := matchingBack(toks, lo); open >= 0 {
 			lo = open
 		}
 	}
@@ -206,13 +206,20 @@ func (w *renameWalk) arrowParams(toks []Token, i int) {
 }
 
 // checkString reads a string: one that is the variable's name is a use the
-// rename cannot follow, and a `#...#` in one is code.
-func (w *renameWalk) checkString(t Token, base int) {
+// rename cannot follow, and a `#...#` in one is code, as is a loop's condition.
+func (w *renameWalk) checkString(text string, t Token, base int) {
 	if len(t.Value) < 2 {
 		return
 	}
 
 	inner := stringContent(t.Value)
+
+	if IsLoopCondition(text, t.Offset) {
+		w.walk(inner, base+t.Offset+1, true)
+
+		return
+	}
+
 	lower := strings.ToLower(strings.TrimSpace(inner))
 
 	if w.name != "" && namesInPath(lower, strings.ToLower(w.name)) {
@@ -494,16 +501,16 @@ func namesInPath(text, name string) bool {
 	return text == name || strings.HasPrefix(text, name+".") || strings.HasPrefix(text, name+"[")
 }
 
-// matchingBack is the index of the token that opens the bracket closed at
+// matchingBack is the index of the token that opens the parenthesis closed at
 // toks[i], or -1.
-func matchingBack(toks []Token, i int, open, shut TokenKind) int {
+func matchingBack(toks []Token, i int) int {
 	depth := 0
 
 	for j := i; j >= 0; j-- {
 		switch toks[j].Kind {
-		case shut:
+		case TokRParen:
 			depth++
-		case open:
+		case TokLParen:
 			depth--
 			if depth == 0 {
 				return j
