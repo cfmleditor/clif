@@ -2,14 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- **A method is renamed from a call of it.** Rename answered that the name "is not declared in this function" unless the cursor was on the declaration.
-- **Renaming a function named as a scope leaves the scope alone.** Renaming `session()` also changed `session` in `structKeyExists( session, "user" )`.
-- **A callback's variable takes a name another callback uses.** Renaming a variable in one `it()` block was refused when the block beside it had a variable of the new name.
-- **A missing `var` can be fixed with `variables.`.** Only `var` and `local.` were offered, which break the settings a framework reads from the variables scope, such as `coldbox = {}`. In a function named `configure`, `variables.` is now the preferred fix.
-- **Renaming a setter that a bean factory calls is refused**, `setMailer()` where `mailer` is a bean: the factory finds it by that name, so the bean would no longer be injected.
-
 ## [0.9.11]
 
 ### Added
@@ -36,6 +28,11 @@
 
 ### Fixed
 
+- **A method is renamed from a call of it.** Rename answered that the name "is not declared in this function" unless the cursor was on the declaration.
+- **Renaming a function named as a scope leaves the scope alone.** Renaming `session()` also changed `session` in `structKeyExists( session, "user" )`.
+- **A callback's variable takes a name another callback uses.** Renaming a variable in one `it()` block was refused when the block beside it had a variable of the new name.
+- **A missing `var` can be fixed with `variables.`.** Only `var` and `local.` were offered, which break the settings a framework reads from the variables scope, such as `coldbox = {}`. In a function named `configure`, `variables.` is now the preferred fix.
+- **Renaming a setter that a bean factory calls is refused**, `setMailer()` where `mailer` is a bean: the factory finds it by that name, so the bean would no longer be injected.
 - **Completion with the cursor past the end of the file no longer fails.** It happens when the editor is a keystroke ahead of the server, and offered nothing.
 - **The outline is read again after more edits.** Writing `function` before a name inside another function, and any edit of a file whose comments or braces never pair up (`<!-- note --->`), left the outline, folding and completion behind until the next save.
 - **Rename and find references include a new file not saved yet.** Renaming a method in one changed its declaration and left the calls below it.

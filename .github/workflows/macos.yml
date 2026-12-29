@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   test-macos:
-    name: Test (macos-15)
-    runs-on: macos-15
+    name: Test (macos-latest)
+    runs-on: macos-latest
     timeout-minutes: 25
     env:
       CGO_ENABLED: "1"

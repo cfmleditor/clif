@@ -210,7 +210,7 @@ jobs:
   build-darwin:
     needs: docs
     name: Test and build darwin (arm64 + amd64)
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,6 +230,7 @@ jobs:
         env:
           GOOS: darwin
           CGO_ENABLED: "1"
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
         run: |
           set -euo pipefail
 
