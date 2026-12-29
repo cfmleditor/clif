@@ -18,3 +18,16 @@ func TestALoopsConditionUsesAVariable(t *testing.T) {
 		}
 	}
 }
+
+// A name that a loop's condition reads without its scope is reported there.
+func TestALoopsConditionReadsUnscopedNames(t *testing.T) {
+	for src, want := range map[string][]string{
+		"component { function x() {\nloop condition=\"other lt 3\" { }\n} }":                                                  {"2 IMPLICIT_SCOPE other"},
+		"<cfcomponent><cffunction name=\"x\">\n<cfloop condition=\"1 lt 3 and #other#\"></cfloop></cffunction></cfcomponent>": {"2 IMPLICIT_SCOPE other"},
+		"<cfcomponent><cffunction name=\"x\">\n<cfloop list=\"other\" index=\"local.i\"></cfloop></cffunction></cfcomponent>": nil,
+	} {
+		if got := islandFindings(t, "Test.cfc", src, "IMPLICIT_SCOPE"); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", src, got, want)
+		}
+	}
+}

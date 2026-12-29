@@ -12,8 +12,9 @@ import (
 const maxConditionTag = 512
 
 // IsLoopCondition reports whether the string literal at src[at:] is the
-// condition of a loop written in script, `loop condition="i lt 3" {` or
-// `cfloop( condition = "i lt 3" ) {`: an expression, with hashes or without.
+// condition of a loop, `loop condition="i lt 3" {`,
+// `cfloop( condition = "i lt 3" ) {` or `<cfloop condition="i lt 3">`: an
+// expression, with hashes or without.
 func IsLoopCondition(src string, at int) bool {
 	i := trimSpaceBack(src, at)
 	if i == 0 || src[i-1] != '=' && src[i-1] != ':' {
@@ -33,13 +34,21 @@ func IsLoopCondition(src string, at int) bool {
 	}
 
 	for end := len(before) - 1; end >= len("loop"); end-- {
-		if lex.IsWord(before[end]) || !strings.EqualFold(before[end-len("loop"):end], "loop") {
+		if lex.IsWord(before[end]) {
 			continue
 		}
 
-		start := end - len("loop")
-		if start >= 2 && lex.HasPrefixFold(before[start-2:], "cf") {
-			start -= 2
+		var start int
+
+		switch word := before[:end]; {
+		case hasSuffixFold(word, "cfloop"):
+			start = end - len("cfloop")
+		case hasSuffixFold(word, "loop"):
+			start = end - len("loop")
+		case hasSuffixFold(word, "cfwhile"):
+			start = end - len("cfwhile")
+		default:
+			continue
 		}
 
 		if start > 0 && (lex.IsWord(before[start-1]) || before[start-1] == '.') {
@@ -53,6 +62,10 @@ func IsLoopCondition(src string, at int) bool {
 	}
 
 	return false
+}
+
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
 // trimSpaceBack is where the space before src[at:] begins.

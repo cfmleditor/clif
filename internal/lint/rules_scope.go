@@ -624,11 +624,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 				popArrowExprs(len(parens) + 1)
 			}
 		case parser.TokString:
-			// Scan `#expr#` interpolations inside script string literals
-			// (e.g. `"hello #event.getCurrentEvent()#"`).
-			forEachStringHashExpr(cur, func(expr string, relOff int) {
-				scanScriptBodyScopeDepth(expr, baseOffset+cur.Offset+relOff, a, closureDepth)
-			})
+			scanStringForScope(text, cur, baseOffset, a, closureDepth)
 		case parser.TokIdent:
 			if end := tryDestructuringScopeVar(toks, i, baseOffset, cur, next, a); end >= 0 {
 				skipUntil = end
@@ -642,6 +638,21 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 		default:
 		}
 	}
+}
+
+// scanStringForScope scans the `#expr#` interpolations inside str, a string
+// literal of text (e.g. `"hello #event.getCurrentEvent()#"`), or the whole of a
+// loop's condition, which is an expression itself.
+func scanStringForScope(text string, str parser.Token, baseOffset int, a *funcScopeAnalysis, closureDepth int) {
+	if parser.IsLoopCondition(text, str.Offset) {
+		scanScriptBodyScopeDepth(unquoteCFMLString(str.Value), baseOffset+str.Offset+1, a, closureDepth)
+
+		return
+	}
+
+	forEachStringHashExpr(str, func(expr string, relOff int) {
+		scanScriptBodyScopeDepth(expr, baseOffset+str.Offset+relOff, a, closureDepth)
+	})
 }
 
 func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, braceKinds []braceKind, parens []parenFrame, parenBase int, tagStmtName *string, inClosure bool, a *funcScopeAnalysis) bool {
@@ -2171,6 +2182,15 @@ func scanCFTagForScope(text string, pos, baseOffset int, cfoutputDepth *int, a *
 		}
 
 		attrText := parser.BlankCFMLComments(text[j:attrEnd])
+
+		// A loop's condition is an expression, hashes or none.
+		if from, to := parser.LoopConditionValue(text[pos:attrEnd]); from >= j-pos {
+			from, to = from-(j-pos), to-(j-pos)
+			scanScriptBodyScope(attrText[from:to], baseOffset+j+from, a)
+
+			attrText = attrText[:from] + strings.Repeat(" ", to-from) + attrText[to:]
+		}
+
 		if strings.ContainsRune(attrText, '#') {
 			scanHashExprsInRange(attrText, baseOffset+j, a)
 		}

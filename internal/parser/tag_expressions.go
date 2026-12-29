@@ -442,11 +442,11 @@ func holdsOnlyAnExpression(tag string) bool {
 // value blanked, for its other attributes to be read. Any other tag is
 // answered as it is.
 func (p *tagParser) loopCondition(ch byte, tag string, idx, line int) string {
-	if ch != 'l' && ch != 'w' || !p.extractCalls || !hasCFTagPrefix(tag, "<cfloop") && !hasCFTagPrefix(tag, "<cfwhile") {
+	if ch != 'l' && ch != 'w' || !p.extractCalls {
 		return tag
 	}
 
-	from, to := loopConditionValue(tag)
+	from, to := LoopConditionValue(tag)
 	if from < 0 || strings.IndexByte(tag[from:to], '(') < 0 {
 		return tag
 	}
@@ -456,8 +456,13 @@ func (p *tagParser) loopCondition(ch byte, tag string, idx, line int) string {
 	return tag[:from] + strings.Repeat(" ", to-from) + tag[to:]
 }
 
-// loopConditionValue is where a <cfloop>'s condition is in its tag, or -1.
-func loopConditionValue(tag string) (from, to int) {
+// LoopConditionValue is where the condition of a <cfloop> or a <cfwhile> is in
+// its tag, or -1.
+func LoopConditionValue(tag string) (from, to int) {
+	if !hasCFTagPrefix(tag, "<cfloop") && !hasCFTagPrefix(tag, "<cfwhile") {
+		return -1, -1
+	}
+
 	sc := newAttrScanner(tag, cfAttrs)
 
 	for {

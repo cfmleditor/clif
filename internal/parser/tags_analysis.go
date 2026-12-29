@@ -125,10 +125,11 @@ func IsTypingTagName(content string, line, char int) bool {
 	return true
 }
 
-// IsSpecialTag returns true for tags that don't follow normal open/close patterns.
+// IsSpecialTag returns true for tags that hold an expression rather than
+// attributes, and for <cfelse>, which holds nothing.
 func IsSpecialTag(name string) bool {
 	switch name {
-	case "cfset", "cfif", "cfelse", "cfelseif":
+	case "cfset", "cfif", "cfelse", "cfelseif", "cfreturn":
 		return true
 	}
 

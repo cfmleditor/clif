@@ -159,6 +159,12 @@ func scanSignatureCall(text string, cursor int, scanner *Scanner) SignatureCall 
 			}
 		case TokString:
 			if cursor < tok.Offset+len(tok.Value) {
+				if IsLoopCondition(text, tok.Offset) {
+					expr := text[tok.Offset+1 : tok.Offset+len(tok.Value)-1]
+
+					return scanSignatureCall(expr, cursor-tok.Offset-1, NewScriptScanner(expr)).from(tok.Offset + 1)
+				}
+
 				for _, span := range interpolatedSpans(tok.Value[1:]) {
 					from, to := tok.Offset+1+span.start, tok.Offset+1+span.end
 					if from <= cursor && cursor <= to {
