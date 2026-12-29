@@ -360,6 +360,11 @@ func (p *scriptParser) readCreateObjectPath() string {
 
 	arg1Val := unquote(arg1.Value)
 
+	// `createObject( "models.User" )`: a component is what is made by default.
+	if p.sc.PeekSkipComments().Kind == TokRParen && !identEq(arg1Val, "component") {
+		return arg1Val
+	}
+
 	if p.sc.NextSkipComments().Kind != TokComma {
 		return ""
 	}

@@ -250,6 +250,13 @@ func (p *tagParser) parseCFObject(tag string, line int) {
 	component := getAttr(tag, "component")
 	name := getAttr(tag, "name")
 
+	// `name="local.user"`: the variable is user, in the scope named.
+	if strings.Contains(name, ".") && isDottedIdentText(component) {
+		p.setAssign(name+` = createObject("component", "`+component+`")`, line)
+
+		return
+	}
+
 	if component != "" && name != "" {
 		p.addRef(&ComponentRef{
 			Variable:  name,

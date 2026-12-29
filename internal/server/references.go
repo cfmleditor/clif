@@ -114,7 +114,11 @@ func (s *Server) isMethodVariable(word, content string, docURI uri.URI, line, ch
 // attributes a component is named in.
 func (s *Server) componentPathAt(content string, line, char int, docURI uri.URI) string {
 	comp := parser.ComponentPathAtCursor(content, line, char)
-	if comp == "" || strings.Contains(comp, ".") {
+	if comp == "" {
+		return componentNameAt(content, line, char)
+	}
+
+	if strings.Contains(comp, ".") {
 		return comp
 	}
 
@@ -123,6 +127,60 @@ func (s *Server) componentPathAt(content string, line, char int, docURI uri.URI)
 	}
 
 	return comp
+}
+
+// componentNameAt is the component content names at the cursor in a way that
+// parser.ComponentPathAtCursor, which reads the line alone, does not know:
+// `new "models.User"()`, `property name="user" cfc="User";`, `import models.User;`.
+func componentNameAt(content string, line, char int) string {
+	at := parser.PositionToOffset(content, line, char)
+	if !mayNameComponent(content, at) {
+		return ""
+	}
+
+	for _, n := range parser.ComponentNames(content) {
+		if n.Start <= at && at <= n.Start+len(n.Name) {
+			return n.Name
+		}
+	}
+
+	return ""
+}
+
+// mayNameComponent is a quick look at what stands around the word at the
+// cursor, so that hover on an ordinary call or variable does not read the
+// whole text for the names in it.
+func mayNameComponent(content string, at int) bool {
+	inName := func(c byte) bool { return lex.IsWord(c) || c == '.' || c == '/' || c == '-' }
+
+	start, end := at, at
+	for start > 0 && inName(content[start-1]) {
+		start--
+	}
+
+	for end < len(content) && inName(content[end]) {
+		end++
+	}
+
+	if start == end {
+		return false
+	}
+
+	before, after := strings.TrimRight(content[:start], " \t"), strings.TrimLeft(content[end:], " \t")
+	if after == "" || before == "" {
+		return true
+	}
+
+	switch last := before[len(before)-1]; after[0] {
+	case '(': // called, unless `new` is on another line or beyond a comment
+		return last == '\n' || last == '/'
+	case '=', ')', ']', '}', '+', '&', '?', '<', '>', '#', '*', '|', '!':
+		return false
+	case ';', ',':
+		return last != '=' && last != '(' && last != '#'
+	default:
+		return true
+	}
 }
 
 // variableReferences finds every occurrence of the scoped variable binding

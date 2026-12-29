@@ -352,6 +352,37 @@ func userToAccount(name string) string {
 // the workspace root were updated, so renaming a component broke the ones in
 // its own folder and those that name it through a mapping, and moving one broke
 // what it named beside itself.
+// Renaming a component left its old name in these, which then named nothing.
+func TestWillRenameFilesUpdatesRelationshipsAndCalls(t *testing.T) {
+	src := `component persistent="true" { property name="u" fieldtype="many-to-one" cfc="User"; function f() { User::make(); models.User::make(); ` +
+		`createObject( "models.User" ); createObject( type="component", component="models.User" ); invoke( "models.User", "f" ); ` +
+		`invoke component="models.User" method="f"; cfinvoke( component = "models.User", method = "f" ); getComponentMetadata( "models.User" ); f( component = "models.User" ); } }`
+
+	s, post, _ := calledWorkspace(t, [][2]string{{"models/Post.cfc", src}, {"models/User.cfc", "component {}"}})
+	at := func(name string) string { return strings.Replace(string(post), "Post", name, 1) }
+
+	result, err := s.handleWillRenameFiles(context.Background(), mustMarshal(protocol.RenameFilesParams{Files: []protocol.FileRename{{OldURI: at("User"), NewURI: at("Account")}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w, ok := result.(*protocol.WorkspaceEdit)
+	if !ok || w == nil {
+		t.Fatalf("no edit: %+v", result)
+	}
+
+	got := src
+	for _, e := range slices.Backward(w.Changes[post]) {
+		got = got[:e.Range.Start.Character] + e.NewText + got[e.Range.End.Character:]
+	}
+
+	// The last is an argument of f, whatever f does with it.
+	want := strings.Replace(strings.ReplaceAll(src, "User", "Account"), `f( component = "models.Account" )`, `f( component = "models.User" )`, 1)
+	if got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
 func TestWillRenameFilesUpdatesEveryWayToNameAComponent(t *testing.T) {
 	files := map[string]string{
 		"models/User.cfc":     `component extends="Base" { function f(){ return new Address(); } }`,

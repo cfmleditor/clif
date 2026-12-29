@@ -20,6 +20,10 @@ func calledWorkspace(t *testing.T, files [][2]string) (s *Server, doc uri.URI, a
 
 	dir := t.TempDir()
 	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f[0])), 0o750); err != nil {
+			t.Fatal(err)
+		}
+
 		if err := os.WriteFile(filepath.Join(dir, f[0]), []byte(f[1]), 0o600); err != nil {
 			t.Fatal(err)
 		}
