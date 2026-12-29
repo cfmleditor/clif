@@ -4,8 +4,8 @@ name: macOS
 # push to main, while GitHub's hosted macOS arm64 runner pool is under capacity
 # constraints and frequently cancels queued jobs after 15 minutes with zero
 # steps ("The job was not acquired by Runner of type hosted even after multiple
-# attempts"). Restore macos-15 to test-other-os in ci.yml once hosted macOS
-# capacity recovers.
+# attempts"). retry-macos.yml runs such a job again. Restore macos-latest to
+# test-other-os in ci.yml once hosted macOS capacity recovers.
 on:
   schedule:
     # Daily at 07:17 UTC (off-peak).
