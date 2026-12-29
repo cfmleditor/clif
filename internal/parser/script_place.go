@@ -37,7 +37,10 @@ func (pr *ParseResult) InComment(content string, line, char int) bool {
 	case placeNone:
 	}
 
-	cursor, from := min(pr.offsetAt(line, char), len(content)), 0
+	cursor, from := pr.byteOffsetAt(line, char), 0
+	if cursor < 0 {
+		return false
+	}
 
 	// In a string of script "<!---" opens nothing.
 	regions := pr.scriptRegions()
@@ -71,7 +74,7 @@ func (pr *ParseResult) scriptPlaceAt(content string, line, char int) scriptPlace
 		return placeNone
 	}
 
-	cursor := pr.offsetAt(line, char)
+	cursor := pr.byteOffsetAt(line, char)
 	start := region.Offset
 
 	if scope := pr.FuncScopeAt(line); scope.Start >= 0 {

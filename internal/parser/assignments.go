@@ -580,8 +580,12 @@ func (w *assignmentWalk) namedArgument(i int, out []Assignment) []Assignment {
 	}
 
 	callee := ""
-	if at := w.openAt[len(w.openAt)-1]; at > 0 && toks[at-1].Kind == TokIdent {
+	if at := w.openAt[len(w.openAt)-1]; at > 0 && toks[at-1].Kind == TokIdent && (at < 2 || toks[at-2].Kind != TokDot) {
 		callee = strings.ToLower(toks[at-1].Value)
+	}
+
+	if callee == "" {
+		return out
 	}
 
 	saved := w.attrs
@@ -634,7 +638,7 @@ func (w *assignmentWalk) at(i int, out []Assignment) []Assignment {
 	a.Value = [2]int{a.At, a.At}
 
 	// for ( [var] x in …
-	if forIn := start - 1 - btoi(local); forIn >= 1 && toks[forIn].Kind == TokLParen && isIdentTok(toks[forIn-1], "for") && isIdentTok(toks[end], "in") {
+	if forIn := start - 1 - btoi(local); forIn >= 1 && end < len(toks) && toks[forIn].Kind == TokLParen && isIdentTok(toks[forIn-1], "for") && isIdentTok(toks[end], "in") {
 		a.Op = AssignForIn
 
 		return append(out, a)

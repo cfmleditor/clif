@@ -144,7 +144,7 @@ func (r *Resolver) TemplateEntries(folder, baseDir string) []TemplateEntry {
 	}
 
 	// Below the page's own folder is not where a rooted path is looked for.
-	if folder == "/" || folder == "\\" {
+	if len(dirs) > 0 && (folder == "/" || folder == "\\") {
 		dirs = dirs[:len(dirs)-1]
 	}
 
@@ -161,7 +161,8 @@ func (r *Resolver) TemplateEntries(folder, baseDir string) []TemplateEntry {
 	}
 
 	// The mappings under a rooted folder: `/`, or `/a/` for the mapping /a/b.
-	if at := strings.Trim(strings.ReplaceAll(folder, "\\", "/"), "/"); strings.HasPrefix(folder, "/") {
+	normalized := strings.ReplaceAll(folder, "\\", "/")
+	if at := strings.Trim(normalized, "/"); strings.HasPrefix(normalized, "/") {
 		for _, m := range r.templateMappings(baseDir) {
 			rest := m.name
 

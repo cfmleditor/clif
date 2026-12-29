@@ -98,6 +98,11 @@ func (pr *ParseResult) LineText(n int) (string, bool) {
 	return pr.lineStartsTable().Line(pr.Content, n)
 }
 
+// LineTable returns the cached line-start table for Content.
+func (pr *ParseResult) LineTable() LineTable {
+	return pr.lineStartsTable()
+}
+
 func (pr *ParseResult) lineStartsTable() LineTable {
 	pr.lineStartsMu.Lock()
 	defer pr.lineStartsMu.Unlock()

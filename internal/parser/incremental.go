@@ -359,6 +359,31 @@ func (pr *ParseResult) offsetAt(line, char int) int {
 	return start + PositionToOffset(pr.Content[start:], 0, char)
 }
 
+// byteOffsetAt is the byte offset in Content of 0-based line and byte column
+// char, clamped to the line's end, or -1 if line is out of range.
+func (pr *ParseResult) byteOffsetAt(line, char int) int {
+	lt := pr.lineStartsTable()
+
+	start, ok := lt.Start(line)
+	if !ok {
+		return -1
+	}
+
+	lineEnd := len(pr.Content)
+	if next, hasNext := lt.Start(line + 1); hasNext {
+		lineEnd = next
+		if lineEnd > start && pr.Content[lineEnd-1] == '\n' {
+			lineEnd--
+		}
+
+		if lineEnd > start && pr.Content[lineEnd-1] == '\r' {
+			lineEnd--
+		}
+	}
+
+	return min(start+max(char, 0), lineEnd)
+}
+
 func posOffset(content string, line, char int) int {
 	return PositionToOffset(content, line, char)
 }
