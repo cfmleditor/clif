@@ -239,6 +239,21 @@ func recordAssignments(content string, regions []Region, lines LineTable) []Assi
 // returnVariable="r">, <cfsavecontent variable="s">, <cfhttp result="h">.
 var variableAttributes = [...]string{"item", "index", "name", "returnvariable", "variable", "result"}
 
+// attributesRecorded is variableAttributes and those of the tag called name, in
+// lower case, that only it has: <cfimage structname="info">.
+func attributesRecorded(name string) []string {
+	own := scriptTagOutputs(name)
+
+	attrs := variableAttributes[:]
+	for _, attr := range own {
+		if !slices.Contains(variableAttributes[:], attr) {
+			attrs = append(slices.Clip(attrs), attr)
+		}
+	}
+
+	return attrs
+}
+
 // recordTagAssignments reads the assignments of a tag region: each <cfset>'s
 // body as script, and the attributes of every other CF tag that name a
 // variable.
@@ -263,7 +278,7 @@ func recordTagAssignments(r *Region, lines LineTable, out []Assignment) []Assign
 			continue
 		}
 
-		for _, attr := range variableAttributes {
+		for _, attr := range attributesRecorded(t.Name) {
 			s, e, ok := tagAttrValue(t.text, attr, cfAttrs)
 			if !ok || s == 0 || e >= len(t.text) || !isQuoteByte(t.text[s-1]) || t.text[e] != t.text[s-1] {
 				continue
@@ -323,6 +338,10 @@ func (w *assignmentWalk) walk(out []Assignment) []Assignment {
 
 		w.track(i)
 
+		if t.Kind == TokLBracket && i == w.statement {
+			out = w.pattern(i, out)
+		}
+
 		if t.Kind != TokIdent || i > 0 && (toks[i-1].Kind == TokDot || toks[i-1].Kind == TokDoubleColon) {
 			continue
 		}
@@ -346,14 +365,68 @@ func (w *assignmentWalk) scriptTagAt(i int) string {
 		return ""
 	}
 
+	// `param total = 0;` gives a variable a default.
+	if identEq(toks[i].Value, "param") && !paramAttribute(toks[i+1].Value) {
+		return ""
+	}
+
 	return strings.ToLower(toks[i].Value)
+}
+
+// paramAttribute reports whether name is an attribute of `param`, rather than
+// the variable it gives a default.
+func paramAttribute(name string) bool {
+	switch strings.ToLower(name) {
+	case "name", "type", "default", "min", "max", "maxlength", "pattern":
+		return true
+	default:
+		return false
+	}
+}
+
+// pattern reads `[ first, ...rest ] = value`, the bracket at toks[i], as a
+// write of each name in it, whose value is none of the text's.
+func (w *assignmentWalk) pattern(i int, out []Assignment) []Assignment {
+	toks := w.toks
+
+	end := bracketEnd(toks, i)
+	if end < 0 || !w.writableOutside() {
+		return out
+	}
+
+	if op, _ := w.operator(end + 1); op != "=" {
+		return out
+	}
+
+	for j := i + 1; j < end; j++ {
+		if toks[j].Kind != TokIdent || toks[j-1].Kind != TokLBracket && toks[j-1].Kind != TokComma && !rest(toks, j) {
+			continue
+		}
+
+		after, target := w.target(j)
+		if after < 0 || after < end && toks[after].Kind != TokComma {
+			continue
+		}
+
+		a := Assignment{Target: target, Operator: "=", Tag: w.tag, At: w.base + toks[j].Offset, Statement: w.base + toks[i].Offset}
+		a.Line = w.lines.LineOf(a.At)
+		a.Value = [2]int{a.At, a.At}
+		out = append(out, a)
+	}
+
+	return out
+}
+
+// rest reports whether toks[i] follows the `...` of a rest element.
+func rest(toks []Token, i int) bool {
+	return i >= 3 && toks[i-1].Kind == TokDot && toks[i-2].Kind == TokDot && toks[i-3].Kind == TokDot
 }
 
 // attribute reads the attribute of a script-syntax tag at toks[i], `name =
 // value`, recording it when it names the variable the tag fills.
 func (w *assignmentWalk) attribute(i int, out []Assignment) []Assignment {
 	toks := w.toks
-	if i == w.statement || i+2 >= len(toks) || toks[i+1].Kind != TokEquals || !slices.ContainsFunc(variableAttributes[:], func(a string) bool { return identEq(toks[i].Value, a) }) {
+	if i == w.statement || i+2 >= len(toks) || toks[i+1].Kind != TokEquals || !slices.ContainsFunc(attributesRecorded(w.attrs), func(a string) bool { return identEq(toks[i].Value, a) }) {
 		return out
 	}
 
@@ -483,9 +556,18 @@ func (w *assignmentWalk) opened(i int) bracketKind {
 // a for loop's parentheses or outside any bracket, not in an argument list,
 // a literal or a grouping. It is the parse's atStatementLevel.
 func (w *assignmentWalk) writable() bool {
-	n := len(w.opens)
+	return holdsStatements(w.opens)
+}
 
-	return n == 0 || w.opens[n-1] == bracketBlock || w.opens[n-1] == bracketFor
+// writableOutside is writable for what holds the bracket just opened.
+func (w *assignmentWalk) writableOutside() bool {
+	return holdsStatements(w.opens[:max(0, len(w.opens)-1)])
+}
+
+func holdsStatements(opens []bracketKind) bool {
+	n := len(opens)
+
+	return n == 0 || opens[n-1] == bracketBlock || opens[n-1] == bracketFor
 }
 
 // namedArgument reads the argument of a call at toks[i], `name = value`,
@@ -527,6 +609,14 @@ func (w *assignmentWalk) at(i int, out []Assignment) []Assignment {
 	}
 
 	stmt := toks[w.statement].Offset
+
+	// `param numeric total;`, which gives no default.
+	if i == w.statement+2 && identEq(toks[w.statement].Value, "param") && toks[i-1].Kind == TokIdent && i+1 < len(toks) && toks[i+1].Kind == TokSemicolon {
+		at := w.base + toks[i].Offset
+
+		return append(out, Assignment{Target: toks[i].Value, Tag: w.tag, At: at, Line: w.lines.LineOf(at), Statement: w.base + stmt, Value: [2]int{at, at}, Op: AssignVar})
+	}
+
 	local := false
 	start := i
 

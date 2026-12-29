@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/cfmleditor/clif/internal/conv"
 )
 
 // WrittenVars is the names of the variables and this scopes that the file
@@ -92,18 +94,117 @@ func (pr *ParseResult) UndeclaredFuncVars(scope FuncScope) []string {
 	return names.names
 }
 
+const filledVarsMemoKey = "parser.filledVars"
+
+// FilledVars is the declarations of content by its tags, in markup and in
+// script, for each attribute that names a variable the tag sets: <cfquery
+// name="q">, `http url="a" result="local.r";`. A name with no scope is given
+// the variables scope, as an assignment of one is, whether or not its function
+// declares it.
+func (pr *ParseResult) FilledVars(content string) []VarDef {
+	if pr.Content != content {
+		return nil
+	}
+
+	vars, _ := pr.Memo(filledVarsMemoKey, func() any {
+		var vars []VarDef
+
+		list := pr.readAssignments()
+		for i := range list {
+			a := &list[i]
+			if a.Op != AssignAttribute {
+				continue
+			}
+
+			name, scope, scoped := a.written()
+			if name == "" {
+				continue
+			}
+
+			if !scoped {
+				scope = ScopeVariables
+			}
+
+			at := a.nameStart(content, name)
+			if at < 0 {
+				continue
+			}
+
+			def := VarDef{Name: name, Scope: scope, Line: conv.Uint32(a.Line), NameStart: at, FuncStart: -1, FuncEnd: -1}
+			if fn := pr.FuncScopeAt(a.Line); fn.Start >= 0 {
+				def.FuncStart, def.FuncEnd = fn.Start, fn.End
+			}
+
+			vars = append(vars, def)
+		}
+
+		return vars
+	}).([]VarDef)
+
+	return vars
+}
+
+// Writes is where the file writes the variable called name with no declaration
+// that VariablesVars, FuncVars or FilledVars holds one for: `rc.total = 1`,
+// `n += 1`, `param numeric n = 0;`. A name with no scope is given the variables
+// scope, as FilledVars gives it.
+func (pr *ParseResult) Writes(name string) []VarDef {
+	var vars []VarDef
+
+	list := pr.readAssignments()
+	for i := range list {
+		a := &list[i]
+
+		written, scope, scoped := a.written()
+		if a.Op == AssignAttribute || a.Local || !strings.EqualFold(written, name) {
+			continue
+		}
+
+		fn := pr.FuncScopeAt(a.Line)
+
+		switch {
+		case scoped && scope == ScopeArguments, // a field of an argument, not one
+			!scoped && fn.Start >= 0 && pr.FuncDeclares(fn.Start, fn.End, name): // the function's own
+			continue
+		case !scoped:
+			scope = ScopeVariables
+		}
+
+		// Target is spelled as written but for the space around its dots.
+		at := strings.Index(pr.Content[a.At:], written)
+		if at < 0 {
+			continue
+		}
+
+		def := VarDef{Name: written, Scope: scope, Line: conv.Uint32(a.Line), NameStart: a.At + at, FuncStart: -1, FuncEnd: -1}
+		if fn.Start >= 0 {
+			def.FuncStart, def.FuncEnd = fn.Start, fn.End
+		}
+
+		vars = append(vars, def)
+	}
+
+	return vars
+}
+
+// nameStart is where name, the variable an attribute names, is in content, or
+// -1.
+func (a *Assignment) nameStart(content, name string) int {
+	at := strings.Index(a.ValueText(content), name)
+	if at < 0 {
+		return -1
+	}
+
+	return a.Value[0] + at
+}
+
 // written is the variable a sets and the scope it is written with, if any; no
 // name where it sets none.
 func (a *Assignment) written() (name string, scope Scope, scoped bool) {
 	target := a.Target
 
 	if a.Op == AssignAttribute {
-		tag := a.Tag
-		if !strings.HasPrefix(tag, "cf") {
-			tag = "cf" + tag
-		}
-
-		if !slices.Contains(collectionOutputAttributes(tag), a.Target) && (tag != "cfparam" || a.Target != "name") {
+		if !slices.Contains(scriptTagOutputs(a.Tag), a.Target) && (a.Target != "name" || a.Tag != "cfparam" && a.Tag != "param") {
 			return "", 0, false
 		}
 

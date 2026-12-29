@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **Go to definition and find references work on a variable that a tag sets.** `<cfquery name="rs">`, `<cfloop … item="row">`, `<cfsavecontent variable="html">`, `cfhttp( result = "r" )` and the like gave nothing; nor did one set only by `rc.total = 1`, `n += 1` or `param total = 0;`.
+- **Every attribute that names a variable is known in one place**, so completion, the scope lint rules and find references agree on it. `<cfadmin returnvariable>`, `<cflock result>`, `<cfschedule result>`, `<cfindex status>`, `<cftimer variable>`, `<cfsetting info>` and `<cfexecute result>` were unknown to lint: `IMPLICIT_SCOPE` reported their variables and `MISSING_VAR` missed the undeclared ones.
+- **The scope lint rules follow `param numeric total;`, `[ a, b ] = list;` and `for ( local.row in rows )`** as setting those variables.
+- **A rename follows `f( ...rows )`**, which it left with the old name.
 - **Completion works in `<cfreturn …>`.** It offered one item, `expr`, and no variable, argument or function.
 - **A loop's condition completes as an expression**, `<cfloop condition="…">`: your variables and arguments are offered with the built-in functions, and signature help answers in it.
 - **`IMPLICIT_SCOPE` and `UNSCOPED_ARGUMENT` see a loop's condition**, in tags and in script.

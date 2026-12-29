@@ -24,7 +24,7 @@ func classifyWord(toks []Token, i int, st *bracketState) wordKind {
 		switch prev := toks[i-1]; {
 		case prev.Kind == TokDoubleColon:
 			return wordOther
-		case prev.Kind == TokDot:
+		case prev.Kind == TokDot && !rest(toks, i):
 			// `a.x` is another object's; `local.x` is the variable's.
 			// (A `local` that is itself a member, `request.local.x`, is not the scope.)
 			if i >= 2 && toks[i-2].Kind == TokIdent && strings.EqualFold(toks[i-2].Value, "local") && (i < 3 || toks[i-3].Kind != TokDot) {

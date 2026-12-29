@@ -44,6 +44,46 @@ func tryDestructuringScopeVar(toks []parser.Token, i, baseOffset int, cur, next 
 	return d.walk(i+1, 0)
 }
 
+// destructuringWrite records the variables an array pattern with no `var`
+// writes, `[ first, ...rest ] = list`, and returns the index of its closing
+// bracket, or -1 when the bracket at toks[i] opens no pattern of plain names.
+func destructuringWrite(text string, toks []parser.Token, i, baseOffset int, a *funcScopeAnalysis) int {
+	if i > 0 {
+		switch toks[i-1].Kind {
+		case parser.TokSemicolon, parser.TokLBrace, parser.TokRBrace:
+		default:
+			if !parser.NewlineEndsStatement(text, toks[i-1], toks[i]) {
+				return -1
+			}
+		}
+	}
+
+	end := i + 1
+	for ; tokAt(toks, end).Kind != parser.TokRBracket; end++ {
+		if k := tokAt(toks, end).Kind; k != parser.TokIdent && k != parser.TokComma && k != parser.TokDot {
+			return -1
+		}
+	}
+
+	if tokAt(toks, end+1).Kind != parser.TokEquals || tokAt(toks, end+2).Kind == parser.TokEquals {
+		return -1
+	}
+
+	for j := i + 1; j < end; j++ {
+		if toks[j].Kind != parser.TokIdent || toks[j-1].Kind == parser.TokDot && toks[j-2].Kind == parser.TokIdent {
+			continue // or the `first` of `local.first`
+		}
+
+		if low := strings.ToLower(toks[j].Value); low == "local" && toks[j+1].Kind == parser.TokDot {
+			a.localAssign[strings.ToLower(toks[j+2].Value)] = true
+		} else if !reservedName(low) {
+			a.bareWrites = append(a.bareWrites, identUse{name: toks[j].Value, offset: baseOffset + toks[j].Offset})
+		}
+	}
+
+	return end
+}
+
 // destructuringWalk reads a destructuring declaration's tokens: onDecl gets
 // every identifier it binds and onDefault, which may be nil, the tokens
 // [from, to) of each default value.
