@@ -1478,8 +1478,16 @@ func (f *Formatter) isCFTryBranch(n *sitter.Node) bool {
 func (f *Formatter) formatScriptRegion(c *sitter.Node) {
 	scriptSrc := f.src[c.StartByte():c.EndByte()]
 
+	if f.opts.ParseScript == nil {
+		f.writeVerbatimScript(scriptSrc)
+
+		return
+	}
+
 	tree := f.opts.ParseScript(scriptSrc)
 	if tree == nil {
+		f.writeVerbatimScript(scriptSrc)
+
 		return
 	}
 
@@ -1503,6 +1511,13 @@ func (f *Formatter) formatScriptRegion(c *sitter.Node) {
 	f.src = origSrc
 }
 
+func (f *Formatter) writeVerbatimScript(scriptSrc []byte) {
+	trimmed := strings.Trim(string(scriptSrc), "\r\n")
+	if trimmed != "" {
+		f.write(trimmed + "\n")
+	}
+}
+
 // formatCFScript pretty-prints the contents of a <cfscript>…</cfscript> block
 // by recursing into the cfscript sub-grammar nodes via cfscript_formatter.go.
 func (f *Formatter) formatCFScript(n *sitter.Node) {
@@ -1514,7 +1529,7 @@ func (f *Formatter) formatCFScript(n *sitter.Node) {
 
 	for i := range n.ChildCount() {
 		c := n.Child(i)
-		if c.Kind() == "cf_script_content" && f.opts.ParseScript != nil {
+		if c.Kind() == "cf_script_content" {
 			f.formatScriptRegion(c)
 		}
 	}
@@ -1807,7 +1822,7 @@ func (f *Formatter) normalizeCFComment(raw, sourceIndent string) string {
 			continue
 		}
 
-		line := strings.TrimRight(rawLine, " \t")
+		line := strings.TrimRight(rawLine, " \t\r")
 		if trimSpace(line) == "" {
 			continue
 		}
@@ -1831,7 +1846,7 @@ func (f *Formatter) normalizeCFComment(raw, sourceIndent string) string {
 		idx := lineIdx
 		lineIdx++
 
-		line := strings.TrimRight(rawLine, " \t")
+		line := strings.TrimRight(rawLine, " \t\r")
 		if startsOnMarkerLine && idx == 0 {
 			line = strings.TrimLeft(line, " \t")
 		} else if minIndent > 0 && len(line) >= minIndent {

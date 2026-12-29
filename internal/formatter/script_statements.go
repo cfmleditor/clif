@@ -156,11 +156,14 @@ func (f *Formatter) scriptSwitch(n *sitter.Node) {
 	val := n.ChildByFieldName("value")
 	body := n.ChildByFieldName("body")
 
+	f.deferBlockComments(n, val, body)
+
 	f.iLine("switch " + f.parenExpr(val))
 	f.writeOpenBrace(" ")
 	f.scriptWrite("\n")
 
 	f.level++
+	f.flushBlockComments()
 
 	// Each clause writes its label one level back from the statements under
 	// it, so the two move together: shifting the whole body in by one puts the
@@ -226,6 +229,7 @@ func (f *Formatter) scriptWhile(n *sitter.Node) {
 	cond := n.ChildByFieldName("condition")
 	body := n.ChildByFieldName("body")
 
+	f.deferBlockComments(n, cond, body)
 	f.iLine("while " + f.parenExpr(cond))
 	f.scriptBlockOf2(body)
 	f.scriptWrite("\n")
@@ -235,9 +239,16 @@ func (f *Formatter) scriptDo(n *sitter.Node) {
 	body := n.ChildByFieldName("body")
 	cond := n.ChildByFieldName("condition")
 
+	f.deferBlockComments(n, n.Child(0), body)
 	f.iLine("do")
 	f.scriptBlockOf2(body)
-	f.scriptWrite(fmt.Sprintf(" while %s;\n", f.parenExpr(cond)))
+
+	lead := " while"
+	if body != nil && cond != nil {
+		lead = f.clauseLead(n, body.EndByte(), cond, "while")
+	}
+
+	f.scriptWrite(fmt.Sprintf("%s %s;\n", lead, f.parenExpr(cond)))
 }
 
 // scriptFor renders: for (init; cond; update) { body }.
@@ -246,6 +257,21 @@ func (f *Formatter) scriptFor(n *sitter.Node) {
 	cond := n.ChildByFieldName("condition")
 	incr := n.ChildByFieldName("increment")
 	body := n.ChildByFieldName("body")
+
+	from := incr
+	if from == nil {
+		from = cond
+	}
+
+	if from == nil {
+		from = init
+	}
+
+	if from == nil {
+		from = n.Child(0)
+	}
+
+	f.deferBlockComments(n, from, body)
 
 	initStr := f.forClause(init)
 	condStr := f.forClause(cond)
@@ -263,6 +289,8 @@ func (f *Formatter) scriptForIn(n *sitter.Node) {
 	left := n.ChildByFieldName("left")
 	right := n.ChildByFieldName("right")
 	body := n.ChildByFieldName("body")
+
+	f.deferBlockComments(n, right, body)
 
 	keyword := "in"
 	if n.Kind() == "for_of_statement" {
@@ -301,11 +329,22 @@ func (f *Formatter) forClause(n *sitter.Node) string {
 
 		var decls []string
 
+		var isComment []bool
+
 		for i := range n.NamedChildCount() {
-			decls = append(decls, f.declarator(n.NamedChild(i)))
+			c := n.NamedChild(i)
+			if isCommentKind(c.Kind()) {
+				decls = append(decls, trimSpace(f.text(c)))
+				isComment = append(isComment, true)
+
+				continue
+			}
+
+			decls = append(decls, f.declarator(c))
+			isComment = append(isComment, false)
 		}
 
-		return keyword + " " + strings.Join(decls, ", ")
+		return keyword + " " + joinInlineParts(decls, isComment, true, false)
 	default:
 		return f.expr(n)
 	}
@@ -316,6 +355,7 @@ func (f *Formatter) scriptTry(n *sitter.Node) {
 	body := n.ChildByFieldName("body")
 	finalizer := n.ChildByFieldName("finalizer")
 
+	f.deferBlockComments(n, n.Child(0), body)
 	f.iLine("try")
 
 	if body != nil {
@@ -347,6 +387,7 @@ func (f *Formatter) scriptTry(n *sitter.Node) {
 			fBody = finalizer
 		}
 
+		f.deferBlockComments(finalizer, finalizer.Child(0), fBody)
 		f.scriptWrite(f.clauseLead(n, prevEnd, finalizer, "finally"))
 		f.scriptBodyOrStatement(fBody)
 	}
@@ -406,6 +447,17 @@ func (f *Formatter) scriptCatch(n *sitter.Node, lead string) {
 	catchType := n.ChildByFieldName("type")
 	param := n.ChildByFieldName("parameter")
 	body := n.ChildByFieldName("body")
+
+	from := param
+	if from == nil {
+		from = catchType
+	}
+
+	if from == nil {
+		from = n.Child(0)
+	}
+
+	f.deferBlockComments(n, from, body)
 
 	var parts []string
 

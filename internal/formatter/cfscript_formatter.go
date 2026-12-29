@@ -145,9 +145,7 @@ func (f *Formatter) writeInterveningComments(n *sitter.Node, from, to uint) bool
 	for i := range n.ChildCount() {
 		c := n.Child(i)
 
-		switch c.Kind() {
-		case "comment", "block_comment":
-		default:
+		if !isCommentKind(c.Kind()) {
 			continue
 		}
 

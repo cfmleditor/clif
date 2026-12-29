@@ -65,20 +65,18 @@ func (f *Formatter) formatCFTag(n *sitter.Node) {
 		f.level--
 	}
 
-	if hasBody && f.opts.BlankLinesInBlocks {
-		f.write("\n")
-	}
-
 	// Only close what the source closed. Tags legal without a body — cfmodule,
 	// cfhttp, cfinvoke, cffeed, cfadmin — were given a synthesised closing tag,
 	// which swallowed everything after them into the tag's body.
 	if closed {
+		if hasBody && f.opts.BlankLinesInBlocks {
+			f.write("\n")
+		}
+
 		f.nl()
 		f.writeIndent()
-		f.write("</" + f.closeTagName(n) + ">")
+		f.write("</" + f.closeTagName(n) + ">\n")
 	}
-
-	f.write("\n")
 }
 
 // formatCFComponentOpen handles cf_component_open_tag (a sibling node in the tree).
@@ -355,25 +353,46 @@ func (f *Formatter) normalizeCond(raw string) string {
 
 	var result strings.Builder
 
-	i := 0
-	for i < len(single) {
+	segStart := 0
+	quote := byte(0)
+
+	for i := 0; i < len(single); i++ {
 		ch := single[i]
+
+		if quote != 0 {
+			if ch == quote {
+				if i+1 < len(single) && single[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
+			}
+
+			continue
+		}
+
+		if ch == '"' || ch == '\'' {
+			quote = ch
+
+			continue
+		}
 
 		if i > 0 {
 			for _, op := range condBreakOperators {
 				if matchWord(single, i, op) {
+					result.WriteString(strings.TrimRight(single[segStart:i], " \t"))
 					result.WriteString("\n")
 					result.WriteString(baseIndent)
+
+					segStart = i
 
 					break
 				}
 			}
 		}
-
-		result.WriteByte(ch)
-
-		i++
 	}
+
+	result.WriteString(single[segStart:])
 
 	return result.String()
 }
@@ -705,6 +724,11 @@ func (f *Formatter) formatCFSelfClosingTag(n *sitter.Node) {
 		for {
 			l, next, more := strings.Cut(rest, "\n")
 			if trimSpace(l) == "" {
+				if !more {
+					f.writeIndent()
+					f.write(strings.TrimLeft(end, " "))
+				}
+
 				f.write("\n")
 			} else {
 				f.write(l)

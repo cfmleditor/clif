@@ -11,7 +11,13 @@ import (
 // ─── statement formatters ─────────────────────────────────────────────────────
 
 func (f *Formatter) scriptLineComment(n *sitter.Node) {
-	f.iLine(f.text(n))
+	raw := f.text(n)
+	if strings.IndexByte(raw, '\r') >= 0 {
+		raw = strings.ReplaceAll(raw, "\r\n", "\n")
+		raw = strings.TrimRight(raw, "\r")
+	}
+
+	f.iLine(raw)
 	f.scriptWrite("\n")
 }
 
@@ -21,13 +27,13 @@ func (f *Formatter) scriptBlockComment(n *sitter.Node) {
 	first := true
 	for line := range strings.SplitSeq(raw, "\n") {
 		if first {
-			f.iLine(strings.TrimRight(line, " \t"))
+			f.iLine(strings.TrimRight(line, " \t\r"))
 
 			first = false
 		} else {
 			f.scriptWrite("\n")
 			f.writeIndent()
-			f.scriptWrite(strings.TrimRight(line, " \t"))
+			f.scriptWrite(strings.TrimRight(line, " \t\r"))
 		}
 	}
 
@@ -424,7 +430,8 @@ func (f *Formatter) scriptReturn(n *sitter.Node) {
 }
 
 func (f *Formatter) scriptThrow(n *sitter.Node) {
-	val := n.NamedChild(0)
+	start := f.out.Len()
+	val, comments := f.statementComments(n)
 
 	// throw message="Access Denied" type="MyCustomError"; — the tag form
 	// written in script, whose attributes are space-separated rather than a
@@ -448,6 +455,7 @@ func (f *Formatter) scriptThrow(n *sitter.Node) {
 
 		f.iLine("throw " + strings.Join(attrs, " ") + ";")
 		f.scriptWrite("\n")
+		f.scriptComments(comments, start)
 
 		return
 	}
@@ -463,6 +471,7 @@ func (f *Formatter) scriptThrow(n *sitter.Node) {
 	if val != nil && val.Kind() == "arguments" {
 		f.iLine("throw" + f.exprArgs(val) + ";")
 		f.scriptWrite("\n")
+		f.scriptComments(comments, start)
 
 		return
 	}
@@ -485,18 +494,27 @@ func (f *Formatter) scriptThrow(n *sitter.Node) {
 				outerIndent := f.opts.indent(f.level)
 				f.iLine("throw (\n" + indent + strings.Join(parts, ",\n"+indent) + "\n" + outerIndent + ");")
 				f.scriptWrite("\n")
+				f.scriptComments(comments, start)
 
 				return
 			}
 		}
 	}
 
-	f.iLine("throw " + f.expr(val) + ";")
+	if val == nil {
+		f.iLine("throw;")
+	} else {
+		f.iLine("throw " + f.expr(val) + ";")
+	}
+
 	f.scriptWrite("\n")
+	f.scriptComments(comments, start)
 }
 
 func (f *Formatter) scriptBreak(n *sitter.Node) {
-	label := n.NamedChild(0)
+	start := f.out.Len()
+
+	label, comments := f.statementComments(n)
 	if label != nil {
 		f.iLine("break " + f.text(label) + ";")
 	} else {
@@ -504,10 +522,13 @@ func (f *Formatter) scriptBreak(n *sitter.Node) {
 	}
 
 	f.scriptWrite("\n")
+	f.scriptComments(comments, start)
 }
 
 func (f *Formatter) scriptContinue(n *sitter.Node) {
-	label := n.NamedChild(0)
+	start := f.out.Len()
+
+	label, comments := f.statementComments(n)
 	if label != nil {
 		f.iLine("continue " + f.text(label) + ";")
 	} else {
@@ -515,6 +536,7 @@ func (f *Formatter) scriptContinue(n *sitter.Node) {
 	}
 
 	f.scriptWrite("\n")
+	f.scriptComments(comments, start)
 }
 
 // scriptRaw re-emits an unknown node line-by-line with indentation applied.

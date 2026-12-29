@@ -104,7 +104,7 @@ func (f *Formatter) exprNode(n *sitter.Node) string {
 	case "identifier", "property_identifier", "shorthand_property_identifier",
 		"number", "true", "false", "null", "undefined", "this", "super":
 		text := f.text(n)
-		if n.Kind() == "identifier" || n.Kind() == "property_identifier" {
+		if n.Kind() == "identifier" {
 			text = f.applyScopeCase(text)
 		}
 
@@ -184,7 +184,7 @@ func (f *Formatter) exprNode(n *sitter.Node) string {
 		return f.exprObjectPattern(n)
 
 	case "pair":
-		return f.exprPair(f.expr(n.ChildByFieldName("key")), ":", n.ChildByFieldName("value"))
+		return f.exprPair(f.structKey(n.ChildByFieldName("key")), ":", n.ChildByFieldName("value"))
 
 	case "cf_pair":
 		return f.exprPair(f.structKey(n.ChildByFieldName("key")), " =", n.ChildByFieldName("value"))
