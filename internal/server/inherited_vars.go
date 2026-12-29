@@ -170,7 +170,7 @@ func (s *Server) inheritedUses(docURI uri.URI, q *varQuery, scoped bool, scope p
 		return nil
 	}
 
-	uses := q.underCursor(parser.FindVariableOccurrences(q.content, q.word, scope, nil, q.spans, functionsShadowingVar(q.vars, q.spans, q.lines, q.word), false))
+	uses := q.underCursor(parser.FindVariableOccurrences(q.content, q.word, scope, nil, q.spans, functionsShadowingVar(q.vars, q.content, q.spans, q.lines, q.word), false))
 	if uses == nil {
 		return nil
 	}
@@ -181,7 +181,7 @@ func (s *Server) inheritedUses(docURI uri.URI, q *varQuery, scoped bool, scope p
 		lines := parser.NewLineTable(base.content)
 		spans := parser.FunctionSpansOf(cfpath.FromURI(string(base.uri)), base.content)
 
-		uses := parser.FindVariableOccurrences(base.content, q.word, scope, nil, spans, functionsShadowingVar(base.vars, spans, lines, q.word), false)
+		uses := parser.FindVariableOccurrences(base.content, q.word, scope, nil, spans, functionsShadowingVar(base.vars, base.content, spans, lines, q.word), false)
 		out = append(out, fileUses{uri: base.uri, content: base.content, uses: withPropertyUse(base.vars, q.word, scope, base.content, uses)})
 	}
 

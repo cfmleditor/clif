@@ -77,6 +77,12 @@ func (s *Server) resolveVariableDef(content string, line, char int, word string,
 
 	vars := s.documentVars(docURI, content)
 
+	if lines := parser.NewLineTable(content); !scoped {
+		if start, ok := lines.Start(line); ok {
+			vars = visibleVars(vars, content, s.functionSpansOfDoc(docURI, content), lines, start+char, word)
+		}
+	}
+
 	if loc := matchVarInFile(vars, word, line, scoped, scope, docURI, content); loc != nil {
 		// `save( title=1 )` names an argument of save's.
 		if !scoped && namesArgument(content, line, char) && !s.isVariableUse(content, line, char, word, docURI) {
@@ -543,7 +549,7 @@ func namesArgument(content string, line, char int) bool {
 
 	rest := strings.TrimLeft(text[end:], " \t")
 
-	return strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "==")
+	return strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "==") && !strings.HasPrefix(rest, "=>")
 }
 
 // isVariableUse reports whether the word at line and char is a use of a

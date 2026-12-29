@@ -188,6 +188,8 @@ func PlanLocalRename(content string, spans []FunctionSpan, at int) (*LocalRename
 		})
 	}
 
+	var refused undeclaredError
+
 	for _, sc := range scopes {
 		if plan, handled, err := planCatchScope(content, spans, &ownerSpan, sc, at); handled {
 			return plan, err
@@ -195,6 +197,8 @@ func PlanLocalRename(content string, spans []FunctionSpan, at int) (*LocalRename
 
 		plan, err := planScope(content, spans, sc, at)
 		if errors.Is(err, errUndeclared) {
+			_ = errors.As(err, &refused)
+
 			continue
 		}
 
@@ -218,6 +222,10 @@ func PlanLocalRename(content string, spans []FunctionSpan, at int) (*LocalRename
 		}
 
 		return plan, err
+	}
+
+	if refused.why != nil {
+		return nil, NotAVariable(strings.TrimPrefix(refused.Error(), ErrNotRenameable.Error()+": "))
 	}
 
 	return nil, NotAVariable("'" + wordAt(content, at) + "' is not declared in this function with var or local")

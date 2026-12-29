@@ -345,9 +345,11 @@ func (s *Server) newVarQueryFromPR(word, content string, docURI uri.URI, pr *par
 		spans = parser.FunctionSpansOf(cfpath.FromURI(string(docURI)), content)
 	}
 
+	at := lineStart + char
+
 	return &varQuery{
-		word: word, content: content, lines: lines, line: line, at: lineStart + char,
-		vars: withProperties(pr, content), spans: spans,
+		word: word, content: content, lines: lines, line: line, at: at,
+		vars: visibleVars(withProperties(pr, content), content, spans, lines, at, word), spans: spans,
 		function: function || s.index.FunctionInFile(docURI, word) != nil,
 	}, true
 }
@@ -424,7 +426,7 @@ func (q *varQuery) occurrences(scoped bool, scope parser.Scope) ([]parser.VarOcc
 			shadowSpans = q.spans
 		}
 	} else {
-		shadowSpans = functionsShadowingVar(q.vars, q.spans, q.lines, q.word)
+		shadowSpans = functionsShadowingVar(q.vars, q.content, q.spans, q.lines, q.word)
 	}
 
 	occs := parser.FindVariableOccurrences(q.content, q.word, decl.Scope, funcSpan, q.spans, shadowSpans, decl.Scope == parser.ScopeArguments && !q.function)
@@ -531,7 +533,93 @@ func enclosingFuncSpan(spans []parser.FunctionSpan, at int) *parser.FunctionSpan
 	return best
 }
 
-func functionsShadowingVar(vars []parser.VarDef, spans []parser.FunctionSpan, lines parser.LineTable, name string) []parser.FunctionSpan {
+// visibleVars is vars without the variables called name that callbacks
+// declare, for a place, at, outside them: the parse files what a callback
+// declares under the function around it.
+func visibleVars(vars []parser.VarDef, content string, spans []parser.FunctionSpan, lines parser.LineTable, at int, name string) []parser.VarDef {
+	type function struct {
+		callbacks [][2]int
+		own       bool // it may have a variable of the name itself
+	}
+
+	functions, some := map[int]function{}, false // by the line the function starts on
+
+	for i := range vars {
+		v := &vars[i]
+		if !isOwnVar(v, name) {
+			continue
+		}
+
+		if _, seen := functions[v.FuncStart]; seen {
+			continue
+		}
+
+		var f function
+
+		if owner := functionStartingOn(spans, lines, v.FuncStart); owner != nil {
+			f.callbacks, f.own = parser.OtherCallbacks(content, owner, at, name)
+			some = some || len(f.callbacks) > 0
+		}
+
+		functions[v.FuncStart] = f
+	}
+
+	if !some {
+		return vars
+	}
+
+	inCallback := func(v *parser.VarDef, callbacks [][2]int) bool {
+		return slices.ContainsFunc(callbacks, func(c [2]int) bool {
+			if v.NameStart > 0 {
+				return v.NameStart >= c[0] && v.NameStart <= c[1]
+			}
+
+			// A callback's parameter, of which the parse has the line.
+			return v.Scope == parser.ScopeArguments && int(v.Line) >= lines.LineOf(c[0]) && int(v.Line) <= lines.LineOf(c[1])
+		})
+	}
+
+	return slices.DeleteFunc(slices.Clone(vars), func(v parser.VarDef) bool {
+		if !isOwnVar(&v, name) {
+			return false
+		}
+
+		f := functions[v.FuncStart]
+
+		return len(f.callbacks) > 0 && (!f.own || inCallback(&v, f.callbacks))
+	})
+}
+
+// isOwnVar reports whether v is a function's own variable called name.
+func isOwnVar(v *parser.VarDef, name string) bool {
+	return (v.Scope == parser.ScopeLocal || v.Scope == parser.ScopeArguments) && v.FuncStart >= 0 && strings.EqualFold(v.Name, name)
+}
+
+// functionStartingOn is the one function that starts on line, or nil: two that
+// start on one line cannot be told apart by it.
+func functionStartingOn(spans []parser.FunctionSpan, lines parser.LineTable, line int) *parser.FunctionSpan {
+	var found *parser.FunctionSpan
+
+	for i := range spans {
+		if lines.LineOf(spans[i].Start) != line {
+			continue
+		}
+
+		if found != nil {
+			return nil
+		}
+
+		found = &spans[i]
+	}
+
+	return found
+}
+
+// functionsShadowingVar are the functions with a variable or an argument of
+// their own called name, which is what the name means all through them.
+func functionsShadowingVar(vars []parser.VarDef, content string, spans []parser.FunctionSpan, lines parser.LineTable, name string) []parser.FunctionSpan {
+	vars = visibleVars(vars, content, spans, lines, -1, name)
+
 	var localStarts []int
 
 	for j := range vars {

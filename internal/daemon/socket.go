@@ -168,5 +168,21 @@ func socketDir() string {
 		}
 	}
 
-	return filepath.Join(os.TempDir(), fmt.Sprintf("clif-%d", os.Getuid()))
+	return shortEnough(filepath.Join(os.TempDir(), fmt.Sprintf("clif-%d", os.Getuid())))
+}
+
+// socketPathLimit is the longest Unix socket path macOS takes, the shortest of
+// the systems clif runs on.
+const socketPathLimit = 103
+
+// shortEnough is dir, or a directory of the same name under /tmp when a
+// socket's path in dir would be too long to listen on: macOS's temp folder
+// leaves room for a user id of five digits, and one from a company directory has
+// ten. prepareSocketDir checks whose it is, wherever it is.
+func shortEnough(dir string) string {
+	if len(dir)+len("/cfmleditor-0123456789abcdef-01234567.sock") <= socketPathLimit {
+		return dir
+	}
+
+	return "/tmp/" + filepath.Base(dir)
 }

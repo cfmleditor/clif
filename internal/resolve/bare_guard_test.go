@@ -72,3 +72,28 @@ func TestABareCallThroughAnEnclosingClosuresParameterIsDynamic(t *testing.T) {
 		"fn": "", "cb": "", "gone": "not found in extends chain",
 	})
 }
+
+// A parameter of a callback is nothing to a call beside the callback, which is
+// the component's function or no function at all.
+func TestABareCallBesideACallbacksParameterIsNotThroughIt(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Base.cfc": `component { function route() {} }`,
+		"Kid.cfc": `component extends="Base" {
+	function run( list ) {
+		var held = list.first;
+		list.each( function( route, missing, held ) { route(); missing(); } );
+		list.each( ( route ) => route );
+		route();
+		missing();
+		held();
+	}
+}`,
+	})
+
+	r := &Resolver{}
+
+	expectReasons(t, reasonsWith(t, r, dir, "Kid.cfc"), map[string]string{
+		"route": "", "missing": "not found in extends chain", "held": "",
+	})
+}

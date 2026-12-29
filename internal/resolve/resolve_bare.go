@@ -120,6 +120,17 @@ func anyTakesArgument(pr *parser.ParseResult, caller, name string) bool {
 func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) bool {
 	funcName := call.FuncName
 
+	scope := pr.FuncScopeAt(int(call.Line))
+
+	// `rows.each( function( save ) { save(); } )` calls what it was passed,
+	// whatever functions the component has.
+	if scope.Start != -1 && pr.CallsCallbackParameter(call, scope, funcName) {
+		tr.addf("%q is an argument of the callback the call is in — treating as a call through a function-reference value", funcName)
+		tr.hit(TargetDynamic, "", nil)
+
+		return true
+	}
+
 	if def := sameFileFunction(pr, funcName); def != nil {
 		tr.hit(TargetSameFile, "", def)
 		tr.addf("found %q defined in this file", funcName)
@@ -137,8 +148,8 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	// ARGUMENTS.x-as-function-reference case below — there's nothing further to
 	// verify statically, and it should not be reported as if it were a missing
 	// function.
-	if scope := pr.FuncScopeAt(int(call.Line)); scope.Start != -1 {
-		if pr.FuncDeclares(scope.Start, scope.End, funcName) {
+	if scope.Start != -1 {
+		if pr.DeclaresFor(call, scope, funcName) {
 			tr.addf("%q is a declared local variable/argument in the enclosing function — treating as a call through a function-reference value, not a missing function", funcName)
 			tr.hit(TargetDynamic, "", nil)
 

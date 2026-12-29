@@ -245,7 +245,7 @@ func isStringOf(t parser.Token, name string) bool {
 // argument of the function is called that.
 func (s *Server) propertyOccurrences(docURI uri.URI, content, name string) []parser.VarOccurrence {
 	spans := s.functionSpansOfDoc(docURI, content)
-	shadows := functionsShadowingVar(s.documentVars(docURI, content), spans, parser.NewLineTable(content), name)
+	shadows := functionsShadowingVar(s.documentVars(docURI, content), content, spans, parser.NewLineTable(content), name)
 
 	occs := parser.FindVariableOccurrences(content, name, parser.ScopeVariables, nil, spans, shadows, false)
 
@@ -258,7 +258,7 @@ func (s *Server) propertyOccurrences(docURI uri.URI, content, name string) []par
 func propertyOccurrencesFromSnapshot(filePath, content, name string) []parser.VarOccurrence {
 	pr := parser.ParseWithOptions(cfpath.ToURI(filePath), content, &parser.ParseOptions{Shallow: true, KeepVars: true})
 	spans := pr.FunctionSpans()
-	shadows := functionsShadowingVar(withProperties(pr, content), spans, pr.LineTable(), name)
+	shadows := functionsShadowingVar(withProperties(pr, content), content, spans, pr.LineTable(), name)
 
 	occs := parser.FindVariableOccurrences(content, name, parser.ScopeVariables, nil, spans, shadows, false)
 
@@ -350,7 +350,7 @@ func (s *Server) propertyNameTaken(docURI uri.URI, t *crossFileRenameTarget, new
 		return fmt.Errorf("cannot safely rename property '%s': the component already uses '%s'", t.name, newName)
 	}
 
-	taken := functionsShadowingVar(s.documentVars(docURI, t.content), s.functionSpansOfDoc(docURI, t.content), parser.NewLineTable(t.content), newName)
+	taken := functionsShadowingVar(s.documentVars(docURI, t.content), t.content, s.functionSpansOfDoc(docURI, t.content), parser.NewLineTable(t.content), newName)
 
 	for _, o := range s.propertyOccurrences(docURI, t.content, t.name) {
 		if o.Start > 0 && t.content[o.Start-1] == '.' {
