@@ -27,7 +27,7 @@ const (
 	refInclude fileRefKind = iota + 1
 	// refTemplate is the template of another CF tag or call, cfmodule's.
 	refTemplate
-	// refHref is a markup tag's href.
+	// refHref is a markup tag's href, or where a cflocation goes.
 	refHref
 	// refAction is a form's action.
 	refAction
@@ -52,6 +52,10 @@ func attrRef(name, attr string, cf bool) fileRefKind {
 		}
 
 		return refTemplate
+	case strings.EqualFold(attr, "url"):
+		if cf && strings.EqualFold(name, "cflocation") {
+			return refHref
+		}
 	case strings.EqualFold(attr, "href"):
 		if cf {
 			return 0
@@ -134,11 +138,24 @@ func fileRegions(content string, regions []Region) []Region {
 // isLink reports whether a path of kind names a file a document links: a
 // literal path, not computed (#...#) and not a URL, and not a listing.
 func isLink(kind fileRefKind, path string) bool {
+	if kind == refHref || kind == refAction {
+		path = PagePath(path)
+	}
+
 	if kind == refListing || strings.TrimSpace(path) == "" || strings.Contains(path, "#") || strings.Contains(path, "://") {
 		return false
 	}
 
 	return kind != refHref && kind != refAction || !hasURLScheme(path)
+}
+
+// PagePath is the page of a link's path, without the query or the anchor after
+// it, which may be computed: `list.cfm?page=#n#`, `list.cfm##top`.
+func PagePath(path string) string {
+	path, _, _ = strings.Cut(path, "?")
+	path, _, _ = strings.Cut(path, "##")
+
+	return path
 }
 
 // hasURLScheme reports whether path is a URL with a scheme (javascript:void(0),

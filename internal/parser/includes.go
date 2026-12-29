@@ -653,13 +653,15 @@ func spellsDirectory(content, tail string) bool {
 }
 
 // StaticIncludeLinks gives rename operations the exact spans of include paths,
-// excluding markup links, module templates and computed paths.
+// a cfmodule's and a cferror's templates among them, excluding markup links,
+// which a browser reads from the page's address, and computed paths.
 func StaticIncludeLinks(content string) []DocumentLink {
-	if IndexFold(content, "include") < 0 {
+	templates := IndexFold(content, "module") >= 0 || IndexFold(content, "<cferror") >= 0
+	if !templates && IndexFold(content, "include") < 0 {
 		return nil
 	}
 
-	rec := readRefs("", content, false, false)
+	rec := readRefs("", content, templates, false)
 	if rec == nil {
 		return nil
 	}
@@ -667,12 +669,18 @@ func StaticIncludeLinks(content string) []DocumentLink {
 	refs := rec.refs[:0]
 	for i := range rec.refs {
 		ref := &rec.refs[i]
-		if ref.kind == refInclude && staticIncludeLiteral(content, ref) {
+		if (ref.kind == refInclude || ref.kind == refTemplate && runsTemplate(content, ref)) && staticIncludeLiteral(content, ref) {
 			refs = append(refs, *ref)
 		}
 	}
 
 	return linksOf(refs, content, 0, 0, nil)
+}
+
+// runsTemplate reports whether ref, the template attribute of a tag, is the
+// file that tag runs, and not whatever a custom tag makes of one.
+func runsTemplate(content string, ref *fileRef) bool {
+	return ref.module || HasPrefixFold(content[ref.at:], "<cfmodule") || HasPrefixFold(content[ref.at:], "<cferror")
 }
 
 // DocumentLink columns are relative to one line. Never use a multiline
@@ -692,11 +700,14 @@ func staticIncludeLiteral(content string, ref *fileRef) bool {
 
 	// Accept only a complete script argument or statement. Skip trivia
 	// so an operator on the next line still disqualifies a literal.
-	next := NewScanner(content[ref.end+1:]).NextSkipComments()
+	sc := NewScanner(content[ref.end+1:])
+	next := sc.NextSkipComments()
 
 	switch next.Kind {
-	case TokSemicolon, TokComma, TokRParen, TokRBrace, TokEOF:
+	case TokSemicolon, TokComma, TokRParen, TokRBrace, TokLBrace, TokEOF:
 		return true
+	case TokIdent: // `include template="a.cfm" runonce=true;`
+		return sc.NextSkipComments().Kind == TokEquals
 	case TokLT:
 		return HasPrefixFold(content[ref.end+1+next.Offset:], "</cfscript")
 	default:

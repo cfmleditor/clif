@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"path/filepath"
-	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -112,8 +111,7 @@ func (s *Server) handleDocumentLinkResolve(_ context.Context, rawParams []byte) 
 		return link, nil
 	}
 
-	// The page of href="list.cfm?page=2".
-	filePath, _, _ := strings.Cut(data["path"], "?")
+	filePath := parser.PagePath(data["path"])
 	docURI := data["uri"]
 
 	if filePath == "" || docURI == "" {
