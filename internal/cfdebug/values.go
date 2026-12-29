@@ -90,7 +90,10 @@ func (s *Session) invoke(th, obj jdwp.ObjectID, name, sigPrefix string, args ...
 	if exc != 0 {
 		s.pin(th, exc)
 
-		erc, _ := s.conn.ObjectType(exc)
+		erc, err := s.conn.ObjectType(exc)
+		if err != nil || erc == 0 {
+			return jdwp.Value{}, fmt.Errorf("%s() threw an exception", name)
+		}
 
 		return jdwp.Value{}, fmt.Errorf("%s() threw %s", name, className(s.classSig(s.class(erc, ""))))
 	}

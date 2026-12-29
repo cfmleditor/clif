@@ -18,6 +18,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -129,6 +130,7 @@ type supervisor struct {
 	gen        int
 	restarting bool
 	snapshot   bool // the replay has taken its snapshot of the session
+	initRead   bool // replay has read initParams for this restart
 	queue      []jsonrpc2.Message
 
 	initID       jsonrpc2.ID
@@ -364,7 +366,7 @@ func (s *supervisor) restart(ctx context.Context, code int) bool {
 	}
 
 	tooMany := len(s.restarts) > s.opts.MaxRestarts
-	s.restarting, s.snapshot = true, false
+	s.restarting, s.snapshot, s.initRead = true, false, false
 	s.queue = withoutReplayedState(s.queue)
 	s.mu.Unlock()
 
@@ -465,6 +467,7 @@ func (s *supervisor) replay(ctx context.Context, child Child) bool {
 	s.mu.Lock()
 	gen := s.gen
 	answered, params, initID := s.initAnswered, s.initParams, s.initID
+	s.initRead = true
 	s.mu.Unlock()
 
 	if params != nil && !answered {
@@ -494,7 +497,7 @@ func (s *supervisor) replay(ctx context.Context, child Child) bool {
 		s.queue = nil
 
 		if len(queued) == 0 {
-			s.restarting, s.snapshot = false, false
+			s.restarting, s.snapshot, s.initRead = false, false, false
 			s.mu.Unlock()
 
 			return true
@@ -739,6 +742,11 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 		switch method {
 		case protocol.MethodInitialize:
 			s.initID, s.initParams = m.ID(), clone(m.Params())
+			if s.restarting && !s.initRead {
+				// replay() has not read s.initParams yet and will send this
+				// initialize directly once; queuing it too would send it twice.
+				return nil, nil, false
+			}
 		case protocol.MethodShutdown:
 			s.shutdown = true
 		}
@@ -911,6 +919,23 @@ func (s *supervisor) pumpChild(child Child, gen int, dead chan struct{}) {
 	for {
 		msg, _, err := stream.Read(ctx)
 		if err != nil {
+			if errors.Is(err, jsonrpc2.ErrParse) || errors.Is(err, jsonrpc2.ErrInvalidRequest) {
+				s.logf("ignoring malformed message from language server: %v", err)
+
+				continue
+			}
+
+			if !errors.Is(err, io.EOF) {
+				s.mu.Lock()
+				kill := !s.shutdown && !s.editorClosed
+				s.mu.Unlock()
+
+				if kill {
+					s.logf("language server stream read failed (%v); terminating server", err)
+					child.Kill()
+				}
+			}
+
 			break
 		}
 

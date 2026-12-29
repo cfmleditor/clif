@@ -134,15 +134,16 @@ type Session struct {
 	// stepFrom is where each thread's step began; see stepAgain.
 	stepFrom map[jdwp.ThreadID]stepOrigin
 	// pausing holds the threads Pause has set running to a step event.
-	pausing map[jdwp.ThreadID]bool
-	pinned  map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}
+	pausing  map[jdwp.ThreadID]pauseState
+	pauseGen uint64
+	pinned   map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}
 	// watches are the data breakpoints; watchReqs maps each JDWP request one
 	// installed to it, and watchOut holds the threads stepping out of a
 	// mutation of a watched container. See watch.go.
 	watches   []*watch
 	watchReqs map[int32]*watch
 	watchPins map[jdwp.ObjectID]int
-	watchOut  map[jdwp.ThreadID]time.Time
+	watchOut  map[jdwp.ThreadID]watchOutState
 
 	// catchMu guards the exception catchpoints, by class signature.
 	catchMu sync.Mutex
@@ -173,7 +174,18 @@ type Session struct {
 	doneOnce  sync.Once
 	vm        string
 	engine    Engine
+	attached  atomic.Bool
 	detaching atomic.Bool
+}
+
+type pauseState struct {
+	gen   uint64
+	timer *time.Timer
+}
+
+type watchOutState struct {
+	since time.Time
+	steps int
 }
 
 type stopped struct {
@@ -211,7 +223,7 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 
 	s := &Session{
 		conn: conn, opts: o,
-		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, pausing: map[jdwp.ThreadID]bool{}, watchReqs: map[int32]*watch{}, watchOut: map[jdwp.ThreadID]time.Time{}, catches: map[string]*catchpoint{},
+		stepReqs: map[jdwp.ThreadID]int32{}, stepFrom: map[jdwp.ThreadID]stepOrigin{}, pausing: map[jdwp.ThreadID]pauseState{}, watchReqs: map[int32]*watch{}, watchOut: map[jdwp.ThreadID]watchOutState{}, catches: map[string]*catchpoint{},
 		pinned:  map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}{},
 		reqToBP: map[int32]*breakpoint{}, cfClasses: map[jdwp.ReferenceTypeID]*classInfo{},
 		classes: map[jdwp.ReferenceTypeID]*classInfo{}, srcCache: map[string]srcCopy{},
@@ -250,6 +262,8 @@ func Attach(ctx context.Context, addr string, opts *Options) (*Session, error) {
 
 		return nil, ctx.Err()
 	}
+
+	s.attached.Store(true)
 
 	return s, nil
 }

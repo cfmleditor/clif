@@ -46,6 +46,7 @@ type Client struct {
 type reply struct {
 	body    json.RawMessage
 	message string
+	err     error
 	ok      bool
 }
 
@@ -94,7 +95,7 @@ func (c *Client) fail(err error) {
 		c.err = err
 
 		for id, ch := range c.pending {
-			ch <- &reply{message: err.Error()}
+			ch <- &reply{err: err, message: err.Error()}
 
 			delete(c.pending, id)
 		}
@@ -139,7 +140,7 @@ func (c *Client) Call(ctx context.Context, command string, args, out any) error 
 		return err
 	}
 
-	if err := c.write(msg); err != nil {
+	if err := c.write(ctx, msg); err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
@@ -150,6 +151,10 @@ func (c *Client) Call(ctx context.Context, command string, args, out any) error 
 	select {
 	case r := <-ch:
 		if !r.ok {
+			if r.err != nil {
+				return fmt.Errorf("%s: %w", command, r.err)
+			}
+
 			return fmt.Errorf("%s: %s", command, cmpOr(r.message, "failed"))
 		}
 
@@ -175,9 +180,16 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-func (c *Client) write(data []byte) error {
+func (c *Client) write(ctx context.Context, data []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+
+	if dl, ok := ctx.Deadline(); ok {
+		if wd, ok := c.rw.(interface{ SetWriteDeadline(time.Time) error }); ok {
+			_ = wd.SetWriteDeadline(dl)
+			defer func() { _ = wd.SetWriteDeadline(time.Time{}) }()
+		}
+	}
 
 	if _, err := fmt.Fprintf(c.rw, "Content-Length: %d\r\n\r\n", len(data)); err != nil {
 		c.fail(err)
@@ -261,7 +273,7 @@ func (c *Client) readLoop() {
 			if err == nil {
 				// Not from the read loop: a write that blocks there would stop it
 				// reading, and the adapter may be blocked writing to us.
-				go func() { _ = c.write(resp) }()
+				go func() { _ = c.write(context.Background(), resp) }()
 			}
 		}
 	}

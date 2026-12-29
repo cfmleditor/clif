@@ -57,6 +57,7 @@ type Session struct {
 	opts Options
 	// mu guards everything below; no call to the adapter is made holding it.
 	mu         sync.Mutex
+	bpSyncMu   sync.Mutex // serializes setBreakpoints calls so out-of-order responses cannot overwrite newer state
 	bps        []*breakpoint
 	bpsByPath  map[string][]*breakpoint
 	bpsByDAPID map[int]*breakpoint
@@ -100,6 +101,7 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 	}
 
 	initialized := make(chan struct{}, 1)
+	ready := make(chan struct{})
 
 	c, err := dapclient.Dial(ctx, opts.Addr, opts.Timeout, func(e dapclient.Event) {
 		if e.Name == "initialized" {
@@ -111,6 +113,7 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 			return
 		}
 
+		<-ready
 		s.onEvent(e)
 	})
 	if err != nil {
@@ -118,6 +121,8 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 	}
 
 	s.c = c
+
+	close(ready)
 
 	go func() {
 		<-c.Done()
@@ -647,6 +652,9 @@ func (s *Session) info(bp *breakpoint) cfdebug.BreakpointInfo {
 }
 
 func (s *Session) sendBreakpoints(path string) error {
+	s.bpSyncMu.Lock()
+	defer s.bpSyncMu.Unlock()
+
 	s.mu.Lock()
 
 	list := s.bpsByPath[path]

@@ -101,6 +101,10 @@ func proxy(sockPath string, input io.Reader, output io.Writer) error {
 	case err = <-fromEditor:
 		closeConn()
 		<-fromDaemon
+
+		if watch.exited.Load() {
+			return nil
+		}
 	case <-fromDaemon:
 		// The read of the editor's input is not waited for without limit:
 		// closing a blocking stdin does not end it, and a proxy that waited

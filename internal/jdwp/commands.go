@@ -124,6 +124,10 @@ func (c *Conn) CreateString(s string) (ObjectID, error) {
 // ---- ReferenceType (2) and ClassType (3) ----------------------------------
 
 func (c *Conn) refTypeString(cmd byte, name string, rt ReferenceTypeID) (string, error) {
+	if rt == 0 {
+		return "", ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 
@@ -163,6 +167,10 @@ type FieldInfo struct {
 
 // Fields returns the fields a type declares.
 func (c *Conn) Fields(rt ReferenceTypeID) ([]FieldInfo, error) {
+	if rt == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 
@@ -191,6 +199,10 @@ type MethodInfo struct {
 
 // Methods returns the methods a type declares.
 func (c *Conn) Methods(rt ReferenceTypeID) ([]MethodInfo, error) {
+	if rt == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 
@@ -211,6 +223,10 @@ func (c *Conn) Methods(rt ReferenceTypeID) ([]MethodInfo, error) {
 
 // StaticValues reads static fields.
 func (c *Conn) StaticValues(rt ReferenceTypeID, fields []FieldID) ([]Value, error) {
+	if rt == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 	e.i32(conv.Int32(len(fields)))
@@ -229,6 +245,10 @@ func (c *Conn) StaticValues(rt ReferenceTypeID, fields []FieldID) ([]Value, erro
 
 // Interfaces returns the interfaces a type directly implements.
 func (c *Conn) Interfaces(rt ReferenceTypeID) ([]ReferenceTypeID, error) {
+	if rt == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 
@@ -249,6 +269,10 @@ func (c *Conn) Interfaces(rt ReferenceTypeID) ([]ReferenceTypeID, error) {
 
 // Superclass returns a class's superclass (0 for java.lang.Object).
 func (c *Conn) Superclass(rt ReferenceTypeID) (ReferenceTypeID, error) {
+	if rt == 0 {
+		return 0, ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 
@@ -272,6 +296,10 @@ type LineEntry struct {
 
 // LineTable returns a method's line number table.
 func (c *Conn) LineTable(rt ReferenceTypeID, m MethodID) ([]LineEntry, error) {
+	if rt == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 	e.method(m)
@@ -306,6 +334,10 @@ type VarInfo struct {
 // VariableTable returns a method's local variables. Code compiled without
 // them, as ColdFusion's is, answers ABSENT_INFORMATION.
 func (c *Conn) VariableTable(rt ReferenceTypeID, m MethodID) ([]VarInfo, error) {
+	if rt == 0 {
+		return nil, ErrNullObject
+	}
+
 	e := c.enc()
 	e.refType(rt)
 	e.method(m)

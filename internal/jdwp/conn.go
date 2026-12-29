@@ -377,6 +377,12 @@ func (c *Conn) loadIDSizes(ctx context.Context) error {
 		return d.err
 	}
 
+	for _, sz := range []int{ids.FieldID, ids.MethodID, ids.ObjectID, ids.ReferenceTypeID, ids.FrameID} {
+		if sz < 1 || sz > 8 {
+			return fmt.Errorf("jdwp: invalid VM ID sizes: %+v", ids)
+		}
+	}
+
 	c.ids = ids
 	close(c.idsReady)
 

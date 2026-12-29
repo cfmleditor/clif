@@ -31,12 +31,13 @@ func localPath(src string, maps []PathMap, roots []string) string {
 		return ""
 	}
 
-	srcClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(src), "\\", "/"))
-	srcSegs := splitPathSegs(srcClean)
-
-	if slices.Contains(srcSegs, "..") {
+	slashed := strings.ReplaceAll(strings.TrimSpace(src), "\\", "/")
+	if slices.Contains(splitPathSegs(slashed), "..") {
 		return ""
 	}
+
+	srcClean := path.Clean(slashed)
+	srcSegs := splitPathSegs(srcClean)
 
 	for _, m := range SpecificFirst(maps, func(m PathMap) string { return m.Remote }) {
 		remClean := path.Clean(strings.ReplaceAll(strings.TrimSpace(m.Remote), "\\", "/"))
