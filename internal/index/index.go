@@ -163,10 +163,11 @@ func (idx *Index) LookupProject(name string) []*parser.FunctionDef {
 	return projectFuncs(idx.funcs[strings.ToLower(name)], true)
 }
 
-// projectFuncs is defs without the bundled ones: defs itself where there are
+// projectFuncs is defs without the bundled ones, or those of a file only a
+// lookup has read (IndexOnDemand), which come and go the same way: defs itself where there are
 // none, unless a copy is asked for.
 func projectFuncs(defs []*parser.FunctionDef, copied bool) []*parser.FunctionDef {
-	bundled := func(d *parser.FunctionDef) bool { return frameworkapi.IsStubURI(string(d.URI)) }
+	bundled := func(d *parser.FunctionDef) bool { return d.Unscanned || frameworkapi.IsStubURI(string(d.URI)) }
 
 	if copied || slices.ContainsFunc(defs, bundled) {
 		return slices.DeleteFunc(slices.Clone(defs), bundled)
@@ -295,7 +296,11 @@ func (idx *Index) FunctionsMatching(match func(loweredName string) bool) []*pars
 
 	for name, defs := range idx.funcs {
 		if match == nil || match(name) {
-			all = append(all, defs...)
+			for _, d := range defs {
+				if !d.Unscanned {
+					all = append(all, d)
+				}
+			}
 		}
 	}
 

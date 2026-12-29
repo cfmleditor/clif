@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 )
 
 // refreshDelay is how long a refresh waits for the next change to the index
@@ -65,12 +66,14 @@ type refresher struct {
 // indexing finished, or before a file changed on disk or was saved, stayed on
 // screen until the document itself was next edited.
 //
+// Lint and route diagnostics of the open documents read the same things and
+// are the server's to publish, so they are worked out again too: an extends
+// target reported as missing stayed so after its file was created.
+//
 // Called when the workspace has been indexed, when watched files changed the
 // index, and when a component is saved.
 func (s *Server) scheduleRefresh() {
-	if s.refreshes == (refreshSupport{}) {
-		return
-	}
+	s.sourceChanges.Add(1)
 
 	r := &s.refresh
 
@@ -97,6 +100,40 @@ func (s *Server) scheduleRefresh() {
 
 		if !stopped {
 			s.sendRefresh(context.Background())
+			s.rediagnoseOpen()
+		}
+	})
+}
+
+// rediagnoseOpen lints every open document again that no pass has read since
+// the last change scheduleRefresh was told of, and checks its routes.
+func (s *Server) rediagnoseOpen() {
+	changes := s.sourceChanges.Load()
+
+	var stale []uri.URI
+
+	s.mu.RLock()
+
+	open := make([]uri.URI, 0, len(s.documents))
+	lints := s.Linting && s.linter != nil
+
+	for u := range s.documents {
+		open = append(open, u)
+
+		if lints && s.lintedAt[u] < changes {
+			stale = append(stale, u)
+		}
+	}
+
+	s.mu.RUnlock()
+
+	for _, u := range open {
+		s.scheduleRouteDiagnostics(u)
+	}
+
+	s.relint(stale, func(u uri.URI) {
+		if _, stillOpen := s.getDocument(u); stillOpen && !s.closed.Load() {
+			s.runDiagnostics(context.Background(), u)
 		}
 	})
 }

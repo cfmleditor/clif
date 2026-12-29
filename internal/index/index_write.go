@@ -30,10 +30,12 @@ func (idx *Index) IndexParsed(fileURI uri.URI, content string, pr *parser.ParseR
 
 // IndexOnDemand is IndexParsed for a file a lookup reached by its path before
 // any scan did. One no scan covers, a vendored framework's say, is read or not
-// by what else has been resolved, so finding it by its bare name
-// (FindFilesByBasename, EntityChoices) gave a parallel scan's calls a target in
-// one run and none in the next. It stays out of those until a scan or the
-// editor indexes it.
+// by what else has been resolved, so finding it, or a function in it, by name
+// alone gave a parallel scan's calls a target in one run and none in the next,
+// and made what the editor answered depend on what it had been asked before.
+// It stays out of those searches until a scan or the editor indexes it. Lookup
+// and CountFunctions do see it, for the rules that weigh every declaration of a
+// name and wait until everything has been read (resolve's deferred counts).
 func (idx *Index) IndexOnDemand(fileURI uri.URI, content string, pr *parser.ParseResult) {
 	idx.indexParse(fileURI, content, pr, true)
 }
@@ -59,10 +61,14 @@ func (idx *Index) storeFileFunctionsLocked(fk string, funcs []parser.FunctionDef
 		idx.funcGen++
 	}
 
+	// One only a lookup has read is found by its path, not by a name alone.
+	_, unscanned := idx.onDemand[fk]
+
 	fileDefs := make([]*parser.FunctionDef, 0, len(funcs))
 
 	for i := range funcs {
 		d := &funcs[i]
+		d.Unscanned = unscanned
 		key := strings.ToLower(d.Name)
 		idx.funcs[key] = append(idx.funcs[key], d)
 		fileDefs = append(fileDefs, d)
@@ -72,7 +78,7 @@ func (idx *Index) storeFileFunctionsLocked(fk string, funcs []parser.FunctionDef
 
 	// storeFileLocked always removes the previous entry first. Include
 	// empty CFCs too, since they can still be inheritance targets.
-	if strings.HasSuffix(fk, ".cfc") {
+	if !unscanned && strings.HasSuffix(fk, ".cfc") {
 		base := fk[strings.LastIndexByte(fk, '/')+1:]
 
 		idx.cfcByBase[base] = idx.cfcByBase[base].withKey(fk)

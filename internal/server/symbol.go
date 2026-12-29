@@ -652,7 +652,7 @@ func browsableWorkspaceSymbols(defs []*parser.FunctionDef) []*parser.FunctionDef
 	for _, d := range defs {
 		// A framework's bundled API is looked up, not browsed: it is in the
 		// index only because a call reached it, and it has nowhere to open.
-		if !frameworkapi.IsStubURI(string(d.URI)) {
+		if !d.Unscanned && !frameworkapi.IsStubURI(string(d.URI)) {
 			out = append(out, d)
 		}
 	}

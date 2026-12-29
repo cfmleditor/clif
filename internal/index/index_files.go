@@ -162,7 +162,8 @@ func (idx *Index) HasFile(fileURI uri.URI) bool {
 	return ok
 }
 
-// ComponentFiles returns the real-case URIs of every indexed .cfc file, sorted.
+// ComponentFiles returns the real-case URIs of every indexed .cfc file, sorted,
+// but for one only a lookup has read (IndexOnDemand).
 func (idx *Index) ComponentFiles() []uri.URI {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
@@ -170,7 +171,7 @@ func (idx *Index) ComponentFiles() []uri.URI {
 	var out []uri.URI
 
 	for key, u := range idx.fileURIs {
-		if strings.HasSuffix(key, ".cfc") {
+		if _, unscanned := idx.onDemand[key]; !unscanned && strings.HasSuffix(key, ".cfc") {
 			out = append(out, u)
 		}
 	}

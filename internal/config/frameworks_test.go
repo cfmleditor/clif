@@ -385,7 +385,7 @@ func TestAWheelsGlobalTemplateRunsInGlobal(t *testing.T) {
 	}
 }
 
-func TestWheelsRoutesRunInGlobal(t *testing.T) {
+func TestWheelsConfigTemplatesRunInGlobal(t *testing.T) {
 	for _, frameworks := range [][]string{{"wheels"}, {"coldbox"}, nil} {
 		implicit := ImplicitExtends(frameworks)
 
@@ -401,7 +401,12 @@ func TestWheelsRoutesRunInGlobal(t *testing.T) {
 			"/app/config/routes.cfm":                                true,
 			"/app/examples/blog/config/routes.cfm":                  true,
 			"/app/CONFIG/ROUTES.CFM":                                true,
-			"/app/config/settings.cfm":                              false,
+			"/app/config/settings.cfm":                              true,
+			"/app/config/production/settings.cfm":                   true,
+			"/app/config/services.cfm":                              true,
+			"/app/config/environment.cfm":                           true,
+			"/app/config/app.cfm":                                   false,
+			"/app/other/settings.cfm":                               false,
 			"/app/other/routes.cfm":                                 false,
 			"/app/config/routes.cfc":                                false,
 		} {

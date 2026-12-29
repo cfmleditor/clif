@@ -96,6 +96,9 @@ type FunctionDef struct {
 	returnLine uint32
 	Generated  bool // synthetic property/relationship accessor, not a source function
 	Private    bool // declared private: only its own component, and those extending it, may call it
+	// Unscanned is the index's to set: only a lookup has read the function's
+	// file, no scan (Index.IndexOnDemand), so no search by name offers it.
+	Unscanned bool
 	// ReturnsUntyped is set when a branch reaching a return assigned the
 	// returned variable a value no component can be (a string, a number, an
 	// argument passed through), which is why ReturnComponent is "$any". The
