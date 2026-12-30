@@ -130,13 +130,15 @@ func TestSuppressingKeepsLineEndings(t *testing.T) {
 }
 
 // A framework reads what configure() assigns from the variables scope, which
-// the preferred fix must not take it out of.
-func TestMissingVarInConfigureStaysInVariables(t *testing.T) {
+// the preferred fix must not take it out of; nor what beforeAll() sets for the
+// specs, or any function that only writes the variable.
+func TestMissingVarReadElsewhereStaysInVariables(t *testing.T) {
 	s := newTestServer()
 	docURI := uri.File("/Config.cfc")
-	openDoc(t, s, docURI, "component {\n\tfunction configure() {\n\t\tcoldbox = {};\n\t}\n\tfunction other() {\n\t\tcoldbox = {};\n\t}\n}")
+	openDoc(t, s, docURI, "component {\n\tfunction configure() {\n\t\tcoldbox = {};\n\t}\n\tfunction other() {\n\t\tcoldbox = {};\n\t\treturn coldbox;\n\t}\n"+
+		"\tfunction beforeAll() {\n\t\tcoldbox = {};\n\t}\n\tfunction each( list ) {\n\t\tfor ( coldbox in list ) {}\n\t}\n}")
 
-	for line, want := range map[uint32]string{2: "variables.", 5: "var "} {
+	for line, want := range map[uint32]string{2: "variables.", 5: "var ", 9: "variables.", 12: "var "} {
 		d := protocol.Diagnostic{
 			Code: protocol.String("MISSING_VAR"), Message: protocol.String("Variable coldbox is not declared with a var statement."),
 			Range: protocol.Range{Start: protocol.Position{Line: line, Character: 2}, End: protocol.Position{Line: line, Character: 2}},

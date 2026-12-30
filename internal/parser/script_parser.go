@@ -648,9 +648,8 @@ func (p *scriptParser) attrValue() (Token, bool) {
 // Variable, so resolution looks for the method in `Foo` instead of among the
 // file's own functions.
 //
-// Only the statement form is recognised. A static call in an expression
-// (`x = Foo::bar()`) is left where it was, since the chain walks that would
-// have to learn about it each hold a receiver *name* and this has none.
+// What an assignment of one holds is read when the variable is asked about
+// (internal/resolve's staticQualifierOf).
 func (p *scriptParser) parseStaticCall(qualifier Token) {
 	p.recordStaticCall(qualifier.Value, qualifier)
 }
@@ -699,10 +698,22 @@ func (p *scriptParser) recordStaticCall(component string, startTok Token) {
 
 	p.addCall(&call)
 
-	if p.skipParens() {
-		// What a static method returns is not typed here either.
-		p.recordDynamicChain(qualifier, caller)
+	hop := callHopAt(p.sc, methTok.Value)
+
+	if !p.skipParens() {
+		return
 	}
+
+	// What is chained on a component's static method is called on what that
+	// method returns, as after `new Foo().bar()`. A Java class's, the
+	// parent's and this component's own are not typed here.
+	if call.Component == "" || strings.HasPrefix(component, "$") || identEq(component, "static") || p.afterJavaPrefix(startTok) {
+		p.recordDynamicChain(qualifier, caller)
+
+		return
+	}
+
+	p.recordChainContinuationFrom(qualifier, []string{hop}, methTok.Value, component, 0, false)
 }
 
 // staticQualifier is the component a static call's qualifier names, as `new`

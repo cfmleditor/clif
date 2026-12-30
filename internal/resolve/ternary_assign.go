@@ -105,8 +105,9 @@ func (r *Resolver) assignedTernary(variable string, branches []string, line uint
 	for _, branch := range branches {
 		// A null holds no component, and a branch naming the variable keeps
 		// what it already held (`x = isNull( x ) ? new X() : x`): neither
-		// says what the assignment sets it to.
-		if isNullCast(branch) || sameVariable(branch, variable) {
+		// says what the assignment sets it to. Neither does one that throws,
+		// after which there is no assignment.
+		if isNullCast(branch) || throwsInstead(branch) || sameVariable(branch, variable) {
 			continue
 		}
 
@@ -140,6 +141,14 @@ func (r *Resolver) assignedTernary(variable string, branches []string, line uint
 	tr.addf("resolved %q to %q: it is assigned a conditional, each of whose %d branches is typed", variable, answer, len(branches))
 
 	return answer
+}
+
+// throwsInstead reports whether branch is a call of throw(): `x = found ?:
+// throw( "none" )`.
+func throwsInstead(branch string) bool {
+	receiver, calls, ok := callChain(branch)
+
+	return ok && receiver == "" && len(calls) == 1 && strings.EqualFold(calls[0].name, "throw")
 }
 
 // ternaryBranch is what one branch of a conditional holds: a construction,

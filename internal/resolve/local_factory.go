@@ -7,10 +7,13 @@ import (
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
-// localFactory recognises a captured arrow function with a single direct
-// construction as its entire body. A later write, parameter shadow, or
-// assignment in a sibling closure leaves the result unknown.
-func (r *Resolver) localFactory(pr *parser.ParseResult, method string, line uint32) string {
+// localFactory is what calling method, a function the enclosing function or
+// closure holds in a variable of its own, returns: `var make = function(){
+// return new User(); }` and then `make()`. Every path of its body must return
+// a component known without the call's arguments. A second write to the
+// variable, or a closure's parameter of the same name, leaves the result
+// unknown.
+func (r *Resolver) localFactory(pr *parser.ParseResult, method string, line uint32, caller, baseDir string, depth int) string {
 	if pr == nil || method == "" {
 		return ""
 	}
@@ -26,7 +29,13 @@ func (r *Resolver) localFactory(pr *parser.ParseResult, method string, line uint
 	}
 
 	rhs := a.ValueText(pr.Content)
-	if !strings.Contains(rhs, "=>") {
+	if !strings.Contains(rhs, "=>") && !strings.Contains(strings.ToLower(rhs), "function") {
+		return ""
+	}
+
+	// The body reading its own function's result is read once more for each
+	// call it finds in itself: `var f = () => f();`.
+	if depth >= maxAssignedDepth {
 		return ""
 	}
 
@@ -44,39 +53,19 @@ func (r *Resolver) localFactory(pr *parser.ParseResult, method string, line uint
 		}
 	}
 
-	if owner == nil || int(line) >= owner.end {
+	if owner != nil && int(line) >= owner.end {
 		return ""
 	}
 
 	for _, write := range writesTo(pr.Assignments(), method, writeRule{compound: true, scopes: []string{"local"}}) {
-		if write.At > owner.from && write.At < owner.to && write.At != a.At {
+		if write.At == a.At {
+			continue
+		}
+
+		if owner != nil && write.At > owner.from && write.At < owner.to || owner == nil && write.Line >= scope.Start && write.Line <= scope.End {
 			return ""
 		}
 	}
 
-	tokens := allTokens(rhs)
-	if len(tokens) < 10 || tokens[0].Kind != parser.TokLParen {
-		return ""
-	}
-
-	end := producerGroupEnd(tokens, 0, parser.TokLParen, parser.TokRParen)
-	if end < 1 || end+5 >= len(tokens) || tokens[end+1].Kind != parser.TokEquals || tokens[end+2].Kind != parser.TokGT || tokens[end+3].Kind != parser.TokLBrace || !isWord(tokens[end+4], "return") || tokens[len(tokens)-1].Kind != parser.TokRBrace {
-		return ""
-	}
-
-	expr := strings.TrimSpace(rhs[tokens[end+5].Offset:tokens[len(tokens)-1].Offset])
-
-	expr = strings.TrimSpace(strings.TrimSuffix(expr, ";"))
-	if m := createdComponent(expr); m != nil && strings.TrimSpace(expr[len(m[0]):]) == ")" && isElementBase(m[1]) {
-		return m[1]
-	}
-
-	if m := newComponent(expr); m != nil && isElementBase(m[1]) {
-		args := allTokens(expr[len(m[0])-1:])
-		if len(args) > 0 && producerGroupEnd(args, 0, parser.TokLParen, parser.TokRParen) == len(args)-1 {
-			return m[1]
-		}
-	}
-
-	return ""
+	return r.callbackReturns(producerTokens(rhs), a.Line, caller, pr, baseDir, depth, nil)
 }

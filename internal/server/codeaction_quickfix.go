@@ -260,8 +260,11 @@ func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Di
 
 	// What a framework's configure() assigns, `coldbox = { … }`, is what the
 	// framework reads from the component's variables scope afterwards: made a
-	// local, the settings are gone without a word.
-	if pr := s.parseResultOf(docURI); pr != nil && strings.EqualFold(pr.FuncScopeAt(int(d.Range.Start.Line)).Name, "configure") {
+	// local, the settings are gone without a word. So is what beforeAll() sets
+	// for the specs, or a controller for its view: a variable the function
+	// itself never reads is there for something else to read.
+	if pr := s.parseResultOf(docURI); pr != nil && (strings.EqualFold(pr.FuncScopeAt(int(d.Range.Start.Line)).Name, "configure") ||
+		onlyWrittenInFunction(pr, int(d.Range.Start.Line), insertByte)) {
 		out = []protocol.CodeAction{out[2], out[0], out[1]}
 	}
 
@@ -269,6 +272,37 @@ func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Di
 	out[0].IsPreferred = &preferred
 
 	return out
+}
+
+// onlyWrittenInFunction reports whether the variable assigned at byte col of
+// line is never read in the function around it. A loop's variable is not such
+// a one, read or not.
+func onlyWrittenInFunction(pr *parser.ParseResult, line, col int) bool {
+	lines := pr.LineTable()
+
+	lineStart, ok := lines.Start(line)
+	if !ok {
+		return false
+	}
+
+	at := lineStart + col
+	spans := pr.FunctionSpans()
+
+	fn := enclosingFuncSpan(spans, at)
+	if fn == nil || at >= len(pr.Content) {
+		return false
+	}
+
+	end := at
+	for end < len(pr.Content) && isSemIdentByte(pr.Content[end]) {
+		end++
+	}
+
+	uses := parser.FindVariableOccurrences(pr.Content, pr.Content[at:end], parser.ScopeLocal, fn, spans, nil, true)
+
+	return len(uses) > 0 && !slices.ContainsFunc(uses, func(u parser.VarOccurrence) bool {
+		return !parser.AssignedAt(pr.Content, u.End)
+	})
 }
 
 // namesVariable reports whether text begins with the variable d is about, going

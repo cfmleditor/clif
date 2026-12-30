@@ -247,6 +247,12 @@ func (r *Resolver) assignedFromCall(variable string, line uint32, caller string,
 	}
 
 	recv, calls, isCall := collectionCallChain(rhs)
+	if static := staticQualifierOf(rhs); static != "" {
+		// It is called on a component, which nothing the variable held is.
+		recv = ""
+		_, calls, isCall = collectionCallChain(strings.TrimSpace(rhs)[len(static)+len("::"):])
+	}
+
 	if !isCall || recv == "" && isScopeWord(calls[0].name) {
 		return ""
 	}
@@ -358,8 +364,14 @@ func (r *Resolver) assignedShape(variable, rhs string, line, evalLine uint32, be
 // document.createParagraph()` on acmeweb's resolver-typed document, whose
 // createParagraph returns a string or one of three paragraph kinds.
 func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *parser.ParseResult, baseDir string, ctx lookupCtx, dynamic bool) string {
+	// `Foo::build( x )`: a static method, called on the component it names.
+	static := staticQualifierOf(rhs)
+	if static != "" {
+		rhs = strings.TrimSpace(rhs)[len(static)+len("::"):]
+	}
+
 	receiver, calls, ok := collectionCallChain(rhs)
-	if !ok {
+	if !ok || static != "" && receiver != "" {
 		return ""
 	}
 
@@ -371,8 +383,10 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 	var comp string
 
 	switch {
+	case static != "":
+		comp = r.staticPath(static)
 	case receiver == "":
-		comp = r.typeBareCallExpr(calls[0].name, calls[0].args, line, beforeByte, caller, pr, baseDir)
+		comp = r.typeBareCallExpr(calls[0].name, calls[0].args, line, beforeByte, caller, pr, baseDir, ctx.depth)
 		calls = calls[1:]
 	case strings.EqualFold(receiver, "super"):
 		comp = r.typeSuperCallExpr(calls[0], pr, baseDir, dynamic)
@@ -435,6 +449,18 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 	}
 
 	return comp
+}
+
+// staticQualifierOf is the component a right-hand side starting with a static
+// call names, `models.Foo` of `models.Foo::build()`, or "". `super::` and
+// `static::` name none.
+func staticQualifierOf(rhs string) string {
+	name, _, ok := strings.Cut(strings.TrimSpace(rhs), "::")
+	if !ok || !isIdent(name) && !isDottedName(name) || strings.EqualFold(name, "super") || strings.EqualFold(name, "static") {
+		return ""
+	}
+
+	return name
 }
 
 // typeSuperCallExpr is what `super.f()` returns: what the parent's f does, or
@@ -521,9 +547,9 @@ func hopReturns(lookup func(string, string) string, comp string, c chainCall, dy
 // `pluginObj = $pluginObj( config )`, whose wrapper hands config to Wheels'
 // $createObjectFromRoot. A struct literal held in an argument's local is
 // written into the call in its place (inlineStructArg).
-func (r *Resolver) typeBareCallExpr(method, args string, line uint32, beforeByte int, caller string, pr *parser.ParseResult, baseDir string) string {
+func (r *Resolver) typeBareCallExpr(method, args string, line uint32, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int) string {
 	if r.builtinCallShadowed(method, line, caller, pr) {
-		return r.localFactory(pr, method, line)
+		return r.localFactory(pr, method, line, caller, baseDir, depth+1)
 	}
 
 	def := r.bareFunc(method, pr, baseDir, caller)
