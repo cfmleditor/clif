@@ -10,6 +10,7 @@ import (
 	cfpath "github.com/cfmleditor/clif/internal/path"
 
 	"github.com/cfmleditor/clif/internal/daemon"
+	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/unresolved"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -152,7 +153,7 @@ func (e *explainEnv) explain(w io.Writer, file, content string, line int, filter
 	r := e.resolverFor(file)
 	pr := unresolved.Parse(r, file, content)
 
-	matches := resolve.CallsOnLine(pr, line-1, filter)
+	matches := resolve.CallsOnLine(pr, line-1, filter, refs.NamedCalls(file, pr)...)
 	if len(matches) == 0 {
 		return false
 	}

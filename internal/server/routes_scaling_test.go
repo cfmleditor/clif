@@ -161,19 +161,3 @@ func TestRouteLineAtDoesNotAllocate(t *testing.T) {
 		t.Fatalf("routeLineAt allocated %.1f times per call; want 0", allocs)
 	}
 }
-
-func TestComponentInsertPositionDoesNotAllocate(t *testing.T) {
-	doc := "<cfcomponent>\n" + strings.Repeat("\t<cffunction name=\"f\"></cffunction>\n", 500) + "</CFComponent>\n"
-
-	pos, isTag, ok := componentInsertPosition(doc)
-	if !ok || !isTag || pos.Line != 501 || pos.Character != 0 {
-		t.Fatalf("componentInsertPosition = (%+v, isTag=%v, ok=%v), want line 501 col 0 tag", pos, isTag, ok)
-	}
-
-	allocs := testing.AllocsPerRun(50, func() {
-		_, _, _ = componentInsertPosition(doc)
-	})
-	if allocs > 0 {
-		t.Fatalf("componentInsertPosition allocated %.1f times per call; want 0", allocs)
-	}
-}

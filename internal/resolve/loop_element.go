@@ -701,6 +701,10 @@ func (r *Resolver) localElementOf(name, self string, header, start, beforeByte i
 		use = lineSpan(pr.Content, header)
 	}
 
+	if comp := r.appendedElement(name, rhs, header, caller, pr, baseDir, depth); comp != "" {
+		return comp, true
+	}
+
 	if builtHere(rhs) && !r.heldUntil(pr, name, assignedAt, assignedEnd, use) {
 		return "", true
 	}

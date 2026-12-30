@@ -25,6 +25,7 @@ import (
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -563,6 +564,8 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 		out = append(out, entry)
 	}
 
+	out = append(out, missingNamedMethods(resolver, file, baseDir, pr, opt)...)
+
 	if len(bases.order) > 0 {
 		own := ""
 		if pr.Extends != "" {
@@ -585,6 +588,38 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 	}
 
 	return out, resolved, open
+}
+
+// missingNamedMethods is a finding for each method that is called by name,
+// <cfinvoke component="Svc" method="save"> or invoke( svc, "save" ), and that
+// the component does not have. One whose component is not known is left out:
+// the parse records no call for it, and its receiver is often computed.
+func missingNamedMethods(resolver *resolve.Resolver, file, baseDir string, pr *parser.ParseResult, opt *Options) []Call {
+	var out []Call
+
+	calls := refs.NamedCalls(file, pr)
+	for i := range calls {
+		call := &calls[i]
+
+		c := resolver.ClassifyCall(call, pr, baseDir, resolve.ClassifyOptions{GlobalDefs: opt.GlobalDefs})
+		missing := c.Reason == "no qualifier, not in file" || strings.HasPrefix(c.Reason, "method '") && strings.Contains(c.Reason, "' not found in ")
+
+		if c.Verdict != resolve.Unresolved || !missing {
+			continue
+		}
+
+		variable := call.Variable
+		if variable == "" {
+			variable = call.Component
+		}
+
+		out = append(out, Call{
+			File: file, Line: call.Line, Caller: call.Caller, Variable: variable, Function: call.FuncName, Reason: c.Reason,
+			Text: call.Text,
+		})
+	}
+
+	return out
 }
 
 // baseGroup is the calls in one file left unchecked by one missing base, and

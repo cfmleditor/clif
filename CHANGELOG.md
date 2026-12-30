@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **A missing method called by name is reported**: `<cfinvoke component="Svc" method="sav">`, `cfinvoke( … )`, `invoke( svc, "sav" )` and `svc[ "sav" ]()`, by `clif unresolved` and the lint rule `UNRESOLVED`, when the component is known. `clif explain` explains them too. A computed name (`"get" & key`) or a web service is left alone, and find references no longer takes `"get" & key` for a use of `get`.
+- **An array holds what its function appends to it.** After `rows.append( new User() )` or `arrayAppend( rows, … )`, `rows[ 1 ]` and `for ( var row in rows )` had no type in the function that filled it.
+- **Lint takes the words around `::` for a component, not variables.** `Svc::build();` and `java:Double::valueOf( 1 )` gave `IMPLICIT_SCOPE` and `VAR_INVALID_NAME`.
+- **Implementing an interface keeps its `remote` and `package` methods so.** The methods written were always public.
+- **"Add action" writes a handler's missing action in the right place**: a brace or `</cfcomponent>` in a comment after the component drew it there. It now takes the file's indentation and line endings, and a ColdBox handler's action takes `event, rc, prc`.
 - **What a static method returns is typed.** `var user = User::find( 1 );` left `user` unknown, and a call chained on it, `User::find( 1 ).sav()`, was accepted whatever its name.
 - **So is what a function held in a variable returns**: `var make = function(){ return new User(); }`, then `make()` or `make().save()`. Only an arrow function inside another closure was read.
 - **`found ?: throw( "none" )` holds what `found` does.** The `throw()` left it unknown.
