@@ -196,8 +196,11 @@ func componentAttr(content, attr string) string {
 		case identEq(t.Value, attr) && sc.PeekSkipComments().Kind == TokEquals:
 			sc.NextSkipComments()
 
-			if v := sc.NextSkipComments(); v.Kind == TokString && len(v.Value) >= 2 {
+			switch v := sc.NextSkipComments(); {
+			case v.Kind == TokString && len(v.Value) >= 2:
 				return v.Value[1 : len(v.Value)-1]
+			case v.Kind == TokIdent:
+				return v.Value // entityName=user
 			}
 
 			return ""

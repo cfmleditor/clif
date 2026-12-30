@@ -458,6 +458,7 @@ func evaluateEncoderForContext(fc *FileContext, offset int, expr string, ctx xss
 	}
 
 	lowerExpr := strings.ToLower(expr)
+	joined := parser.JoinCalls(lowerExpr)
 
 	switch ctx.kind {
 	case xssCtxScript:
@@ -475,14 +476,14 @@ func evaluateEncoderForContext(fc *FileContext, offset int, expr string, ctx xss
 		}
 
 	case xssCtxAttrEvent:
-		if isHTMLOrXMLEncoder(enc) && !strings.Contains(lowerExpr, "encodeforjavascript(") && !strings.Contains(lowerExpr, "jsstringformat(") {
+		if isHTMLOrXMLEncoder(enc) && !strings.Contains(joined, "encodeforjavascript(") && !strings.Contains(joined, "jsstringformat(") {
 			msg := fmt.Sprintf("Wrong XSS encoding context: %s() inside %s event handler does not escape JavaScript metacharacters. Use encodeForJavaScript() (or encodeForHTMLAttribute(encodeForJavaScript(...))).", enc, ctx.attrName)
 
 			return fc.IssueAt(offset, msg, enc), true
 		}
 
 	case xssCtxAttrURLQuery:
-		if isHTMLOrXMLEncoder(enc) && !strings.Contains(lowerExpr, "encodeforurl(") && !strings.Contains(lowerExpr, "urlencodedformat(") {
+		if isHTMLOrXMLEncoder(enc) && !strings.Contains(joined, "encodeforurl(") && !strings.Contains(joined, "urlencodedformat(") {
 			msg := fmt.Sprintf("Wrong XSS encoding context: %s() inside %s query parameter does not percent-encode URL delimiters. Use encodeForURL() instead.", enc, ctx.attrName)
 
 			return fc.IssueAt(offset, msg, enc), true

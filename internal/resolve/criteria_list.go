@@ -55,12 +55,16 @@ func (r *Resolver) returnsCriteriaList(fd *parser.FunctionDef) bool {
 	return found
 }
 
-// statementEnd is the index of the ; ending the statement starting at from, or
-// of the } closing its block.
+// statementEnd is the index of the ; ending the statement starting at from, of
+// the } closing its block, or of the next statement when a line break ends it.
 func statementEnd(tokens []parser.Token, from, end int) int {
 	depth := 0
 
 	for i := from; i < end; i++ {
+		if depth == 0 && i > from && startsStatement(tokens, i) {
+			return i
+		}
+
 		switch tokens[i].Kind {
 		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
 			depth++
@@ -110,7 +114,7 @@ func criteriaList(expr []parser.Token, as []parser.Assignment, content string, s
 
 	rhs, _, ok := lastAssignment(as, content, head.Value, start, line)
 
-	return ok && strings.HasPrefix(strings.ToLower(strings.TrimSpace(rhs)), "newcriteria(")
+	return ok && parser.HasPrefixFold(parser.JoinCalls(strings.TrimSpace(rhs)), "newcriteria(")
 }
 
 // lastCallOpen is the index of the ( opening the call whose ) ends expr.

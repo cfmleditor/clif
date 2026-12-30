@@ -60,7 +60,7 @@ func (r *Resolver) lazyGetterReturn(fd *parser.FunctionDef) string {
 
 	reentry := markHandlerReentry()
 	content := source.content
-	guarded = mentions(content, "isobject(")
+	guarded = mentions(content, "isobject")
 
 	if guarded {
 		if field := lazyField(functionBodyNamed(content, source.functionSpans(), fd.Name)); field != "" {
@@ -198,11 +198,15 @@ func lazyScriptShape(body string) (guarded, returned string, ok bool) {
 	}
 
 	rest := tokens[blockEnd+1:]
-	if blockEnd < 0 || len(rest) < 3 || !isWord(rest[0], "return") || rest[len(rest)-1].Kind != parser.TokSemicolon {
+	if blockEnd < 0 || len(rest) < 2 || !isWord(rest[0], "return") {
 		return "", "", false
 	}
 
-	returned, ok = soleName(rest[1 : len(rest)-1])
+	if rest[len(rest)-1].Kind == parser.TokSemicolon {
+		rest = rest[:len(rest)-1]
+	}
+
+	returned, ok = soleName(rest[1:])
 
 	return guarded, returned, ok
 }

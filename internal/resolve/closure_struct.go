@@ -330,6 +330,10 @@ func returnKind(tokens []parser.Token, from, end int, pr *parser.ParseResult) re
 	stop := from
 
 	for depth := 0; stop < end; stop++ {
+		if depth == 0 && stop > from && startsStatement(tokens, stop) {
+			break
+		}
+
 		switch tokens[stop].Kind {
 		case parser.TokLParen, parser.TokLBrace, parser.TokLBracket:
 			depth++

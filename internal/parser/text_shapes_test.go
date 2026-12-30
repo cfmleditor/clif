@@ -20,7 +20,7 @@ var (
 	oracleMarkup         = regexp.MustCompile(`(?i)</[a-z][a-z0-9-]*\s*>|<!doctype|<!--[^-]`)
 	oraclePlaceholder    = regexp.MustCompile(`\$(\d+)`)
 	oracleServiceLoop    = regexp.MustCompile(`(?is)^for\s*\(\s*((?:variables\.|local\.)?[\w$]+)\s+in\s+listToArray\s*\(\s*([^()]+)\s*\)\s*\)\s*\{`)
-	oracleServiceWrite   = regexp.MustCompile(`(?i)^(application|request|session|server)\s*\[\s*["']#\s*([\w.$]+)\s*#["']\s*\]\s*=\s*([\w.$]+)\.getBean\s*\(\s*["']#\s*([\w.$]+)\s*#["']\s*\)\s*;`)
+	oracleServiceWrite   = regexp.MustCompile(`(?i)^(application|request|session|server)\s*\[\s*["']#\s*([\w.$]+)\s*#["']\s*\]\s*=\s*([\w.$]+)\.getBean\s*\(\s*["']#\s*([\w.$]+)\s*#["']\s*\)(?:\s*(?:;|\}|$)|\s*\n\s*[\w$])`)
 	oracleServiceAppend  = regexp.MustCompile(`(?is)^listAppend\s*\(\s*((?:variables\.|local\.)?[\w$]+)\s*,\s*(["'][^"'#]*["'])\s*\)$`)
 	shapeOracleFragments = []string{
 		"this.beanPaths[", "THIS.BEANPATHS[", "expandPath(", "variables.", "local.", "framework.diLocations",

@@ -300,27 +300,31 @@ func findTagFuncScopesIdx(src string, baseLine int, idx LineTable, regions []Reg
 
 		startLine := baseLine + idx.LineOf(i)
 
-		end := min(i+200, len(src))
+		// The whole tag, however long its hint is; one with no end is read as
+		// far as a tag usually goes.
+		tagEnd := tagEndIndex(src[i:])
 
-		funcName := getAttr(src[i:end], "name")
-		funcAccess := getAttr(src[i:end], "access")
-		funcReturn := getAttr(src[i:end], "returntype")
+		tag := src[i:min(i+200, len(src))]
+		if tagEnd >= 0 {
+			tag = src[i : i+tagEnd+1]
+		}
 
-		// The span reads the whole tag, which ends at its own '>' rather than
-		// 200 bytes on, and its body starts past that.
+		funcName := getAttr(tag, "name")
+		funcAccess := getAttr(tag, "access")
+		funcReturn := getAttr(tag, "returntype")
+
+		// The span's body starts past the tag's own '>'.
 		if len(spanSlab) == 0 {
 			spanSlab = make([]FunctionSpan, 16)
 		}
 
 		span := &spanSlab[0]
 		spanSlab = spanSlab[1:]
-		*span = FunctionSpan{Kind: FunctionTag, Line: startLine, Start: i, Params: -1, ParamsEnd: -1, Body: -1, BodyEnd: -1}
+		*span = FunctionSpan{Kind: FunctionTag, Line: startLine, Start: i, Params: -1, ParamsEnd: -1, Body: -1, BodyEnd: -1, Name: funcName, Access: funcAccess}
 		bodyFrom := -1
 
-		if gt := tagEndIndex(src[i:]); gt >= 0 {
-			tag := src[i : i+gt+1]
-			span.Name, span.Access = getAttr(tag, "name"), getAttr(tag, "access")
-			bodyFrom = i + gt + 1
+		if tagEnd >= 0 {
+			bodyFrom = i + tagEnd + 1
 
 			// `<cffunction name="x" />`, an interface's, has no body: the
 			// next </cffunction> closes the function after it, which the
@@ -332,8 +336,6 @@ func findTagFuncScopesIdx(src string, baseLine int, idx LineTable, regions []Reg
 
 				continue
 			}
-		} else {
-			span.Name, span.Access = funcName, funcAccess
 		}
 
 		closeFrom := i + 11

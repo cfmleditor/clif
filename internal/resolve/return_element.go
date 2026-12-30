@@ -229,13 +229,13 @@ func scriptReturns(tokens []parser.Token) returnFacts {
 
 		facts.all++
 
-		if i+1 < len(tokens) && tokens[i+1].Kind == parser.TokSemicolon {
+		if statementEnds(tokens, i+1) {
 			facts.bare++
 
 			continue
 		}
 
-		if name, next, ok := elementReadAt(tokens, i+1); ok && next < len(tokens) && tokens[next].Kind == parser.TokSemicolon {
+		if name, next, ok := elementReadAt(tokens, i+1); ok && statementEnds(tokens, next) {
 			facts.reads = append(facts.reads, elementRead{at: t.Offset, name: name})
 		}
 	}

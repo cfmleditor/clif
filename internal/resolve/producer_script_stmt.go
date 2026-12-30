@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
@@ -30,6 +31,45 @@ func producerStatementBreak(prev, next parser.Token) bool {
 	default:
 		return false
 	}
+}
+
+// startsStatement reports whether a line break puts tokens[i] in a statement
+// after the one tokens[i-1] is in. The statement an unbraced `if ( x )` or loop
+// runs is part of it, on the next line or not.
+func startsStatement(tokens []parser.Token, i int) bool {
+	if i <= 0 || i >= len(tokens) || !producerStatementBreak(tokens[i-1], tokens[i]) {
+		return false
+	}
+
+	return tokens[i-1].Kind != parser.TokRParen || !closesHeader(tokens[:i])
+}
+
+// closesHeader reports whether the ) that ends tokens closes the header of an
+// if, a loop, a switch or a catch.
+func closesHeader(tokens []parser.Token) bool {
+	depth := 0
+
+	for i, t := range slices.Backward(tokens) {
+		switch t.Kind {
+		case parser.TokRParen:
+			depth++
+		case parser.TokLParen:
+			depth--
+			if depth == 0 {
+				return i > 0 && isAnyWord(tokens[i-1], "if", "for", "while", "switch", "catch") &&
+					(i < 2 || tokens[i-2].Kind != parser.TokDot)
+			}
+		default:
+		}
+	}
+
+	return false
+}
+
+// statementEnds reports whether the statement tokens[i-1] is in ends there: at
+// a semicolon, its block's brace, a line break that ends it, or the last token.
+func statementEnds(tokens []parser.Token, i int) bool {
+	return i >= len(tokens) || tokens[i].Kind == parser.TokSemicolon || tokens[i].Kind == parser.TokRBrace || startsStatement(tokens, i)
 }
 
 func producerOperatorWord(word string) bool {
@@ -185,7 +225,7 @@ func (p *producerScript) expressionStatement() producerNode {
 	}
 
 	if strings.EqualFold(tok.Value, "return") {
-		return producerNode{kind: "return", expression: producerText(expression[1:])}
+		return producerReturn(producerText(expression[1:]))
 	}
 
 	if strings.EqualFold(tok.Value, "throw") || strings.EqualFold(tok.Value, "abort") {

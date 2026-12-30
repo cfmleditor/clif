@@ -171,18 +171,22 @@ func (r *Resolver) streamContext(provider *parser.CallSite, component string, pr
 	// Ignore returns inside setup callbacks. Require one top-level return
 	// and an unchanged local holding the prepared RequestContext.
 	tokens := strings.Split(strings.TrimSuffix(body, "\t"), "\t")
-	if len(tokens) < 3 || tokens[len(tokens)-3] != "return" || tokens[len(tokens)-1] != ";" {
+	if tokens[len(tokens)-1] == ";" {
+		tokens = tokens[:len(tokens)-1]
+	}
+
+	if len(tokens) < 2 || tokens[len(tokens)-2] != "return" {
 		return false
 	}
 
-	name := tokens[len(tokens)-2]
+	name := tokens[len(tokens)-1]
 	if name == "" {
 		return false
 	}
 
 	depth := 0
 
-	for _, token := range tokens[:len(tokens)-3] {
+	for _, token := range tokens[:len(tokens)-2] {
 		switch token {
 		case "{":
 			depth++

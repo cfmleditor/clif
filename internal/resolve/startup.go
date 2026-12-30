@@ -527,13 +527,49 @@ func sharedAssignments(content, dir string) []startupAssign {
 
 		start := cursor.PeekSkipComments().Offset
 
-		end := assignEnd(content[start:], ';')
-		if end >= 0 {
-			out = append(out, startupAssign{key: strings.ToLower(keyBuf.String()), rhs: strings.TrimSpace(content[start : start+end]), dir: dir})
+		if end := scriptValueEnd(&cursor, start); end > start {
+			out = append(out, startupAssign{key: strings.ToLower(keyBuf.String()), rhs: strings.TrimSpace(content[start:end]), dir: dir})
 		}
 	}
 
 	return out
+}
+
+// scriptValueEnd is the offset at which the value sc is before, starting at
+// start, ends: its statement's semicolon, the line break that ends one without,
+// the brace or the tag that closes its block, or the text's end. -1 for one longer than
+// maxAssignLen.
+func scriptValueEnd(sc *parser.Scanner, start int) int {
+	depth, prev := 0, parser.Token{}
+	closes := func(t parser.Token) bool {
+		return t.Kind == parser.TokLT && sc.PeekSkipComments().Kind == parser.TokSlash // </cfscript>
+	}
+
+	for {
+		t := sc.NextSkipComments()
+
+		switch {
+		case t.Offset-start > maxAssignLen:
+			return -1
+		case t.Kind == parser.TokEOF,
+			depth == 0 && (t.Kind == parser.TokSemicolon || closes(t) || prev.Kind != parser.TokEOF && sc.LineEndsStatement(prev, t)):
+			return t.Offset
+		}
+
+		switch t.Kind {
+		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
+			depth++
+		case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
+			if depth == 0 {
+				return t.Offset
+			}
+
+			depth--
+		default:
+		}
+
+		prev = t
+	}
 }
 
 // appendAssign adds the assignment whose match is m, reading its right-hand

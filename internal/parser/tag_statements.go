@@ -378,6 +378,8 @@ func (p *tagParser) parseCFReturn(tag string, line, idx int) {
 		return
 	}
 
+	inner = JoinCalls(inner)
+
 	p.pendingCalls = append(p.pendingCalls, pendingCall{
 		varName: strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(inner), "/")),
 		funcKey: p.inFunc, returnExpr: true,
@@ -620,7 +622,7 @@ func leadLines(rest, rhs string) int {
 }
 
 func (p *tagParser) checkSetRHSStr(rhs, varName string, line int) {
-	rhs = strings.TrimSpace(rhs)
+	rhs = JoinCalls(strings.TrimSpace(rhs))
 
 	if p.chainDepth < maxChainedAssignments && chainedSetTarget(rhs) {
 		p.chainedSet(rhs, varName, line)

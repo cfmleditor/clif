@@ -395,34 +395,35 @@ func initStoredArg(pr *parser.ParseResult, name string) string {
 		return ""
 	}
 
-	// The lines that write it: `[variables.]name = …`, or a call to its
-	// setter.
-	var lines []int
+	param := ""
+
+	// store reads one write of value on line: false when it is not the
+	// argument the others store.
+	store := func(line int, value []parser.Token) bool {
+		if line < scope.Start || line > scope.End || len(value) != 3 || !isWord(value[0], "arguments") || value[1].Kind != parser.TokDot || value[2].Kind != parser.TokIdent {
+			return false
+		}
+
+		if param != "" && !strings.EqualFold(param, value[2].Value) {
+			return false
+		}
+
+		param = value[2].Value
+
+		return true
+	}
+
+	// It is written by `[variables.]name = …`, or by a call to its setter.
 	for _, w := range writesTo(pr.Assignments(), name, writeRule{scopes: []string{"variables"}}) {
-		lines = append(lines, w.Line)
+		if !store(w.Line, significantTokens(w.ValueText(pr.Content))) {
+			return ""
+		}
 	}
 
 	for _, c := range codeCalls(fileCode(pr), "set"+name) {
-		lines = append(lines, int(c.name().Line))
-	}
-
-	slices.Sort(lines)
-
-	param := ""
-
-	for _, i := range slices.Compact(lines) {
-		line := sourceText(pr.Content, i, i+1)
-
-		m := initArgAssign(line)
-		if m == nil {
-			m = initArgSet(line)
-		}
-
-		if m == nil || !strings.EqualFold(m[1], name) || i < scope.Start || i > scope.End || param != "" && !strings.EqualFold(param, m[2]) {
+		if !store(int(c.name().Line), c.args()) {
 			return ""
 		}
-
-		param = m[2]
 	}
 
 	return param

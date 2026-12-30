@@ -199,7 +199,7 @@ func returnedLocal(body []parser.Token) (string, bool) {
 			continue
 		}
 
-		if i+2 >= len(body) || body[i+1].Kind != parser.TokIdent || body[i+2].Kind != parser.TokSemicolon {
+		if i+1 >= len(body) || body[i+1].Kind != parser.TokIdent || !statementEnds(body, i+2) {
 			return "", false
 		}
 
@@ -214,7 +214,8 @@ func returnedLocal(body []parser.Token) (string, bool) {
 	return name, name != ""
 }
 
-// splitStatements cuts body into statements at its semicolons and braces. A
+// splitStatements cuts body into statements at its semicolons and braces, and
+// at the line breaks that end one. A
 // statement is a window onto body (capacity clipped), not a copy of its tokens.
 func splitStatements(body []parser.Token) [][]parser.Token {
 	var (
@@ -242,6 +243,12 @@ func splitStatements(body []parser.Token) [][]parser.Token {
 			}
 
 			continue
+		}
+
+		if i > start && startsStatement(body, i) {
+			end(i)
+
+			start = i
 		}
 
 		switch t.Kind {

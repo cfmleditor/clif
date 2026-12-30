@@ -535,7 +535,7 @@ func (p *tagParser) dispatchCFTag(ch byte, tag string, idx, tagEnd, line int) {
 			p.scanTagExpression(body, bodyLine(tag, body, line), idx+strings.Index(tag, body))
 		}
 	case 'r':
-		if hasCFTagPrefix(tag, "<cfreturn") {
+		if hasCFTagPrefix(tag, "<cfreturn") || strings.EqualFold(tag, "<cfreturn>") || strings.EqualFold(tag, "<cfreturn/>") {
 			p.parseCFReturn(tag, line, idx)
 		}
 	}

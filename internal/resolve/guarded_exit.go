@@ -294,10 +294,15 @@ func scriptExitGuard(before, after string) bool {
 func blockExits(sc *parser.Scanner) (int, bool) {
 	depth, starts := 1, true
 
-	var last parser.Token
+	var last, prev parser.Token
 
 	for {
 		tok := sc.NextSkipComments()
+		if depth == 1 && prev.Kind != parser.TokEOF && !isAnyWord(last, "if", "else", "for", "while", "switch", "catch", "try", "do") && sc.LineEndsStatement(prev, tok) {
+			starts = true
+		}
+
+		prev = tok
 
 		switch tok.Kind {
 		case parser.TokEOF:
@@ -325,10 +330,15 @@ func blockExits(sc *parser.Scanner) (int, bool) {
 // exitStatementEnd is where the statement the scanner is in ends, past its
 // semicolon, outside any brackets.
 func exitStatementEnd(sc *parser.Scanner) (int, bool) {
-	depth := 0
+	depth, prev := 0, parser.Token{}
 
 	for {
 		tok := sc.NextSkipComments()
+		if depth == 0 && prev.Kind != parser.TokEOF && sc.LineEndsStatement(prev, tok) {
+			return tok.Offset, true
+		}
+
+		prev = tok
 
 		switch tok.Kind {
 		case parser.TokEOF:

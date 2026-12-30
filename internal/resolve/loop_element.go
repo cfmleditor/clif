@@ -263,6 +263,10 @@ func loopBodyEnd(tokens []parser.Token, at int) int {
 	for i := at; i < len(tokens); i++ {
 		end := i
 
+		if i > at && startsStatement(tokens, i) {
+			return i - 1
+		}
+
 		switch tokens[i].Kind {
 		case parser.TokSemicolon:
 			return i

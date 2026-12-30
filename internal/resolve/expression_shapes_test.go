@@ -19,8 +19,6 @@ var (
 	oracleNullCast          = regexp.MustCompile(`(?i)^(?:javacast\s*\(\s*["']null["']|nullvalue\s*\(\s*\)$|null$)`)
 	oracleConcatPickup      = regexp.MustCompile(`(?i)^variables\.?\[\s*([A-Za-z_]\w*)\s*&\s*["']([^"']*)["']\s*\]$`)
 	oracleNullFallback      = regexp.MustCompile(`(?is)^(.+?)\s*\?:\s*(?:nullValue\s*\(\s*\)|javaCast\s*\(\s*["']null["']\s*,\s*["']{2}\s*\))$`)
-	oracleInitArgAssign     = regexp.MustCompile(`(?i)^\s*(?:variables\.)?(\w+)\s*=\s*arguments\.(\w+)\s*;?\s*$`)
-	oracleInitArgSet        = regexp.MustCompile(`(?i)^\s*(?:this\.|variables\.)?set(\w+)\(\s*arguments\.(\w+)\s*\)\s*;?\s*$`)
 	oracleJavaObject        = regexp.MustCompile(`(?is)^(?:createObject\s*\(\s*["']java["']|new\s+java:)`)
 	oracleComputedComponent = regexp.MustCompile(`(?is)^createObject\s*\(\s*["']component["']\s*,\s*["'][^"']*#[^"']*\.(\w+)["']\s*\)$`)
 	oracleMuraEventSource   = regexp.MustCompile(`(?i)(?:^|\.)(?:getEvent|event)\(\s*\)$|mura\.(?:servlet)?event["']`)
@@ -150,16 +148,6 @@ var expressionShapes = map[string]expressionShape{
 			`"`, `'`, `""`, "null", ",", "\n", "é", "\xe2",
 		},
 		submatches(oracleNullFallback, nullFallback),
-	},
-	"initArgAssign": {
-		[]string{"variables.dao = arguments.dao;", " x=arguments.y "},
-		[]string{" ", "\t", "variables.", "VARIABLES.", "variables", "x", "dao", "=", "arguments.", "ARGUMENTS.", ";", "."},
-		submatches(oracleInitArgAssign, initArgAssign),
-	},
-	"initArgSet": {
-		[]string{"  setDao( arguments.dao ) ;  ", "this.setX(arguments.y)", "variables.setA(arguments.b);"},
-		[]string{" ", "\t", "this.", "variables.", "set", "Set", "x", "Dao", "(", ")", "arguments.", "Arguments.", ";", "."},
-		submatches(oracleInitArgSet, initArgSet),
 	},
 	"javaObject":        {createSeeds, createFragments, matches(oracleJavaObject, isJavaObject)},
 	"computedComponent": {createSeeds, createFragments, submatches(oracleComputedComponent, computedComponent)},

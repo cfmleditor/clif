@@ -3,6 +3,8 @@ package resolve
 import (
 	"strings"
 	"testing"
+
+	"github.com/cfmleditor/clif/internal/parser"
 )
 
 // What a loop's variable holds does not depend on whether the loop is written
@@ -163,5 +165,188 @@ func TestAListKeptInAFieldIsTheListWithATagsClosingSlash(t *testing.T) {
 			"x.go":   "",
 			"x.nope": "method 'nope' not found in Item",
 		})
+	}
+}
+
+// CFML allows a space between a function's name and its parenthesis, and CFScript
+// a statement with no semicolon. Neither changes what a value holds.
+func TestAValueIsTheSameHoweverItIsWritten(t *testing.T) {
+	bodies := map[string]string{
+		"tag": `<cfcomponent>
+<cffunction name="made"><cfset var b = createObject( "component", "Bean" )><cfreturn b></cffunction>
+<cffunction name="straight"><cfreturn createObject( "component", "Bean" )></cffunction>
+</cfcomponent>`,
+		"tag, spaced": `<cfcomponent>
+<cffunction name="made"><cfset var b = createObject ( "component", "Bean" )><cfreturn b></cffunction>
+<cffunction name="straight"><cfreturn createObject ( "component", "Bean" )></cffunction>
+</cfcomponent>`,
+		"script": `component {
+function made(){ var b = createObject( "component", "Bean" ); return b; }
+function straight(){ return createObject( "component", "Bean" ); }
+}`,
+		"script, spaced": `component {
+function made (){ var b = createObject ( "component", "Bean" ); return b; }
+function straight (){ return createObject ( "component", "Bean" ); }
+}`,
+		"no semicolons": `component {
+function made(){
+	var b = createObject( "component", "Bean" )
+	return b
+}
+function straight(){
+	return createObject( "component", "Bean" )
+}
+}`,
+		"an empty return": `<cfcomponent>
+<cffunction name="made"><cfset var b = createObject( "component", "Bean" )><cfif x><cfreturn></cfif><cfreturn b></cffunction>
+<cffunction name="straight"><cfif x><cfreturn /></cfif><cfif y><cfreturn/></cfif><cfreturn createObject( "component", "Bean" )></cffunction>
+</cfcomponent>`,
+		"an empty script return": `component {
+function made(){ var b = createObject( "component", "Bean" ); if ( x ) { return; } return b; }
+function straight(){ if ( x ) return; return createObject( "component", "Bean" ); }
+}`,
+	}
+
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{
+				"Bean.cfc": `component { function go(){} }`,
+				"Svc.cfc":  body,
+				"page.cfm": `<cfset svc = new Svc()><cfset a = svc.made()><cfset b = svc.straight()><cfset a.go()><cfset a.nopeA()><cfset b.nopeB()>`,
+			})
+
+			expectReasons(t, reasonsWith(t, &Resolver{}, dir, "page.cfm"), map[string]string{
+				"a.go":    "",
+				"a.nopeA": "method 'nopeA' not found in Bean",
+				"b.nopeB": "method 'nopeB' not found in Bean",
+			})
+		})
+	}
+}
+
+// What init() stores is the argument its callers pass, with a comment after
+// the statement, without a semicolon, and over two lines.
+func TestAConstructorArgumentIsStoredHoweverItIsWritten(t *testing.T) {
+	for _, stored := range []string{
+		"variables.helpers = arguments.helpers;",
+		"variables.helpers = arguments.helpers; // kept",
+		"/* kept */ variables.helpers = arguments.helpers;",
+		"variables.helpers = arguments.helpers",
+		"variables.helpers =\n\t\targuments.helpers;",
+		"variables.helpers = /* the */ arguments.helpers;",
+		"setHelpers( arguments.helpers ); // kept",
+		"this.setHelpers(\n\t\targuments.helpers\n\t)",
+	} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"Helpers.cfc": `component { function go(){} }`,
+			"Cli.cfc": "component accessors=true {\nproperty name=\"helpers\";\nfunction init( required helpers ){\n\t" + stored + "\n\treturn this;\n}\n" +
+				"function run(){ variables.helpers.go(); variables.helpers.nope(); }\n}",
+			"Use.cfc": `component { function f(){ return new Cli( new Helpers() ); } }`,
+		})
+
+		got := reasonsWith(t, &Resolver{InferArgsFiles: cfmlFilesIn(t, dir)}, dir, "Cli.cfc")
+		if got["variables.helpers.nope"] != "method 'nope' not found in Helpers" {
+			t.Errorf("%q: %q", stored, got["variables.helpers.nope"])
+		}
+	}
+}
+
+// A value of init()'s that is only made from the argument is not the argument.
+func TestAConstructorArgumentIsStoredWhole(t *testing.T) {
+	for _, stored := range []string{
+		"variables.helpers = arguments.helpers.inner;",
+		"variables.helpers = wrap( arguments.helpers );",
+		"variables.helpers = arguments.helpers ?: other;",
+		"setHelpers( arguments.helpers, 1 );",
+	} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"Helpers.cfc": `component { function go(){} }`,
+			"Cli.cfc": "component accessors=true {\nproperty name=\"helpers\";\nfunction init( required helpers ){\n\t" + stored + "\n\treturn this;\n}\n" +
+				"function run(){ variables.helpers.nope(); }\n}",
+			"Use.cfc": `component { function f(){ return new Cli( new Helpers() ); } }`,
+		})
+
+		if got := reasonsWith(t, &Resolver{InferArgsFiles: cfmlFilesIn(t, dir)}, dir, "Cli.cfc")["variables.helpers.nope"]; got == "method 'nope' not found in Helpers" {
+			t.Errorf("%q: typed as the argument", stored)
+		}
+	}
+}
+
+// An application variable's value ends where its statement does, with no
+// semicolon in the file or one only further on.
+func TestAStartupValueEndsWithItsLine(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Application.cfc": `component { function onApplicationStart(){ include "start.cfm"; } }`,
+		"start.cfm": "<cfscript>\napplication.config = new Config()\napplication.manager = application.config.getManager()\nlog( 1 )\n" +
+			"application.other = [ 1 ];\napplication.last = application.config.getManager()\n</cfscript>",
+		"Config.cfc":  `component { function getManager(){ return new Manager() } }`,
+		"Manager.cfc": `component { function go(){} }`,
+		"page.cfm":    `<cfset application.manager.nope()><cfset application.last.nope()>`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "page.cfm"), map[string]string{
+		"application.manager.nope": "method 'nope' not found in Manager",
+		"application.last.nope":    "method 'nope' not found in Manager",
+	})
+}
+
+// A page's own variable, and a mock, with a space before the parenthesis.
+func TestASpacedCallIsTheCall(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"Bean.cfc": `component { function go(){} function init(){ return this; } }`,
+		"Svc.cfc":  `component { function made(){ return getMockBox ().createMock ( "Bean" ); } }`,
+		"page.cfm": `<cfset request.e = createObject ( "component", "Bean" )><cfset request.e.nope()>
+<cfset variables.svc = new Svc()><cfset variables.m = variables.svc.made()><cfset variables.m.anything()>`,
+	})
+
+	expectReasons(t, reasonsWith(t, &Resolver{}, dir, "page.cfm"), map[string]string{
+		"request.e.nope":       "method 'nope' not found in Bean",
+		"variables.m.anything": "method 'anything' not found in Bean",
+	})
+}
+
+func TestStatementEnds(t *testing.T) {
+	for in, want := range map[string]int{
+		"a = 1; b = 2":              3,
+		"a = 1\nb = 2":              3,
+		"a = f( 1 )\nb = 2":         6,
+		"a = f( 1 )\n.g()\nb":       10,
+		"a = b\nand c\nd":           5,
+		"a = b +\nc\nd":             5,
+		"if ( x )\ny = 1\nz":        7,
+		"for ( x in y )\nz = 1 }":   9,
+		"s.if( x )\ny = 1":          6,
+		"return\nx\ny":              2,
+		"catch ( any e )\nlog( 1 )": 9,
+	} {
+		tokens := significantTokens(in)
+
+		got := 1
+		for !statementEnds(tokens, got) {
+			got++
+		}
+
+		if got != want {
+			t.Errorf("%q: ends at token %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestABlockThatExitsNeedsNoSemicolons(t *testing.T) {
+	for in, want := range map[string]bool{
+		"log( 1 )\nreturn\n}":     true,
+		"log( 1 ); return; }":     true,
+		"x = 1\nthrow( 'no' )\n}": true,
+		"if ( x )\nreturn\n}":     false,
+		"if ( x )\nreturn; }":     false,
+	} {
+		if _, got := blockExits(parser.NewScriptScanner(in)); got != want {
+			t.Errorf("%q: %v, want %v", in, got, want)
+		}
 	}
 }
