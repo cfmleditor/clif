@@ -308,6 +308,8 @@ func (p *producerScript) loopBody() producerNode {
 
 	tail := probe.tokens[probe.position:]
 	switch {
+	case len(tail) >= 3 && tail[0].Kind == parser.TokLBrace && strings.EqualFold(tail[1].Value, "continue") && tail[2].Kind == parser.TokRBrace:
+		probe.position += 3
 	case len(tail) >= 2 && strings.EqualFold(tail[0].Value, "continue") && tail[1].Kind == parser.TokSemicolon:
 		probe.position += 2
 	case len(tail) >= 4 && tail[0].Kind == parser.TokLBrace && strings.EqualFold(tail[1].Value, "continue") && tail[2].Kind == parser.TokSemicolon && tail[3].Kind == parser.TokRBrace:

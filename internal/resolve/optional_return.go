@@ -132,7 +132,7 @@ func optionalParameterNames(params [][]parser.Token) map[string]bool {
 }
 
 func skipLiteralLocals(body []parser.Token) []parser.Token {
-	for len(body) >= 5 && strings.EqualFold(body[0].Value, "var") && body[1].Kind == parser.TokIdent && body[2].Kind == parser.TokEquals && body[4].Kind == parser.TokSemicolon {
+	for len(body) >= 5 && strings.EqualFold(body[0].Value, "var") && body[1].Kind == parser.TokIdent && body[2].Kind == parser.TokEquals && (body[4].Kind == parser.TokSemicolon || startsStatement(body, 4)) {
 		literal := body[3]
 
 		name := strings.ToLower(body[1].Value)
@@ -144,7 +144,11 @@ func skipLiteralLocals(body []parser.Token) []parser.Token {
 			break
 		}
 
-		body = body[5:]
+		if body[4].Kind == parser.TokSemicolon {
+			body = body[5:]
+		} else {
+			body = body[4:]
+		}
 	}
 
 	return body

@@ -358,7 +358,7 @@ func ComponentPathAtCursor(content string, line, char int) string {
 	}
 
 	if start > 0 && (lineText[start-1] == '"' || lineText[start-1] == '\'') {
-		if strings.Contains(lowerBefore, "createobject(") {
+		if lowerBefore = JoinCalls(lowerBefore); strings.Contains(lowerBefore, "createobject(") {
 			return dotPath
 		}
 

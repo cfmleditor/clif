@@ -289,7 +289,7 @@ func unsanitised(rhs string) string {
 // maskTypedJavaCast blanks `javaCast("int", x)` and the other casts whose
 // result is a number or a boolean.
 func maskTypedJavaCast(expr string) string {
-	trimmed := strings.TrimSpace(expr)
+	trimmed := parser.JoinCalls(strings.TrimSpace(expr))
 	if !lex.HasPrefixFold(trimmed, "javacast(") || parser.ClosingParen(trimmed, len("javacast")) != len(trimmed)-1 {
 		return expr
 	}
@@ -365,7 +365,7 @@ func isLiteralWord(word string) bool {
 // `iif(isNumeric(x), x, y)` to `y`: the first branch is x only when x passed
 // the check. The branch must be the very reference that was checked.
 func dropValidatedBranch(rhs string) string {
-	s := strings.TrimSpace(rhs)
+	s := parser.JoinCalls(strings.TrimSpace(rhs))
 
 	if lex.HasPrefixFold(s, "iif(") && parser.ClosingParen(s, len("iif")) == len(s)-1 {
 		args := splitArgs(s[len("iif(") : len(s)-1])

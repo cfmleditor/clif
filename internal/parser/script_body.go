@@ -452,7 +452,7 @@ func (p *scriptParser) handleBodyToken(tok Token, depth int, afterLT bool) {
 
 // checkReturnComponent checks if a return statement returns a component expression or variable.
 func (p *scriptParser) checkReturnComponent() {
-	expr := scriptReturnExpression(p.sc)
+	expr := JoinCalls(scriptReturnExpression(p.sc))
 	if p.inFunc.in {
 		p.pendingCalls = append(p.pendingCalls, pendingCall{
 			varName: expr, funcKey: p.inFunc, returnExpr: true,
@@ -585,9 +585,22 @@ func (p *scriptParser) currentFunc() *FunctionDef {
 
 // atStatementEnd reports whether the next token ends a statement.
 func (p *scriptParser) atStatementEnd() bool {
-	switch p.sc.PeekSkipComments().Kind {
+	from := p.sc.Pos()
+
+	switch t := p.sc.PeekSkipComments(); t.Kind {
 	case TokSemicolon, TokRBrace, TokEOF:
 		return true
+	case TokIdent:
+		// CFScript needs no semicolon: a word on a new line starts the next
+		// statement, unless it is an operator carrying this one on.
+		if classify(t.Value)&wordOperator != 0 || from > t.Offset {
+			return false
+		}
+
+		between := p.sc.src[from:t.Offset]
+		nl := strings.LastIndexByte(between, '\n')
+
+		return nl >= 0 && strings.TrimSpace(between[nl+1:]) == ""
 	default:
 		return false
 	}

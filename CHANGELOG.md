@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **CFScript with no semicolons is followed as well as with them.** Types were lost where only a `;` was taken for the end of a statement: what an `Application.cfc` stores (`application.manager = new Manager()`), what `init()` or a setter keeps (`variables.dao = arguments.dao`), and what a function gives back (`return results`). Masa's code map lost 248 links without its optional semicolons, and ContentBox's 94; now neither loses any.
+- **A space before a call's parenthesis changes nothing.** `createObject ( "component", "User" )`, `createMock ( "User" )` and a resolver's `getBean ( "user" )` had no type when assigned or returned. The XSS and SQL injection rules read such calls too.
+- **An early `<cfreturn>` or `return;` no longer hides what a function returns.** Every call on the result was accepted, a misspelt method among them.
+- **What a constructor stores is found with a comment on the line, or with the value on the next one**: `variables.dao = arguments.dao; // kept`.
+- **`access` and `returntype` are read however long the `<cffunction>` is.** After a `hint` of about 150 characters they were missed, so a private function was listed without its access in the code map.
+- **An ORM or Masa entity is found by an unquoted `entityName=user`.**
 - **The formatter no longer breaks code on long lines or with a small `lineWidth`.** It could split a chain before a number, `args.1` becoming `args` and `.1` on two lines, and put a parameter list that lacks a comma on one line, which no longer parses.
 - **`scopeCase` changes scopes only.** It also changed a function, an argument or a component's folder that is named as a scope is: `url()`, `save( session = 1 )`, `new session.Cart()`, which a case-sensitive disk then does not find.
 - **The formatter's line breaks read better.** A component's path in `new` stays whole, a chain folded back in a condition has no space before its dot (`user .isNew()`), and attributes on their own lines no longer end with a space. Files formatted before can change once.

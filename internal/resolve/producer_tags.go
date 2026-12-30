@@ -68,6 +68,11 @@ func producerTags(source string) []producerTag {
 			end++
 		}
 
+		// The slash that closes a tag is no part of its name: <cfreturn/>.
+		if end > 1 && end == len(text) {
+			end = len(strings.TrimSuffix(text, "/"))
+		}
+
 		name := strings.ToLower(text[:end])
 		if !strings.HasPrefix(strings.TrimPrefix(name, "/"), "cf") {
 			continue
@@ -238,7 +243,7 @@ func (p *producerTagParser) block() []producerNode {
 		case "cfset":
 			nodes = append(nodes, producerAssignment(producerTokens(tag.body)))
 		case "cfreturn":
-			nodes = append(nodes, producerNode{kind: "return", expression: tag.body})
+			nodes = append(nodes, producerReturn(tag.body))
 		case "cfif":
 			nodes = append(nodes, p.branch(tag.body))
 		case "cfloop":
@@ -301,6 +306,16 @@ func (p *producerTagParser) block() []producerNode {
 	}
 
 	return nodes
+}
+
+// producerReturn is a return of expression. One of nothing ends the function
+// with no value, so it says nothing about what the others return.
+func producerReturn(expression string) producerNode {
+	if expression == "" {
+		return producerNode{kind: "stop"}
+	}
+
+	return producerNode{kind: "return", expression: expression}
 }
 
 func (p *producerTagParser) close(name string) {

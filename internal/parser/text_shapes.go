@@ -579,9 +579,12 @@ func serviceMemberWriteAt(s string) (serviceWrite, bool) {
 		return w, false
 	}
 
+	// Its semicolon, or the line break that ends the statement without one.
+	from := c.i
 	c.spaces()
 
-	return w, c.byte(';')
+	return w, c.i >= len(c.s) || c.byte(';') || c.s[c.i] == '}' ||
+		strings.ContainsRune(c.s[from:c.i], '\n') && lex.IsIdent(c.s[c.i])
 }
 
 // hashName steps over ["']#\s*(name)\s*#["'] and is the name.

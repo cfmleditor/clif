@@ -320,14 +320,26 @@ func (r *Resolver) returnsLocalOf(fd *parser.FunctionDef) string {
 }
 
 // returnExpr is the tokens a return at from names: script `return` runs to
-// its `;`, a tag `cfreturn` runs to the tag that follows it; either ends at
+// its `;` or the line break that ends it, a tag `cfreturn` runs to the tag that follows it; either ends at
 // the body's end. The slash that closes a tag, `<cfreturn x />`, is the tag's.
 // A value set by a statement or a <cfset> ends the same way.
 func returnExpr(tokens []parser.Token, from, end int) []parser.Token {
+	depth := 0
+
 	for at := from; at < end; at++ {
+		if depth == 0 && at > from && startsStatement(tokens, at) {
+			end = at
+
+			break
+		}
+
 		switch tokens[at].Kind {
 		case parser.TokLT, parser.TokGT, parser.TokSemicolon:
 			end = at
+		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
+			depth++
+		case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
+			depth--
 		default:
 		}
 	}
@@ -563,7 +575,7 @@ func literalItems(rhs []parser.Token) ([][]parser.Token, bool) {
 			// The literal is the whole value: [ a, b ].map(f) is what map
 			// returns. A statement's own ; may follow it.
 			if depth == 0 {
-				if i+1 < len(rhs) && (i+2 < len(rhs) || rhs[i+1].Kind != parser.TokSemicolon) {
+				if !statementEnds(rhs, i+1) {
 					return nil, false
 				}
 

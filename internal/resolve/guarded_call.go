@@ -615,7 +615,7 @@ func (r *Resolver) guardedInstanceOf(pr *parser.ParseResult, variable, funcName 
 		return nil
 	}
 
-	if !mentions(text, "InstanceOf(") {
+	if !mentions(text, "InstanceOf") {
 		return nil
 	}
 

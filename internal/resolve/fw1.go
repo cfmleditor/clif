@@ -243,8 +243,16 @@ func fw1SettingName(tokens []parser.Token) string {
 func fw1SettingValue(scanner *parser.Scanner) string {
 	value := scanner.NextSkipComments()
 
-	end := scanner.PeekSkipComments().Kind
-	if (value.Kind != parser.TokString && value.Kind != parser.TokIdent) || (end != parser.TokSemicolon && end != parser.TokGT && end != parser.TokRBrace && end != parser.TokEOF) {
+	next := scanner.PeekSkipComments()
+	ends := scanner.LineEndsStatement(value, next)
+
+	switch next.Kind {
+	case parser.TokSemicolon, parser.TokGT, parser.TokRBrace, parser.TokEOF:
+		ends = true
+	default:
+	}
+
+	if value.Kind != parser.TokString && value.Kind != parser.TokIdent || !ends {
 		return "#unknown#"
 	}
 

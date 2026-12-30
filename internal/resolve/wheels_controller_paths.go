@@ -253,6 +253,10 @@ func objectPathWrite(tokens []parser.Token, i int, property string) ([]parser.To
 
 	end := i + 2
 	for depth := 0; end < len(tokens); end++ {
+		if depth == 0 && end > i+2 && startsStatement(tokens, end) {
+			return tokens[i+2 : end], true
+		}
+
 		switch tokens[end].Kind {
 		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
 			depth++

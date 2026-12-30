@@ -108,7 +108,7 @@ func builtArrayLocal(tokens []parser.Token) (string, bool) {
 		rhs := tokens[i+1:]
 		if rhs[0].Kind == parser.TokLBracket && rhs[1].Kind == parser.TokRBracket {
 			// A chained literal can return something other than an array.
-			if len(rhs) > 2 && rhs[2].Kind != parser.TokSemicolon {
+			if !statementEnds(rhs, 2) {
 				continue
 			}
 		} else if rhs[0].Kind != parser.TokIdent || !strings.EqualFold(rhs[0].Value, "arrayNew") {
@@ -623,7 +623,7 @@ func emptyOrReset(rhs []parser.Token) bool {
 	}
 
 	return len(rhs) >= 1 && rhs[0].Kind == parser.TokString &&
-		(len(rhs) == 1 || rhs[1].Kind == parser.TokSemicolon || rhs[1].Kind == parser.TokSlash || rhs[1].Kind == parser.TokGT)
+		(statementEnds(rhs, 1) || rhs[1].Kind == parser.TokSlash || rhs[1].Kind == parser.TokGT)
 }
 
 // enclosingCall is the name of the call whose argument list holds the token

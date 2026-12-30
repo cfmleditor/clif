@@ -46,6 +46,8 @@ func (p *scriptParser) resolveValue(expr string) string {
 // configured resolvers name, else whatever dynamicCall makes of it. Both parsers
 // ask it.
 func resolveCallExpr(set *ResolverSet, resolvers []Resolver, expr string) string {
+	expr = JoinCalls(expr)
+
 	if set != nil {
 		if comp := set.Resolve(expr); comp != "" {
 			return comp
