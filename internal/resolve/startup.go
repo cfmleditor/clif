@@ -134,6 +134,16 @@ func (r *Resolver) componentFromConstruction(name, baseDir string) string {
 // reason otherwise.
 func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) (string, bool) {
 	if r.builtinCallShadowed(first, call.Line, call.Caller, pr) {
+		if made := r.localFactory(pr, first, call.Line, call.Caller, baseDir, 0); made != "" {
+			tr.addf("%q is a function this one holds in a variable, which returns %q", first, made)
+
+			rest := *call
+			rest.Chain = call.Chain[1:]
+			rest.Component = made
+
+			return r.canResolveCall(&rest, pr, baseDir, tr), true
+		}
+
 		return "variable '" + first + "' has no component ref", true
 	}
 

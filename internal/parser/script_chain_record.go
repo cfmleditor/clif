@@ -456,13 +456,13 @@ func (p *scriptParser) recordChainContinuation(baseVar, funcName, baseComp strin
 		}
 	}
 
-	return p.recordChainContinuationFrom(baseVar, nil, funcName, baseComp, line, viaThis)
+	return p.recordChainContinuationFrom(baseVar, nil, funcName, baseComp, line, viaThis, false)
 }
 
 // recordChainContinuationFrom is recordChainContinuation for a chain that
 // already has hops before funcName: prior is carried at the front of every
 // hop's Chain.
-func (p *scriptParser) recordChainContinuationFrom(baseVar string, prior []string, funcName, baseComp string, _ int, viaThis bool) (consumed []string) {
+func (p *scriptParser) recordChainContinuationFrom(baseVar string, prior []string, funcName, baseComp string, _ int, viaThis, static bool) (consumed []string) {
 	caller := ""
 	if p.inFunc.in && len(p.funcs) > 0 {
 		caller = p.currentFunc().Name
@@ -515,7 +515,7 @@ func (p *scriptParser) recordChainContinuationFrom(baseVar string, prior []strin
 			call = CallSite{
 				FuncName: funcName, Variable: baseVar, Component: baseComp,
 				Chain: chainSoFar(chainHops), Line: conv.Uint32(p.baseLine + int(methTok.Line)),
-				Caller: caller, Resolved: baseComp != "", This: viaThis,
+				Caller: caller, Resolved: baseComp != "", This: viaThis, Static: static,
 			}
 			// Each hop has its own lexical origin. Capture it while the
 			// scanner still points at this hop's argument list, then retain

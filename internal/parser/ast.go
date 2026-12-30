@@ -431,6 +431,7 @@ type CallSite struct {
 	Resolved  bool // true if qualified (obj.func), false if bare call
 	HasSpan   bool
 	This      bool   // written `this.f()`, which is recorded as the bare f(), or a hop chained on one; see onScope
+	Static    bool   // a hop chained on a static call, `Foo::bar().f()`
 	Caller    string // enclosing function name (empty if global)
 	Text      string // the trimmed line text
 	// StartByte identifies the called method token, EndByte the byte after

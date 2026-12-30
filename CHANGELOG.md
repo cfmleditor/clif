@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **What a static method returns is typed.** `var user = User::find( 1 );` left `user` unknown, and a call chained on it, `User::find( 1 ).sav()`, was accepted whatever its name.
+- **So is what a function held in a variable returns**: `var make = function(){ return new User(); }`, then `make()` or `make().save()`. Only an arrow function inside another closure was read.
+- **`found ?: throw( "none" )` holds what `found` does.** The `throw()` left it unknown.
+- **The preferred fix for `MISSING_VAR` no longer takes a variable from the code that reads it.** Where the function itself never reads what it sets, as `beforeAll()` for the specs or a controller for its view, it is now `variables.` rather than `var`.
 - **CFScript with no semicolons is followed as well as with them.** Types were lost where only a `;` was taken for the end of a statement: what an `Application.cfc` stores (`application.manager = new Manager()`), what `init()` or a setter keeps (`variables.dao = arguments.dao`), and what a function gives back (`return results`). Masa's code map lost 248 links without its optional semicolons, and ContentBox's 94; now neither loses any.
 - **The last `return x` of a function is read without its semicolon.** An array the function built lost what it holds, so `for ( var row in rows() )` left `row` untyped.
 - **A value ends where its statement does, not at the end of its line.** `return user` with `.getAccount()` on the next line was taken for the user, in some of the ways a type is found.

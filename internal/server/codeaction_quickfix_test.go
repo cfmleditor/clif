@@ -66,7 +66,7 @@ func TestCodeActionQuickFixDuplicateArgument(t *testing.T) {
 }
 
 func TestCodeActionQuickFixMissingVarScriptAndTag(t *testing.T) {
-	src := "component {\n\tfunction f() {\n\t\tcount = 1;\n\t}\n}\n"
+	src := "component {\n\tfunction f() {\n\t\tcount = 1;\n\t\treturn count;\n\t}\n}\n"
 	s := newTestServer()
 	docURI := uri.File("/workspace/mv.cfc")
 	openDoc(t, s, docURI, src)
