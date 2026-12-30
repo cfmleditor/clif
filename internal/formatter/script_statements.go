@@ -3,6 +3,7 @@
 package formatter
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 
@@ -176,43 +177,23 @@ func (f *Formatter) scriptSwitch(n *sitter.Node) {
 	}
 
 	if body != nil {
+		prev := uint(0) // where the clause before ends
+
 		for i := range body.NamedChildCount() {
 			clause := body.NamedChild(i)
+			f.keepBlankLine(prev, clause.StartByte())
+
 			switch clause.Kind() {
 			case "switch_case":
 				val2 := clause.ChildByFieldName("value")
-				f.level--
-				f.iLine(fmt.Sprintf("case %s:", f.expr(val2)))
-				f.scriptWrite("\n")
-
-				f.level++
-
-				done := uint(0) // see scriptStatement
-
-				for j := range clause.NamedChildCount() {
-					child := clause.NamedChild(j)
-					if val2 != nil && child.StartByte() == val2.StartByte() && child.EndByte() == val2.EndByte() || child.StartByte() < done {
-						continue
-					}
-
-					done = f.scriptStatement(child).EndByte()
-				}
+				f.scriptClause(clause, val2, fmt.Sprintf("case %s:", f.expr(val2)))
 			case "switch_default":
-				f.level--
-				f.iLine("default:")
-				f.scriptWrite("\n")
-
-				f.level++
-				done := uint(0)
-
-				for j := range clause.NamedChildCount() {
-					if child := clause.NamedChild(j); child.StartByte() >= done {
-						done = f.scriptStatement(child).EndByte()
-					}
-				}
+				f.scriptClause(clause, nil, "default:")
 			default:
 				f.formatScriptNode(clause)
 			}
+
+			prev = clause.EndByte()
 		}
 	}
 
@@ -223,6 +204,40 @@ func (f *Formatter) scriptSwitch(n *sitter.Node) {
 	f.level--
 	f.writeIndent()
 	f.scriptWrite("}\n")
+}
+
+// scriptClause renders a clause of a switch: its label, one level back, and the
+// statements under it. value is what the label compares with, nil for a default.
+func (f *Formatter) scriptClause(clause, value *sitter.Node, label string) {
+	f.level--
+	f.iLine(label)
+	f.scriptWrite("\n")
+
+	f.level++
+
+	prev := uint(0) // where the statement before ends
+
+	for i := range clause.NamedChildCount() {
+		c := clause.NamedChild(i)
+		if value != nil && c.StartByte() == value.StartByte() && c.EndByte() == value.EndByte() || c.StartByte() < prev {
+			continue
+		}
+
+		if c.Kind() != "empty_statement" || !f.attachSemicolon() {
+			f.keepBlankLine(prev, c.StartByte())
+			prev = f.scriptStatement(c).EndByte()
+		} else {
+			prev = c.EndByte()
+		}
+	}
+}
+
+// keepBlankLine writes a blank line when the source has one between from, where
+// what was written ends, and to. from is 0 when nothing was.
+func (f *Formatter) keepBlankLine(from, to uint) {
+	if from > 0 && from < to && to <= uint(len(f.src)) && bytes.Count(f.src[from:to], []byte{'\n'}) > 1 {
+		f.scriptWrite("\n")
+	}
 }
 
 func (f *Formatter) scriptWhile(n *sitter.Node) {

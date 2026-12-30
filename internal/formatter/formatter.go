@@ -1585,6 +1585,12 @@ func (f *Formatter) formatScriptChildren(n *sitter.Node) {
 			continue
 		}
 
+		if c.Kind() == "empty_statement" && f.attachSemicolon() {
+			prevEndRow = int(c.EndPosition().Row)
+
+			continue
+		}
+
 		startRow := int(c.StartPosition().Row)
 		if startRow-prevEndRow > 1 {
 			f.write("\n")

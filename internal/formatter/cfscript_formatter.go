@@ -492,6 +492,12 @@ func (f *Formatter) scriptChildren(n *sitter.Node, leadEmitted bool) {
 			continue
 		}
 
+		if c.Kind() == "empty_statement" && f.attachSemicolon() {
+			prevEndRow = int(c.EndPosition().Row)
+
+			continue
+		}
+
 		// Insert blank line after a block/multi-line statement, before a block, or when the source had one.
 		startRow := int(c.StartPosition().Row)
 
@@ -522,6 +528,26 @@ func (f *Formatter) scriptChildren(n *sitter.Node, leadEmitted bool) {
 		prevWasNamed = true
 		prevEndRow = int(end.EndPosition().Row)
 	}
+}
+
+// attachSemicolon writes an empty statement's `;` after the `}` or `;` that ends
+// the line last written, as in `function f() { … };`, and reports whether one
+// does.
+func (f *Formatter) attachSemicolon() bool {
+	out := bytes.TrimRight(f.out.Bytes(), "\n")
+	if len(out) == 0 || out[len(out)-1] != '}' && out[len(out)-1] != ';' {
+		return false
+	}
+
+	line := trimSpaceBytes(out[bytes.LastIndexByte(out, '\n')+1:])
+	if bytes.Contains(line, []byte("//")) {
+		return false
+	}
+
+	f.out.Truncate(len(out))
+	f.scriptWrite(";\n")
+
+	return true
 }
 
 func isScriptBlockStmt(n *sitter.Node) bool {
