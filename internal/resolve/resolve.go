@@ -609,6 +609,15 @@ func (r *Resolver) canResolveCall(call *parser.CallSite, pr *parser.ParseResult,
 		}
 	}
 
+	// `Foo::bar().baz()` where no Foo is found: the call of bar() reports it,
+	// or an import says it is a Java class. What baz() is called on is unknown.
+	if call.Static && comp != "" && !strings.HasPrefix(comp, "$") && !r.componentExists(comp, baseDir) {
+		tr.addf("%q is not found, so what its static method returns is unknown — accepted as dynamic", comp)
+		tr.hit(TargetDynamic, "", nil)
+
+		return ""
+	}
+
 	if comp != "" && comp != "$any" {
 		var (
 			reason string

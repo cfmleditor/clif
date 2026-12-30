@@ -69,7 +69,8 @@ func TestAStaticMethodsResultIsTyped(t *testing.T) {
 		"User.cfc":       "component { function ok(){ return this; } }",
 		"models/Svc.cfc": "component { static function build(){ return new User(); } static function plain( x ){ return x; } }",
 		"Maker.cfc":      "component { static function build(){ return new User(); } }",
-		"Page.cfc": `component {
+		"Page.cfc": `import software.amazon.AwsCredentials;
+component {
 	function run(){
 		var a = Maker::build( 1 );
 		a.assigned();
@@ -79,15 +80,18 @@ func TestAStaticMethodsResultIsTyped(t *testing.T) {
 		Maker::build().ok().chainedTwice();
 		var c = models.Svc::plain( 1 );
 		c.anything();
+		AwsCredentials::create().getClass().getName();
 	}
 }`,
 	})
 
 	got := reasonsWith(t, &Resolver{}, dir, "Page.cfc")
 	expectReasons(t, got, map[string]string{
-		"a.assigned":                  "method 'assigned' not found in User",
-		"b.further":                   "method 'further' not found in User",
-		"Maker.build.chained":         "method 'chained' not found in User",
-		"Maker.build.ok.chainedTwice": "method 'chainedTwice' not found in User",
+		"a.assigned":                             "method 'assigned' not found in User",
+		"b.further":                              "method 'further' not found in User",
+		"AwsCredentials.create.getClass":         "",
+		"AwsCredentials.create.getClass.getName": "",
+		"Maker.build.chained":                    "method 'chained' not found in User",
+		"Maker.build.ok.chainedTwice":            "method 'chainedTwice' not found in User",
 	})
 }
