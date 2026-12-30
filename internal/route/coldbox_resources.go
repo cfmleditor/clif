@@ -87,7 +87,9 @@ func literalAssignments(content string) map[string]string {
 		if at := lex.SkipSpace(content, i); at < len(content) && (content[at] == '"' || content[at] == '\'') {
 			end := parser.SkipOpaque(content, at)
 			after := lex.SkipSpace(content, end)
-			value, literal = extractLeadingQuoted(content[at:end]), after < len(content) && content[after] == ';'
+			value = extractLeadingQuoted(content[at:end])
+			literal = after == len(content) || content[after] == ';' || content[after] == '}' ||
+				lex.IsIdent(content[after]) && strings.Contains(content[end:after], "\n")
 		}
 
 		if had, seen := out[name]; !literal || seen && had != value {
@@ -130,11 +132,17 @@ func assignedName(content string, eq int) string {
 		return name
 	}
 
+	newLine := false
+
 	for from > 0 && strings.IndexByte(" \t\r\n", content[from-1]) >= 0 {
 		from--
+		newLine = newLine || content[from] == '\n'
 	}
 
-	if from == 0 || strings.IndexByte(";{}", content[from-1]) >= 0 {
+	// A statement needs no semicolon: the line break ends the one before,
+	// unless it is left open.
+	if from == 0 || strings.IndexByte(";{}", content[from-1]) >= 0 ||
+		newLine && (lex.IsIdent(content[from-1]) || strings.IndexByte("\"')]", content[from-1]) >= 0) {
 		return name
 	}
 

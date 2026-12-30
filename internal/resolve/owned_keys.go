@@ -424,15 +424,15 @@ func isSelfMock(value []parser.Token, scope, key string) bool {
 }
 
 // ownedStatementEnd is where the statement starting at tokens[from] ends: a
-// semicolon or a tag's closing > outside brackets, or the next line once
-// every bracket is closed.
+// semicolon or a tag's closing > outside brackets, or the line break that
+// ends one without.
 func ownedStatementEnd(tokens []parser.Token, from int) int {
 	depth := 0
 
 	for i := from; i < len(tokens); i++ {
 		t := tokens[i]
 
-		if depth == 0 && i > from && t.Line > tokens[i-1].Line {
+		if depth == 0 && i > from && startsStatement(tokens, i) {
 			return i
 		}
 

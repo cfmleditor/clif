@@ -623,9 +623,16 @@ func scanStringForScope(text string, str parser.Token, baseOffset int, a *funcSc
 	})
 }
 
+// endsStatement reports whether next ends the statement whose last token is
+// cur: a semicolon, the block's brace, the text's end, or a new line's word.
+func endsStatement(cur, next parser.Token) bool {
+	return next.Kind == parser.TokSemicolon || next.Kind == parser.TokRBrace || next.Kind == parser.TokEOF ||
+		parser.LineEndsStatement(cur, next)
+}
+
 func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, prev, cur, next parser.Token, braceKinds []braceKind, parens []parenFrame, parenBase int, tagStmtName *string, inClosure bool, a *funcScopeAnalysis) bool {
 	// `param numeric total;`, which gives no default.
-	if next.Kind == parser.TokSemicolon && prev.Kind == parser.TokIdent && prev2.Kind == parser.TokIdent &&
+	if endsStatement(cur, next) && prev.Kind == parser.TokIdent && prev2.Kind == parser.TokIdent &&
 		strings.EqualFold(prev2.Value, "param") && tokAt(toks, idx-3).Kind != parser.TokDot {
 		recordParamName(cur.Value, baseOffset+cur.Offset, a)
 
@@ -668,13 +675,14 @@ func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, pre
 // isCaseLabelColon reports whether toks[colon] ends a `case x:` or
 // `default:` label, so a `{` after it opens a block, not a struct literal
 // (`case "1": { a = 2; break; }`): the statement it ends starts with case or
-// default, after a `;`, a `}` or a block's `{`. A struct key named case or
+// default, after a `;`, a line break that ends one, a `}` or a block's `{`. A struct key named case or
 // default (`{default: {}}`) follows a struct literal's `{` and is not one.
 func isCaseLabelColon(toks []parser.Token, colon int, braceKinds []braceKind) bool {
 	j := colon - 1
 	for j >= 0 {
 		k := toks[j].Kind
-		if k == parser.TokSemicolon || k == parser.TokRBrace || k == parser.TokLBrace || k == parser.TokColon {
+		if k == parser.TokSemicolon || k == parser.TokRBrace || k == parser.TokLBrace || k == parser.TokColon ||
+			parser.LineEndsStatement(toks[j], toks[j+1]) {
 			break
 		}
 
@@ -956,7 +964,7 @@ func recordScopedMemberIdent(toks []parser.Token, idx, baseOffset int, prev2, pr
 		inFor := next.Kind == parser.TokIdent && strings.EqualFold(next.Value, "in") && // for ( local.x in …
 			tokAt(toks, idx-3).Kind == parser.TokLParen && strings.EqualFold(tokAt(toks, idx-4).Value, "for")
 
-		inParam := next.Kind == parser.TokSemicolon && strings.EqualFold(tokAt(toks, idx-4).Value, "param") // param numeric local.x;
+		inParam := endsStatement(cur, next) && strings.EqualFold(tokAt(toks, idx-4).Value, "param") // param numeric local.x;
 
 		if inFor || inParam || isAssignLHS(toks, idx) {
 			a.localAssign[strings.ToLower(cur.Value)] = true

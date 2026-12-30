@@ -339,7 +339,7 @@ func getterReturnedCollection(pr *parser.ParseResult, fnName string) string {
 			continue
 		}
 
-		// Collect expression tokens until ';' or newline or '}'.
+		// Collect expression tokens to the statement's end.
 		j := i + 1
 		if j >= len(body) {
 			return ""
@@ -347,16 +347,11 @@ func getterReturnedCollection(pr *parser.ParseResult, fnName string) string {
 
 		start := body[j].Offset
 		end := start
-		retLine := body[i].Line
 		bDepth := 0
 
 		for j < len(body) {
 			tok := body[j]
-			if bDepth == 0 && (tok.Kind == parser.TokSemicolon || tok.Kind == parser.TokRBrace) {
-				break
-			}
-
-			if bDepth == 0 && tok.Line > retLine && j > i+1 {
+			if bDepth == 0 && (tok.Kind == parser.TokSemicolon || tok.Kind == parser.TokRBrace || j > i+1 && startsStatement(body, j)) {
 				break
 			}
 
@@ -582,7 +577,7 @@ func returnedVarType(pr *parser.ParseResult, caller, varName string) string {
 	for i := 0; i+1 < len(body); i++ {
 		if body[i].Kind == parser.TokIdent && strings.EqualFold(body[i].Value, "return") &&
 			body[i+1].Kind == parser.TokIdent && strings.EqualFold(body[i+1].Value, varName) {
-			if i+2 >= len(body) || body[i+2].Kind == parser.TokSemicolon || body[i+2].Kind == parser.TokRBrace || body[i+2].Line > body[i+1].Line {
+			if statementEnds(body, i+2) {
 				return ret
 			}
 		}

@@ -335,7 +335,7 @@ func scriptExitStmtEnd(tokens []parser.Token, start int) int {
 				return j
 			}
 
-			if j > start+1 && t.Line > tokens[j-1].Line && canEndScriptExpr(tokens[j-1].Kind) {
+			if j > start+1 && startsStatement(tokens, j) {
 				return j
 			}
 		}
@@ -355,15 +355,6 @@ func scriptExitStmtEnd(tokens []parser.Token, start int) int {
 	}
 
 	return j
-}
-
-func canEndScriptExpr(k parser.TokenKind) bool {
-	switch k {
-	case parser.TokIdent, parser.TokNumber, parser.TokString, parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
-		return true
-	default:
-		return false
-	}
 }
 
 // scriptBlockExits reports whether a braced block unconditionally transfers
@@ -470,7 +461,7 @@ func skipSimpleStmt(tokens []parser.Token, start int) int {
 				return i + 1
 			}
 
-			if i > start && t.Line > tokens[i-1].Line && canEndScriptExpr(tokens[i-1].Kind) {
+			if i > start && startsStatement(tokens, i) {
 				return i
 			}
 		}

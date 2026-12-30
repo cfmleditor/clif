@@ -121,21 +121,21 @@ func (r *Resolver) applicationStartupSources(file string) []startupSource {
 					depth--
 				}
 
-				if depth != 1 || !strings.EqualFold(t.Value, "super") || j == 0 || j+5 >= len(tokens) {
+				if depth != 1 || !strings.EqualFold(t.Value, "super") || j == 0 || j+4 >= len(tokens) {
 					continue
 				}
 
-				if tokens[j-1].Kind != parser.TokLBrace && tokens[j-1].Kind != parser.TokSemicolon {
+				if tokens[j-1].Kind != parser.TokLBrace && tokens[j-1].Kind != parser.TokSemicolon && !startsStatement(tokens, j) {
 					continue
 				}
 
-				if tokens[j+1].Kind != parser.TokDot || !strings.EqualFold(tokens[j+2].Value, name) || tokens[j+3].Kind != parser.TokLParen || tokens[j+4].Kind != parser.TokRParen || tokens[j+5].Kind != parser.TokSemicolon {
+				if tokens[j+1].Kind != parser.TokDot || !strings.EqualFold(tokens[j+2].Value, name) || tokens[j+3].Kind != parser.TokLParen || tokens[j+4].Kind != parser.TokRParen || !statementEnds(tokens, j+5) {
 					continue
 				}
 
 				parts = append(parts, startupSource{method.file, body[last:t.Offset]})
 				parts = append(parts, selected(name, i+1)...)
-				last = tokens[j+5].Offset + 1
+				last = tokens[j+4].Offset + 1
 			}
 
 			return append(parts, startupSource{method.file, body[last:]})
@@ -284,7 +284,7 @@ func outerIncludeStatements(content string) map[int]bool {
 
 		sc := parser.NewScriptScanner(region.Text)
 		depth, owner := 0, 0
-		previous := parser.TokEOF
+		previous := parser.Token{Kind: parser.TokEOF}
 
 		for {
 			t := sc.NextSkipComments()
@@ -300,7 +300,7 @@ func outerIncludeStatements(content string) map[int]bool {
 			case t.Kind == parser.TokRBrace:
 				depth--
 			case t.Kind == parser.TokIdent && (strings.EqualFold(t.Value, "include") || strings.EqualFold(t.Value, "cfinclude")) &&
-				depth == owner && (previous == parser.TokEOF || previous == parser.TokLBrace || previous == parser.TokSemicolon):
+				depth == owner && (previous.Kind == parser.TokEOF || previous.Kind == parser.TokLBrace || previous.Kind == parser.TokSemicolon || sc.LineEndsStatement(previous, t)):
 				if out == nil {
 					out = map[int]bool{}
 				}
@@ -308,7 +308,7 @@ func outerIncludeStatements(content string) map[int]bool {
 				out[region.Offset+t.Offset] = true
 			}
 
-			previous = t.Kind
+			previous = t
 		}
 	}
 

@@ -939,12 +939,13 @@ func isSwitchLabel(body string, colon int) bool {
 		start--
 	}
 
-	stmt := strings.TrimSpace(body[start:colon])
+	// A statement needs no `;`: the label can be the last line alone.
+	if at := start + strings.LastIndexByte(body[start:colon], '\n') + 1; !labelText(body[start:colon]) && labelText(body[at:colon]) {
+		start = at
+	}
 
-	isLabel := strings.EqualFold(stmt, "default") ||
-		(len(stmt) > 4 && strings.EqualFold(stmt[:4], "case") && !lex.IsIdent(stmt[4]))
 	// `case 1: w = ok ? null : x` ends in a ternary's colon.
-	if !isLabel || hasTernary(stmt) {
+	if stmt := body[start:colon]; !labelText(stmt) || hasTernary(stmt) {
 		return false
 	}
 
@@ -966,6 +967,14 @@ func isSwitchLabel(body string, colon int) bool {
 	}
 
 	return false
+}
+
+// labelText reports whether s is the text of a `case X` or `default` label.
+func labelText(s string) bool {
+	s = strings.TrimSpace(s)
+
+	return strings.EqualFold(s, "default") ||
+		len(s) > 4 && strings.EqualFold(s[:4], "case") && !lex.IsIdent(s[4])
 }
 
 // hasTernary reports whether a statement's code (jsCode) holds a ternary.

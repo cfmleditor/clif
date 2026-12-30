@@ -185,7 +185,7 @@ func assignmentValueEnd(tokens []parser.Token, from int) int {
 		default:
 		}
 
-		if depth == 0 && j > from && t.Line != tokens[j-1].Line {
+		if depth == 0 && j > from && startsStatement(tokens, j) {
 			return j
 		}
 	}

@@ -489,11 +489,24 @@ func scanCompareInsteadOfAssign(fc *FileContext, text string, baseOffset int) []
 
 	var out []report.Issue
 
-	// Split into top-level statements separated by `;`, `{`, `}` at paren/bracket depth 0.
+	// Split into top-level statements separated by `;`, `{`, `}` or the line
+	// break that ends a statement, at paren/bracket depth 0.
 	depth := 0
 	stmtStart := 0
 
+	end := func(i int) {
+		if cmpOff := compareInsteadOfAssignOffset(toks[stmtStart:i]); cmpOff >= 0 {
+			out = append(out, fc.IssueAt(baseOffset+cmpOff, "Comparison operator used instead of assignment.", "=="))
+		}
+	}
+
 	for i, t := range toks {
+		if depth == 0 && i > stmtStart && parser.NewlineEndsStatement(text, toks[i-1], t) {
+			end(i)
+
+			stmtStart = i
+		}
+
 		switch t.Kind {
 		case parser.TokLParen, parser.TokLBracket:
 			depth++
@@ -503,9 +516,7 @@ func scanCompareInsteadOfAssign(fc *FileContext, text string, baseOffset int) []
 			}
 		case parser.TokSemicolon, parser.TokLBrace, parser.TokRBrace:
 			if depth == 0 {
-				if cmpOff := compareInsteadOfAssignOffset(toks[stmtStart:i]); cmpOff >= 0 {
-					out = append(out, fc.IssueAt(baseOffset+cmpOff, "Comparison operator used instead of assignment.", "=="))
-				}
+				end(i)
 
 				stmtStart = i + 1
 			}
@@ -513,9 +524,7 @@ func scanCompareInsteadOfAssign(fc *FileContext, text string, baseOffset int) []
 		}
 	}
 
-	if cmpOff := compareInsteadOfAssignOffset(toks[stmtStart:]); cmpOff >= 0 {
-		out = append(out, fc.IssueAt(baseOffset+cmpOff, "Comparison operator used instead of assignment.", "=="))
-	}
+	end(len(toks))
 
 	return out
 }

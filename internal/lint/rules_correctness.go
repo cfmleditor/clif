@@ -789,6 +789,10 @@ func scanComplexBooleanScript(fc *FileContext, text string, baseOffset, maxOps i
 			continue
 		}
 
+		if n := len(stmtToks); n > 0 && parser.NewlineEndsStatement(text, stmtToks[n-1], tok) {
+			flush()
+		}
+
 		stmtToks = append(stmtToks, tok)
 	}
 

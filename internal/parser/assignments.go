@@ -615,7 +615,8 @@ func (w *assignmentWalk) at(i int, out []Assignment) []Assignment {
 	stmt := toks[w.statement].Offset
 
 	// `param numeric total;`, which gives no default.
-	if i == w.statement+2 && identEq(toks[w.statement].Value, "param") && toks[i-1].Kind == TokIdent && i+1 < len(toks) && toks[i+1].Kind == TokSemicolon {
+	if i == w.statement+2 && identEq(toks[w.statement].Value, "param") && toks[i-1].Kind == TokIdent &&
+		(i+1 >= len(toks) || toks[i+1].Kind == TokSemicolon || toks[i+1].Kind == TokRBrace || LineEndsStatement(toks[i], toks[i+1])) {
 		at := w.base + toks[i].Offset
 
 		return append(out, Assignment{Target: toks[i].Value, Tag: w.tag, At: at, Line: w.lines.LineOf(at), Statement: w.base + stmt, Value: [2]int{at, at}, Op: AssignVar})
