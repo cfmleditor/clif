@@ -1,6 +1,7 @@
 package formatter
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -113,6 +114,47 @@ func TestParamBreakIsIdempotent(t *testing.T) {
 		once := formatWithParamBreak(t, src, threshold)
 		if twice := formatWithParamBreak(t, once, threshold); twice != once {
 			t.Errorf("threshold %d not idempotent:\n--- pass 1\n%s\n--- pass 2\n%s", threshold, once, twice)
+		}
+	}
+}
+
+// A comma between two parameters is optional only across lines, so a list
+// that leaves one out keeps its lines: on one line it no longer parsed.
+func TestParamBreakKeepsTheLinesOfAListWithoutACommaBetweenTwo(t *testing.T) {
+	t.Parallel()
+
+	for _, sig := range []string{
+		"function f(title = \"\"\n\t\ttarget = \"\"\n\t\tboolean ssl, struct data = {})",
+		"function f(string a, boolean b = false\n\t\tboolean c = true)",
+	} {
+		out := formatWithParamBreak(t, decl(sig), 9)
+		if again := formatWithParamBreak(t, out, 9); again != out {
+			t.Errorf("formatting again changes\n%s\nto\n%s", out, again)
+		}
+	}
+}
+
+// A long chain is broken before a member, but `args.1` broken before its key
+// is args and the number .1.
+func TestAChainIsNotBrokenBeforeANumberKey(t *testing.T) {
+	t.Parallel()
+
+	src := decl("function f()") + "<cfset x = arguments.missingMethodArguments.1 />\n<cfset arguments.missingMethodArguments.content = arguments.missingMethodArguments.1.name />\n"
+
+	for width := range 60 {
+		opts := testOpts()
+		opts.LineWidth = width + 1
+
+		out, err := Format([]byte(src), parse(t, src), &opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		assertContains(t, string(out), "missingMethodArguments.1")
+
+		again, err := Format(out, parse(t, string(out)), &opts)
+		if err != nil || !bytes.Equal(again, out) {
+			t.Fatalf("width %d: %v: formatting again changes\n%s\nto\n%s", width+1, err, out, again)
 		}
 	}
 }

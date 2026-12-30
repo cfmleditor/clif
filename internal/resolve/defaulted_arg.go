@@ -140,12 +140,7 @@ func (r *Resolver) defaultedConstruction(tokens []parser.Token, name, dir string
 			continue
 		}
 
-		end := i + 1
-		for end < len(tokens) && tokens[end].Kind != parser.TokGT && tokens[end].Kind != parser.TokLT && tokens[end].Kind != parser.TokSemicolon {
-			end++
-		}
-
-		text := strings.TrimSpace(producerText(tokens[i+1 : end]))
+		text := strings.TrimSpace(producerText(returnExpr(tokens, i+1, len(tokens))))
 
 		switch {
 		case lex.HasPrefixFold(text, "createobject"):

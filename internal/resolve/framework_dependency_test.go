@@ -26,6 +26,14 @@ func TestFrameworkDependencies(t *testing.T) {
 	got := reasonsIn(t, dir, "ioc.cfc")
 	expectReasons(t, got, map[string]string{"variables.parent.containsBean": ""})
 
+	// Written in capitals, it is the same file.
+	writeFiles(t, dir, map[string]string{"upper/ioc.cfc": `component {
+ VARIABLES._di1_version="4";
+ function setParent(parent){ VARIABLES.parent=parent; }
+ function containsBean(name){return VARIABLES.parent.containsBean(name);}
+ }`})
+	expectReasons(t, reasonsIn(t, dir, "upper/ioc.cfc"), map[string]string{"VARIABLES.parent.containsBean": ""})
+
 	if got["variables.parent.typo"] == "" {
 		t.Fatal(got)
 	}

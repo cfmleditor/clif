@@ -700,6 +700,7 @@ func (r *Resolver) typeOfShared(key string, assigns []startupAssign, visiting ma
 // getContextObject returns. The factory resolvers answer what the walk
 // cannot, and a dynamicIfMissing one naming no file types nothing.
 func (r *Resolver) typeOfExpr(rhs, dir string, assigns []startupAssign, visiting map[string]bool) string {
+	rhs = joinedChain(rhs)
 	root, methods := parser.FactoryCallChain(rhs)
 
 	if root != "" && hasReceiver(root) {
@@ -819,6 +820,57 @@ func (r *Resolver) typeOfChain(rhs, dir string, assigns []startupAssign, visitin
 	}
 
 	return comp
+}
+
+// joinedChain is s without the white space around the dots of a chain and
+// before its argument lists: a chain broken over lines, `a.b⏎.c()`, is the one
+// on a single line. What is quoted or in parentheses is kept.
+func joinedChain(s string) string {
+	if !strings.ContainsAny(s, " \t\r\n") {
+		return s
+	}
+
+	var (
+		b     strings.Builder
+		quote byte
+		depth int
+		gap   int // where the white space not yet written starts, when before i
+	)
+
+	b.Grow(len(s))
+
+	for i := range len(s) {
+		c := s[i]
+
+		if depth == 0 && quote == 0 {
+			if lex.IsRegexpSpace(c) {
+				continue
+			}
+
+			if gap < i && c != '.' && c != '(' && gap > 0 && s[gap-1] != '.' {
+				b.WriteString(s[gap:i])
+			}
+		}
+
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		}
+
+		b.WriteByte(c)
+
+		gap = i + 1
+	}
+
+	return b.String()
 }
 
 // stripCallArgs empties every argument list in a chain, so it splits on dots:

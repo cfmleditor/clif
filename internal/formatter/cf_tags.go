@@ -413,9 +413,12 @@ func (f *Formatter) foldCondParts(parts []string) string {
 
 	for i, p := range parts {
 		if i > 0 {
-			if strings.HasSuffix(parts[i-1], "(") || strings.HasPrefix(p, ")") {
+			switch {
+			case strings.HasSuffix(parts[i-1], "(") || strings.HasPrefix(p, ")"):
 				sb.WriteString(f.opts.argPad())
-			} else {
+			case len(p) > 1 && p[0] == '.' && lex.IsWordStart(p[1]):
+				// A member the formatter put on a line of its own: a.b, not a .b.
+			default:
 				sb.WriteByte(' ')
 			}
 		}

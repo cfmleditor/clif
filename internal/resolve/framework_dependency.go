@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -19,7 +20,7 @@ func (r *Resolver) frameworkDependency(pr *parser.ParseResult, c *parser.CallSit
 	switch {
 	case strings.EqualFold(c.Variable, "variables.parent") && strings.EqualFold(c.FuncName, "containsBean") && len(c.Chain) == 0:
 		file := fileuri.Path(pr.URI)
-		if !strings.EqualFold(filepath.Base(file), "ioc.cfc") || !strings.Contains(pr.Content, "variables._di1_version") {
+		if !strings.EqualFold(filepath.Base(file), "ioc.cfc") || lex.IndexFold(pr.Content, "variables._di1_version") < 0 {
 			return ""
 		}
 

@@ -709,6 +709,8 @@ func (p *tagParser) checkSetRHSStr(rhs, varName string, line int) {
 			})
 		}
 	default:
+		rhs = joinedReceiver(rhs)
+
 		if p.resolveRHS(rhs, varName, line) {
 			return
 		}
@@ -732,6 +734,26 @@ func (p *tagParser) checkSetRHSStr(rhs, varName string, line int) {
 			p.funcCallRHS(rhs, paren, varName, line)
 		}
 	}
+}
+
+// joinedReceiver is rhs without the white space around the dots of the name it
+// starts with: `variables.svc⏎.get()` is a call on variables.svc, which a chain
+// broken over lines is as much as one on a single line.
+func joinedReceiver(rhs string) string {
+	head, _, _ := strings.Cut(rhs, "(")
+	if !strings.ContainsRune(head, '.') || !strings.ContainsAny(head, " \t\r\n") {
+		return rhs
+	}
+
+	names := strings.Split(head, ".")
+	for i, name := range names {
+		names[i] = strings.TrimSpace(name)
+		if !isIdentifier(names[i]) {
+			return rhs
+		}
+	}
+
+	return strings.Join(names, ".") + rhs[len(head):]
 }
 
 // currentCaller is the function the walk is inside, or "".
