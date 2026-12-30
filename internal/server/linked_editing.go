@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/lex"
@@ -303,8 +304,10 @@ func skipMarkupComment(text string, tagStart int) (next int, skipped bool) {
 	return 0, false
 }
 
-// pop closes the innermost open tag of a name, and every tag left open in it.
-// ok is false when there is none, or it cannot be told.
+// pop closes the innermost open tag of a name, and every tag left open in it,
+// but for the CFML tags left open in an HTML one: the server pairs those with no
+// regard to the markup, and a page can close its <html> inside a <cfoutput>
+// opened after it. ok is false when there is no such tag, or it cannot be told.
 //
 // HTML opened in one branch of a <cfif> and closed after it, or closed in both,
 // has no one partner: `<cfif x><div class="a"><cfelse><div></cfif> … </div>`.
@@ -328,6 +331,8 @@ func (l *linkedTags) pop(lower string) (opener linkedTagOpen, ok bool) {
 	opener = l.open[i]
 	sure := len(at) > l.unsure[lower]
 
+	var kept []linkedTagOpen
+
 	for k := len(l.open) - 1; k >= i; k-- {
 		name := l.open[k].lowerName
 		left := len(l.at[name]) - 1
@@ -340,10 +345,16 @@ func (l *linkedTags) pop(lower string) (opener linkedTagOpen, ok bool) {
 
 		if isCFMLBlock(name) {
 			l.blocks = l.blocks[:len(l.blocks)-1]
+		} else if !isCF && strings.HasPrefix(name, "cf") {
+			kept = append(kept, l.open[k])
 		}
 	}
 
 	l.open = l.open[:i]
+
+	for _, tag := range slices.Backward(kept) {
+		l.push(tag)
+	}
 
 	return opener, sure
 }

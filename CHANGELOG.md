@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **Format Selection no longer skews a `<script>`, a `<style>` or a comment.** With part of one selected, only those lines were moved, and formatting the whole file afterwards kept them out of step with the rest. The block now moves when all the lines that need it are selected, and is otherwise left alone.
+- **Changing a `<cfoutput>` tag's name changes its closing tag too** (linked editing) when the page closes an HTML tag from before it in between, `<html> <cfoutput> … </html> </cfoutput>`.
 - **Lint and route warnings in open files follow the other files.** After a component was created, saved or changed by a branch switch, an open file that extends it or calls it kept its old warnings (`Extended component "Base" could not be resolved`) until it was edited itself. So did a file opened while the workspace was still being indexed.
 - **What the editor finds by name no longer depends on what it was asked before.** Hover, signature help, go to definition, workspace symbols and component completion included a file under `vendor` or `node_modules` once some call had read it. A template changed on disk no longer adds its functions to the workspace symbols.
 - **`set()` resolves in Wheels' `config/settings.cfm`, `services.cfm` and `environment.cfm`**, the ones for each environment too, with the `wheels` preset.

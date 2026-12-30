@@ -21,7 +21,7 @@ import (
 // formatter genuinely added or removed, and the indentation change is emitted
 // per line.
 func rangeEdits(content, formatted string, first, last int) []protocol.TextEdit {
-	return rangesEdits(content, formatted, []lineRange{{first, last}})
+	return rangesEdits(content, formatted, nil, []lineRange{{first, last}})
 }
 
 // structureRunIsLatest reports whether run is still the latest check of docURI.
