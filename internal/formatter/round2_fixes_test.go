@@ -168,3 +168,64 @@ func TestExprArgsBlockCommentDoesNotInsertComma(t *testing.T) {
 		t.Fatalf("inserted bogus comma after block comment:\n%s", out)
 	}
 }
+
+// scopeCase recased every identifier spelled like a scope, the names of
+// arguments, functions and components among them.
+func TestScopeCaseLeavesNamesAlone(t *testing.T) {
+	t.Parallel()
+
+	opts := testOpts()
+	opts.ScopeCase = "upper"
+	opts.LineWidth = 30
+
+	src := "<cfscript>\nfoo( url = url.a, session : session.b );\nurl();\nx = new session.models.checkout.pages.Cart( url = 1 );\n" +
+		"r( function( url, form = 1 ){} );\nr( ( session = 1 ) => session );\nr( url => 1 );\nvariables.url = url;\n</cfscript>\n"
+
+	got, err := Format([]byte(src), parse(t, src), &opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	joined := strings.Join(strings.Fields(string(got)), "")
+	for _, want := range []string{
+		"foo(url=URL.a,session:SESSION.b)", ";url();", "newsession.models.checkout.pages.Cart(url=1)",
+		"(function(url,form=1)", "(session=1)=>SESSION", "(url=>1)", "VARIABLES.url=URL;",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %s in\n%s", want, got)
+		}
+	}
+
+	assertContains(t, string(got), "new session.models.checkout.pages.Cart(")
+}
+
+func TestAttributesOnTheirOwnLinesEndWithoutASpace(t *testing.T) {
+	t.Parallel()
+
+	src := "<cfparam name=\"a\" default=\"b\" type=\"string\" min=\"1\" max=\"3\">\n"
+
+	got := format(t, src)
+	assertContains(t, got, "\n    default=\"b\"\n")
+	assertNotContains(t, got, " \n")
+}
+
+// A chain broken inside a condition was folded back with a space before the
+// dot: `a .b()`.
+func TestAConditionsChainFoldsWithoutASpace(t *testing.T) {
+	t.Parallel()
+
+	opts := testOpts()
+	opts.LineWidth = 30
+
+	src := "<cfif len( arguments.categoryBean.somewhat.getIsNew() ) or .5 gt x>\n\t<cfset a = 1>\n</cfif>\n" +
+		"<cfscript>\nif( !arguments.categoryBean.somewhat.getIsNew( a ).orSomething() ){ a = 1; }\n</cfscript>\n"
+
+	got, err := Format([]byte(src), parse(t, src), &opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertContains(t, string(got), "arguments.categoryBean.somewhat.getIsNew()")
+	assertNotContains(t, string(got), " .get")
+	assertNotContains(t, string(got), " .or")
+}

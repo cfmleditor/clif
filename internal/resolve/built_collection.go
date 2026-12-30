@@ -214,12 +214,6 @@ func returnsBuiltCollection(tokens []parser.Token, built string) bool {
 		case tokens[i].Kind == parser.TokIdent && (strings.EqualFold(tokens[i].Value, "return") || strings.EqualFold(tokens[i].Value, "cfreturn")):
 			expr := returnExpr(tokens, i+1, len(tokens))
 
-			// A tag cfreturn's self-close — variables.extendsetArray /> —
-			// the slash and the angle are the tag's, not the value's.
-			for len(expr) > 0 && (expr[len(expr)-1].Kind == parser.TokSlash || expr[len(expr)-1].Kind == parser.TokGT) {
-				expr = expr[:len(expr)-1]
-			}
-
 			if !isBuiltOrAlias(tokens, localNameOf(expr), built) {
 				return false
 			}
@@ -250,12 +244,7 @@ func isBuiltOrAlias(tokens []parser.Token, name, built string) bool {
 			continue
 		}
 
-		end := i + 1
-		for end < len(tokens) && tokens[end].Kind != parser.TokGT && tokens[end].Kind != parser.TokLT && tokens[end].Kind != parser.TokSemicolon {
-			end++
-		}
-
-		if assignsExactly(tokens[i+1:end], built) {
+		if assignsExactly(returnExpr(tokens, i+1, len(tokens)), built) {
 			return true
 		}
 	}
@@ -360,12 +349,6 @@ func getterField(tokens []parser.Token) string {
 			}
 		case tokens[i].Kind == parser.TokIdent && (strings.EqualFold(tokens[i].Value, "return") || strings.EqualFold(tokens[i].Value, "cfreturn")):
 			expr := returnExpr(tokens, i+1, len(tokens))
-
-			// A tag cfreturn's self-close — attributes /> — the slash and
-			// the angle are the tag's, not the value's.
-			for len(expr) > 0 && (expr[len(expr)-1].Kind == parser.TokSlash || expr[len(expr)-1].Kind == parser.TokGT) {
-				expr = expr[:len(expr)-1]
-			}
 
 			name := dottedLocalName(expr)
 			if name == "" {

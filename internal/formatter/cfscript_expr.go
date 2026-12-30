@@ -105,7 +105,7 @@ func (f *Formatter) exprNode(n *sitter.Node) string {
 		"number", "true", "false", "null", "undefined", "this", "super":
 		text := f.text(n)
 		if n.Kind() == "identifier" {
-			text = f.applyScopeCase(text)
+			text = f.applyScopeCase(n, text)
 		}
 
 		return text

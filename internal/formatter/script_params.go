@@ -142,11 +142,12 @@ func (f *Formatter) exprFuncDefParams(params *sitter.Node, col int) string {
 // parameter by this point, so nothing is ever at or below zero. A project
 // raising it is asking for short signatures to stay on one line.
 //
-// Four things refuse the one-line form whatever the threshold says. A comment
+// Five things refuse the one-line form whatever the threshold says. A comment
 // among the parameters would swallow the rest of the signature, including the
 // brace. A parameter that rendered multi-line cannot be folded back up. A
 // trailing comma the source wrote means nothing on one line and would have to
-// be either dropped — a non-whitespace change — or emitted as `(a, b,)`. And a
+// be either dropped — a non-whitespace change — or emitted as `(a, b,)`. Two
+// parameters with no comma between them parse only on lines of their own. And a
 // list that would run past LineWidth is what the limit is for; the measurement
 // stops at the closing paren, since whatever follows is the caller's to place.
 func (f *Formatter) flatFuncDefParams(parts []paramPart, col int) (string, bool) {
@@ -161,7 +162,7 @@ func (f *Formatter) flatFuncDefParams(parts []paramPart, col int) (string, bool)
 			return "", false
 		}
 
-		if p.commaAfter && i == len(parts)-1 {
+		if last := i == len(parts)-1; p.commaAfter == last {
 			return "", false
 		}
 

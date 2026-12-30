@@ -248,7 +248,51 @@ func (c *spanCache[T]) getWithin(mu *sync.RWMutex, pr *parser.ParseResult, find 
 	return spans
 }
 
-// scriptLoops are the `for ( [var] name in collection ) { … }` loops in content.
+// loopBodyEnd is the index of the token ending the body that starts at at, the
+// one after a loop's header: the closing brace of a block, or, for a loop
+// written without braces, the end of its one statement. -1 when it has none.
+func loopBodyEnd(tokens []parser.Token, at int) int {
+	if at >= len(tokens) {
+		return -1
+	}
+
+	if tokens[at].Kind == parser.TokLBrace {
+		return producerGroupEnd(tokens, at, parser.TokLBrace, parser.TokRBrace)
+	}
+
+	for i := at; i < len(tokens); i++ {
+		end := i
+
+		switch tokens[i].Kind {
+		case parser.TokSemicolon:
+			return i
+		case parser.TokRBrace:
+			return i - 1
+		case parser.TokLParen:
+			end = producerGroupEnd(tokens, i, parser.TokLParen, parser.TokRParen)
+		case parser.TokLBrace:
+			end = producerGroupEnd(tokens, i, parser.TokLBrace, parser.TokRBrace)
+
+			// The block of an if or a loop ends the statement, unless an else
+			// goes on with it; a struct's does not.
+			if end >= 0 && i > at && tokens[i-1].Kind == parser.TokRParen && (end+1 >= len(tokens) || !strings.EqualFold(tokens[end+1].Value, "else")) {
+				return end
+			}
+		default:
+		}
+
+		if end < 0 {
+			return -1
+		}
+
+		i = end
+	}
+
+	return -1
+}
+
+// scriptLoops are the `for ( [var] name in collection ) { … }` loops in
+// content, with braces or without.
 func scriptLoops(tokens []parser.Token) []loopSpan {
 	var out []loopSpan
 
@@ -267,12 +311,12 @@ func scriptLoops(tokens []parser.Token) []loopSpan {
 		}
 
 		closeParen := producerGroupEnd(tokens, i+1, parser.TokLParen, parser.TokRParen)
-		if closeParen < 0 || closeParen+1 >= len(tokens) || tokens[closeParen+1].Kind != parser.TokLBrace {
+		if closeParen < 0 {
 			continue
 		}
 
-		closeBrace := producerGroupEnd(tokens, closeParen+1, parser.TokLBrace, parser.TokRBrace)
-		if closeBrace < 0 {
+		bodyEnd := loopBodyEnd(tokens, closeParen+1)
+		if bodyEnd <= closeParen {
 			continue
 		}
 
@@ -281,7 +325,7 @@ func scriptLoops(tokens []parser.Token) []loopSpan {
 			collection: producerText(tokens[j+2 : closeParen]),
 			header:     int(tokens[i].Line),
 			start:      int(tokens[closeParen+1].Line),
-			end:        int(tokens[closeBrace].Line),
+			end:        int(tokens[bodyEnd].Line),
 			keys:       true,
 		})
 	}

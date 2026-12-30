@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **The formatter no longer breaks code on long lines or with a small `lineWidth`.** It could split a chain before a number, `args.1` becoming `args` and `.1` on two lines, and put a parameter list that lacks a comma on one line, which no longer parses.
+- **`scopeCase` changes scopes only.** It also changed a function, an argument or a component's folder that is named as a scope is: `url()`, `save( session = 1 )`, `new session.Cart()`, which a case-sensitive disk then does not find.
+- **The formatter's line breaks read better.** A component's path in `new` stays whole, a chain folded back in a condition has no space before its dot (`user .isNew()`), and attributes on their own lines no longer end with a space. Files formatted before can change once.
+- **How code is laid out no longer changes what is found in it.** A type was lost when a chain was broken over lines, in a `<cfset>`, in an `Application.cfc` and in what a controller hands its view, and for the variable of a `for ( var a in list )` written without braces. So was the type of a list kept in a field by `<cfset variables.items = list />`; without the `/` it was found.
+- **`application.x = application.config.getManager()` in an `Application.cfc` holds what the call returns.** It was taken for the config object, so calls on it were reported as missing methods.
 - **Format Selection no longer skews a `<script>`, a `<style>` or a comment.** With part of one selected, only those lines were moved, and formatting the whole file afterwards kept them out of step with the rest. The block now moves when all the lines that need it are selected, and is otherwise left alone.
 - **Changing a `<cfoutput>` tag's name changes its closing tag too** (linked editing) when the page closes an HTML tag from before it in between, `<html> <cfoutput> … </html> </cfoutput>`.
 - **Lint and route warnings in open files follow the other files.** After a component was created, saved or changed by a branch switch, an open file that extends it or calls it kept its old warnings (`Extended component "Base" could not be resolved`) until it was edited itself. So did a file opened while the workspace was still being indexed.

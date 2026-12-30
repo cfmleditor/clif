@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -35,7 +36,24 @@ func (f *Formatter) exprNew(n *sitter.Node) string {
 		prefix = f.text(p)
 	}
 
-	return fmt.Sprintf("new %s%s%s", prefix, f.expr(ctor), f.exprArgs(args))
+	return fmt.Sprintf("new %s%s%s", prefix, f.constructorPath(ctor), f.exprArgs(args))
+}
+
+// constructorPath renders what new constructs. A dotted path is one name, not a
+// chain of members: it is kept on one line and in its own case.
+func (f *Formatter) constructorPath(n *sitter.Node) string {
+	if n == nil || n.Kind() != "identifier" && n.Kind() != "member_expression" {
+		return f.expr(n)
+	}
+
+	path := f.text(n)
+	for i := range len(path) {
+		if c := path[i]; !lex.IsWord(c) && c != '.' && c != '$' && c != '-' {
+			return f.expr(n)
+		}
+	}
+
+	return path
 }
 
 // exprMember formats a member_expression.
@@ -78,7 +96,11 @@ func (f *Formatter) exprMember(n *sitter.Node) string {
 		lastLine = after
 	}
 
-	if len(lastLine) > f.opts.LineWidth &&
+	// A key that is a number, `args.1`, reads as the number .1 on a line of
+	// its own.
+	number := propStr != "" && propStr[0] >= '0' && propStr[0] <= '9'
+
+	if len(lastLine) > f.opts.LineWidth && !number &&
 		obj != nil && (obj.Kind() == "call_expression" || obj.Kind() == "member_expression") {
 		indent := f.opts.indent(f.level + 1)
 

@@ -326,6 +326,22 @@ func (r *Resolver) applicationRefComponent(variable, lookupVar, baseDir string, 
 	for _, hit := range r.applicationRefs(baseDir, lookupVar) {
 		comp = hit.ref.Component
 
+		// The index parses a file on its own, so what `a.b()` gives is a guess
+		// there: a's component. What b returns is known here.
+		if hit.ref.BaseGuess && hit.ref.ChainMethod != "" {
+			if def := r.ResolveFunc(comp, hit.ref.ChainMethod, hit.dir); def != nil {
+				comp = r.returnComponentOfCached(def, nil)
+
+				tr.addf("%s assigns %q what %q of %q returns: %q", hit.file, variable, hit.ref.ChainMethod, hit.ref.Component, comp)
+
+				if comp != "" {
+					break
+				}
+
+				continue
+			}
+		}
+
 		tr.addf("resolved %q to %q via %s ComponentRef", variable, comp, hit.file)
 
 		if comp != "" {
@@ -779,6 +795,7 @@ func assignedByCallAt(ref *parser.ComponentRef, line uint32) bool {
 type appRef struct {
 	ref  *parser.ComponentRef
 	file string
+	dir  string // the directory file is in
 }
 
 // maxApplicationHops bounds how many Application files above the nearest one
@@ -877,7 +894,7 @@ func (r *Resolver) applicationRefsIn(appDir, name string) []appRef {
 		appURI := cfpath.ToURI(filepath.Join(appDir, appName))
 		for _, ref := range r.Index.RefsForFile(appURI) {
 			if strings.EqualFold(ref.Variable, name) {
-				out = append(out, appRef{ref: ref, file: appName})
+				out = append(out, appRef{ref: ref, file: appName, dir: appDir})
 
 				break
 			}

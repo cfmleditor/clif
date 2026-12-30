@@ -635,7 +635,7 @@ func lastMemberWrite(content string, writes []parser.Assignment, container, name
 	}
 
 	value := last.ValueText(content)
-	if value == "" || strings.ContainsAny(value, "\r\n") {
+	if value == "" {
 		return "", 0, false
 	}
 

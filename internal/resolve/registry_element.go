@@ -321,14 +321,19 @@ func (r *Resolver) returnsLocalOf(fd *parser.FunctionDef) string {
 
 // returnExpr is the tokens a return at from names: script `return` runs to
 // its `;`, a tag `cfreturn` runs to the tag that follows it; either ends at
-// the body's end.
+// the body's end. The slash that closes a tag, `<cfreturn x />`, is the tag's.
+// A value set by a statement or a <cfset> ends the same way.
 func returnExpr(tokens []parser.Token, from, end int) []parser.Token {
 	for at := from; at < end; at++ {
 		switch tokens[at].Kind {
 		case parser.TokLT, parser.TokGT, parser.TokSemicolon:
-			return tokens[from:at]
+			end = at
 		default:
 		}
+	}
+
+	if end > from && tokens[end-1].Kind == parser.TokSlash {
+		end--
 	}
 
 	return tokens[from:end]

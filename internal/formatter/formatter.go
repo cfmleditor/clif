@@ -566,13 +566,14 @@ func findFirstError(n *sitter.Node) *sitter.Node {
 	}
 }
 
-// applyScopeCase transforms a CFML scope name based on the ScopeCase option.
-func (f *Formatter) applyScopeCase(text string) string {
+// applyScopeCase transforms the identifier n, written text, based on the
+// ScopeCase option when it names a CFML scope.
+func (f *Formatter) applyScopeCase(n *sitter.Node, text string) string {
 	if f.opts.ScopeCase == "" || f.opts.ScopeCase == "leave" {
 		return text
 	}
 
-	if !cfmlScopes[strings.ToLower(text)] {
+	if !cfmlScopes[strings.ToLower(text)] || !readsVariable(n) {
 		return text
 	}
 
@@ -581,6 +582,44 @@ func (f *Formatter) applyScopeCase(text string) string {
 	}
 
 	return strings.ToLower(text)
+}
+
+// readsVariable reports whether the identifier n reads or sets a variable, and
+// does not name something: a function (`url()`), a component (`new session.Cart()`,
+// a path whose case a file system can mind) or an argument (`f( url = x )`,
+// whose name is the key the function finds it under).
+func readsVariable(n *sitter.Node) bool {
+	parent := n.Parent()
+	if parent == nil {
+		return true
+	}
+
+	is := func(field string) bool {
+		c := parent.ChildByFieldName(field)
+
+		return c != nil && c.StartByte() == n.StartByte() && c.EndByte() == n.EndByte()
+	}
+
+	switch parent.Kind() {
+	case "call_expression":
+		return !is("function")
+	case "assignment_pattern":
+		return !is("left")
+	case "assignment_expression":
+		if !is("left") {
+			return true
+		}
+
+		in := parent.Parent()
+
+		return in == nil || in.Kind() != "arguments"
+	case "arrow_function":
+		return !is("parameter")
+	case "formal_parameters", "parameter_type":
+		return false
+	default:
+		return true
+	}
 }
 
 // ─── node text helpers ───────────────────────────────────────────────────────
@@ -872,7 +911,7 @@ func (f *Formatter) renderAttrs(tagName string, attrs []cfAttr) string {
 	indent := f.opts.indent(1)
 
 	var sb strings.Builder
-	for i, a := range attrs {
+	for _, a := range attrs {
 		sb.WriteString("\n")
 		sb.WriteString(f.indented())
 		sb.WriteString(indent)
@@ -883,10 +922,6 @@ func (f *Formatter) renderAttrs(tagName string, attrs []cfAttr) string {
 			sb.WriteString(a.name)
 			sb.WriteByte('=')
 			sb.WriteString(a.value)
-		}
-
-		if i < len(attrs)-1 {
-			sb.WriteString(" ")
 		}
 	}
 

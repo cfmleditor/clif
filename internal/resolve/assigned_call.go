@@ -665,7 +665,7 @@ func callChain(rhs string) (receiver string, calls []chainCall, ok bool) {
 		}
 
 		word := s[:n]
-		s = strings.TrimLeft(s[n:], " \t")
+		s = strings.TrimLeft(s[n:], " \t\r\n")
 
 		switch {
 		case strings.HasPrefix(s, "("):
@@ -681,7 +681,7 @@ func callChain(rhs string) (receiver string, calls []chainCall, ok bool) {
 			}
 
 			calls = append(calls, chainCall{word, s[1:end]})
-			s = strings.TrimLeft(s[end+1:], " \t")
+			s = strings.TrimLeft(s[end+1:], " \t\r\n")
 
 			if s == "" {
 				return receiver, calls, true
@@ -698,7 +698,7 @@ func callChain(rhs string) (receiver string, calls []chainCall, ok bool) {
 			return "", nil, false
 		}
 
-		s = strings.TrimLeft(s[1:], " \t")
+		s = strings.TrimLeft(s[1:], " \t\r\n")
 	}
 }
 
