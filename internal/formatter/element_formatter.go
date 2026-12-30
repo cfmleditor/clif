@@ -279,7 +279,16 @@ func (f *Formatter) formatInlineRun(nodes []*sitter.Node) {
 		return
 	}
 
-	f.writeText(trimmed)
+	if holdsLineComment(trimmed) {
+		f.writeText(trimmed)
+
+		return
+	}
+
+	var run runText
+
+	f.addNodes(&run, nodes)
+	f.writeWrappedAt(run.b.String(), run.breaks)
 }
 
 // loneExpression is the #...# that is all there is in nodes, or nil.
@@ -307,17 +316,8 @@ func (f *Formatter) formatBodyRuns(nodes []*sitter.Node) {
 
 	for i := 0; i < len(nodes); {
 		c := nodes[i]
-		if f.isInlineNode(c) {
-			// Collect consecutive inline nodes into a run.
-			run := []*sitter.Node{c}
-			j := i + 1
-
-			for j < len(nodes) && f.isInlineNode(nodes[j]) {
-				run = append(run, nodes[j])
-				j++
-			}
-
-			f.formatInlineRun(run)
+		if j := f.runEnd(nodes, i); f.isInlineNode(c) || j > i+1 {
+			f.formatInlineRun(nodes[i:j])
 
 			i = j
 		} else {
@@ -417,6 +417,15 @@ func collapseWhitespace(s string) string {
 // writeWrapped writes text with word-wrapping at the configured line width.
 // Each line is indented at the current level.
 func (f *Formatter) writeWrapped(text string) {
+	// Computed once over the whole string, not per line: the offsets depend on
+	// tag and quote state that a per-line scan of the remaining text cannot
+	// see. Slicing off the first line of `<img src="a" alt="b c">` leaves
+	// `alt="b c">`, which no longer starts inside a tag.
+	f.writeWrappedAt(text, safeBreaks(text))
+}
+
+// writeWrappedAt is writeWrapped with the spaces a line can break at.
+func (f *Formatter) writeWrappedAt(text string, breaks []int) {
 	indent := f.opts.indent(f.level)
 
 	maxContent := f.opts.LineWidth - len(indent)
@@ -428,11 +437,6 @@ func (f *Formatter) writeWrapped(text string) {
 		return
 	}
 
-	// Computed once over the whole string, not per line: the offsets depend on
-	// tag and quote state that a per-line scan of the remaining text cannot
-	// see. Slicing off the first line of `<img src="a" alt="b c">` leaves
-	// `alt="b c">`, which no longer starts inside a tag.
-	breaks := safeBreaks(text)
 	bi, start := 0, 0
 
 	for {

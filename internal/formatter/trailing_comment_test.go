@@ -103,3 +103,25 @@ func TestElvisIsFormatted(t *testing.T) {
 	out = formatStable(t, "<cfscript>\nx = "+long+"?:"+long+";\n</cfscript>\n")
 	allIn(t, out, "x = "+long+"\n        ?: "+long+";")
 }
+
+// TestEmptyClausesLeaveNoSpace covers a `for` with nothing in it and the `;` of
+// a function with no body, each written with a stray space.
+func TestEmptyClausesLeaveNoSpace(t *testing.T) {
+	t.Parallel()
+
+	out := formatStable(t, "<cfscript>\nabstract component {\n\tabstract function a();\n\tabstract function b() output=false;\n"+
+		"\tfunction c(){ for(;;){ x(); } for(;i<2;){ x(); } }\n}\n</cfscript>\n")
+	allIn(t, out, "abstract function a();\n", "abstract function b() output=false;\n", "for ( ;; ) {", "for ( ; i < 2; ) {")
+}
+
+// TestACommentStaysByItsArgument covers a comment at the end of the line of an
+// argument or a parameter, which went on the line below as other comments did.
+func TestACommentStaysByItsArgument(t *testing.T) {
+	t.Parallel()
+
+	src := "<cfscript>\nfunction f( required any a, // one\n\tb = 1 // two\n\t, c // three\n) {\n" +
+		"\tgo( a, // first\n\t\tb // second\n\t);\n\tgo(\n\t\ta,\n\t\t// about b\n\t\tb );\n}\n</cfscript>\n"
+
+	out := formatStable(t, src)
+	allIn(t, out, "required any a, // one\n", "b = 1, // two\n", "c // three\n", "a, // first\n", "b // second\n", "a,\n            // about b\n            b\n")
+}

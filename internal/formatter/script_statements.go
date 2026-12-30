@@ -273,12 +273,20 @@ func (f *Formatter) scriptFor(n *sitter.Node) {
 
 	f.deferBlockComments(n, from, body)
 
-	initStr := f.forClause(init)
-	condStr := f.forClause(cond)
-	incrStr := f.forClause(incr)
+	var header strings.Builder
+
+	header.WriteString(f.forClause(init))
+
+	for _, clause := range []*sitter.Node{cond, incr} {
+		header.WriteString(";")
+
+		if s := f.forClause(clause); s != "" {
+			header.WriteString(" " + s)
+		}
+	}
 
 	pad := f.opts.condPad()
-	f.iLine(fmt.Sprintf("for (%s%s; %s; %s%s)", pad, initStr, condStr, incrStr, pad))
+	f.iLine("for (" + pad + header.String() + pad + ")")
 	f.scriptBlockOf2(body)
 	f.scriptWrite("\n")
 }

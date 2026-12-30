@@ -269,6 +269,14 @@ script and after a tag or an end tag. It goes on a line of its own after an
 opening brace or tag, after a block that was one line in the source, and when the
 line written already ends in another `//` comment.
 
+### 2.10a Spaces put into a page's text
+
+Text and the inline markup written against it are one run (`inline_run.go`), as
+`item<cfif n neq 1>s</cfif>.` is: a line break between the two is a space that the
+page shows. A run is wrapped only at the spaces of its own text, never inside a
+tag or an expression, whose strings are values. Block elements, and markup that
+is itself on several lines, still go on lines of their own.
+
 ### 2.11 Invented closing tags — ~100 files
 
 `formatCFTag` closed every `cf_tag`, so a tag legal without a body gained a

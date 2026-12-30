@@ -1183,12 +1183,7 @@ func (f *Formatter) formatNodesIn(nodes []*sitter.Node, inTry bool) {
 		// Text and hash expressions that sit side by side are one line of
 		// content, not one line each: "This is a ##test #color#." is a single
 		// run, as it is inside an element or a tag body.
-		if f.isInlineNode(c) {
-			j := i + 1
-			for j < len(nodes) && f.isInlineNode(nodes[j]) {
-				j++
-			}
-
+		if j := f.runEnd(nodes, i); f.isInlineNode(c) || j > i+1 {
 			f.formatInlineRun(nodes[i:j])
 
 			// A run of only whitespace is not content, so it leaves the grouping

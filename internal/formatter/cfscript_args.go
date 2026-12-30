@@ -266,18 +266,27 @@ func (f *Formatter) brokenArgs(args *sitter.Node, isComment []bool, useCommas, t
 
 	var sb strings.Builder
 
-	sb.WriteString("(\n")
+	// Each entry goes on a line of its own, but for a comment at the end of the
+	// line of the argument before it.
+	lead := func(i int) {
+		if i > 0 && isComment[i] && !isComment[i-1] && f.trailsCode(args.NamedChild(uint(i))) {
+			sb.WriteString(" ")
+		} else {
+			sb.WriteString("\n" + indent)
+		}
+	}
+
+	sb.WriteString("(")
 
 	// Space-separated attributes carry no separator to place, so neither comma
 	// position applies to them.
 	if !useCommas {
-		for _, p := range parts {
-			sb.WriteString(indent)
+		for i, p := range parts {
+			lead(i)
 			sb.WriteString(p)
-			sb.WriteString("\n")
 		}
 
-		sb.WriteString(outerIndent)
+		sb.WriteString("\n" + outerIndent)
 		sb.WriteByte(')')
 
 		return sb.String()
@@ -287,7 +296,7 @@ func (f *Formatter) brokenArgs(args *sitter.Node, isComment []bool, useCommas, t
 	last := lastArgument(isComment)
 
 	for i, p := range parts {
-		sb.WriteString(indent)
+		lead(i)
 
 		if leading {
 			if !isComment[i] && anyArgument(isComment[:i]) {
@@ -306,11 +315,9 @@ func (f *Formatter) brokenArgs(args *sitter.Node, isComment []bool, useCommas, t
 				sb.WriteString(",")
 			}
 		}
-
-		sb.WriteString("\n")
 	}
 
-	sb.WriteString(outerIndent)
+	sb.WriteString("\n" + outerIndent)
 	sb.WriteByte(')')
 
 	return sb.String()

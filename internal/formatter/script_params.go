@@ -74,6 +74,7 @@ func (f *Formatter) exprFuncDefParams(params *sitter.Node, col int) string {
 			parts = append(parts, paramPart{
 				text:      f.exprParam(c),
 				isComment: isCommentKind(c.Kind()),
+				trails:    f.trailsCode(c),
 			})
 		}
 
@@ -98,37 +99,40 @@ func (f *Formatter) exprFuncDefParams(params *sitter.Node, col int) string {
 
 	var sb strings.Builder
 
-	sb.WriteString("(\n")
+	sb.WriteString("(")
 
 	leading := f.opts.CommaPosition == "before"
+	last, owed := lastParameter(parts), false
 
 	for i, p := range parts {
-		sb.WriteString(indent)
+		if i > 0 && p.isComment && p.trails && !parts[i-1].isComment {
+			sb.WriteString(" ")
+		} else {
+			sb.WriteString("\n" + indent)
+		}
 
-		// In leading-comma style the separator is written before the parameter
-		// it follows, so it is the *previous* entry's comma that decides
-		// whether one appears here. A pair the source left comma-less has none
-		// to move, and stays separated by the newline that makes it parse.
-		if leading && i > 0 && parts[i-1].commaAfter {
+		// In leading-comma style the separator is written before the next
+		// parameter, past the comments between the two. A pair the source left
+		// comma-less has none to move, and stays separated by the newline that
+		// makes it parse; one after the last parameter stays there.
+		if owed && !p.isComment {
 			sb.WriteString(", ")
+
+			owed = false
 		}
 
 		sb.WriteString(p.text)
 
-		if !leading && p.commaAfter {
+		switch {
+		case !p.commaAfter:
+		case leading && i < last:
+			owed = true
+		default:
 			sb.WriteString(",")
 		}
-
-		// A trailing comma has nowhere to go in leading style but after the
-		// final parameter, which is where the source put it.
-		if leading && i == len(parts)-1 && p.commaAfter {
-			sb.WriteString(",")
-		}
-
-		sb.WriteString("\n")
 	}
 
-	sb.WriteString(f.opts.indent(f.level))
+	sb.WriteString("\n" + f.opts.indent(f.level))
 	sb.WriteString(")")
 
 	return sb.String()
@@ -241,6 +245,7 @@ type paramPart struct {
 	text       string
 	isComment  bool
 	commaAfter bool
+	trails     bool // a comment at the end of the line of the entry before it
 }
 
 // flatParamParts splits the flat formal_parameters structure used by
@@ -299,6 +304,8 @@ type paramCollector struct {
 	// Only when a comma follows: with none, nothing is written after the text,
 	// and the comment stays on the parameter's line as it always has.
 	trailing []string
+	// trails is whether the first of them ends the parameter's own line.
+	trails bool
 }
 
 // flush ends the entry being read, if there is one.
@@ -318,8 +325,8 @@ func (pc *paramCollector) flush(commaAfter bool) {
 		commaAfter: commaAfter,
 	})
 
-	for _, comment := range pc.trailing {
-		pc.parts = append(pc.parts, paramPart{text: comment, isComment: true})
+	for i, comment := range pc.trailing {
+		pc.parts = append(pc.parts, paramPart{text: comment, isComment: true, trails: i == 0 && pc.trails})
 	}
 
 	pc.current = nil
@@ -394,6 +401,10 @@ func (pc *paramCollector) addOther(c *sitter.Node, kind string) {
 	// is held with it, in order.
 	if !pc.allComments && isCommentKind(kind) &&
 		(len(pc.trailing) > 0 || pc.f.isLineCommentNode(c)) {
+		if len(pc.trailing) == 0 {
+			pc.trails = pc.f.trailsCode(c)
+		}
+
 		pc.trailing = append(pc.trailing, pc.f.text(c))
 
 		return
@@ -412,7 +423,9 @@ func (pc *paramCollector) addOther(c *sitter.Node, kind string) {
 	// parameter belongs to it, and flushing there would strip the comma
 	// that has not been read yet.
 	if pc.allComments && pc.f.isLineCommentNode(c) {
+		alone := len(pc.current) == 1
 		pc.flush(false)
+		pc.parts[len(pc.parts)-1].trails = alone && pc.f.trailsCode(c)
 	}
 }
 
