@@ -3,13 +3,16 @@ package server
 import (
 	"context"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"time"
 
+	sitter "github.com/tree-sitter/go-tree-sitter"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/formatter"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/textdiff"
@@ -92,7 +95,12 @@ func (s *Server) formatRanges(ctx context.Context, docURI uri.URI, ranges []prot
 	releaseReadLoop(ctx)
 
 	start := time.Now()
-	formatted, err := formatDocument(content, options, &cfg)
+
+	var blocks []formatter.LineSpan
+
+	formatted, err := formatParsed(content, options, &cfg, func(src []byte, tree *sitter.Tree) {
+		blocks = formatter.MovedBlocks(src, tree)
+	})
 	elapsed := time.Since(start)
 
 	if err != nil {
@@ -105,7 +113,7 @@ func (s *Server) formatRanges(ctx context.Context, docURI uri.URI, ranges []prot
 		return []protocol.TextEdit{}, nil
 	}
 
-	edits := rangesEdits(content, formatted, spans)
+	edits := rangesEdits(content, formatted, blocks, spans)
 	s.log.Debug("range formatting complete",
 		cflog.String("uri", string(docURI)),
 		cflog.Int("edits", len(edits)),
@@ -137,8 +145,9 @@ func lineSpan(r protocol.Range) (first, last int) {
 type lineRange struct{ first, last int }
 
 // rangesEdits is rangeEdits for several spans: an edit is kept when it lies
-// within any one of them.
-func rangesEdits(content, formatted string, spans []lineRange) []protocol.TextEdit {
+// within any one of them. blocks are the lines the formatter moves together
+// (formatter.MovedBlocks).
+func rangesEdits(content, formatted string, blocks []formatter.LineSpan, spans []lineRange) []protocol.TextEdit {
 	if formatted == content {
 		return []protocol.TextEdit{}
 	}
@@ -176,7 +185,45 @@ func rangesEdits(content, formatted string, spans []lineRange) []protocol.TextEd
 
 	emitGap(len(src), len(dst))
 
-	return textEdits(coalesce(inRanges(candidates, spans, len(src))), len(src))
+	return textEdits(coalesce(inRanges(wholeBlocks(candidates, blocks, src), spans, len(src))), len(src))
+}
+
+// wholeBlocks joins the edits that reach into one of blocks, and the lines
+// between them, into one edit. Each line of a <script> was an edit of its own,
+// so a selection that held some of them moved those alone, and the script came
+// out ragged for good: the next format keeps how its lines stand to each other.
+// Both lists are in source order.
+func wholeBlocks(edits []lineEdit, blocks []formatter.LineSpan, src []string) []lineEdit {
+	out := edits[:0:0]
+	b := 0
+
+	for i := 0; i < len(edits); {
+		group := edits[i]
+		i++
+
+		for ; b < len(blocks); b++ {
+			// Those of this block, or one an earlier block's edit runs into.
+			for group.aStart <= blocks[b].Last && group.aEnd > blocks[b].First &&
+				i < len(edits) && edits[i].aStart <= blocks[b].Last {
+				// Copied once and then appended to, as coalesce does.
+				if !group.owned {
+					group.lines, group.owned = slices.Clone(group.lines), true
+				}
+
+				group.lines = append(append(group.lines, src[group.aEnd:edits[i].aStart]...), edits[i].lines...)
+				group.aEnd = edits[i].aEnd
+				i++
+			}
+
+			if blocks[b].Last >= group.aEnd {
+				break
+			}
+		}
+
+		out = append(out, group)
+	}
+
+	return out
 }
 
 // wholeHunks merges hunks until each one replaces code with the same code.

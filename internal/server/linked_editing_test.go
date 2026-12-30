@@ -108,3 +108,23 @@ func TestLinkedEditingRangeLinearOnMismatchedTags(t *testing.T) {
 		t.Fatalf("findLinkedTagPair took %v on 6000 mismatched tags; expected O(N)", dur)
 	}
 }
+
+// The server pairs CFML tags whatever the markup around them does: a </html>
+// dropped the <cfoutput> opened inside the <html>, and its closing tag was left
+// with none.
+func TestAnHTMLTagClosedInACFMLOneLeavesItPaired(t *testing.T) {
+	const src = "<html><cfsilent><cfoutput>\n<p>x</p></html>\n</cfoutput></cfsilent>"
+
+	regions := parser.ClassifyRegions(src)
+
+	for _, name := range []string{"cfoutput", "cfsilent", "html"} {
+		at, end := strings.Index(src, name), strings.LastIndex(src, name)
+
+		for _, cursor := range []int{at, end} {
+			open, closing, ok := findLinkedTagPair(regions, cursor)
+			if !ok || open[0] != at || closing[0] != end {
+				t.Errorf("%s at %d: %v and %v, %v; want %d and %d", name, cursor, open, closing, ok, at, end)
+			}
+		}
+	}
+}

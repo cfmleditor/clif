@@ -87,6 +87,12 @@ func (s *Server) handleFormatting(ctx context.Context, rawParams []byte) (any, e
 var formatDocumentFn = formatDocument
 
 func formatDocument(content string, opts protocol.FormattingOptions, cfg *config.ResolvedFormatting) (string, error) {
+	return formatParsed(content, opts, cfg, nil)
+}
+
+// formatParsed is formatDocument, handing the parsed document to parsed first,
+// when given: the tree is closed on return.
+func formatParsed(content string, opts protocol.FormattingOptions, cfg *config.ResolvedFormatting, parsed func(src []byte, tree *sitter.Tree)) (string, error) {
 	src := []byte(content)
 	if err := formatter.SourceError(src); err != nil {
 		return content, err
@@ -103,6 +109,10 @@ func formatDocument(content string, opts protocol.FormattingOptions, cfg *config
 
 	if err := formatter.ParseError(tree, src); err != nil {
 		return content, err
+	}
+
+	if parsed != nil {
+		parsed(src, tree)
 	}
 
 	fmtOpts := cfg.FormatterOptions()

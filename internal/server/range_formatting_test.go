@@ -12,6 +12,7 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/textdiff"
 )
 
@@ -275,7 +276,7 @@ func TestRangesFormattingIsEachRangeFormatted(t *testing.T) {
 		for a2 := a1; a2 < n; a2++ {
 			for b1 := a2 + 1; b1 < n; b1++ {
 				for b2 := b1; b2 < n; b2++ {
-					both := rangesEdits(rangeSrc, formatted, []lineRange{{a1, a2}, {b1, b2}})
+					both := rangesEdits(rangeSrc, formatted, nil, []lineRange{{a1, a2}, {b1, b2}})
 					assertNoOverlap(t, both)
 
 					separate := slices.Concat(rangeEdits(rangeSrc, formatted, a1, a2), rangeEdits(rangeSrc, formatted, b1, b2))
@@ -365,7 +366,7 @@ func TestRangeFormattingKeepsTheCode(t *testing.T) {
 
 		for first := range lines {
 			for last := first; last < lines; last++ {
-				edits := rangesEdits(src, formatted, []lineRange{{first, last}})
+				edits := rangesEdits(src, formatted, nil, []lineRange{{first, last}})
 				assertNoOverlap(t, edits)
 
 				if got := applyEdits(t, src, edits); code(got) != code(src) {
@@ -396,8 +397,48 @@ func TestWholeHunks(t *testing.T) {
 func TestRangeFormattingToTheEndOfAFileWithNoLineBreak(t *testing.T) {
 	const src = "<cfset  a  =  1>"
 
-	edits := rangesEdits(src, "<cfset a = 1 />\n", []lineRange{{0, 0}})
+	edits := rangesEdits(src, "<cfset a = 1 />\n", nil, []lineRange{{0, 0}})
 	if len(edits) != 1 || edits[0].NewText != "<cfset a = 1 />\n" {
 		t.Errorf("edits = %+v, want the line and one line break", edits)
+	}
+}
+
+// The formatter moves the body of a <script>, and a comment, as one. A
+// selection holding part of one moved those lines alone, and formatting the
+// document afterwards kept them out of step.
+func TestRangeFormattingMovesABlockWholeOrNotAtAll(t *testing.T) {
+	const src = "<cfoutput>\n<div>\n<script>\nvar a = {\n    b: 1,\n\n    c: 2\n};\n<cfif q>\n  go( a );\n</cfif>\n</script>\n" +
+		"<!---\none\n  two\n\nthree\n--->\n<!--- <cfset x = 1>\n<cfset y = 2> --->\n<style>\na {\n  color: red;\n}\n</style>\n<p>x</p>\n</div>\n</cfoutput>\n"
+
+	s := newTestServer()
+	s.Formatting.Enabled = true
+	doc := uri.URI("file:///w/a.cfm")
+
+	want := formatWhole(t, src)
+	lines := strings.Count(src, "\n")
+
+	for first := range lines {
+		for last := first; last < lines; last++ {
+			openDoc(t, s, doc, src)
+
+			got, err := s.formatRanges(t.Context(), doc, []protocol.Range{{
+				Start: protocol.Position{Line: conv.Uint32(first)},
+				End:   protocol.Position{Line: conv.Uint32(last), Character: 1},
+			}}, protocol.FormattingOptions{TabSize: 4})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			edits, ok := got.([]protocol.TextEdit)
+			if !ok {
+				t.Fatalf("%T", got)
+			}
+
+			assertNoOverlap(t, edits)
+
+			if after := formatWhole(t, applyEdits(t, src, edits)); after != want {
+				t.Fatalf("lines %d to %d, then the document:\n%s\nwant\n%s", first+1, last+1, after, want)
+			}
+		}
 	}
 }
