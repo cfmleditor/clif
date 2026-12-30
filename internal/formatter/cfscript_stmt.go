@@ -238,6 +238,12 @@ func (f *Formatter) scriptFunction(n *sitter.Node) {
 
 	braceLead := " "
 
+	// `abstract function f();` ends in a `;` of its own.
+	semicolon := len(attrs) > 0 && attrs[len(attrs)-1] == ";"
+	if semicolon {
+		attrs = attrs[:len(attrs)-1]
+	}
+
 	if len(attrs) > 0 {
 		sig.WriteString(" ")
 		sig.WriteString(joinSignatureAttrs(attrs, f.opts.indent(f.level+1)))
@@ -251,6 +257,10 @@ func (f *Formatter) scriptFunction(n *sitter.Node) {
 
 			braceLead = ""
 		}
+	}
+
+	if semicolon {
+		sig.WriteString(";")
 	}
 
 	f.iLine(sig.String())

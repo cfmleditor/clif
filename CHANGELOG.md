@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **The formatter no longer puts spaces in a page's text.** Text and the markup written against it stay together: `#n# item<cfif n neq 1>s</cfif>.` went over several lines, which a browser shows as "3 item s .", and so did `<b>bold</b>text` and `<a …>link</a>, `.
+- **The formatter no longer wraps inside a string.** In a long line of text, `#field( wrap = "div class=controls" )#` could be broken between the two words, and two spaces in a string became one, which changes the value.
+- **The formatter keeps the lines of a `<cfmail>` that is not HTML.** They were joined into one, and that was sent.
+- **The formatter keeps a comment beside its argument or parameter too**, `required any id, // the user`, and writes `for ( ;; )` and `abstract function f();` without a stray space. With `commaPosition: "before"`, a comma no longer goes before such a comment.
 - **The formatter leaves a comment on the line it ends**: `total = 0; // pence`, `} // end if`, `}); // each`, a struct's `a: 1, // first`, `<cfset x = 1> <!--- why --->` and `</div> <!-- /content -->`. It was moved to the line below, where it reads as being about the next statement, and one after a function's last brace was moved inside the function. A comment after an opening brace or tag still goes into the block.
 - **The formatter handles `static { … }`, `public name = "x";` and `?:`.** The first lost its indentation, and gained a `;` that broke it when its brace was on the next line; a component with the second was refused; and what is on either side of a `?:` was copied as typed.
 - **A collection holds what is put in it.** Calls on `users[ "bob" ]` after `users[ "bob" ] = new User()` or `structInsert()`, on `rows[ 1 ]` after `rows[ i ] = new User()`, on `rows.first()` and `rows.last()`, on `list()[ 1 ]` and on an array returned after `.append()` are followed, and so are those on an arrow function's typed parameter, `( User u ) => u.save()`.

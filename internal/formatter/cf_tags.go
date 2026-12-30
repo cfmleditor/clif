@@ -22,13 +22,19 @@ func (f *Formatter) formatCFTag(n *sitter.Node) {
 
 	name := f.tagName(n)
 	attrs := f.collectAttrs(n)
+	closed := f.hasRealCFEndTag(n)
+
+	if closed && sendsText(name, attrs) {
+		f.formatCFSavecontent(n)
+
+		return
+	}
 
 	f.nl()
 	f.writeIndent()
 	f.write("<" + f.openTagName(n) + f.renderAttrs(name, attrs) + ">")
 	f.write("\n")
 
-	closed := f.hasRealCFEndTag(n)
 	isBlock := closed // only a genuinely closed tag brackets an indented body
 
 	// An empty block (e.g. <cfcatch type="any"></cfcatch>) otherwise emits the
@@ -165,17 +171,8 @@ func (f *Formatter) formatCFBlockTag(n *sitter.Node) {
 			c := bodyNodes[i]
 			kind := c.Kind()
 
-			if f.isInlineNode(c) {
-				// Collect consecutive inline nodes into a run.
-				run := []*sitter.Node{c}
-				j := i + 1
-
-				for j < len(bodyNodes) && f.isInlineNode(bodyNodes[j]) {
-					run = append(run, bodyNodes[j])
-					j++
-				}
-
-				f.formatInlineRun(run)
+			if j := f.runEnd(bodyNodes, i); f.isInlineNode(c) || j > i+1 {
+				f.formatInlineRun(bodyNodes[i:j])
 
 				i = j
 
@@ -225,8 +222,10 @@ func (f *Formatter) formatCFBlockTag(n *sitter.Node) {
 func (f *Formatter) emitBodyInline(bodyNodes []*sitter.Node) {
 	var textRun []*sitter.Node
 
-	for _, c := range bodyNodes {
-		if strings.HasPrefix(c.Kind(), "cf_") {
+	for i := 0; i < len(bodyNodes); {
+		c, end := bodyNodes[i], f.runEnd(bodyNodes, i)
+
+		if end == i+1 && strings.HasPrefix(c.Kind(), "cf_") {
 			if len(textRun) > 0 {
 				f.formatInlineRun(textRun)
 				textRun = nil
@@ -234,13 +233,27 @@ func (f *Formatter) emitBodyInline(bodyNodes []*sitter.Node) {
 
 			f.formatNode(c)
 		} else {
-			textRun = append(textRun, c)
+			textRun = append(textRun, bodyNodes[i:end]...)
 		}
+
+		i = end
 	}
 
 	if len(textRun) > 0 {
 		f.formatInlineRun(textRun)
 	}
+}
+
+// sendsText reports whether a tag's body is a mail that is not said to be HTML:
+// its line breaks and blank lines are in what is sent.
+func sendsText(name string, attrs []cfAttr) bool {
+	if name = strings.ToLower(name); name != "cfmail" && name != "cfmailpart" {
+		return false
+	}
+
+	return !slices.ContainsFunc(attrs, func(a cfAttr) bool {
+		return strings.EqualFold(a.name, "type") && strings.Contains(strings.ToLower(a.value), "html")
+	})
 }
 
 // formatCFSavecontent emits the opening tag with proper indentation
