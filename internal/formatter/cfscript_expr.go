@@ -142,6 +142,9 @@ func (f *Formatter) exprNode(n *sitter.Node) string {
 	case "ternary_expression":
 		return f.exprTernary(n)
 
+	case "elvis_expression":
+		return f.exprElvis(n)
+
 	case "query_expression":
 		return f.exprQuery(n)
 

@@ -6,6 +6,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -382,6 +383,8 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 
 	var comp string
 
+	chain := calls
+
 	switch {
 	case static != "":
 		comp = r.staticPath(static)
@@ -415,6 +418,15 @@ func (r *Resolver) typeCallExpr(rhs string, line uint32, caller string, pr *pars
 		if isReduceMethod(c.name) && !r.isCustomComponentMethod(comp, c.name, baseDir) {
 			if reduced := r.reduceResult(c.args, 1, line, beforeByte, caller, pr, baseDir, ctx.depth); reduced != "" {
 				comp = reduced
+
+				continue
+			}
+		}
+
+		if isEndMethod(c.name) && comp == nativetype.Type("array") && static == "" {
+			before := chain[:len(chain)-len(calls)+i]
+			if element := r.endElement(collectionExpression(receiver, before), line, beforeByte, caller, pr, baseDir, ctx.depth); element != "" {
+				comp = element
 
 				continue
 			}

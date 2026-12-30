@@ -7,6 +7,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -257,6 +258,12 @@ func (r *Resolver) builtinHopReturn(comp, hop string, hopIdx int, call *parser.C
 		}
 	}
 
+	if ret == "$any" && isEndMethod(hop) && comp == nativetype.Type("array") {
+		if element := r.endHopElement(call, hopIdx, pr, baseDir); element != "" {
+			ret = element
+		}
+	}
+
 	tr.addf("native chain hop %q on %q returns %q", hop, comp, ret)
 
 	return ret, "", false
@@ -334,6 +341,46 @@ func (r *Resolver) reduceHopResult(call *parser.CallSite, hopIdx int, pr *parser
 	}
 
 	return r.reduceResult(calls[hopIdx].args, 1, call.Line, int(call.StartByte), call.Caller, pr, baseDir, 0)
+}
+
+// isEndMethod reports whether an array's method gives one of its elements.
+func isEndMethod(name string) bool {
+	switch strings.ToLower(name) {
+	case "first", "last", "pop", "shift":
+		return true
+	default:
+		return false
+	}
+}
+
+// endHopElement is the element of the array that call's hop, a first() or a
+// last(), is made on.
+func (r *Resolver) endHopElement(call *parser.CallSite, hopIdx int, pr *parser.ParseResult, baseDir string) string {
+	if pr == nil || !call.HasSpan || int(call.StartByte) > len(pr.Content) {
+		return ""
+	}
+
+	recv, calls, ok := collectionCallChain(receiverExprBeforeDot(r.owner().fileTokens(pr), pr.Content, int(call.StartByte)))
+	if !ok || hopIdx < 0 || hopIdx >= len(calls) || !isEndMethod(calls[hopIdx].name) {
+		return ""
+	}
+
+	return r.endElement(collectionExpression(recv, calls[:hopIdx]), call.Line, int(call.StartByte), call.Caller, pr, baseDir, 0)
+}
+
+// endElement is the element of the array collection is, read at a byte of line.
+func (r *Resolver) endElement(collection string, line uint32, beforeByte int, caller string, pr *parser.ParseResult, baseDir string, depth int) string {
+	start := 0
+	if scope, ok := enclosingScope(pr, line); ok {
+		start = scope.Start
+	}
+
+	comp := r.elementOfAt(collection, int(line), start, beforeByte, caller, pr, baseDir, depth+1, "")
+	if strings.HasPrefix(comp, "$") {
+		return ""
+	}
+
+	return comp
 }
 
 // reduceExprComponent resolves a standalone reduce expression such as

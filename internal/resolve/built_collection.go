@@ -55,6 +55,10 @@ func (r *Resolver) builtCollectionElement(fd *parser.FunctionDef) string {
 		return conv.Uint32(scope.Start + int(rel) - 1)
 	}
 
+	if elem := r.returnedArrayElement(fd, tokens, scope, pr); elem != "" {
+		return elem
+	}
+
 	built, ok := builtArrayLocal(tokens)
 	if !ok {
 		return ""
@@ -93,6 +97,52 @@ func (r *Resolver) builtCollectionElement(fd *parser.FunctionDef) string {
 	slices.Sort(elements)
 
 	return strings.Join(elements, "|")
+}
+
+// returnedArrayElement is the element of the local array every return of fd
+// gives, by the rules that type its elements inside fd (appendedElement).
+func (r *Resolver) returnedArrayElement(fd *parser.FunctionDef, tokens []parser.Token, scope parser.FuncScope, pr *parser.ParseResult) string {
+	name := onlyReturnedLocal(tokens)
+	if name == "" || !pr.FuncDeclares(scope.Start, scope.End, name) {
+		return ""
+	}
+
+	return r.valuesComponent(appendedValues(tokens, name), scope.Start, fd.Name, pr, filepath.Dir(fileuri.Path(fd.URI)), 0)
+}
+
+// onlyReturnedLocal is the one name, `rows` or `local.rows`, that every return at
+// the function's own level gives, or "".
+func onlyReturnedLocal(tokens []parser.Token) string {
+	held := ""
+
+	for i := 0; i < len(tokens); i++ {
+		if tokens[i].Kind == parser.TokLBrace && closureBody(tokens, i) {
+			i = max(i, matchingBrace(tokens, i))
+
+			continue
+		}
+
+		if !isWord(tokens[i], "return") && !isWord(tokens[i], "cfreturn") {
+			continue
+		}
+
+		name := ""
+
+		switch expr := returnExpr(tokens, i+1, len(tokens)); {
+		case len(expr) == 1 && expr[0].Kind == parser.TokIdent:
+			name = expr[0].Value
+		case len(expr) == 3 && isWord(expr[0], "local") && expr[2].Kind == parser.TokIdent:
+			name = expr[2].Value
+		}
+
+		if name == "" || held != "" && !strings.EqualFold(held, name) {
+			return ""
+		}
+
+		held = name
+	}
+
+	return held
 }
 
 // builtArrayLocal is the name the body assigns an empty array — the
@@ -664,7 +714,9 @@ var readOnlyFunctions = map[string]bool{
 	"isarray": true, "arraylen": true, "len": true, "arrayisempty": true, "arrayisdefined": true,
 	"arraycontains": true, "arraycontainsnocase": true, "arrayfind": true, "arrayfindnocase": true,
 	"arrayfindall": true, "arraytolist": true, "isnull": true, "isempty": true, "serializejson": true,
-	"duplicate": true, "arrayslice": true,
+	"duplicate": true, "arrayslice": true, "arrayeach": true, "arraymap": true, "arrayfilter": true,
+	"arrayreduce": true, "arraysome": true, "arrayevery": true, "arrayfirst": true, "arraylast": true,
+	"arraydeleteat": true, "arrayclear": true, "arrayreverse": true, "arraypop": true, "arrayshift": true, "writedump": true,
 }
 
 // readOnlyMembers are the array member functions that leave it as it was.
@@ -672,4 +724,5 @@ var readOnlyMembers = map[string]bool{
 	"len": true, "isempty": true, "isdefined": true, "tolist": true, "find": true, "findnocase": true,
 	"findall": true, "contains": true, "containsnocase": true, "slice": true, "each": true, "map": true,
 	"filter": true, "reduce": true, "some": true, "every": true, "first": true, "last": true,
+	"deleteat": true, "clear": true, "reverse": true, "pop": true, "shift": true,
 }

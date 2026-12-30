@@ -11,6 +11,10 @@ import (
 // ─── statement formatters ─────────────────────────────────────────────────────
 
 func (f *Formatter) scriptLineComment(n *sitter.Node) {
+	if f.writeTrailing(n) {
+		return
+	}
+
 	raw := f.text(n)
 	if strings.IndexByte(raw, '\r') >= 0 {
 		raw = strings.ReplaceAll(raw, "\r\n", "\n")
@@ -22,6 +26,10 @@ func (f *Formatter) scriptLineComment(n *sitter.Node) {
 }
 
 func (f *Formatter) scriptBlockComment(n *sitter.Node) {
+	if f.writeTrailing(n) {
+		return
+	}
+
 	raw := f.text(n)
 
 	first := true
@@ -254,6 +262,20 @@ func (f *Formatter) scriptFunction(n *sitter.Node) {
 	f.scriptWrite("\n")
 }
 
+// scriptStatic renders a component's `static { … }`.
+func (f *Formatter) scriptStatic(n *sitter.Node) {
+	body := n.NamedChild(0)
+	if body == nil || body.Kind() != "statement_block" || n.NamedChildCount() != 1 {
+		f.scriptRaw(n)
+
+		return
+	}
+
+	f.iLine(trimSpace(string(f.src[n.StartByte():body.StartByte()])))
+	f.scriptBlock(body)
+	f.scriptWrite("\n")
+}
+
 // scriptProperty renders a CFC property declaration:
 //
 //	property [type] name [= default];
@@ -270,12 +292,18 @@ func (f *Formatter) scriptProperty(n *sitter.Node) {
 // renders it as an ordinary local, discarding the immutability it declares.
 // Every keyword actually present is kept, in the order it was written;
 // "var" is the fallback only when the loop finds none, which should not
-// happen for a real variable_declaration node.
-func declKeyword(n *sitter.Node) string {
+// happen for a real variable_declaration node. A component's
+// `public name = "x";` has an access modifier in the same place, a named child,
+// and leaving that out had the file refused.
+func (f *Formatter) declKeyword(n *sitter.Node) string {
 	var kws []string
 
 	for i := range n.ChildCount() {
 		c := n.Child(i)
+		if c.Kind() == "access_type" {
+			kws = append(kws, f.text(c))
+		}
+
 		if c.IsNamed() {
 			continue
 		}
@@ -315,7 +343,7 @@ func (f *Formatter) declarator(d *sitter.Node) string {
 
 // scriptVarDecl renders: var/local/final name [= expr][, name [= expr]];.
 func (f *Formatter) scriptVarDecl(n *sitter.Node) {
-	keyword := declKeyword(n)
+	keyword := f.declKeyword(n)
 
 	var decls []string
 
@@ -324,13 +352,13 @@ func (f *Formatter) scriptVarDecl(n *sitter.Node) {
 	// terminating semicolon then went after it, where the comment swallowed it.
 	// Comments are carried across separately and placed after the semicolon,
 	// which is where a trailing one was written in the first place.
-	var comments []string
+	var comments []*sitter.Node
 
 	for i := range n.NamedChildCount() {
 		d := n.NamedChild(i)
 
 		if isCommentKind(d.Kind()) {
-			comments = append(comments, trimSpace(f.text(d)))
+			comments = append(comments, d)
 
 			continue
 		}
@@ -338,6 +366,8 @@ func (f *Formatter) scriptVarDecl(n *sitter.Node) {
 		switch d.Kind() {
 		case "variable_declarator":
 			decls = append(decls, f.declarator(d))
+		case "access_type":
+			// Written with the keyword.
 		default:
 			decls = append(decls, f.expr(d))
 		}
@@ -348,11 +378,8 @@ func (f *Formatter) scriptVarDecl(n *sitter.Node) {
 	f.iLine(fmt.Sprintf("%s %s;", keyword, strings.Join(decls, ", ")))
 	f.scriptWrite("\n")
 
-	// Each comment goes on a line of its own rather than trailing the
-	// semicolon. Once the semicolon is emitted the comment is no longer part of
-	// the declaration — a second pass parses it as a statement-level comment
-	// and renders it on its own line — so trailing it here would make the
-	// formatter's output differ from its own output on that output.
+	// Once the semicolon is written a comment is no longer part of the
+	// declaration, so it is placed as a second pass places it.
 	f.scriptComments(comments, start)
 }
 
@@ -362,10 +389,10 @@ func (f *Formatter) scriptVarDecl(n *sitter.Node) {
 // `x = 45 // note` with no semicolon, or `return a /* + b */;`. Renderers that
 // took NamedChild(0) and wrote the `;` dropped it, and the guard refused the
 // file.
-func (f *Formatter) statementComments(n *sitter.Node) (*sitter.Node, []string) {
+func (f *Formatter) statementComments(n *sitter.Node) (*sitter.Node, []*sitter.Node) {
 	var (
 		inner    *sitter.Node
-		comments []string
+		comments []*sitter.Node
 	)
 
 	for i := range n.NamedChildCount() {
@@ -373,7 +400,7 @@ func (f *Formatter) statementComments(n *sitter.Node) (*sitter.Node, []string) {
 
 		switch {
 		case isCommentKind(c.Kind()):
-			comments = append(comments, trimSpace(f.text(c)))
+			comments = append(comments, c)
 		case inner == nil:
 			inner = c
 		}
@@ -382,19 +409,23 @@ func (f *Formatter) statementComments(n *sitter.Node) (*sitter.Node, []string) {
 	return inner, comments
 }
 
-// scriptComments writes each comment on a line of its own after the statement,
-// as scriptVarDecl does and for the same reason: once the semicolon is written
-// the comment is statement-level, and a second pass renders it on its own line.
+// scriptComments writes the comments of a statement after it: once the
+// semicolon is written they are statement-level, and are placed as a second
+// pass places those. The one that ends the statement's line stays there.
 //
 // start is where the statement began in the output. After one of several lines
 // comes a blank line, as scriptChildren writes on that second pass.
-func (f *Formatter) scriptComments(comments []string, start int) {
+func (f *Formatter) scriptComments(comments []*sitter.Node, start int) {
+	if len(comments) > 0 && f.writeTrailing(comments[0]) {
+		comments = comments[1:]
+	}
+
 	if len(comments) > 0 && bytes.Contains(trimSpaceBytes(f.out.Bytes()[start:]), []byte{'\n'}) {
 		f.scriptWrite("\n")
 	}
 
 	for _, c := range comments {
-		f.iLine(c)
+		f.iLine(trimSpace(f.text(c)))
 		f.scriptWrite("\n")
 	}
 }

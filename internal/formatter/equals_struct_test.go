@@ -74,7 +74,7 @@ func TestEqualsStructLineComment(t *testing.T) {
 	src := "<cfscript>\nw = {\"a\"=1, // note\n b=2};\n</cfscript>\n"
 	out := formatGuarded(t, src)
 
-	allIn(t, out, "w = {\n", "\"a\" = 1,\n", "// note\n", "b = 2\n")
+	allIn(t, out, "w = {\n", "\"a\" = 1, // note\n", "b = 2\n")
 	assertNotContains(t, out, "// note,")
 	assertReparses(t, out)
 }

@@ -32,7 +32,9 @@ func (r *Resolver) builtinResultField(variable string, line uint32, caller strin
 
 	// Anonymous callback locals belong to their byte owner, not the named
 	// function's line scope. Sibling test callbacks often reuse result.
-	for _, span := range r.closuresOf(pr) {
+	spans := r.closuresOf(pr)
+	for i := range spans {
+		span := &spans[i]
 		if span.from <= int(call.StartByte) && int(call.StartByte) < span.to && span.start >= scope.Start && span.end <= scope.End {
 			scope.Start, scope.End = span.start, span.end
 		}
@@ -67,7 +69,8 @@ func (r *Resolver) builtinResultField(variable string, line uint32, caller strin
 		return ""
 	}
 
-	for _, span := range r.closuresOf(pr) {
+	for i := range spans {
+		span := &spans[i]
 		if span.from <= int(call.StartByte) && int(call.StartByte) < span.to {
 			for _, param := range span.params {
 				if strings.EqualFold(param, producer) {
@@ -180,13 +183,15 @@ func (r *Resolver) internalRequestCaptured(pr *parser.ParseResult, scope parser.
 	}
 
 	spans := r.closuresOf(pr)
-	for _, span := range spans {
+	for i := range spans {
+		span := &spans[i]
 		if span.from <= int(call.StartByte) && int(call.StartByte) < span.to && span.from >= from && span.to <= to {
 			from, to = span.from, span.to
 		}
 	}
 
-	for _, span := range spans {
+	for i := range spans {
+		span := &spans[i]
 		if span.from < from || span.to > to || span.from == from && span.to == to {
 			continue
 		}

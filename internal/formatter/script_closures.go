@@ -138,6 +138,8 @@ func (f *Formatter) closureBody(body *sitter.Node) string {
 
 	st := f.saveState()
 	f.pendingBlockComments = nil
+	stmtEnd := f.stmtEnd
+	f.stmtEnd = 0
 	start := f.out.Len()
 
 	f.scriptWrite("{")
@@ -145,6 +147,7 @@ func (f *Formatter) closureBody(body *sitter.Node) string {
 
 	rendered := string(f.out.Bytes()[start:])
 	f.restoreState(&st)
+	f.stmtEnd = stmtEnd
 
 	if f.closureBodies == nil {
 		f.closureBodies = map[closureKey]string{}

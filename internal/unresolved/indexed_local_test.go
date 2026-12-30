@@ -17,7 +17,10 @@ func TestIndexedLocalChain(t *testing.T) {
 		name, body string
 		want       bool
 	}{
-		{"typed", fill + chain, true},
+		// Every value the struct holds is known: the call is followed, and no
+		// inference is asked for (TestALocalCollectionHoldsWhatIsPutInIt).
+		{"typed", fill + chain, false},
+		{"handed over", fill + "keep(items);" + chain, true},
 		{"tag cache", `<cfcomponent>
  <cffunction name="run">
  <cfset var items=structNew()>
@@ -30,7 +33,7 @@ func TestIndexedLocalChain(t *testing.T) {
  <cfset items[key].next().ready()>
  </cffunction>
  </cfcomponent>`, true},
-		{"factory", "var store=new Store();items[key]=store.read();" + chain, true},
+		{"factory", "var store=new Store();items[key]=store.read();keep(items);" + chain, true},
 		{"wrong scope", "items[key].next().ready();", false},
 		{"private hop", fill + "items[key].secret().ready();", false},
 		{"wrong method", fill + "items[key].next().typo();", false},
@@ -67,6 +70,10 @@ func TestIndexedLocalChain(t *testing.T) {
 
 			rep := Scan(vfs.OS{}, files, []string{filepath.Join(dir, "Demo.cfc")}, &Options{Confidence: true, WorkspaceFolders: []string{dir}})
 			found := false
+
+			if tc.name == "typed" && len(rep.Calls) > 0 {
+				t.Fatalf("%+v, want nothing to report", rep.Calls)
+			}
 
 			for i := range rep.Calls {
 				c := &rep.Calls[i]
