@@ -325,7 +325,7 @@ func (f *Formatter) forClause(n *sitter.Node) string {
 		return ""
 	case "variable_declaration":
 		// Inline version: var i = 0
-		keyword := declKeyword(n)
+		keyword := f.declKeyword(n)
 
 		var decls []string
 
@@ -559,7 +559,17 @@ func (f *Formatter) lineCommentEndsAt(end uint, body *sitter.Node) bool {
 func (f *Formatter) scriptStatement(n *sitter.Node) *sitter.Node {
 	body := f.detachedBody(n)
 	if body == nil {
+		outerEnd, outerAfter := f.stmtEnd, f.afterBlock
+		f.stmtEnd, f.afterBlock = n.EndByte(), nil
+
 		f.formatScriptNode(n)
+
+		after := f.afterBlock
+		f.stmtEnd, f.afterBlock = outerEnd, outerAfter
+
+		for _, c := range after {
+			f.formatScriptNode(c)
+		}
 
 		return n
 	}
@@ -584,7 +594,17 @@ func (f *Formatter) scriptStatement(n *sitter.Node) *sitter.Node {
 // attributes that no comma separates, or in a file with much else that can be
 // read more than one way, it reads a call and then a block, and the `;` written
 // after the call cut the two apart.
+//
+// `static` before a `{` on the next line is read as a variable and a block, too.
 func (f *Formatter) detachedBody(n *sitter.Node) *sitter.Node {
+	if n.Kind() == "expression_statement" && strings.EqualFold(f.text(n), "static") {
+		if next := n.NextNamedSibling(); next != nil && next.Kind() == "statement_block" {
+			return next
+		}
+
+		return nil
+	}
+
 	if n.Kind() != "expression_statement" || n.ChildCount() == 0 || n.Child(n.ChildCount()-1).Kind() == ";" {
 		return nil
 	}

@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **The formatter leaves a comment on the line it ends**: `total = 0; // pence`, `} // end if`, `}); // each`, a struct's `a: 1, // first`, `<cfset x = 1> <!--- why --->` and `</div> <!-- /content -->`. It was moved to the line below, where it reads as being about the next statement, and one after a function's last brace was moved inside the function. A comment after an opening brace or tag still goes into the block.
+- **The formatter handles `static { … }`, `public name = "x";` and `?:`.** The first lost its indentation, and gained a `;` that broke it when its brace was on the next line; a component with the second was refused; and what is on either side of a `?:` was copied as typed.
+- **A collection holds what is put in it.** Calls on `users[ "bob" ]` after `users[ "bob" ] = new User()` or `structInsert()`, on `rows[ 1 ]` after `rows[ i ] = new User()`, on `rows.first()` and `rows.last()`, on `list()[ 1 ]` and on an array returned after `.append()` are followed, and so are those on an arrow function's typed parameter, `( User u ) => u.save()`.
+
 - **A missing method called by name is reported**: `<cfinvoke component="Svc" method="sav">`, `cfinvoke( … )`, `invoke( svc, "sav" )` and `svc[ "sav" ]()`, by `clif unresolved` and the lint rule `UNRESOLVED`, when the component is known. `clif explain` explains them too. A computed name (`"get" & key`) or a web service is left alone, and find references no longer takes `"get" & key` for a use of `get`.
 - **An array holds what its function appends to it.** After `rows.append( new User() )` or `arrayAppend( rows, … )`, `rows[ 1 ]` and `for ( var row in rows )` had no type in the function that filled it.
 - **Lint takes the words around `::` for a component, not variables.** `Svc::build();` and `java:Double::valueOf( 1 )` gave `IMPLICIT_SCOPE` and `VAR_INVALID_NAME`.

@@ -65,6 +65,12 @@ func (r *Resolver) callbackParameterComponent(variable string, pr *parser.ParseR
 		return ""
 	}
 
+	if declared := closure.types[parameter]; declared != "" {
+		if path := r.ComponentPath(declared, baseDir); path != "" {
+			return r.withSubclasses(path)
+		}
+	}
+
 	if parameter == 1 && validationUDF(pr, closure) {
 		return r.withSubclasses(fileuri.Path(pr.URI))
 	}

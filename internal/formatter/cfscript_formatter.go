@@ -37,6 +37,9 @@ func (f *Formatter) formatScriptNode(n *sitter.Node) {
 	case "variable_declaration":
 		f.scriptVarDecl(n)
 
+	case "static_initializer":
+		f.scriptStatic(n)
+
 	// ── statements ────────────────────────────────────────────────────────
 	case "expression_statement":
 		f.scriptExprStmt(n)
@@ -137,7 +140,7 @@ func memberOperator(n *sitter.Node) string {
 // byte offsets from and to, each on its own line. Comments in these positions —
 // between a block and its `else`, or between `try` and its `catch` — belong to
 // no field, so navigating to the continuation by field name skipped straight
-// past them and deleted them. Reports whether anything was written, which tells
+// past them and deleted them. One at the end of the brace's line stays there. Reports whether anything was written, which tells
 // the caller the continuation keyword can no longer sit on the closing brace.
 func (f *Formatter) writeInterveningComments(n *sitter.Node, from, to uint) bool {
 	wrote := false
@@ -153,11 +156,15 @@ func (f *Formatter) writeInterveningComments(n *sitter.Node, from, to uint) bool
 			continue
 		}
 
+		wrote = true
+
+		if f.attachTrailing(c) {
+			continue
+		}
+
 		f.scriptWrite("\n")
 		f.writeIndent()
 		f.scriptWrite(trimSpace(f.text(c)))
-
-		wrote = true
 	}
 
 	return wrote
@@ -461,12 +468,30 @@ func (f *Formatter) scriptChildren(n *sitter.Node, leadEmitted bool) {
 	prevWasNamed := leadEmitted
 	prevEndRow := int(n.StartPosition().Row)
 	done := uint(0) // the end of a body already written with its tag
+	shut := false
 
 	for i := range n.ChildCount() {
 		c := n.Child(i)
+		shut = shut || c.Kind() == "}"
+
+		// `} // end run`: the grammar counts the comment as the block's.
+		if shut && isCommentKind(c.Kind()) && f.stmtEnd > 0 && n.EndByte() == f.stmtEnd {
+			f.afterBlock = append(f.afterBlock, c)
+
+			continue
+		}
+
 		if !c.IsNamed() || c.StartByte() < done {
 			continue
 		}
+
+		// The comment at the end of the last statement's line is part of it.
+		if isCommentKind(c.Kind()) && prevWasNamed && f.writeTrailing(c) {
+			prevEndRow = int(c.EndPosition().Row)
+
+			continue
+		}
+
 		// Insert blank line after a block/multi-line statement, before a block, or when the source had one.
 		startRow := int(c.StartPosition().Row)
 

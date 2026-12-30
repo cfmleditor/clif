@@ -216,6 +216,10 @@ func (r *Resolver) keyedReceiverElement(variable string, line uint32, caller str
 			elem = r.nativeElementOf(stem, line, caller, pr, baseDir, ctx)
 		}
 
+		if elem == "" {
+			elem = r.structHeld(stem, "", line, caller, pr, baseDir, ctx.depth)
+		}
+
 		if elem != "" {
 			tr.addf("%q is the keyed element read %q names, whose collection's element is %q", variable, stem, elem)
 		}

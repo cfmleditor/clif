@@ -20,7 +20,9 @@ func (r *Resolver) builtinCallShadowed(name string, line uint32, caller string, 
 		}
 	}
 
-	for _, span := range r.closuresOf(pr) {
+	spans := r.closuresOf(pr)
+	for i := range spans {
+		span := &spans[i]
 		if int(line) < span.start || int(line) > span.end {
 			continue
 		}

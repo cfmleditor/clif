@@ -61,6 +61,10 @@ func (r *Resolver) memberReceiver(variable, name string, scope parser.RefScope, 
 	}
 
 	if comp == "" {
+		comp = r.localStructKey(variable, line, caller, pr, baseDir, tr, ctx)
+	}
+
+	if comp == "" {
 		comp = r.nativeMember(variable, line, caller, pr, baseDir, tr, ctx)
 	}
 

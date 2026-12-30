@@ -37,6 +37,7 @@ const (
 // what they hold, or an arrow's expression.
 type closureSpan struct {
 	params       []string // lowercased
+	types        []string // each parameter's declared type, "" for none
 	start, end   int      // body lines
 	from, to     int      // byte interval, end exclusive
 	functionFrom int
@@ -73,7 +74,8 @@ func (r *Resolver) closureParamBuilder(name string, line uint32, pr *parser.Pars
 	}
 	// A line-only request cannot identify sibling or nested same-line closures.
 	if best != nil && (call == nil || !call.HasSpan) {
-		for _, s := range spans {
+		for i := range spans {
+			s := &spans[i]
 			if int(line) >= s.start && int(line) <= s.end && s.from != best.from &&
 				(s.to <= best.from || s.from >= best.to || s.start == best.start && s.end == best.end) {
 				return ""
@@ -220,7 +222,7 @@ func (r *Resolver) findClosures(pr *parser.ParseResult, tokens []parser.Token) [
 			span.end, span.to = int(tokens[max(chained-1, body)].Line), chainedTo
 		}
 
-		span.params = paramNames(tokens[paramsFrom:paramsTo])
+		span.params, span.types = typedParams(tokens[paramsFrom:paramsTo])
 		span.builder = r.isBuilderWhenTarget(tokens, i, pr, span.start)
 
 		out = append(out, span)
@@ -306,30 +308,41 @@ func groupEnds(tokens []parser.Token) []int32 {
 	return ends
 }
 
-// paramNames are the parameter names of a function's parameter list: in each
-// comma-separated piece, the identifier before a default's `=`, or the last.
+// paramNames are the parameter names of a function's parameter list.
 func paramNames(tokens []parser.Token) []string {
-	var out []string
+	names, _ := typedParams(tokens)
 
+	return names
+}
+
+// typedParams are the parameter names of a function's parameter list, and the
+// type each declares: in each comma-separated piece, the identifier before a
+// default's `=`, or the last, and the dotted name before it.
+func typedParams(tokens []parser.Token) (names, types []string) {
 	for _, piece := range producerSplit(tokens) {
-		name := ""
+		if len(piece) > 0 && isWord(piece[0], "required") {
+			piece = piece[1:]
+		}
 
-		for _, t := range piece {
+		name, at := "", 0
+
+		for i, t := range piece {
 			if t.Kind == parser.TokEquals {
 				break
 			}
 
 			if t.Kind == parser.TokIdent {
-				name = t.Value
+				name, at = t.Value, i
 			}
 		}
 
 		if name != "" {
-			out = append(out, strings.ToLower(name))
+			names = append(names, strings.ToLower(name))
+			types = append(types, strings.ReplaceAll(producerText(piece[:at]), " ", ""))
 		}
 	}
 
-	return out
+	return names, types
 }
 
 // isBuilderWhenTarget reports whether the function literal at tokens[fn] is an

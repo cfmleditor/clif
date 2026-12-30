@@ -237,6 +237,11 @@ type Formatter struct {
 	// pendingBlockComments holds comments found between a construct's header
 	// and its body, to be emitted just inside that body once it opens.
 	pendingBlockComments []*sitter.Node
+	// stmtEnd is where the statement being written ends in the source, 0 in a
+	// closure's body, and afterBlock the comments the grammar gives its last
+	// block though they stand after the block's brace (see scriptStatement).
+	stmtEnd    uint
+	afterBlock []*sitter.Node
 	// closureBodies caches closureBody by block and level; see there.
 	closureBodies map[closureKey]string
 	// exprs caches expr by node, level and column; see exprKey.
@@ -1691,6 +1696,10 @@ func (f *Formatter) formatDoctype(n *sitter.Node) {
 func (f *Formatter) formatComment(n *sitter.Node) {
 	raw := f.normalizeCFComment(trimSpace(f.text(n)), f.sourceIndent(n))
 	if raw == "" {
+		return
+	}
+
+	if f.afterTag() && f.writeTrailing(n) {
 		return
 	}
 

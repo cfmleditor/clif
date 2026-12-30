@@ -264,6 +264,11 @@ a block comment before its semicolon, from Slatwall's `VendorOrder.cfc`:
 comments across and write each on a line of its own after the statement, the way
 `scriptVarDecl` already did, so the output formats to itself.
 
+A comment that ends a line of code now stays on it (`trailing_comment.go`), in
+script and after a tag or an end tag. It goes on a line of its own after an
+opening brace or tag, after a block that was one line in the source, and when the
+line written already ends in another `//` comment.
+
 ### 2.11 Invented closing tags — ~100 files
 
 `formatCFTag` closed every `cf_tag`, so a tag legal without a body gained a

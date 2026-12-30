@@ -14,6 +14,7 @@ import (
 type collectionItem struct {
 	text      string
 	isComment bool
+	trails    bool // a comment at the end of the line the entry before it is on
 }
 
 // collectionItems renders a literal's children, reporting whether any of them
@@ -30,14 +31,14 @@ func (f *Formatter) collectionItems(n *sitter.Node) (items []collectionItem, has
 		case "comment":
 			hasLineComment = true
 
-			items = append(items, collectionItem{text: trimSpace(f.text(c)), isComment: true})
+			items = append(items, collectionItem{text: trimSpace(f.text(c)), isComment: true, trails: len(items) > 0 && f.trailsCode(c)})
 		case "block_comment", "cf_comment":
 			// A CFML comment reaches here from a tag-context struct literal
 			// (`<cfset x = { ... }>`). Left in the default branch it counted as
 			// an element and was given a trailing comma. Both forms are
 			// delimited, so unlike "//" they do not force the literal
 			// multi-line.
-			items = append(items, collectionItem{text: trimSpace(f.text(c)), isComment: true})
+			items = append(items, collectionItem{text: trimSpace(f.text(c)), isComment: true, trails: len(items) > 0 && f.trailsCode(c)})
 		default:
 			items = append(items, collectionItem{text: f.expr(c)})
 		}
@@ -130,7 +131,11 @@ func joinCollectionLines(items []collectionItem, indent string, trailing bool) s
 	var b strings.Builder
 
 	for i, it := range items {
-		if i > 0 {
+		switch {
+		case i == 0:
+		case it.trails && !items[i-1].isComment:
+			b.WriteString(" ")
+		default:
 			b.WriteString("\n")
 			b.WriteString(indent)
 		}

@@ -9,8 +9,8 @@ import (
 
 // TestAnElementIsWhatItWasWrittenUnderTheSameKey: `pages[ i ] = f()` then
 // `pages[ i ].m()` is a call on what f returns, as it would be on a plain
-// variable. The key is compared as written: another key, a key whose name is
-// written between, or writes that disagree leave the element untyped. A
+// variable. Read under another key, it is what every write puts in the
+// struct; writes that disagree leave it untyped. A
 // component path computed at run time and a Java object are dynamic.
 func TestAnElementIsWhatItWasWrittenUnderTheSameKey(t *testing.T) {
 	dir := t.TempDir()
@@ -86,10 +86,15 @@ func TestAnElementIsWhatItWasWrittenUnderTheSameKey(t *testing.T) {
 		t.Errorf("pages[].noSuchPageMethod: %q, want it checked against the template the element holds", got["pages[].noSuchPageMethod"])
 	}
 
-	for _, k := range []string{"cache[].acquireOther", "cache[].acquireKey", "held[].acquireRebound", "held[].acquireBranch"} {
-		if !strings.Contains(got[k], "has no component ref") {
-			t.Errorf("%s: %q, want it left untyped", k, got[k])
+	// Under another key, the struct still holds only what was put in it.
+	for _, k := range []string{"cache[].acquireOther", "cache[].acquireKey", "held[].acquireRebound"} {
+		if reason, called := got[k]; reason != "" || !called {
+			t.Errorf("%s: %q, want it found on the one component the struct holds", k, reason)
 		}
+	}
+
+	if k := "held[].acquireBranch"; !strings.Contains(got[k], "has no component ref") {
+		t.Errorf("%s: %q, want it left untyped", k, got[k])
 	}
 
 	expectReasons(t, reasonsWith(t, r(), dir, "svc/Tags.cfc"), map[string]string{

@@ -123,6 +123,32 @@ func (f *Formatter) exprUnary(n *sitter.Node) string {
 	return fmt.Sprintf("%s%s", opStr, f.expr(arg))
 }
 
+// exprElvis formats `value ?: fallback`. It was copied as typed, with whatever
+// is on either side of it. One too long for its line breaks before the operator,
+// as a ternary does.
+func (f *Formatter) exprElvis(n *sitter.Node) string {
+	cond, alt := n.ChildByFieldName("condition"), n.ChildByFieldName("alternative")
+	if cond == nil || alt == nil {
+		return f.text(n)
+	}
+
+	condStr := f.expr(cond)
+	inline := condStr + " ?: " + f.expr(alt)
+
+	if f.delimitedComments(n) != "" || !f.keptLineComments(n, inline) {
+		return f.text(n)
+	}
+
+	if len(inline) > f.opts.LineWidth && !strings.Contains(inline, "\n") {
+		f.level++
+		defer func() { f.level-- }()
+
+		return condStr + "\n" + f.opts.indent(f.level) + "?: " + f.expr(alt)
+	}
+
+	return inline
+}
+
 // exprTernary formats a ternary_expression.
 func (f *Formatter) exprTernary(n *sitter.Node) string {
 	cond := n.ChildByFieldName("condition")
