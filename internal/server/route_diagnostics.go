@@ -12,6 +12,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	cflog "github.com/cfmleditor/clif/internal/log"
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	routepkg "github.com/cfmleditor/clif/internal/route"
 	"go.lsp.dev/protocol"
@@ -471,22 +472,14 @@ func (s *Server) fixAddMissingAction(d *protocol.Diagnostic, fix *routeFixData) 
 		return protocol.CodeAction{}, false
 	}
 
-	insertPos, isTag, ok := componentInsertPosition(content)
+	end, tags, ok := parser.ComponentBodyEnd(content)
 	if !ok {
 		return protocol.CodeAction{}, false
 	}
 
-	isColdBoxHandler := strings.HasPrefix(strings.ToLower(fix.Component), "handlers.")
-
-	var stub string
-
-	switch {
-	case isTag:
-		stub = fmt.Sprintf("\n\t<cffunction name=\"%s\" access=\"public\">\n\t\t\n\t</cffunction>\n", fix.Method)
-	case isColdBoxHandler:
-		stub = fmt.Sprintf("\n\tfunction %s( event, rc, prc ) {\n\t\t\n\t}\n", fix.Method)
-	default:
-		stub = fmt.Sprintf("\n\tfunction %s() {\n\t\t\n\t}\n", fix.Method)
+	var args []string
+	if component := strings.ToLower(fix.Component); strings.HasPrefix(component, "handlers.") || strings.Contains(component, ".handlers.") {
+		args = []string{"event", "rc", "prc"}
 	}
 
 	preferred := true
@@ -496,38 +489,27 @@ func (s *Server) fixAddMissingAction(d *protocol.Diagnostic, fix *routeFixData) 
 		Kind:        &quickFixKind,
 		Diagnostics: []protocol.Diagnostic{*d},
 		IsPreferred: &preferred,
-		Edit: s.documentEdit(targetURI, []protocol.TextEdit{{
-			Range:   protocol.Range{Start: insertPos, End: insertPos},
-			NewText: stub,
-		}}),
+		Edit:        s.documentEdit(targetURI, []protocol.TextEdit{insertStubs(content, end, tags, []lifecycleStub{actionStub(fix.Method, args)})}),
 	}, true
 }
 
-// componentInsertPosition finds the position just before a component's closing
-// `}` (script CFC) or `</cfcomponent>` (tag CFC).
-func componentInsertPosition(content string) (pos protocol.Position, isTag, ok bool) {
-	if idx := lastIndexFold(content, "</cfcomponent>"); idx >= 0 {
-		return offsetToPosition(content, idx), true, true
+// actionStub is an empty action taking args, as script and as tags.
+func actionStub(name string, args []string) lifecycleStub {
+	st := lifecycleStub{
+		name:   name,
+		script: "function " + name + "() {\n\n}",
+		tags:   `<cffunction name="` + name + `" access="public">` + "\n",
 	}
 
-	if idx := strings.LastIndexByte(content, '}'); idx >= 0 {
-		return offsetToPosition(content, idx), false, true
+	if len(args) > 0 {
+		st.script = "function " + name + "( " + strings.Join(args, ", ") + " ) {\n\n}"
 	}
 
-	return protocol.Position{}, false, false
-}
-
-func offsetToPosition(content string, offset int) protocol.Position {
-	if offset > len(content) {
-		offset = len(content)
+	for _, arg := range args {
+		st.tags += "\t<cfargument name=\"" + arg + "\">\n"
 	}
 
-	line := strings.Count(content[:offset], "\n")
-	lastNL := strings.LastIndexByte(content[:offset], '\n')
-	col := offset - (lastNL + 1)
+	st.tags += "\n</cffunction>"
 
-	return protocol.Position{
-		Line:      conv.Uint32(line),
-		Character: conv.Uint32(col),
-	}
+	return st
 }

@@ -813,11 +813,7 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 		return
 	}
 
-	if prev.Kind == parser.TokNumber && strings.HasSuffix(prev.Value, ".") {
-		return
-	}
-
-	if prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "new") {
+	if namesNoVariable(toks, idx, prev) {
 		return
 	}
 
@@ -909,6 +905,42 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 	// and non-query-loop properties are candidates for IMPLICIT_SCOPE.
 	if next.Kind != parser.TokDot && !queryLoopProperties[low] && !comparisonWord(prev, cur, next) {
 		a.implicitReads = append(a.implicitReads, identUse{name: cur.Value, offset: baseOffset + cur.Offset})
+	}
+}
+
+// namesNoVariable reports whether the word at idx, after prev, is a numeric
+// key's continuation (`.1.title`), a component's in `new Name`, or part of a
+// static path.
+func namesNoVariable(toks []parser.Token, idx int, prev parser.Token) bool {
+	return prev.Kind == parser.TokNumber && strings.HasSuffix(prev.Value, ".") ||
+		prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "new") ||
+		inStaticPath(toks, idx)
+}
+
+// inStaticPath reports whether the word at idx is part of a component's or a
+// class's name before `::`, or the static member after it, and so no variable:
+// each word of `models.Svc::MAX` and `java:Double::NaN`.
+func inStaticPath(toks []parser.Token, idx int) bool {
+	if tokAt(toks, idx-1).Kind == parser.TokDoubleColon {
+		return true
+	}
+
+	for i := idx + 1; ; i += 2 {
+		switch tokAt(toks, i).Kind {
+		case parser.TokDoubleColon:
+			return true
+		case parser.TokDot:
+		case parser.TokColon:
+			if i != idx+1 || !strings.EqualFold(toks[idx].Value, "java") {
+				return false
+			}
+		default:
+			return false
+		}
+
+		if tokAt(toks, i+1).Kind != parser.TokIdent {
+			return false
+		}
 	}
 }
 

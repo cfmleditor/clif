@@ -123,6 +123,53 @@ func CallByName(file string, pr *parser.ParseResult, name string, at int) *parse
 	return nil
 }
 
+// NamedCalls is the calls by name in pr, the parse of file: the method of a
+// <cfinvoke>, of invoke( o, "save" ) and of o[ "save" ]().
+func NamedCalls(file string, pr *parser.ParseResult) []parser.CallSite {
+	if lex.IndexFold(pr.Content, "invoke") < 0 && !hasQuotedKeyCall(pr.Content) {
+		return nil
+	}
+
+	m := &matcher{file: file, content: pr.Content, pr: pr, known: func(string) bool { return true }, namedOnly: true}
+	m.addOtherUses()
+
+	var out []parser.CallSite
+
+	for i := range m.calls {
+		if call := &m.calls[i]; call.HasSpan && m.other[call.StartByte] == useByName {
+			out = append(out, *call)
+		}
+	}
+
+	return out
+}
+
+// hasQuotedKeyCall reports whether content holds a quote, a `]` and a `(`,
+// spaces between them aside: what ends the name in o[ "save" ]().
+func hasQuotedKeyCall(content string) bool {
+	for from := 0; ; {
+		i := strings.IndexByte(content[from:], ']')
+		if i < 0 {
+			return false
+		}
+
+		at := from + i
+		from = at + 1
+
+		if after := lex.SkipSpace(content, from); after >= len(content) || content[after] != '(' {
+			continue
+		}
+
+		before := trimSpaceRight(content[max(0, at-maxKeySpace):at])
+		if strings.HasSuffix(before, `"`) || strings.HasSuffix(before, "'") {
+			return true
+		}
+	}
+}
+
+// maxKeySpace bounds the blanks looked past before a key's `]`.
+const maxKeySpace = 64
+
 // byName collects the calls by name of one file.
 type byName struct {
 	m       *matcher
@@ -400,13 +447,27 @@ func (b *byName) add(kind useKind, name, target string, isPath bool, at int) {
 	b.kinds = append(b.kinds, kind)
 }
 
+// otherInvokeTargets are the attributes, lowercased, that give a <cfinvoke>
+// something other than a component to call, or may.
+var otherInvokeTargets = []string{"webservice", "object", "attributecollection"}
+
 // tag reads a <cfinvoke>, which starts at the offset start.
 func (b *byName) tag(tag *parser.CFTag, start int) {
 	method, _ := tag.Attr("method")
 	component, _ := tag.Attr("component")
 
 	name := strings.TrimSpace(method)
-	if name == "" {
+	if name == "" || strings.Contains(name, "#") {
+		return
+	}
+
+	// Without a component the page's own function is called, unless another
+	// attribute says what is.
+	if strings.TrimSpace(component) == "" && slices.ContainsFunc(otherInvokeTargets, func(a string) bool {
+		_, given := tag.Attr(a)
+
+		return given
+	}) {
 		return
 	}
 
@@ -464,7 +525,7 @@ func (b *byName) code(text string, base int) {
 
 				continue
 			}
-		case t.Kind == parser.TokIdent && b.passed(prev, next, text):
+		case t.Kind == parser.TokIdent && !b.m.namedOnly && b.passed(prev, next, text):
 			b.value(t, prev, text, base)
 		case t.Kind == parser.TokRBracket && next.Kind == parser.TokLParen && win[1].Kind == parser.TokLBracket:
 			if name, ok := literal(prev); ok {
@@ -577,7 +638,7 @@ func (b *byName) invoke(sc *parser.Scanner, text string, base int) (prev, t pars
 			target := strings.TrimSpace(text[first.Offset:t.Offset])
 
 			method := sc.NextSkipComments()
-			if name, ok := literal(method); ok {
+			if name, ok := literal(method); ok && endsArgument(text[method.Offset+len(method.Value):]) {
 				path, isPath := literal(first)
 				if isPath && len(first.Value) == len(target) {
 					target = path
@@ -594,6 +655,14 @@ func (b *byName) invoke(sc *parser.Scanner, text string, base int) (prev, t pars
 	}
 }
 
+// endsArgument reports whether the argument before after ends there. The name in
+// invoke( o, "get" & key ) is computed: it is not the function get.
+func endsArgument(after string) bool {
+	next := parser.NewScanner(after).NextSkipComments()
+
+	return next.Kind == parser.TokComma || next.Kind == parser.TokRParen
+}
+
 // scriptInvoke reads the attributes of a <cfinvoke> written in script, which
 // start text: `component="A" method="save";` or `( component = o, method =
 // "save" )`.
@@ -604,6 +673,7 @@ func (b *byName) scriptInvoke(text string, base int) {
 		method    parser.Token
 		component string
 		isPath    = true
+		other     bool // calls something that is no component
 	)
 
 	t := sc.NextSkipComments()
@@ -629,8 +699,13 @@ func (b *byName) scriptInvoke(text string, base int) {
 		}
 
 		switch {
+		case slices.Contains(otherInvokeTargets, strings.ToLower(name)):
+			other = true
 		case strings.EqualFold(name, "method"):
-			method = first
+			method = parser.Token{}
+			if end.Offset == first.Offset { // not `method = "get" & key`
+				method = first
+			}
 		case strings.EqualFold(name, "component"):
 			component, isPath = literal(first)
 			if !isPath {
@@ -642,7 +717,7 @@ func (b *byName) scriptInvoke(text string, base int) {
 		}
 	}
 
-	if name, ok := literal(method); ok {
+	if name, ok := literal(method); ok && (component != "" || !other) {
 		b.add(useByName, name, component, isPath, base+method.Offset+1)
 	}
 }

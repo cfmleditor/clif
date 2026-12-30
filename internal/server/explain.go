@@ -10,6 +10,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/resolve"
 	"github.com/cfmleditor/clif/internal/vfs"
 	"go.lsp.dev/protocol"
@@ -59,7 +60,7 @@ func (s *Server) handleExplainCall(ctx context.Context, args []protocol.LSPAny) 
 	releaseReadLoop(ctx)
 
 	pr := s.parseForCalls(fileURI, content)
-	calls := resolve.CallsOnLine(pr, line, filter)
+	calls := resolve.CallsOnLine(pr, line, filter, refs.NamedCalls(file, pr)...)
 
 	var msg string
 
@@ -126,6 +127,11 @@ func lineMayHoldCall(content string, line int) bool {
 	text := content[start:]
 	if end := strings.IndexByte(text, '\n'); end >= 0 {
 		text = text[:end]
+	}
+
+	// <cfinvoke component="Svc" method="save">
+	if lex.IndexFold(text, "cfinvoke") >= 0 {
+		return true
 	}
 
 	for i := strings.IndexByte(text, '('); i >= 0; {

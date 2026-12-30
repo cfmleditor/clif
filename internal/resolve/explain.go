@@ -14,15 +14,23 @@ import (
 //
 // The `explain` CLI and clif.explainCall both select through here, so the
 // same file, line and filter pick the same calls in both.
-func CallsOnLine(pr *parser.ParseResult, line int, filter string) []parser.CallSite {
+//
+// named is the calls by name the parse records no call for (refs.NamedCalls).
+func CallsOnLine(pr *parser.ParseResult, line int, filter string, named ...parser.CallSite) []parser.CallSite {
 	filter = strings.ToLower(filter)
 
 	var out []parser.CallSite
 
 	calls := pr.AllCalls()
 
-	for i := range calls {
-		call := &calls[i]
+	for i := range len(calls) + len(named) {
+		var call *parser.CallSite
+
+		if i < len(calls) {
+			call = &calls[i]
+		} else {
+			call = &named[i-len(calls)]
+		}
 
 		if int(call.Line) != line {
 			continue

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 type missingIfaceMethod struct {
 	fn        *parser.FunctionDef
 	ifaceName string
+	access    string // as the interface declares it, or public
 }
 
 // implementsPlan offers refactor code actions that insert stub
@@ -63,7 +65,7 @@ func (s *Server) implementsPlan(docURI uri.URI, content string, at protocol.Rang
 	allStubs := make([]lifecycleStub, 0, len(missing))
 
 	for _, m := range missing {
-		allStubs = append(allStubs, interfaceMethodStub(m.fn))
+		allStubs = append(allStubs, interfaceMethodStub(m.fn, m.access))
 	}
 
 	if len(missing) > 1 {
@@ -200,6 +202,8 @@ func (s *Server) missingInterfaceMethods(docURI uri.URI, file, content string, i
 
 		ifaceBase := strings.TrimSuffix(filepath.Base(ifacePath), filepath.Ext(ifacePath))
 
+		var access map[string]string // read for the first method missing
+
 		for _, fn := range res.EnsureIndexed(ifacePath) {
 			if fn.Generated || fn.Name == "" {
 				continue
@@ -212,7 +216,11 @@ func (s *Server) missingInterfaceMethods(docURI uri.URI, file, content string, i
 
 			methodSeen[key] = true
 
-			missing = append(missing, missingIfaceMethod{fn: fn, ifaceName: ifaceBase})
+			if access == nil {
+				access = s.interfaceAccess(ifacePath)
+			}
+
+			missing = append(missing, missingIfaceMethod{fn: fn, ifaceName: ifaceBase, access: cmp.Or(access[key], "public")})
 		}
 
 		if parentExt, _ := s.index.ExtendsForFile(cfpath.ToURI(ifacePath)); parentExt != "" {
@@ -227,18 +235,43 @@ func (s *Server) missingInterfaceMethods(docURI uri.URI, file, content string, i
 	return missing
 }
 
-func interfaceMethodStub(fn *parser.FunctionDef) lifecycleStub {
+// interfaceAccess is the access of the methods the interface in file declares
+// remote or package, by lowercased name. A method implementing one is given
+// it: a remote method written public can no longer be requested.
+func (s *Server) interfaceAccess(file string) map[string]string {
+	out := map[string]string{}
+
+	content, ok := s.getDocument(cfpath.ToURI(file))
+	if !ok {
+		var err error
+		if content, err = s.readDiskFile(file); err != nil {
+			return out
+		}
+	}
+
+	spans := parser.FunctionSpansOf(file, content)
+	for i := range spans {
+		if access := strings.ToLower(spans[i].Access); access == "remote" || access == "package" {
+			out[strings.ToLower(spans[i].Name)] = access
+		}
+	}
+
+	return out
+}
+
+func interfaceMethodStub(fn *parser.FunctionDef, access string) lifecycleStub {
 	return lifecycleStub{
 		name:   fn.Name,
-		script: formatScriptMethodStub(fn),
-		tags:   formatTagMethodStub(fn),
+		script: formatScriptMethodStub(fn, access),
+		tags:   formatTagMethodStub(fn, access),
 	}
 }
 
-func formatScriptMethodStub(fn *parser.FunctionDef) string {
+func formatScriptMethodStub(fn *parser.FunctionDef, access string) string {
 	var b strings.Builder
 
-	b.WriteString("public ")
+	b.WriteString(access)
+	b.WriteByte(' ')
 
 	if fn.ReturnType != "" {
 		b.WriteString(fn.ReturnType)
@@ -304,12 +337,14 @@ func returnsValue(returnType string) bool {
 	}
 }
 
-func formatTagMethodStub(fn *parser.FunctionDef) string {
+func formatTagMethodStub(fn *parser.FunctionDef, access string) string {
 	var b strings.Builder
 
 	b.WriteString(`<cffunction name="`)
 	b.WriteString(fn.Name)
-	b.WriteString(`" access="public"`)
+	b.WriteString(`" access="`)
+	b.WriteString(access)
+	b.WriteByte('"')
 
 	if fn.ReturnType != "" {
 		b.WriteString(` returntype="`)

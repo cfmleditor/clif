@@ -926,6 +926,10 @@ func (s *varNameScan) ident(i int) int {
 		prevKind = toks[i-1].Kind
 	}
 
+	if inStaticPath(toks, i) {
+		return i
+	}
+
 	if prevKind == parser.TokDot {
 		// A member, at any depth, read or written (prc.oCurrentAuthor,
 		// getFoo().oAfterCall): CFLint checks every reference by name, not

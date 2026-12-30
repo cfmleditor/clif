@@ -8,3 +8,6 @@
 # specific: which call it is, and why the scan is right to add it. A line
 # whose finding no longer appears is reported as stale, not failed; delete it.
 contentbox	modules/contentbox/modules/contentbox-admin/handlers/securityRules.cfc:105	changeOrder	arguments.thisItem.getContentID	# SecurityRule has getRuleID(), not getContentID(); map() now infers aOrderedContent elements from ruleService.get().setOrder()
+contentbox	modules/contentbox/models/content/BaseContent.cfc:1825	applyContentTemplate	this.populate	# invoke( this, "populate", ... ): neither BaseContent nor BaseEntityMethods has a populate(); calls by name are now checked
+contentbox	modules/contentbox/models/content/BaseContent.cfc:1859	applyContentTemplate	this.populate	# invoke( this, "populate", ... ): neither BaseContent nor BaseEntityMethods has a populate(); calls by name are now checked
+contentbox	modules/contentbox/models/content/BaseContent.cfc:1872	applyContentTemplate	this.populate	# invoke( this, "populate", ... ): neither BaseContent nor BaseEntityMethods has a populate(); calls by name are now checked

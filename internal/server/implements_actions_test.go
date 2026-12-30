@@ -260,8 +260,8 @@ func TestInterfaceStubsOfAMethodThatReturnsAValueThrow(t *testing.T) {
 	} {
 		fn := &parser.FunctionDef{Name: "area", ReturnType: c.returnType, Arguments: arg}
 
-		script := formatScriptMethodStub(fn)
-		tag := formatTagMethodStub(fn)
+		script := formatScriptMethodStub(fn, "public")
+		tag := formatTagMethodStub(fn, "public")
 
 		const (
 			scriptThrow = `throw( type = "NotImplemented", message = "area() is not implemented" );`
@@ -287,12 +287,12 @@ func TestInterfaceStubsOfAMethodThatReturnsAValueThrow(t *testing.T) {
 func TestInterfaceStubsParseBackAsTheMethod(t *testing.T) {
 	fn := &parser.FunctionDef{Name: "area", ReturnType: "numeric", Arguments: []parser.Argument{{Name: "scale", Type: "numeric", Required: true}}}
 
-	script := parser.Parse("file:///w/S.cfc", "component {\n"+formatScriptMethodStub(fn)+"\n}\n")
+	script := parser.Parse("file:///w/S.cfc", "component {\n"+formatScriptMethodStub(fn, "public")+"\n}\n")
 	if len(script.Funcs) != 1 || script.Funcs[0].Name != "area" || script.Funcs[0].ReturnType != "numeric" {
 		t.Errorf("script stub parses as %+v, want area returning numeric", script.Funcs)
 	}
 
-	tag := parser.Parse("file:///w/T.cfc", "<cfcomponent>\n"+formatTagMethodStub(fn)+"\n</cfcomponent>\n")
+	tag := parser.Parse("file:///w/T.cfc", "<cfcomponent>\n"+formatTagMethodStub(fn, "public")+"\n</cfcomponent>\n")
 	if len(tag.Funcs) != 1 || tag.Funcs[0].Name != "area" || tag.Funcs[0].ReturnType != "numeric" {
 		t.Errorf("tag stub parses as %+v, want area returning numeric", tag.Funcs)
 	}
@@ -307,12 +307,12 @@ func TestInterfaceStubsKeepArgumentDefaults(t *testing.T) {
 		{Name: "bare"},
 	}}
 
-	script := formatScriptMethodStub(fn)
+	script := formatScriptMethodStub(fn, "public")
 	if want := `public void function area( numeric scale = 1, string label = "a, b", when = now(), required must, bare ) {`; !strings.Contains(script, want) {
 		t.Errorf("script stub lacks %s:\n%s", want, script)
 	}
 
-	tag := formatTagMethodStub(fn)
+	tag := formatTagMethodStub(fn, "public")
 	for _, want := range []string{
 		`<cfargument name="scale" type="numeric" default="1">`,
 		`<cfargument name="label" type="string" default="a, b">`,
@@ -353,12 +353,12 @@ func TestInterfaceStubDefaultsRoundTripThroughTheParser(t *testing.T) {
 	} {
 		fn := &parser.FunctionDef{Name: "m", ReturnType: "void", Arguments: []parser.Argument{{Name: "p", Type: c.typ, Default: strPtr(c.expr)}}}
 
-		script := parser.Parse("file:///w/S.cfc", "component {\n"+formatScriptMethodStub(fn)+"\n}\n")
+		script := parser.Parse("file:///w/S.cfc", "component {\n"+formatScriptMethodStub(fn, "public")+"\n}\n")
 		if len(script.Funcs) != 1 || len(script.Funcs[0].Arguments) != 1 || script.Funcs[0].Arguments[0].DefaultExpr() != c.expr {
 			t.Errorf("script: %q reads back as %+v", c.expr, script.Funcs)
 		}
 
-		tag := parser.Parse("file:///w/T.cfc", "<cfcomponent>\n"+formatTagMethodStub(fn)+"\n</cfcomponent>\n")
+		tag := parser.Parse("file:///w/T.cfc", "<cfcomponent>\n"+formatTagMethodStub(fn, "public")+"\n</cfcomponent>\n")
 		if len(tag.Funcs) != 1 || len(tag.Funcs[0].Arguments) != 1 {
 			t.Errorf("tag: %q: parsed %+v", c.expr, tag.Funcs)
 
