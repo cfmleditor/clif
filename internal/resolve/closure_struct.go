@@ -460,7 +460,7 @@ func structReturnedLocal(tokens []parser.Token, from, to int) string {
 				i = e
 			}
 		case tokens[i].Kind == parser.TokIdent && strings.EqualFold(tokens[i].Value, "return"):
-			if i+2 >= to || tokens[i+1].Kind != parser.TokIdent || tokens[i+2].Kind != parser.TokSemicolon {
+			if i+1 >= to || tokens[i+1].Kind != parser.TokIdent || i+2 < to && !statementEnds(tokens, i+2) {
 				return ""
 			}
 

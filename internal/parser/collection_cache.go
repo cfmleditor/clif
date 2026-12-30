@@ -71,6 +71,20 @@ func (pr *ParseResult) hasTagRegion() bool {
 // that is not an operator. A line ending on an operator, an open bracket or
 // a comma, or a line starting with one, continues the statement.
 func NewlineEndsStatement(src string, prev, t Token) bool {
+	if !LineEndsStatement(prev, t) || prev.Offset >= t.Offset || t.Offset > len(src) {
+		return false
+	}
+
+	between := src[prev.Offset:t.Offset]
+
+	nl := strings.LastIndexByte(between, '\n')
+
+	return nl >= 0 && strings.TrimSpace(between[nl+1:]) == ""
+}
+
+// LineEndsStatement is NewlineEndsStatement judged by the tokens alone, for a
+// reader that has no text at hand.
+func LineEndsStatement(prev, t Token) bool {
 	if t.Kind != TokIdent || t.Line == prev.Line || classify(t.Value)&wordOperator != 0 {
 		return false
 	}
@@ -85,13 +99,5 @@ func NewlineEndsStatement(src string, prev, t Token) bool {
 		return false
 	}
 
-	if prev.Offset >= t.Offset || t.Offset > len(src) {
-		return false
-	}
-
-	between := src[prev.Offset:t.Offset]
-
-	nl := strings.LastIndexByte(between, '\n')
-
-	return nl >= 0 && strings.TrimSpace(between[nl+1:]) == ""
+	return true
 }

@@ -210,8 +210,8 @@ func returnedSimpleMapName(body []parser.Token) (name string, isField bool) {
 			return "", false
 		}
 
-		// Must be the entire return expression (followed by ';', '}', or newline).
-		if nextIdx < len(body) && body[nextIdx].Kind != parser.TokSemicolon && body[nextIdx].Kind != parser.TokRBrace && body[nextIdx].Line == body[nextIdx-1].Line {
+		// Must be the entire return expression .
+		if !statementEnds(body, nextIdx) {
 			return "", false
 		}
 

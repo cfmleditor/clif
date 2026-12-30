@@ -339,6 +339,10 @@ func returnExpr(tokens []parser.Token, from, end int) []parser.Token {
 		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
 			depth++
 		case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
+			if depth == 0 { // the block's own, after a last statement with no semicolon
+				end = at
+			}
+
 			depth--
 		default:
 		}

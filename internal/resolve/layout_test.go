@@ -350,3 +350,61 @@ func TestABlockThatExitsNeedsNoSemicolons(t *testing.T) {
 		}
 	}
 }
+
+// A function's last `return x` ends at the function's brace with no semicolon,
+// and what the array it built holds is still known.
+func TestABuiltArrayNeedsNoSemicolons(t *testing.T) {
+	for _, semi := range []string{";", ""} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"Acc.cfc": `component { function name(){} }`,
+			"Cfg.cfc": strings.ReplaceAll(`component {
+	function all(){
+		var out = [];
+		for ( var n in x ) {
+			arrayAppend( out, new Acc( n ) );
+		}
+		return out;
+	}
+	function one(){
+		for ( var acc in all() ) {
+			acc.nope();
+		}
+	}
+}`, ";", semi),
+		})
+
+		expectReasons(t, reasonsWith(t, &Resolver{}, dir, "Cfg.cfc"), map[string]string{"acc.nope": "method 'nope' not found in Acc"})
+	}
+}
+
+func TestReturnExprEndsWithItsStatement(t *testing.T) {
+	for in, want := range map[string]int{
+		"x; }":               1,
+		"x }":                1,
+		"x\n}":               1,
+		"x\ny = 1":           1,
+		"x\n.y()\n}":         5,
+		"{ a: 1 }\n}":        5,
+		"variables.x\n}\n }": 3,
+	} {
+		tokens := significantTokens(in)
+		if got := len(returnExpr(tokens, 0, len(tokens))); got != want {
+			t.Errorf("%q: %d tokens, want %d", in, got, want)
+		}
+	}
+}
+
+// A line starting with `.` or an operator goes on with the statement.
+func TestAStatementGoesOnOverALineBreak(t *testing.T) {
+	for in, want := range map[string]int{
+		"a = b\n.c()\nd = 1":  7,
+		"a = b\nand c\nd = 1": 5,
+		"a = b\nd = 1":        3,
+		"a = b; d = 1":        4,
+	} {
+		if got := skipSimpleStmt(significantTokens(in), 0); got != want {
+			t.Errorf("skipSimpleStmt(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

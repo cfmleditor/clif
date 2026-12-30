@@ -5,6 +5,9 @@
 ### Fixed
 
 - **CFScript with no semicolons is followed as well as with them.** Types were lost where only a `;` was taken for the end of a statement: what an `Application.cfc` stores (`application.manager = new Manager()`), what `init()` or a setter keeps (`variables.dao = arguments.dao`), and what a function gives back (`return results`). Masa's code map lost 248 links without its optional semicolons, and ContentBox's 94; now neither loses any.
+- **The last `return x` of a function is read without its semicolon.** An array the function built lost what it holds, so `for ( var row in rows() )` left `row` untyped.
+- **A value ends where its statement does, not at the end of its line.** `return user` with `.getAccount()` on the next line was taken for the user, in some of the ways a type is found.
+- **Lint reads statements with no semicolons as separate ones.** `COMPLEX_BOOLEAN_CHECK` added up the conditions of several statements, `COMPARE_INSTEAD_OF_ASSIGN` missed `total == 1` on a line of its own, and a block after `case 2:` or `default:` was read as a struct when the `break` before it had no semicolon, so `MISSING_VAR` missed what it wrote.
 - **A space before a call's parenthesis changes nothing.** `createObject ( "component", "User" )`, `createMock ( "User" )` and a resolver's `getBean ( "user" )` had no type when assigned or returned. The XSS and SQL injection rules read such calls too.
 - **An early `<cfreturn>` or `return;` no longer hides what a function returns.** Every call on the result was accepted, a misspelt method among them.
 - **What a constructor stores is found with a comment on the line, or with the value on the next one**: `variables.dao = arguments.dao; // kept`.

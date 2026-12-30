@@ -77,7 +77,7 @@ func lastAssignmentNamed(pr *parser.ParseResult, name string, start, header int)
 }
 
 // followsStatement reports whether what stands before offset at of pr's
-// content, comments aside, is a brace or a semicolon, reading from offset
+// content, comments aside, ends a statement, reading from offset
 // start: whether a statement there is not the body of a condition that has no
 // braces.
 func followsStatement(pr *parser.ParseResult, start, at int) bool {
@@ -85,30 +85,24 @@ func followsStatement(pr *parser.ParseResult, start, at int) bool {
 		return &tokenTrail{sc: parser.NewScriptScanner(pr.Content[start:])}
 	}).(*tokenTrail)
 
-	switch trail.before(at - start) {
-	case parser.TokLBrace, parser.TokRBrace, parser.TokSemicolon:
-		return true
-	default:
-		return false
-	}
+	return trail.follows(at - start)
 }
 
 // tokenTrail is the tokens of a text, read only as far as has been asked.
 type tokenTrail struct {
-	mu      sync.Mutex
-	sc      *parser.Scanner
-	offsets []int
-	kinds   []parser.TokenKind
-	done    bool
+	mu     sync.Mutex
+	sc     *parser.Scanner
+	tokens []parser.Token
+	done   bool
 }
 
-// before is the kind of the last token starting before offset at, or TokEOF
-// when there is none.
-func (t *tokenTrail) before(at int) parser.TokenKind {
+// follows reports whether a statement ends just before the token at offset at:
+// at a brace, a semicolon, or a line break.
+func (t *tokenTrail) follows(at int) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	for !t.done && (len(t.offsets) == 0 || t.offsets[len(t.offsets)-1] < at) {
+	for !t.done && (len(t.tokens) == 0 || t.tokens[len(t.tokens)-1].Offset < at) {
 		next := t.sc.NextSkipComments()
 		if next.Kind == parser.TokEOF {
 			t.done = true
@@ -116,16 +110,20 @@ func (t *tokenTrail) before(at int) parser.TokenKind {
 			break
 		}
 
-		t.offsets = append(t.offsets, next.Offset)
-		t.kinds = append(t.kinds, next.Kind)
+		t.tokens = append(t.tokens, next)
 	}
 
-	i, _ := slices.BinarySearch(t.offsets, at)
+	i, _ := slices.BinarySearchFunc(t.tokens, at, func(tok parser.Token, at int) int { return tok.Offset - at })
 	if i == 0 {
-		return parser.TokEOF
+		return false
 	}
 
-	return t.kinds[i-1]
+	switch t.tokens[i-1].Kind {
+	case parser.TokLBrace, parser.TokRBrace, parser.TokSemicolon:
+		return true
+	default:
+		return startsStatement(t.tokens, i)
+	}
 }
 
 // indexRefsOver is how many refs a scope holds before they are indexed by name

@@ -271,7 +271,7 @@ func internalRequestNamedCapture(tokens []parser.Token, name string, lookup int)
 // Validate the operation following a scalar property independently of the
 // enclosing block scan. Only reads and supported immutable-value members pass.
 func internalRequestScalarRead(tokens []parser.Token, next int, family string) bool {
-	if next >= len(tokens) {
+	if statementEnds(tokens, next) {
 		return true
 	}
 
@@ -290,7 +290,7 @@ func internalRequestScalarRead(tokens []parser.Token, next int, family string) b
 	}
 
 	switch tokens[next].Kind {
-	case parser.TokRParen, parser.TokComma, parser.TokSemicolon, parser.TokLT, parser.TokGT:
+	case parser.TokRParen, parser.TokComma, parser.TokLT, parser.TokGT:
 		return true
 	case parser.TokEquals:
 		return next+1 < len(tokens) && tokens[next+1].Kind == parser.TokEquals

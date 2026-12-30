@@ -360,14 +360,7 @@ func endsReturn(body []parser.Token, end int) bool {
 		return false
 	}
 
-	if end+1 >= len(body) {
-		return true
-	}
-
-	next := body[end+1]
-
-	return next.Kind == parser.TokSemicolon || next.Kind == parser.TokRBrace ||
-		next.Kind == parser.TokIdent && next.Line > body[end].Line
+	return statementEnds(body, end+1)
 }
 
 // producerReturn is the component a function that declares none returns, as

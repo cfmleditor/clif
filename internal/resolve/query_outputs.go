@@ -131,7 +131,7 @@ func queryOutputStatement(tokens []parser.Token, at int) bool {
 	case parser.TokSemicolon, parser.TokLBrace, parser.TokRBrace:
 		return true
 	default:
-		return false
+		return startsStatement(tokens, at)
 	}
 }
 
@@ -141,8 +141,8 @@ func queryPendingAssignment(tokens []parser.Token, at, prefix int) bool {
 		return false
 	}
 
-	for _, token := range tokens[at+2:] {
-		if token.Kind == parser.TokSemicolon {
+	for i := at + 2; i < len(tokens); i++ {
+		if tokens[i].Kind == parser.TokSemicolon || i > at+2 && startsStatement(tokens, i) {
 			return false
 		}
 	}
