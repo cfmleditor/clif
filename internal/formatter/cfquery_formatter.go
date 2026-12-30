@@ -5,8 +5,11 @@ package formatter
 import (
 	"bytes"
 	"strings"
+	"unicode/utf8"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
+
+	"github.com/cfmleditor/clif/internal/lex"
 )
 
 // sqlClauseKeywords are SQL keywords that start a new clause and should begin
@@ -40,6 +43,110 @@ func touchesPrevSibling(n *sitter.Node) bool {
 	prev := n.PrevSibling()
 
 	return prev != nil && prev.EndByte() == n.StartByte()
+}
+
+// joinsQueryToken reports whether n is written straight after another token that
+// it is one with: a string with a doubled quote is two strings to the grammar,
+// `N'x'` a name and a string, `seq_#id#` a name and an expression, `||` two
+// operators. A space there changes the SQL.
+func (f *Formatter) joinsQueryToken(n *sitter.Node) bool {
+	at := int(n.StartByte())
+
+	if at < len(f.src) && f.src[at] == '(' {
+		return f.isQueryCall(at)
+	}
+
+	if at <= 0 || at >= len(f.src) {
+		return false
+	}
+
+	return f.inQuerySymbol(at) || isQueryWord(f.src[at-1], ']') && isQueryWord(f.src[at], '[')
+}
+
+// inQuerySymbol reports whether at is inside an operator of several characters
+// the grammar reads as several: `||`, `->>`, `@>`.
+func (f *Formatter) inQuerySymbol(at int) bool {
+	if at+1 < len(f.src) && f.src[at] == '<' && lex.IsWordStart(f.src[at+1]) {
+		return false // a tag: `=<cfqueryparam …>`
+	}
+
+	return at > 0 && at < len(f.src) &&
+		strings.IndexByte("><=|&~*!-@:", f.src[at-1]) >= 0 && strings.IndexByte("><=|&~!*", f.src[at]) >= 0
+}
+
+// writeQueryOp writes the operator between two operands, spaced on each side
+// unless it is part of a longer one there.
+func (f *Formatter) writeQueryOp(op *sitter.Node) {
+	if !f.inQuerySymbol(int(op.StartByte())) {
+		f.write(" ")
+	}
+
+	f.write(f.text(op))
+
+	if !f.inQuerySymbol(int(op.EndByte())) {
+		f.write(" ")
+	}
+}
+
+// sqlBeforeParen are the words that are no function's name before a `(`.
+var sqlBeforeParen = map[string]bool{
+	"ALL": true, "AND": true, "ANY": true, "AS": true, "BETWEEN": true, "BY": true, "CASE": true, "CHECK": true,
+	"DEFAULT": true, "DISTINCT": true, "ELSE": true, "EXCEPT": true, "FROM": true, "HAVING": true, "IN": true,
+	"INTERSECT": true, "INTO": true, "IS": true, "JOIN": true, "KEY": true, "LIKE": true, "LIMIT": true, "NOT": true,
+	"ON": true, "OR": true, "OVER": true, "SELECT": true, "SET": true, "SOME": true, "THEN": true, "TOP": true,
+	"UNION": true, "USING": true, "VALUES": true, "WHEN": true, "WHERE": true, "WITH": true,
+}
+
+// sqlBeforeTable are the words a table's name follows, whose `(` opens a list
+// of columns.
+var sqlBeforeTable = map[string]bool{
+	"INTO": true, "UPDATE": true, "TABLE": true, "ON": true, "REFERENCES": true, "VIEW": true, "FROM": true, "JOIN": true,
+}
+
+// isQueryCall reports whether the `(` at is written straight after a function's
+// name: `now()`, `left(a, 2)`. No space goes between, which MySQL refuses.
+func (f *Formatter) isQueryCall(at int) bool {
+	if at >= len(f.src) || f.src[at] != '(' {
+		return false
+	}
+
+	if at > 0 && f.src[at-1] == '#' {
+		return true // a name built with an expression: `#fn#(x)`
+	}
+
+	name, before := lastQueryWord(f.src[:at])
+	if name == "" || sqlBeforeParen[name] {
+		return false
+	}
+
+	word, _ := lastQueryWord(trimSpaceBytes(f.src[:before]))
+
+	return !sqlBeforeTable[word]
+}
+
+// lastQueryWord is the word, in upper case, or dotted name that src ends in, and
+// where it starts.
+func lastQueryWord(src []byte) (string, int) {
+	from := len(src)
+	for from > 0 && (lex.IsWord(src[from-1]) || src[from-1] == '.') {
+		from--
+	}
+
+	return strings.ToUpper(string(src[from:])), from
+}
+
+func isQueryWord(c, bracket byte) bool {
+	return lex.IsWord(c) || c >= utf8.RuneSelf || c == bracket || strings.IndexByte("'\"`#@$", c) >= 0
+}
+
+// queryFunctionName is a function's name: one of SQL's own in lower case, any
+// other as written, since names can be case-sensitive in the database.
+func (f *Formatter) queryFunctionName(n *sitter.Node) string {
+	if n.Kind() == "query_function_name" {
+		return lowerText(f.text(n))
+	}
+
+	return f.text(n)
 }
 
 func (f *Formatter) formatCFQuery(n *sitter.Node) {
@@ -119,7 +226,7 @@ func (f *Formatter) formatQueryNode(n *sitter.Node, first *bool) {
 		f.formatQueryNode(left, first)
 
 		if op != nil {
-			f.write(" " + f.text(op) + " ")
+			f.writeQueryOp(op)
 		}
 
 		f.emitQueryExtrasAndRight(n, right, first)
@@ -140,7 +247,10 @@ func (f *Formatter) formatQueryNode(n *sitter.Node, first *bool) {
 		f.emitQueryExtrasAndRight(n, right, first)
 
 	case "query_operator", "query_open_paren", "query_close_paren":
-		f.querySeparator(first)
+		if *first || !f.joinsQueryToken(n) {
+			f.querySeparator(first)
+		}
+
 		f.write(f.text(n))
 
 	case "query_alias":
@@ -212,7 +322,7 @@ func (f *Formatter) formatQueryNode(n *sitter.Node, first *bool) {
 				f.writeIndent()
 
 				*first = false
-			} else if !touchesPrevSibling(n) {
+			} else if !touchesPrevSibling(n) && !f.joinsQueryToken(n) {
 				f.write(" ")
 			}
 
@@ -281,7 +391,7 @@ func (f *Formatter) formatQueryKeyword(n *sitter.Node, first *bool) {
 		}
 
 		*first = false
-	case sqlJoinModifiers[upper]:
+	case sqlJoinModifiers[upper] && !f.isQueryCall(int(n.EndByte())):
 		// Stay on same line if preceded by another join modifier (e.g. LEFT OUTER)
 		prevIsJoinMod := false
 
@@ -364,7 +474,7 @@ func (f *Formatter) formatQueryIdentifier(n *sitter.Node, first *bool) {
 		}
 
 		*first = false
-	case sqlJoinModifiers[upper]:
+	case sqlJoinModifiers[upper] && !f.isQueryCall(int(n.EndByte())):
 		if f.prevIsJoinModifier(n) {
 			f.write(" " + kw)
 		} else {
@@ -406,11 +516,11 @@ func (f *Formatter) formatQueryIdentifier(n *sitter.Node, first *bool) {
 			f.writeIndent()
 
 			*first = false
-		} else if !touchesPrevSibling(n) {
+		} else if !touchesPrevSibling(n) && !f.joinsQueryToken(n) {
 			f.write(" ")
 		}
 
-		f.write(lowerText(text))
+		f.write(text)
 	}
 }
 
@@ -438,12 +548,7 @@ func (f *Formatter) formatQueryFunction(n *sitter.Node, first *bool) {
 		case "query_function_name":
 			nameText = lowerText(f.text(nameNode))
 		default:
-			// Adjacent name( = function call (preserve case), name ( = table (lowercase)
-			if argsNode != nil && nameNode.EndByte() == argsNode.StartByte() {
-				nameText = f.text(nameNode)
-			} else {
-				nameText = lowerText(f.text(nameNode))
-			}
+			nameText = f.text(nameNode)
 		}
 	}
 
@@ -462,7 +567,7 @@ func (f *Formatter) formatQueryFunction(n *sitter.Node, first *bool) {
 			f.writeIndent()
 
 			*first = false
-		} else {
+		} else if !f.joinsQueryToken(n) {
 			f.write(" ")
 		}
 
@@ -658,8 +763,11 @@ func (f *Formatter) formatQueryCFIf(n *sitter.Node) {
 // on the same source line as surrounding tokens (e.g. table name
 // constructed via FROM <cfif>name_a<cfelse>name_b</cfif> alias).
 func (f *Formatter) formatQueryCFIfInline(n *sitter.Node) {
-	src := trimSpace(string(f.src[n.StartByte():n.EndByte()]))
-	f.write(src)
+	if !touchesPrevSibling(n) {
+		f.write(" ")
+	}
+
+	f.write(trimSpace(f.text(n)))
 }
 
 // hasNewlineBetween checks if the source between two byte offsets contains a newline.
@@ -793,13 +901,8 @@ func (f *Formatter) formatQueryParenthesized(n *sitter.Node, first *bool) {
 	// Check if content has embedded CF tags (recursively)
 	hasTag := f.queryNodeHasTag(n)
 
-	// No space before paren if immediately adjacent to previous token in source.
-	// Only actual function names suppress inner spaces.
-	adjacentToPrev := false
-
-	if prev := n.PrevSibling(); prev != nil && prev.EndByte() == n.StartByte() && prev.Kind() == "query_function_name" {
-		adjacentToPrev = true
-	}
+	// No space before or inside the paren of a function call.
+	adjacentToPrev := f.isQueryCall(int(n.StartByte()))
 
 	if *first {
 		f.writeIndent()
@@ -810,6 +913,8 @@ func (f *Formatter) formatQueryParenthesized(n *sitter.Node, first *bool) {
 	}
 
 	switch {
+	case trimSpace(strings.Trim(f.text(n), "()")) == "":
+		f.write("()")
 	case hasTag:
 		// Complex parenthesized node with tags - emit with indentation
 		f.writeParenWithTags(n)
@@ -872,7 +977,7 @@ func (f *Formatter) writeParenInline(n *sitter.Node, adjacentToPrev bool) {
 		case "query_comma":
 			f.write(",")
 		default:
-			if !firstInner {
+			if !firstInner && !f.joinsQueryToken(c) {
 				f.write(" ")
 			}
 
@@ -907,10 +1012,10 @@ func (f *Formatter) writeParenExpanded(n *sitter.Node) {
 				firstInner = true
 			}
 		default:
-			if !firstInner {
-				f.write(" ")
-			} else {
+			if firstInner {
 				f.writeIndent()
+			} else if !f.joinsQueryToken(c) {
+				f.write(" ")
 			}
 
 			firstInner = false
@@ -1009,7 +1114,7 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 				f.write(text)
 			}
 		} else {
-			f.write(lowerText(text))
+			f.write(text)
 		}
 	case "query_function_name":
 		f.write(lowerText(f.text(n)))
@@ -1018,7 +1123,7 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 		argsNode := n.ChildByFieldName("arguments")
 
 		if nameNode != nil {
-			f.write(lowerText(f.text(nameNode)))
+			f.write(f.queryFunctionName(nameNode))
 		}
 
 		if argsNode != nil {
@@ -1034,7 +1139,7 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 				case "query_comma":
 					f.write(",")
 				default:
-					if !firstInner {
+					if !firstInner && !f.joinsQueryToken(c) {
 						f.write(" ")
 					}
 
@@ -1050,7 +1155,7 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 		f.formatQueryNodeInline(n.ChildByFieldName("left"))
 
 		if op := n.ChildByFieldName("operator"); op != nil {
-			f.write(" " + f.text(op) + " ")
+			f.writeQueryOp(op)
 		}
 
 		if f.writeOperandComments(n) {
@@ -1078,7 +1183,11 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 
 		f.formatQueryNodeInline(right)
 	case "query_operator":
-		f.write(" " + f.text(n))
+		if !f.joinsQueryToken(n) {
+			f.write(" ")
+		}
+
+		f.write(f.text(n))
 	case "query_open_paren", "query_close_paren":
 		f.write(" " + f.text(n))
 	case "cf_selfclose_tag":

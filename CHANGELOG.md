@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **With `queryFormat`, a query keeps what it says.** Table, column and property names were put in lower case, which breaks a database with case-sensitive names and every HQL query (`new Map( FontId as FontId )`). Spaces went into `'it''s'`, `N'x'`, `seq_#id#`, `->>` and `||`, and before the parenthesis of `now()` or `left( a, 2 )`, which MySQL refuses; the space before a `<cfif>` on the same line was lost, joining `b = c <cfif x>or …` into one word. `left()` and `right()` are no longer laid out as joins.
 - **The formatter no longer puts spaces in a page's text.** Text and the markup written against it stay together: `#n# item<cfif n neq 1>s</cfif>.` went over several lines, which a browser shows as "3 item s .", and so did `<b>bold</b>text` and `<a …>link</a>, `.
 - **The formatter no longer wraps inside a string.** In a long line of text, `#field( wrap = "div class=controls" )#` could be broken between the two words, and two spaces in a string became one, which changes the value.
 - **The formatter keeps the lines of a `<cfmail>` that is not HTML.** They were joined into one, and that was sent.

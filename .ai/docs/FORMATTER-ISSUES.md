@@ -277,6 +277,15 @@ page shows. A run is wrapped only at the spaces of its own text, never inside a
 tag or an expression, whose strings are values. Block elements, and markup that
 is itself on several lines, still go on lines of their own.
 
+### 2.10b Laid-out SQL that said something else
+
+The whitespace-only guard ignores case and spaces, so it accepted SQL whose names
+were in lower case or whose tokens were split (`queryFormat` only). The SQL
+grammar reads `'it''s'`, `N'x'`, `seq_#id#`, `->>` and `||` as several nodes:
+`joinsQueryToken` keeps together what the source has together, and `isQueryCall`
+says which `(` belongs to a function's name. Names stay as written, except SQL's
+own functions; keywords follow `queryUppercaseKeywords`.
+
 ### 2.11 Invented closing tags — ~100 files
 
 `formatCFTag` closed every `cf_tag`, so a tag legal without a body gained a
