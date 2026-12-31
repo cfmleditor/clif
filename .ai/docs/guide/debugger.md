@@ -61,7 +61,10 @@ Four things the fixture could not show:
   resolves in classes with code on the line first, and a class that would move it is
   skipped once one has it.
 - **A query is not a map or list.** `coldfusion.sql.QueryTable` keeps `col_names` and a
-  `list` of rows whose `rowData` holds the cells, and `query.go` shows it as a table.
+  `list` (`rowVector` in ColdFusion 10) of rows whose `rowData` holds the cells, and `query.go`
+  shows it as a table. A path into one is read there too (`queryMember`), since `q.name[2]` takes
+  two segments; `q.name` is the current row's cell, by the class's `getRow`. The fixture for this
+  is `FakeQueryTable`; nobody has run it against a real server.
 
 - **A null object reference crashes the JVM.** `ObjectReference.ReferenceType` with object
   ID 0 killed OpenJDK 21's libjdwp (aarch64) with a SIGSEGV in the JDWP listener thread,

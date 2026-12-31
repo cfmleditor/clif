@@ -74,6 +74,7 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 
 				return s.getResolver().ComponentPath(component, base)
 			},
+			ModuleDirs: func(name, near string) []string { return s.getResolver().ModuleDirs(name, near) },
 			HasMethod: func(cfcPath, method string) bool {
 				for _, fn := range s.getResolver().EnsureIndexed(cfcPath) {
 					if strings.EqualFold(fn.Name, method) {
@@ -226,7 +227,7 @@ func linesAround(content string, line, n int) (window string, baseLine int) {
 // first.
 func (s *Server) routeDefinitions(file string, ref routepkg.Ref) []protocol.Location {
 	r := s.routeResolver()
-	if r == nil || !routepkg.Plausible(ref.Value) {
+	if r == nil || !r.Follows(file, ref.Value) {
 		return nil
 	}
 
@@ -286,7 +287,7 @@ func (s *Server) routeLinks(file, docContent string) []protocol.DocumentLink {
 	cols := newColMapper(docContent)
 
 	for _, ref := range s.scanDocumentRoutes(docContent, r) {
-		if !routepkg.Plausible(ref.Value) {
+		if !r.Follows(file, ref.Value) {
 			continue
 		}
 
@@ -434,17 +435,17 @@ func (s *Server) handleResolveRoute(params []protocol.LSPAny) (any, error) {
 		}, nil
 	}
 
-	if !routepkg.Plausible(route) {
+	file, _ := argString(params, 1)
+	if strings.HasPrefix(file, "file:") {
+		file = cfpath.FromURI(file)
+	}
+
+	if !r.Follows(file, route) {
 		return map[string]any{
 			"route":   route,
 			"targets": []any{},
 			"reason":  "not shaped like a route",
 		}, nil
-	}
-
-	file, _ := argString(params, 1)
-	if strings.HasPrefix(file, "file:") {
-		file = cfpath.FromURI(file)
 	}
 
 	targets := r.ResolveFrom(file, &routepkg.Ref{Value: route})

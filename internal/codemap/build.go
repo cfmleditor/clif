@@ -818,14 +818,16 @@ func (res *FileGraph) addRoutes(cfg *FileConfig, rel, root, content string) {
 		return
 	}
 
+	file := filepath.Join(root, filepath.FromSlash(rel))
+
 	for _, ref := range route.Scan(content, &cfg.Routes.Config) {
-		if !route.Plausible(ref.Value) {
+		if !cfg.Routes.Follows(file, ref.Value) {
 			continue
 		}
 
 		res.Stats.Routes++
 
-		targets := cfg.Routes.ResolveFrom(filepath.Join(root, filepath.FromSlash(rel)), &ref)
+		targets := cfg.Routes.ResolveFrom(file, &ref)
 		if len(targets) == 0 {
 			res.Stats.RoutesUnresolved++
 

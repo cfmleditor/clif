@@ -4,6 +4,20 @@
 
 ### Fixed
 
+- With the `coldbox` preset, an event of a module, `relocate( "shop:api.Cart.save" )`, is followed: the module is found
+  by its folder or by `this.aliases`, the nearest first, and its handler in any folder. Go to definition, links,
+  completion, `clif routes`, the code map and the MCP server follow it, `.to( "shop:Cart" )` in a `Router.cfc` too, and
+  an action or handler the module does not have is reported, but only where that module is installed.
+- With the `coldbox` preset, an event reaches a handler in any folder below `handlers/`: `relocate( "a.b.Order.save" )`
+  was followed one folder deep only, for go to definition, links, completion, the code map and the warning on a missing
+  action. An event that names only a handler in a folder (`po.PurchaseOrder`) reaches its `index()`, where it was
+  reported as missing.
+- `MISSING_VAR` no longer reports the settings a ColdBox configuration file is there to make (`settings = { … }`,
+  `interceptors = [ … ]` in the `configure()` of a `ModuleConfig.cfc` or a `ColdBox`, `WireBox`, `CacheBox` or
+  `LogBox.cfc`). ColdBox reads them from the component, and the `var` the finding asked for would lose them.
+- The debugger reads queries (#847): `q.recordCount`, `q.columnList`, `q.currentRow`, `q.name`, `q.name[2]` and
+  `q["name"][2]` work in expressions, conditions and log messages, where they said the query had no such field. A
+  ColdFusion 10 query is shown as a table, as later versions' are.
 - `ARG_VAR_CONFLICT` no longer reports setting a key of an argument (`prc.title = "Orders"`), which makes no variable: a
   ColdBox handler does it in every action (#848). Replacing the argument (`prc = {}`) or declaring a local variable of
   its name is still reported.

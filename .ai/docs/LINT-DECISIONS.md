@@ -865,3 +865,9 @@ name used without its scope where the file shows which scope it has.
 **Decision:** `prc.title = 1`, `prc[ "k" ] = 1` and `<cfquery name="prc.rows">` use the argument `prc` and make no variable, so they are not reported, whatever the argument is called and whichever framework runs the code (#848: every ColdBox handler sets keys of `prc`). A write to the name itself (`prc = {}`, `prc &= "x"`, a loop's variable) and `var prc` are. CFLint reports both.
 
 **Test:** `TestSettingAKeyOfAnArgumentIsNoConflict`.
+
+## MISSING_VAR: ColdBox configuration makes its settings unscoped
+
+**Decision:** an unscoped name that `configure()` sets to a struct or an array is not reported, in `ModuleConfig.cfc`, `ColdBox.cfc`, `WireBox.cfc`, `CacheBox.cfc` and `LogBox.cfc`, nor what the file's other functions then change in it. ColdBox reads the settings out of the component's variables scope, and its documentation writes them this way; a `var` would lose them. Any name counts, as modules read their own from there. A name set to anything else (`total = 1`) is still reported.
+
+**Test:** `TestColdBoxSettingsNeedNoVar`.

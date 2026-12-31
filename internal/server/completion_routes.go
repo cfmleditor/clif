@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
@@ -627,8 +628,18 @@ func (s *Server) enumerateControllerCandidates(cfg *routepkg.Config, namesOnly b
 
 	var out []routepkg.Candidate
 
+	resolver := s.getResolver()
+
 	for _, u := range s.index.ComponentFiles() {
 		p := fileuri.Path(u)
+
+		if cfg.PerApplication && !namesOnly {
+			if module, handler, ok := resolver.ModuleOfHandler(p); ok {
+				out = append(out, s.actionCandidates(u, p, module+":"+handler, "handlers."+handler)...)
+
+				continue
+			}
+		}
 
 		dotPath := relativeComponentDotPath(p, roots)
 		if dotPath == "" {
@@ -658,20 +669,31 @@ func (s *Server) enumerateControllerCandidates(cfg *routepkg.Config, namesOnly b
 				continue
 			}
 
-			for _, fn := range s.index.FunctionsForFile(u) {
-				if routeLifecycleMethods[strings.ToLower(fn.Name)] {
-					continue
-				}
-
-				out = append(out, routepkg.Candidate{
-					Value:  rest + "." + fn.Name,
-					Kind:   routepkg.CandidateController,
-					Detail: dotPath + "." + fn.Name + "()",
-					Path:   p,
-					Method: fn.Name,
-				})
-			}
+			out = append(out, s.actionCandidates(u, p, rest, dotPath)...)
 		}
+	}
+
+	return out
+}
+
+// actionCandidates offers each action of the controller u, at path, written
+// after route, with component its name in the detail.
+func (s *Server) actionCandidates(u uri.URI, path, route, component string) []routepkg.Candidate {
+	fns := s.index.FunctionsForFile(u)
+	out := make([]routepkg.Candidate, 0, len(fns))
+
+	for _, fn := range fns {
+		if routeLifecycleMethods[strings.ToLower(fn.Name)] {
+			continue
+		}
+
+		out = append(out, routepkg.Candidate{
+			Value:  route + "." + fn.Name,
+			Kind:   routepkg.CandidateController,
+			Detail: component + "." + fn.Name + "()",
+			Path:   path,
+			Method: fn.Name,
+		})
 	}
 
 	return out

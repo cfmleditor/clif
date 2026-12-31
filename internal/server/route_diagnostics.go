@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -198,12 +199,12 @@ func (s *Server) diagnoseRouteRef(
 	cols *colMapper,
 ) (protocol.Diagnostic, bool) {
 	// Skip loose JS object keys, non-plausible strings, interpolated expressions,
-	// ColdBox module routes ("mod:handler.action"), aliases, and named routes.
-	if ref.Source == routepkg.SourceProperty || !routepkg.Plausible(ref.Value) {
+	// events of modules that are not here, aliases, and named routes.
+	if ref.Source == routepkg.SourceProperty || !r.Follows(file, ref.Value) {
 		return protocol.Diagnostic{}, false
 	}
 
-	if strings.Contains(ref.Value, ":") || routepkg.MatchesAlias(&r.Config, ref.Value) || namedRoutes[strings.ToLower(ref.Value)] {
+	if routepkg.MatchesAlias(&r.Config, ref.Value) || namedRoutes[strings.ToLower(ref.Value)] {
 		return protocol.Diagnostic{}, false
 	}
 
@@ -211,7 +212,20 @@ func (s *Server) diagnoseRouteRef(
 		return protocol.Diagnostic{}, false
 	}
 
-	msg, fix, ok := s.missingRouteDetail(r, ref, roots)
+	var (
+		msg string
+		fix *routeFixData
+		ok  bool
+	)
+
+	if dirs, event := r.Module(file, ref.Value); len(dirs) > 0 {
+		if inApplicationOf(file, dirs[0], roots) {
+			msg, fix, ok = s.missingModuleEvent(r, ref, event, dirs)
+		}
+	} else {
+		msg, fix, ok = s.missingRouteDetail(r, ref, roots)
+	}
+
 	if !ok {
 		return protocol.Diagnostic{}, false
 	}
@@ -250,6 +264,62 @@ func (s *Server) missingRouteDetail(r *routepkg.Resolver, ref routepkg.Ref, root
 	}
 
 	return "", nil, false
+}
+
+// inApplicationOf reports whether file is in the application the module at dir
+// is installed in: the folder that holds its modules folder. A module of the
+// same name in another application says nothing about an event written here.
+func inApplicationOf(file, dir string, roots []string) bool {
+	for _, root := range roots {
+		rel, ok := cfpath.Under(dir, root)
+		if !ok {
+			continue
+		}
+
+		app := root
+
+		for part := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+			if len(part) >= len("modules") && strings.EqualFold(part[:len("modules")], "modules") {
+				_, ok := cfpath.Under(file, app)
+
+				return ok
+			}
+
+			app = filepath.Join(app, part)
+		}
+	}
+
+	return false
+}
+
+// missingModuleEvent is missingControllerDetail for an event of a module, whose
+// handlers are in one of dirs and nowhere else.
+func (s *Server) missingModuleEvent(r *routepkg.Resolver, ref routepkg.Ref, event string, dirs []string) (msg string, fix *routeFixData, ok bool) {
+	if ref.Source != routepkg.SourceQueryParam && (ref.Source != routepkg.SourceFunctionArg || !routeActionFunctions[strings.ToLower(ref.Name)]) {
+		return "", nil, false
+	}
+
+	expected := routepkg.ExpectedControllers(&r.Config, event)
+
+	for _, ec := range expected {
+		file := controllerIn(r, ec.Component, dirs)
+		if file == "" {
+			continue
+		}
+
+		if s.componentHandlesMissingAction(file) {
+			return "", nil, false
+		}
+
+		return fmt.Sprintf("Route action '%s' not found on '%s' of the module.", ec.Method, ec.Component),
+			&routeFixData{Kind: "add-action", Path: file, Component: ec.Component, Method: ec.Method}, true
+	}
+
+	if len(expected) == 0 || existingWorkspaceRootForDir(dirs, expected[0].BaseDir) == "" {
+		return "", nil, false
+	}
+
+	return fmt.Sprintf("Route target '%s' does not exist (the module has no handler '%s').", ref.Value, expected[0].Component), nil, true
 }
 
 func (s *Server) missingViewDetail(cfg *routepkg.Config, routeVal string, roots []string) (msg string, fix *routeFixData, ok bool) {
@@ -339,6 +409,11 @@ func (s *Server) componentHandlesMissingAction(cfcPath string) bool {
 
 // controllerFile is the component's file in the first of roots that has it.
 func controllerFile(r *routepkg.Resolver, component string, roots []string) string {
+	return cmp.Or(controllerIn(r, component, roots), r.Lookups.ComponentPath(component, ""))
+}
+
+// controllerIn is controllerFile for a component that is under a root.
+func controllerIn(r *routepkg.Resolver, component string, roots []string) string {
 	for _, root := range roots {
 		if file := r.Lookups.ComponentPath(component, root); file != "" {
 			if _, ok := cfpath.Under(file, root); ok {
@@ -347,7 +422,7 @@ func controllerFile(r *routepkg.Resolver, component string, roots []string) stri
 		}
 	}
 
-	return r.Lookups.ComponentPath(component, "")
+	return ""
 }
 
 func existingWorkspaceRootForDir(roots []string, relDir string) string {

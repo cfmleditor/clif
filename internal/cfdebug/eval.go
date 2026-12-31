@@ -196,10 +196,20 @@ func (s *Session) evalSegs(th jdwp.ThreadID, frame int, segs []segment) (jdwp.Va
 		return jdwp.Value{}, err
 	}
 
-	for _, seg := range rest {
-		if v, err = s.member(th, v, seg); err != nil {
+	for len(rest) > 0 {
+		used := 1
+
+		if s.holdsQuery(v) {
+			v, used, err = s.queryMember(th, v, rest)
+		} else {
+			v, err = s.member(th, v, rest[0])
+		}
+
+		if err != nil {
 			return jdwp.Value{}, err
 		}
+
+		rest = rest[used:]
 	}
 
 	return v, nil
@@ -824,6 +834,13 @@ func (ev *evaluator) container(e *expr) (jdwp.Value, segment, error) {
 		var err error
 		if seg, err = ev.dynamicSegment(last.dyn); err != nil {
 			return jdwp.Value{}, segment{}, err
+		}
+	}
+
+	// `q.tags[2]` is a cell of a query, not an element of the current row's.
+	if n := len(e.parts); n > 2 {
+		if q, err := ev.path(&expr{kind: exPath, parts: e.parts[:n-2]}); err == nil && ev.s.holdsQuery(q) {
+			return jdwp.Value{}, segment{}, errors.New("a query's cells can be read, not set or watched")
 		}
 	}
 
