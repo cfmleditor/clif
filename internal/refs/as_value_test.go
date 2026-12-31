@@ -61,6 +61,17 @@ func TestFindReadsTheComponentsOwnFunctionPassedOn(t *testing.T) {
 		"rows.each( ( save ) => writeOutput( save ) );",
 		"rows.each( save => writeOutput( save ) );",
 		"writeOutput( rows.save );",
+		"var f = save\n\t\tf( 1 )",
+		"var f = rows ? save : 1;",
+		"var f = rows ? 1 : save;",
+		"var f = save ?: 1;",
+		"return save // it",
+		"var f = save\n\t\t\t& 1",
+		"var f = { a: 1, save: 2 };",
+		"var action = \"save\"; action = \"save\"; arrayMap( rows, save );",
+		"rows.save = save;",
+		"request.rows.save = save;",
+		"request.save = 1; return save;",
 	} {
 		dir := t.TempDir()
 		write(t, dir, map[string]string{"A.cfc": head + src + "\n\t}\n}\n"})
@@ -70,7 +81,7 @@ func TestFindReadsTheComponentsOwnFunctionPassedOn(t *testing.T) {
 		}
 	}
 
-	if want := []string{"0:1", "1:1", "2:1", "3:1"}; !slices.Equal(got, want) {
+	if want := []string{"0:1", "1:1", "2:1", "3:1", "12:1", "13:1", "14:1", "15:1", "16:1", "19:1", "20:1", "21:1"}; !slices.Equal(got, want) {
 		t.Errorf("found %s, want %s", strings.Join(got, " "), strings.Join(want, " "))
 	}
 }

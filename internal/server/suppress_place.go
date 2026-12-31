@@ -32,7 +32,7 @@ type suppressPlacer struct {
 func (p *suppressPlacer) at(line int) (int, suppressHow) {
 	if p.lines == nil {
 		p.lines = parser.NewLineTable(p.content)
-		p.regions = lint.FileRegions(p.path, p.content)
+		p.regions = withSQLIslands(lint.FileRegions(p.path, p.content), p.content)
 	}
 
 	start, ok := p.lines.Start(line)
@@ -58,6 +58,11 @@ func (p *suppressPlacer) at(line int) (int, suppressHow) {
 		return p.aboveMarkup(line, code, at)
 	}
 
+	// Past an island's opening backticks the end of the line is its text.
+	if last := p.region(end); last != nil && last.Island {
+		return line, suppressAboveScript
+	}
+
 	if past := at.Offset + len(at.Text); (end < past || end == past && end == len(p.content)) && inTheOpen(at, end) {
 		return line, suppressAtLineEnd
 	}
@@ -67,6 +72,26 @@ func (p *suppressPlacer) at(line int) (int, suppressHow) {
 	}
 
 	return 0, suppressNowhere
+}
+
+// withSQLIslands is regions, those of content, and after them the SQL of each
+// script `query { … }`, where only a CFML comment is not sent to the database.
+func withSQLIslands(regions []parser.Region, content string) []parser.Region {
+	out := regions
+
+	for i := range regions {
+		r := &regions[i]
+		if r.Kind != parser.RegionScript {
+			continue
+		}
+
+		for _, q := range parser.ScriptQueries(content[r.Offset : r.Offset+len(r.Text)]) {
+			start, end := r.Offset+q.Start, r.Offset+q.End
+			out = append(out, parser.Region{Kind: parser.RegionTag, Text: content[start:end], Offset: start, Island: true})
+		}
+	}
+
+	return out
 }
 
 // region is the region holding offset, a tag island before the script around it.

@@ -165,7 +165,7 @@ func checkCFQueryParamReq(fc *FileContext) []report.Issue {
 	prefixes := importedTagPrefixes(fc, src)
 
 	for _, q := range queries {
-		if !queriesQueries(q.Head) {
+		if !parser.QueriesQueries(q.Head) {
 			out = append(out, scanQueryBodyHashes(fc, src[q.Start:q.End], q.Start, lines, &matcher, prefixes)...)
 		}
 	}

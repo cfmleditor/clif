@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 )
 
@@ -111,25 +110,6 @@ func (fc *FileContext) scriptQueries() []parser.ScriptQuery {
 	fc.splitRegions()
 
 	return fc.queries
-}
-
-// queriesQueries reports whether text, the attributes of a query or code that
-// runs one, asks for a query of queries: `dbtype="query"`, `{ dbtype: "query" }`,
-// `setDBType( "query" )`.
-func queriesQueries(text string) bool {
-	for pos := 0; ; {
-		at := parser.IndexFold(text[pos:], "dbtype")
-		if at < 0 {
-			return false
-		}
-
-		pos += at + len("dbtype")
-
-		value := strings.TrimLeft(text[pos:], " \t\r\n=:(\"'")
-		if lex.HasPrefixFold(value, "query") && (len(value) == len("query") || !lex.IsWord(value[len("query")])) {
-			return true
-		}
-	}
 }
 
 func (fc *FileContext) splitRegions() {

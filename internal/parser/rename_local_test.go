@@ -8,8 +8,8 @@ import (
 )
 
 // renameLocal plans the rename of the variable at the ¦ in src and applies it,
-// returning the text with ¦ removed and the variable renamed to to.
-func renameLocal(t *testing.T, src, to string) (string, error) {
+// returning the text with ¦ removed and the variable renamed to N.
+func renameLocal(t *testing.T, src string) (string, error) {
 	t.Helper()
 
 	at := strings.Index(src, "¦")
@@ -27,7 +27,7 @@ func renameLocal(t *testing.T, src, to string) (string, error) {
 	out := content
 
 	for _, r := range slices.Backward(plan.Ranges) {
-		out = out[:r[0]] + to + out[r[1]:]
+		out = out[:r[0]] + "N" + out[r[1]:]
 	}
 
 	return out, nil
@@ -79,7 +79,7 @@ func TestPlanLocalRename(t *testing.T) {
 		{"a catch binding from body leaves sibling catch intact", "component {\n function f() {\n  try { work(); } catch ( database problem ) { log( ¦problem ); } catch ( any problem ) { log( problem ); }\n }\n}", "component {\n function f() {\n  try { work(); } catch ( database N ) { log( N ); } catch ( any problem ) { log( problem ); }\n }\n}"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := renameLocal(t, c.src, "N")
+			got, err := renameLocal(t, c.src)
 			if err != nil {
 				t.Fatalf("refused: %v", err)
 			}
@@ -126,7 +126,7 @@ func TestPlanLocalRenameRefuses(t *testing.T) {
 		{"outside any function", "component {\n ¦x = 1;\n}", "script function"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := renameLocal(t, c.src, "N")
+			_, err := renameLocal(t, c.src)
 			if err == nil {
 				t.Fatal("a rename that cannot be done safely was planned")
 			}

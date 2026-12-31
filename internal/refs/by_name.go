@@ -349,7 +349,7 @@ func isAssignedInScript(text, name string) bool {
 	for i, t := range toks {
 		switch t.Kind {
 		case parser.TokIdent:
-			if !strings.EqualFold(t.Value, name) {
+			if !strings.EqualFold(t.Value, name) || isKeyOfAnother(toks, i) {
 				continue
 			}
 
@@ -372,7 +372,7 @@ func isAssignedInScript(text, name string) bool {
 				continue
 			}
 
-			if strings.EqualFold(toks[i-2].Value, "method") {
+			if strings.EqualFold(toks[i-2].Value, "method") || beginsStatement(toks, i-2) {
 				continue
 			}
 
@@ -389,6 +389,37 @@ func isAssignedInScript(text, name string) bool {
 	}
 
 	return false
+}
+
+// isKeyOfAnother reports whether toks[i] is a key of something other than a
+// scope: `controller.save = save` gives no variable of this file a value.
+func isKeyOfAnother(toks []parser.Token, i int) bool {
+	if i < 2 || toks[i-1].Kind != parser.TokDot {
+		return false
+	}
+
+	if _, scope := parser.ScopeForPrefix(toks[i-2].Value); toks[i-2].Kind != parser.TokIdent || !scope {
+		return true
+	}
+
+	return i > 2 && toks[i-3].Kind == parser.TokDot
+}
+
+// beginsStatement reports whether toks[i], a word an `=` follows, is a variable
+// assigned to, `action = "save";`, and so no attribute of a script tag.
+func beginsStatement(toks []parser.Token, i int) bool {
+	if i == 0 {
+		return true
+	}
+
+	switch prev := toks[i-1]; prev.Kind {
+	case parser.TokSemicolon, parser.TokLBrace, parser.TokRBrace, parser.TokDot:
+		return true
+	case parser.TokIdent:
+		return strings.EqualFold(prev.Value, "var")
+	default:
+		return false
+	}
 }
 
 // isParameter reports whether the word at start is in the parameter list of a
@@ -525,7 +556,7 @@ func (b *byName) code(text string, base int) {
 
 				continue
 			}
-		case t.Kind == parser.TokIdent && !b.m.namedOnly && b.passed(prev, next, text):
+		case t.Kind == parser.TokIdent && !b.m.namedOnly && b.passed(prev, t, next, text):
 			b.value(t, prev, text, base)
 		case t.Kind == parser.TokRBracket && next.Kind == parser.TokLParen && win[1].Kind == parser.TokLBracket:
 			if name, ok := literal(prev); ok {
@@ -537,22 +568,32 @@ func (b *byName) code(text string, base int) {
 	}
 }
 
-// passed reports whether a word between prev and next stands as a whole value:
-// an argument, or what is assigned or returned.
-func (b *byName) passed(prev, next parser.Token, text string) bool {
+// passed reports whether the word t between prev and next stands as a whole
+// value: an argument, what is assigned or returned, or one side of a `? :`.
+func (b *byName) passed(prev, t, next parser.Token, text string) bool {
 	switch next.Kind {
-	case parser.TokRParen, parser.TokComma, parser.TokSemicolon, parser.TokRBracket, parser.TokRBrace:
+	case parser.TokRParen, parser.TokComma, parser.TokSemicolon, parser.TokRBracket, parser.TokRBrace, parser.TokEOF:
+	case parser.TokColon:
+		// `ok ? save : skip`, but not the key of `{ a: 1, save: 2 }`.
+		if prev.Kind != parser.TokQuestion {
+			return false
+		}
+	case parser.TokQuestion:
+		// `save ?: skip`
+		if !strings.HasPrefix(text[next.Offset+1:], ":") {
+			return false
+		}
 	default:
 		// The `>` or `/>` that ends a <cfset> or <cfreturn>.
 		isTagEnd := next.Kind == parser.TokGT && next.Offset == len(text)-1 ||
 			next.Kind == parser.TokSlash && next.Offset+2 == len(text) && text[next.Offset+1] == '>'
-		if !isTagEnd {
+		if !isTagEnd && !parser.NewlineEndsStatement(text, t, next) {
 			return false
 		}
 	}
 
 	switch prev.Kind {
-	case parser.TokDot, parser.TokLParen, parser.TokComma, parser.TokEquals, parser.TokColon, parser.TokLBracket:
+	case parser.TokDot, parser.TokLParen, parser.TokComma, parser.TokEquals, parser.TokColon, parser.TokLBracket, parser.TokQuestion:
 		return true
 	case parser.TokIdent:
 		return strings.EqualFold(prev.Value, "return") || strings.EqualFold(prev.Value, "cfreturn")

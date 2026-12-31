@@ -37,7 +37,13 @@ func mayUse(content, name string) (call, other bool) {
 			continue
 		}
 
+		// The end of the line may be the end of the statement, and a comment
+		// may stand before either.
 		next := lex.SkipSpace(content, end)
+		if next == len(content) || content[next] == '/' || strings.IndexByte(content[end:next], '\n') >= 0 {
+			other = other || mayStandAsValue(before)
+		}
+
 		if next == len(content) {
 			break
 		}
@@ -47,7 +53,7 @@ func mayUse(content, name string) (call, other bool) {
 			call = call || !isDeclared(before)
 		case '"', '\'':
 			other = other || !isDeclared(before)
-		case ')', ',', ';', ']', '}', '>':
+		case ')', ',', ';', ']', '}', '>', '?', ':':
 			other = other || mayStandAsValue(before)
 		}
 	}
@@ -60,7 +66,7 @@ func mayUse(content, name string) (call, other bool) {
 func mayStandAsValue(before string) bool {
 	trimmed := trimSpaceRight(before)
 
-	return trimmed != "" && strings.IndexByte(".(,=:[", trimmed[len(trimmed)-1]) >= 0 || endsInWord(trimmed, "return")
+	return trimmed != "" && strings.IndexByte(".(,=:[?", trimmed[len(trimmed)-1]) >= 0 || endsInWord(trimmed, "return")
 }
 
 // isMethodAttr reports whether before ends in `method=`: <cfinvoke method=save>
