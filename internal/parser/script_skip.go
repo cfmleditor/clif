@@ -771,7 +771,7 @@ func (p *scriptParser) continueExtendedChain(recv, first string, ext []string, l
 		Line: conv.Uint32(p.baseLine + line), Caller: caller,
 	})
 
-	return p.recordChainContinuationFrom(recv, []string{first}, method, "", line, false, false)
+	return p.recordChainContinuationFrom(recv, []string{first}, method, "", line, OwnNone, false)
 }
 
 // receiverOf is the receiver of the last call in a dotted chain: "a.b" for

@@ -34,7 +34,7 @@ func keysOf(calls []CallSite) []callKey {
 		c := &calls[i]
 		out = append(out, callKey{
 			name: strings.ToLower(c.FuncName), variable: c.Variable, caller: c.Caller,
-			line: c.Line, start: c.StartByte, end: c.EndByte, span: c.HasSpan, this: c.This,
+			line: c.Line, start: c.StartByte, end: c.EndByte, span: c.HasSpan, this: c.OnThis(),
 			chain: strings.Join(c.Chain, "|"),
 		})
 	}

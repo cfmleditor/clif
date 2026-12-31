@@ -29,7 +29,7 @@ func NewLocalHints(pr *parser.ParseResult) *LocalHints { return &LocalHints{pr: 
 // declares it anywhere but as a local, in which case it may be there.
 func (h *LocalHints) Owner(call *parser.CallSite) string {
 	name := call.Variable
-	if name == "" || call.This || strings.ContainsAny(name, ".[(") || isScopeName(name) {
+	if name == "" || call.OnThis() || strings.ContainsAny(name, ".[(") || isScopeName(name) {
 		return ""
 	}
 

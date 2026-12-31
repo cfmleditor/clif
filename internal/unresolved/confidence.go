@@ -36,11 +36,11 @@ func (a *annotator) infer(c *Call, site *parser.CallSite, fsys vfs.FS, engine st
 		s := &a.calls[idx]
 		if s.Caller == c.Caller && s.Variable == c.Variable && s.FuncName == c.Function && s.StartByte != site.StartByte {
 			// Repeated bare calls use the same workspace evidence regardless of offset.
-			if c.Category == CategoryMethod && c.Variable == "" && s.HasSpan && !s.This && len(s.Chain) == 0 && len(site.Chain) == 0 && openWorldPolicy(c) == "runtime-function-mixin" {
+			if c.Category == CategoryMethod && c.Variable == "" && s.HasSpan && !s.OnThis() && len(s.Chain) == 0 && len(site.Chain) == 0 && openWorldPolicy(c) == "runtime-function-mixin" {
 				continue
 			}
 
-			if c.Category == CategoryVariable && s.HasSpan && !s.This && len(s.Chain) == 1 && len(site.Chain) == 1 && s.Chain[0] == site.Chain[0] {
+			if c.Category == CategoryVariable && s.HasSpan && !s.OnThis() && len(s.Chain) == 1 && len(site.Chain) == 1 && s.Chain[0] == site.Chain[0] {
 				repeatedGetter = true
 
 				continue

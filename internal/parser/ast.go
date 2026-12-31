@@ -422,6 +422,20 @@ type Instantiation struct {
 	at int // where it is written, relative to the parse that found it: two on one line differ
 }
 
+// OwnScope is which of the component's own scopes a call recorded as the bare
+// f() was written on.
+type OwnScope uint8
+
+// OwnScope values.
+const (
+	OwnNone      OwnScope = iota // f(), or a call on anything else
+	OwnThis                      // this.f()
+	OwnVariables                 // variables.f()
+)
+
+// OnThis reports whether the call was written `this.f()`.
+func (c *CallSite) OnThis() bool { return c.Own == OwnThis }
+
 // CallSite represents a location where a function is called.
 type CallSite struct {
 	FuncName  string // the function being called
@@ -430,10 +444,10 @@ type CallSite struct {
 	Line      uint32
 	Resolved  bool // true if qualified (obj.func), false if bare call
 	HasSpan   bool
-	This      bool   // written `this.f()`, which is recorded as the bare f(), or a hop chained on one; see onScope
-	Static    bool   // a hop chained on a static call, `Foo::bar().f()`
-	Caller    string // enclosing function name (empty if global)
-	Text      string // the trimmed line text
+	Own       OwnScope // the scope f() was written on, or the call a hop is chained on was; see onScope
+	Static    bool     // a hop chained on a static call, `Foo::bar().f()`
+	Caller    string   // enclosing function name (empty if global)
+	Text      string   // the trimmed line text
 	// StartByte identifies the called method token, EndByte the byte after
 	// its argument list. HasSpan distinguishes an unknown origin from byte 0.
 	StartByte, EndByte uint32

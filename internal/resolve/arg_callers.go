@@ -974,13 +974,13 @@ func (r *Resolver) callIsTo(call *parser.CallSite, hpr *parser.ParseResult, path
 	// A call chained on a bare call is made on what that call returns:
 	// Slatwall's controllers write `getOrderService().addOrderItem( … )`.
 	// Read as a call of the caller's own function, it was never fd's.
-	if call.Variable == "" && len(call.Chain) > 0 && !call.This {
+	if call.Variable == "" && len(call.Chain) > 0 && !call.OnThis() {
 		if comp := r.typeCallExpr(chainText(call.Chain), call.Line, call.Caller, hpr, dir, lookupCtx{depth: ctx.depth + 1, callers: ctx.callers}, false); comp != "" {
 			return r.componentCallIs(comp, call.FuncName, fd, dir), true
 		}
 	}
 
-	if call.Variable == "" || strings.EqualFold(call.Variable, "this") || strings.EqualFold(call.Variable, "variables") || call.This {
+	if call.Variable == "" || strings.EqualFold(call.Variable, "this") || strings.EqualFold(call.Variable, "variables") || call.OnThis() {
 		return cfpath.SamePath(path, file) || r.descendsFrom(path, file), true
 	}
 

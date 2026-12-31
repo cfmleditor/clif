@@ -17,7 +17,7 @@ import (
 // accepted. The parser records both as the same bare call and says which
 // was written in CallSite.This.
 func (r *Resolver) thisCallAnswered(call *parser.CallSite, pr *parser.ParseResult, baseDir string) bool {
-	return call.This && r.definesMissingMethod(pr, baseDir)
+	return call.OnThis() && r.definesMissingMethod(pr, baseDir)
 }
 
 func (r *Resolver) definesMissingMethod(pr *parser.ParseResult, baseDir string) bool {

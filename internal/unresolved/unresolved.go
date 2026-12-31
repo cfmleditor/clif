@@ -504,7 +504,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 				pending:  c.Pending,
 				resolver: resolver,
 				entry: Call{
-					This:     call.This,
+					This:     call.OnThis(),
 					File:     file,
 					Line:     call.Line,
 					Caller:   strings.Clone(call.Caller),
@@ -550,7 +550,7 @@ func checkContent(resolver *resolve.Resolver, file, content string, opt *Options
 		reason := c.Reason
 
 		entry := Call{
-			This:     call.This,
+			This:     call.OnThis(),
 			File:     file,
 			Line:     call.Line,
 			Caller:   call.Caller,
@@ -655,7 +655,7 @@ func (b *baseGroups) add(base string, call *parser.CallSite, evidence bool) {
 	// A method on another receiver or at the end of a chain is not
 	// evidence for a method on the proposed parent.
 	if evidence && len(call.Chain) == 0 && (call.Variable == "" || strings.EqualFold(call.Variable, "super")) {
-		g.methods = append(g.methods, baseMethod{name: strings.ToLower(strings.Clone(call.FuncName)), qualified: call.Variable != "" || call.This})
+		g.methods = append(g.methods, baseMethod{name: strings.ToLower(strings.Clone(call.FuncName)), qualified: call.Variable != "" || call.OnThis()})
 	}
 }
 

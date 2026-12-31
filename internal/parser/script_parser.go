@@ -713,7 +713,7 @@ func (p *scriptParser) recordStaticCall(component string, startTok Token) {
 		return
 	}
 
-	p.recordChainContinuationFrom(qualifier, []string{hop}, methTok.Value, component, 0, false, true)
+	p.recordChainContinuationFrom(qualifier, []string{hop}, methTok.Value, component, 0, OwnNone, true)
 }
 
 // staticQualifier is the component a static call's qualifier names, as `new`

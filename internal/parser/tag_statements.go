@@ -147,6 +147,10 @@ func (p *tagParser) setAssign(inner string, line int) {
 		}()
 	}
 
+	if callsOnScope(inner) {
+		return
+	}
+
 	switch {
 	case lex.HasPrefixFold(inner, "var "):
 		rest := strings.TrimSpace(inner[4:])
@@ -241,6 +245,46 @@ func (p *tagParser) setAssign(inner string, line int) {
 				p.checkSetRHSLead(inner, rhs, name, line)
 				p.forceGlobal = false
 			}
+		}
+	}
+}
+
+// callsOnScope reports whether inner, the text of a <cfset>, starts with a call
+// on something in a scope, `variables.save()` or `application.svc[ 1 ].save()`,
+// which gives nothing there a value.
+func callsOnScope(inner string) bool {
+	scope := extractIdent(inner)
+	if _, ok := ScopeForPrefix(scope); !ok || strings.EqualFold(scope, "var") {
+		return false
+	}
+
+	// `server[ key ].match()` names no variable: the default case reads it.
+	rest := inner[len(scope):]
+	if !strings.HasPrefix(rest, ".") {
+		return false
+	}
+
+	sc := NewScriptScanner(rest)
+
+	for {
+		tok := sc.NextSkipComments()
+
+		switch tok.Kind {
+		case TokDot, TokIdent:
+		case TokLBracket:
+			for depth := 1; depth > 0; {
+				switch sc.NextSkipComments().Kind {
+				case TokLBracket:
+					depth++
+				case TokRBracket:
+					depth--
+				case TokEOF:
+					return false
+				default:
+				}
+			}
+		default:
+			return tok.Kind == TokLParen
 		}
 	}
 }
