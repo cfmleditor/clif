@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Completion after a `.` that starts a line offers the methods of what the chain above it holds, where that is a name
+  (`variables.controller`, then `.getRequestService()`) or has a comment after it; it offered the functions any value has.
+- Completion after `new` offers components in code without semicolons where an earlier comment has an apostrophe.
 - Go to definition, hover and signature help leave a page's JavaScript alone: `$( this ).val()` and `proxy.post( … )`
   answered with a CFML function of the same name. An expression in a page is followed as before.
 - Go to definition on `new models.Order()`, where no such component is found, no longer goes to a function called `order`.

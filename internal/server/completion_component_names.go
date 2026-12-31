@@ -32,7 +32,7 @@ func isExpressionTag(name string) bool {
 // the code around it takes one: after `new`, as the value of a script
 // component's `extends` or `implements`, as the type of an argument or the
 // result of a function, and in isInstanceOf's second argument.
-func componentNameContext(content string, line, char int, script bool) componentPathCtx {
+func componentNameContext(content string, line, char int, cc *completionContext) componentPathCtx {
 	off := cursorOffset(content, line, char)
 
 	start := off
@@ -57,7 +57,14 @@ func componentNameContext(content string, line, char int, script bool) component
 		value = strings.TrimRight(before[:len(before)-1], " \t\r\n")
 	}
 
-	_, inString := openQuotePrefix(before)
+	// In script, by the parse: with no ';' to end them, before holds earlier
+	// lines, whose comments have apostrophes.
+	script := cc.inScriptRegion
+
+	inString := !cc.inScriptCode
+	if !script {
+		_, inString = openQuotePrefix(before)
+	}
 
 	switch {
 	case script && inheritsAt(before):

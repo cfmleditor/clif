@@ -34,7 +34,8 @@ func (d *docCalls) receiverWhenFinished(dot int) resolve.Receiver {
 	before := strings.TrimRight(d.content[start:dot], " \t")
 	closers := closersOf(before, d.inScript(line, dot-start))
 
-	if closers == "" && !endsValue(before) {
+	// A dot that starts its line goes on with a chain from the lines above.
+	if closers == "" && before != "" && !endsValue(before) {
 		return resolve.Receiver{}
 	}
 

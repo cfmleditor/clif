@@ -507,14 +507,18 @@ func (s *Server) basesOf(docURI uri.URI) []string {
 }
 
 // afterClosingDot reports whether char follows the dot of `f( x ).` or
-// `items[ i ].`, on one line or two.
+// `items[ i ].`, on one line or two, or a dot that starts its line, where a
+// chain goes on from the lines above: a name, or a call with a comment after it.
 func afterClosingDot(content string, line, char int) bool {
 	at := parser.PositionToOffset(content, line, 0) + char
 	if at < 2 || at > len(content) || content[at-1] != '.' {
 		return false
 	}
 
-	before := strings.TrimRight(content[:at-1], " \t\r\n")
+	before := strings.TrimRight(content[:at-1], " \t")
+	if strings.HasSuffix(before, "\n") {
+		return strings.TrimSpace(before) != ""
+	}
 
 	return endsValue(before)
 }

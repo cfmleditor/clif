@@ -52,7 +52,7 @@ func componentPathContext(content string, line, char int, cc *completionContext)
 	}
 
 	if cc.inScriptRegion || isExpressionTag(cc.tagName) {
-		return componentNameContext(content, line, char, cc.inScriptRegion)
+		return componentNameContext(content, line, char, cc)
 	}
 
 	return componentPathCtx{}
