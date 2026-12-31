@@ -680,7 +680,7 @@ func scanFile(opts *Options, root, file, fingerprint string) *FileGraph {
 	res.addIncludes(&cfg, pr, rel, file, root)
 	res.addCalls(opts, &cfg, pr, rel, baseDir, root)
 	res.addOtherUses(opts, &cfg, pr, rel, file, root)
-	res.addRoutes(&cfg, rel, root, content)
+	res.addRoutes(&cfg, pr, rel, root, content)
 
 	// Drop the temporary callerID scope index so open FileGraphs kept in memory
 	// until Build settles pending calls do not pin the full ParseResult.
@@ -813,21 +813,24 @@ func (res *FileGraph) addRefs(cfg *FileConfig, pr *parser.ParseResult, rel, base
 // statically, so picking one would be a guess presented as a fact; all of them
 // marked Dynamic is the honest shape. On one workspace 497 of 523 resolvable
 // routes had exactly one target anyway.
-func (res *FileGraph) addRoutes(cfg *FileConfig, rel, root, content string) {
+func (res *FileGraph) addRoutes(cfg *FileConfig, pr *parser.ParseResult, rel, root, content string) {
 	if cfg.Routes == nil || !cfg.Routes.Config.Enabled() {
 		return
 	}
 
 	file := filepath.Join(root, filepath.FromSlash(rel))
 
-	for _, ref := range route.Scan(content, &cfg.Routes.Config) {
-		if !cfg.Routes.Follows(file, ref.Value) {
+	found := route.Scan(content, &cfg.Routes.Config)
+	for i := range found {
+		ref := &found[i]
+		// An example in a doc comment reaches nothing.
+		if !cfg.Routes.Follows(file, ref) || pr.InComment(content, int(ref.Line), int(ref.Col)) {
 			continue
 		}
 
 		res.Stats.Routes++
 
-		targets := cfg.Routes.ResolveFrom(file, &ref)
+		targets := cfg.Routes.ResolveFrom(file, ref)
 		if len(targets) == 0 {
 			res.Stats.RoutesUnresolved++
 
@@ -837,7 +840,19 @@ func (res *FileGraph) addRoutes(cfg *FileConfig, rel, root, content string) {
 		for i := range targets {
 			t := &targets[i]
 
-			toRel := relPath(root, t.Path)
+			at := t.Path
+
+			// The action may be one the handler inherits: from a framework's
+			// component, which is not on the map, it is the handler's file.
+			if t.Kind == route.KindController && t.Method != "" {
+				if def := cfg.Resolver.HandlerAction(t.Path, t.Method); def != nil && frameworkapi.IsStubURI(string(def.URI)) {
+					t.Method = ""
+				} else if def != nil && def.URI != "" {
+					at = cfpath.FromURI(string(def.URI))
+				}
+			}
+
+			toRel := relPath(root, at)
 
 			to := FileID(toRel)
 			if t.Kind == route.KindController && t.Method != "" {

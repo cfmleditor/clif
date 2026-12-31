@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- With the `coldbox` preset, a view goes to the module its call names, `view( view = "cart/index", module = "shop" )`:
+  it went to the application's view of that name, or was reported missing.
+- With the `coldbox` preset, `event.buildLink( "cbadmin.menus.edit" )` and `relocate()` follow the entry point of a
+  module (`this.entryPoint`), one-word events and views (`relocate( "main" )`, `setView( "home" )`) are followed where
+  they exist, `renderView()` is read, and a string in `args` or another argument that names no route is not taken for one.
+- An action a handler inherits is found, by go to definition, `clif routes` and the code map, and is no longer reported as
+  missing. Nor is one of a handler that extends a component which is not in the workspace, or an example in a comment.
 - With the `coldbox` preset, an event of a module, `relocate( "shop:api.Cart.save" )`, is followed: the module is found
   by its folder or by `this.aliases`, the nearest first, and its handler in any folder. Go to definition, links,
   completion, `clif routes`, the code map and the MCP server follow it, `.to( "shop:Cart" )` in a `Router.cfc` too, and

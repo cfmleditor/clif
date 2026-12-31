@@ -1,6 +1,7 @@
 package route
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -36,6 +37,19 @@ type Ref struct {
 	Start  uint32 // byte offset of the value's first character, from the file start
 	End    uint32 // byte offset one past its last character
 	Col    uint32 // 0-based byte column of the value's first character
+
+	// Module is the call's module argument, view( view = "x", module = "shop" ),
+	// or ComputedModule where that is no literal.
+	Module string
+}
+
+// ComputedModule is the Ref.Module of a call whose module is an expression.
+const ComputedModule = "#"
+
+// notRoutes are the arguments of the presets' functions that name no route.
+var notRoutes = []string{
+	"args", "eventarguments", "module", "layout", "querystring", "params", "url", "uri", "baseurl",
+	"suffix", "cachesuffix", "cacheprovider", "defaultcacheprovider", "persist", "persiststruct",
 }
 
 // Scan finds every route in content.
@@ -60,7 +74,7 @@ func Scan(content string, cfg *Config) []Ref {
 	found = append(found, scanAttributes(content, normalise(cfg.Attributes))...)
 	found = append(found, scanQueryParams(content, normalise(cfg.QueryParams))...)
 	found = append(found, scanProperties(content, normalise(cfg.Properties))...)
-	found = append(found, scanFunctionArgs(content, normalise(cfg.Functions))...)
+	found = append(found, scanFunctionArgs(content, normalise(cfg.Functions), cfg.PerApplication)...)
 
 	if len(found) == 0 {
 		return nil
@@ -75,16 +89,17 @@ func Scan(content string, cfg *Config) []Ref {
 	// link on the page as an unresolvable ref.
 	deduped := found[:0]
 
-	for _, r := range found {
+	for i := range found {
+		r := &found[i]
 		if n := len(deduped); n > 0 && r.Start < deduped[n-1].End {
 			if r.End-r.Start < deduped[n-1].End-deduped[n-1].Start {
-				deduped[n-1] = r
+				deduped[n-1] = *r
 			}
 
 			continue
 		}
 
-		deduped = append(deduped, r)
+		deduped = append(deduped, *r)
 	}
 
 	assignPositions(content, deduped)
@@ -403,7 +418,11 @@ func matchPropertyValue(content string, i int, names []string, keyQuote byte) (k
 // redirect('intranet.client.detail&customercode=x') names the route
 // intranet.client.detail. Rejecting the whole string for containing an ampersand
 // would lose every one of those.
-func scanFunctionArgs(content string, names []string) []Ref {
+//
+// Of a preset's functions, whose arguments are known, a string that is no
+// route is left out: one of an argument that names none (notRoutes), or in a
+// struct or an array.
+func scanFunctionArgs(content string, names []string, preset bool) []Ref {
 	if len(names) == 0 {
 		return nil
 	}
@@ -432,10 +451,23 @@ func scanFunctionArgs(content string, names []string) []Ref {
 			continue
 		}
 
-		for _, span := range spans {
+		module := ""
+
+		for i := range spans {
+			if spans[i].module != "" {
+				module = spans[i].module
+			}
+		}
+
+		for i := range spans {
+			span := &spans[i]
+			if span.start == span.end || preset && (span.nested || slices.Contains(notRoutes, span.arg)) {
+				continue
+			}
+
 			// Trim at the delimiter, keeping Start/End on what is left so an editor
 			// underlines the route and not the query string after it.
-			value := content[span[0]:span[1]]
+			value := content[span.start:span.end]
 			for j := 0; j < len(value); j++ {
 				if isURLDelimiter(value[j]) {
 					value = value[:j]
@@ -450,7 +482,8 @@ func scanFunctionArgs(content string, names []string) []Ref {
 
 			out = append(out, Ref{
 				Source: SourceFunctionArg, Name: name, Value: value,
-				Start: conv.Uint32(span[0]), End: conv.Uint32(span[0] + len(value)),
+				Start: conv.Uint32(span.start), End: conv.Uint32(span.start + len(value)),
+				Module: module,
 			})
 		}
 
@@ -529,7 +562,7 @@ const callArgBudget = 4000
 //
 // Nested calls are included: redirect(buildRoute("a.b.c")) puts the route one
 // level down, and there is no reading of that where the string is not the route.
-func matchCallArgs(content string, i int, names []string) (string, [][2]int, int) {
+func matchCallArgs(content string, i int, names []string) (string, []argString, int) {
 	for _, name := range names {
 		if len(content)-i < len(name)+3 || !strings.EqualFold(content[i:i+len(name)], name) {
 			continue
@@ -556,12 +589,59 @@ func matchCallArgs(content string, i int, names []string) (string, [][2]int, int
 	return "", nil, 0
 }
 
+// argString is a quoted string in a call's argument list.
+type argString struct {
+	start, end int    // the string's text
+	arg        string // the named argument it is in, lowercased
+	nested     bool   // in a struct or an array
+	module     string // a module argument's value; the span may be empty
+}
+
+func isBlank(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+// argNameAt is the name of the argument whose `=` or `:` is at i, lowercased,
+// or "" where that is an operator: a name follows the call's ( or a comma.
+func argNameAt(content string, open, i int) string {
+	end := i
+	for end > open+1 && isBlank(content[end-1]) {
+		end--
+	}
+
+	start := end
+	for start > open+1 && lex.IsWord(content[start-1]) {
+		start--
+	}
+
+	at := start
+	for at > open+1 && isBlank(content[at-1]) {
+		at--
+	}
+
+	if start == end || content[at-1] != '(' && content[at-1] != ',' {
+		return ""
+	}
+
+	return strings.ToLower(content[start:end])
+}
+
+// moduleAt is the module argument's value, which starts at i.
+func moduleAt(content string, i int) string {
+	i = lex.SkipSpace(content, i)
+	if i < len(content) && (content[i] == '"' || content[i] == '\'') {
+		if n := strings.IndexByte(content[i+1:], content[i]); n > 0 && !strings.ContainsAny(content[i+1:i+1+n], "#\n") {
+			return content[i+1 : i+1+n]
+		}
+	}
+
+	return ComputedModule
+}
+
 // stringsInCall walks from the opening paren to its match, collecting quoted
 // strings. It reports false when the call does not close within the budget.
-func stringsInCall(content string, open int) ([][2]int, int, bool) {
-	var spans [][2]int
+func stringsInCall(content string, open int) ([]argString, int, bool) {
+	var spans []argString
 
-	depth := 0
+	depth, brackets, arg := 0, 0, ""
 	limit := min(open+callArgBudget, len(content))
 
 	for j := open; j < limit; j++ {
@@ -573,6 +653,25 @@ func stringsInCall(content string, open int) ([][2]int, int, bool) {
 
 			if depth == 0 {
 				return spans, j + 1, true
+			}
+		case '{', '[':
+			brackets++
+		case '}', ']':
+			brackets--
+		case ',':
+			if depth == 1 && brackets == 0 {
+				arg = ""
+			}
+		case '=', ':':
+			if depth != 1 || brackets != 0 {
+				continue
+			}
+
+			if name := argNameAt(content, open, j); name != "" {
+				arg = name
+				if name == "module" {
+					spans = append(spans, argString{arg: name, module: moduleAt(content, j+1)})
+				}
 			}
 		case '"', '\'':
 			// A quoted string ends at its own quote or at a newline: an unclosed
@@ -589,7 +688,7 @@ func stringsInCall(content string, open int) ([][2]int, int, bool) {
 			}
 
 			if k > start {
-				spans = append(spans, [2]int{start, k})
+				spans = append(spans, argString{start: start, end: k, arg: arg, nested: brackets > 0})
 			}
 
 			j = k

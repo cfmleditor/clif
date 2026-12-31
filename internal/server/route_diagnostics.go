@@ -181,8 +181,16 @@ func (s *Server) routeDiagnosticsFor(file, content string) []protocol.Diagnostic
 
 	var diags []protocol.Diagnostic
 
-	for _, ref := range s.scanDocumentRoutes(content, r) {
+	refs := s.scanDocumentRoutes(content, r)
+	for i := range refs {
+		ref := &refs[i]
 		if diag, ok := s.diagnoseRouteRef(r, file, ref, roots, namedRoutes, cols); ok {
+			// An example in a doc comment goes nowhere. Parsed only for a
+			// warning, and once: the parse is the document's.
+			if pr := s.documentParse(cfpath.ToURI(file), content); pr != nil && pr.InComment(content, int(ref.Line), int(ref.Col)) {
+				continue
+			}
+
 			diags = append(diags, diag)
 		}
 	}
@@ -193,14 +201,14 @@ func (s *Server) routeDiagnosticsFor(file, content string) []protocol.Diagnostic
 func (s *Server) diagnoseRouteRef(
 	r *routepkg.Resolver,
 	file string,
-	ref routepkg.Ref,
+	ref *routepkg.Ref,
 	roots []string,
 	namedRoutes map[string]bool,
 	cols *colMapper,
 ) (protocol.Diagnostic, bool) {
 	// Skip loose JS object keys, non-plausible strings, interpolated expressions,
 	// events of modules that are not here, aliases, and named routes.
-	if ref.Source == routepkg.SourceProperty || !r.Follows(file, ref.Value) {
+	if ref.Source == routepkg.SourceProperty || !r.Follows(file, ref) {
 		return protocol.Diagnostic{}, false
 	}
 
@@ -208,8 +216,21 @@ func (s *Server) diagnoseRouteRef(
 		return protocol.Diagnostic{}, false
 	}
 
-	if len(r.ResolveFrom(file, &ref)) > 0 {
+	if len(r.ResolveFrom(file, ref)) > 0 {
 		return protocol.Diagnostic{}, false
+	}
+
+	if dirs, _ := r.EntryPoint(file, ref); len(dirs) > 0 {
+		return protocol.Diagnostic{}, false // the module's routes say what it is
+	}
+
+	if ref.Module != "" && routepkg.NamesView(ref.Name) {
+		dirs := r.ViewModule(file, ref)
+		if len(dirs) == 0 || !inApplicationOf(file, dirs[0], roots) {
+			return protocol.Diagnostic{}, false
+		}
+
+		roots = dirs
 	}
 
 	var (
@@ -228,6 +249,10 @@ func (s *Server) diagnoseRouteRef(
 
 	if !ok {
 		return protocol.Diagnostic{}, false
+	}
+
+	if ref.Module != "" && routepkg.NamesView(ref.Name) {
+		msg = fmt.Sprintf("View route '%s' does not exist in the module '%s'.", ref.Value, ref.Module)
 	}
 
 	rng := protocol.Range{
@@ -250,7 +275,7 @@ func (s *Server) diagnoseRouteRef(
 	return diag, true
 }
 
-func (s *Server) missingRouteDetail(r *routepkg.Resolver, ref routepkg.Ref, roots []string) (msg string, fix *routeFixData, ok bool) {
+func (s *Server) missingRouteDetail(r *routepkg.Resolver, ref *routepkg.Ref, roots []string) (msg string, fix *routeFixData, ok bool) {
 	lowerName := strings.ToLower(ref.Name)
 
 	// 1. View-specific functions (setView, view, renderView, ...): check view path.
@@ -294,7 +319,7 @@ func inApplicationOf(file, dir string, roots []string) bool {
 
 // missingModuleEvent is missingControllerDetail for an event of a module, whose
 // handlers are in one of dirs and nowhere else.
-func (s *Server) missingModuleEvent(r *routepkg.Resolver, ref routepkg.Ref, event string, dirs []string) (msg string, fix *routeFixData, ok bool) {
+func (s *Server) missingModuleEvent(r *routepkg.Resolver, ref *routepkg.Ref, event string, dirs []string) (msg string, fix *routeFixData, ok bool) {
 	if ref.Source != routepkg.SourceQueryParam && (ref.Source != routepkg.SourceFunctionArg || !routeActionFunctions[strings.ToLower(ref.Name)]) {
 		return "", nil, false
 	}
@@ -396,15 +421,13 @@ func (s *Server) missingControllerDetail(r *routepkg.Resolver, routeVal string, 
 	return "", nil, false
 }
 
+// componentHandlesMissingAction reports whether an action the handler does not
+// declare may still run: it, or what it extends, answers for one, or extends
+// something that is not here to read.
 func (s *Server) componentHandlesMissingAction(cfcPath string) bool {
-	for _, fn := range s.getResolver().EnsureIndexed(cfcPath) {
-		switch strings.ToLower(fn.Name) {
-		case "onmissingaction", "onmissingmethod":
-			return true
-		}
-	}
+	r := s.getResolver()
 
-	return false
+	return r.HandlerAction(cfcPath, "onMissingAction") != nil || r.HandlerAction(cfcPath, "onMissingMethod") != nil || r.ExtendsUnknown(cfcPath)
 }
 
 // controllerFile is the component's file in the first of roots that has it.
