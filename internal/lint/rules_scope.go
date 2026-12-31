@@ -1327,19 +1327,24 @@ func checkMissingVar(fc *FileContext) []report.Issue {
 	var columns map[string]bool
 
 	qSpans := queryLoopSpans(fc.Text())
+	config := coldBoxConfigNames(fc)
 
 	return checkUnscopedUses(fc, func(a *funcScopeAnalysis) []identUse {
 		if a.localModeModern {
 			return nil
 		}
 
-		if len(qSpans) == 0 {
+		if len(qSpans) == 0 && len(config) == 0 {
 			return a.bareWrites
 		}
 
 		filtered := make([]identUse, 0, len(a.bareWrites))
 
 		for _, u := range a.bareWrites {
+			if config[strings.ToLower(u.name)] {
+				continue
+			}
+
 			if offsetInAnyRange(u.offset, qSpans) {
 				if columns == nil {
 					columns = sqlWords(fc)

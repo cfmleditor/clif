@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- `MISSING_VAR` no longer reports the settings a ColdBox configuration file is there to make (`settings = { … }`,
+  `interceptors = [ … ]` in the `configure()` of a `ModuleConfig.cfc` or a `ColdBox`, `WireBox`, `CacheBox` or
+  `LogBox.cfc`). ColdBox reads them from the component, and the `var` the finding asked for would lose them.
 - The debugger reads queries (#847): `q.recordCount`, `q.columnList`, `q.currentRow`, `q.name`, `q.name[2]` and
   `q["name"][2]` work in expressions, conditions and log messages, where they said the query had no such field. A
   ColdFusion 10 query is shown as a table, as later versions' are.
