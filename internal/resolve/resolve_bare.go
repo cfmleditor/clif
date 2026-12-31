@@ -72,7 +72,7 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 	// Nor a closure's parameter, checked only here, where the call would be
 	// reported: a file's closures are read in full, and most bare calls
 	// resolve before this.
-	if call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
+	if !call.This && call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
 		tr.addf("%q is a parameter of a closure enclosing the call — treating as a call through a function-reference value, not a missing function", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -123,8 +123,8 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	scope := pr.FuncScopeAt(int(call.Line))
 
 	// `rows.each( function( save ) { save(); } )` calls what it was passed,
-	// whatever functions the component has.
-	if scope.Start != -1 && pr.CallsCallbackParameter(call, scope, funcName) {
+	// whatever functions the component has. `this.save()` does not.
+	if !call.This && scope.Start != -1 && pr.CallsCallbackParameter(call, scope, funcName) {
 		tr.addf("%q is an argument of the callback the call is in — treating as a call through a function-reference value", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -148,7 +148,7 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	// ARGUMENTS.x-as-function-reference case below — there's nothing further to
 	// verify statically, and it should not be reported as if it were a missing
 	// function.
-	if scope.Start != -1 {
+	if !call.This && scope.Start != -1 {
 		if pr.DeclaresFor(call, scope, funcName) {
 			tr.addf("%q is a declared local variable/argument in the enclosing function — treating as a call through a function-reference value, not a missing function", funcName)
 			tr.hit(TargetDynamic, "", nil)
@@ -161,7 +161,7 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	// declares (FuncDeclares reads `var` locals and <cfargument> tags), so
 	// `function apply( fn, v ) { return fn( v ); }` was reported as a call to a
 	// function called fn. It is a call through the argument's value.
-	if call.Caller != "" && anyTakesArgument(pr, call.Caller, funcName) {
+	if !call.This && call.Caller != "" && anyTakesArgument(pr, call.Caller, funcName) {
 		tr.addf("%q is an argument of the enclosing function %q — treating as a call through a function-reference value, not a missing function", funcName, call.Caller)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -256,6 +256,14 @@ func (r *Resolver) bareCallThroughContext(call *parser.CallSite, pr *parser.Pars
 	// in a string "no qualifier, not in file".
 	if pr.HasScopedAssignment(parser.ScopeVariables, funcName) {
 		tr.addf("%q is assigned in VARIABLES scope — a call through a function-reference property", funcName)
+		tr.hit(TargetDynamic, "", nil)
+
+		return true
+	}
+
+	// `this.done = arguments.done;` and then `this.done()`, the same.
+	if call.This && pr.HasScopedAssignment(parser.ScopeThis, funcName) {
+		tr.addf("%q is assigned in THIS scope — a call through a function-reference property", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
 		return true
