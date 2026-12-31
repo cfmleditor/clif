@@ -2,6 +2,7 @@ package route
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -60,6 +61,82 @@ type Resolver struct {
 // There, a function that shows a view names no controller: setView( "main/index" )
 // does not call main.index().
 func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
+	return r.resolveNamed(file, r.Named(file, ref))
+}
+
+// Named is ref with the whole route in Value, as the rules read it: the
+// controller an argument beside it names, or the one the file belongs to, and
+// the default action where a convention leaves them out. Value is empty where
+// the controller is not known.
+func (r *Resolver) Named(file string, ref *Ref) *Ref {
+	if !r.Config.PerApplication || !r.Config.ControllerActions && !r.Config.Subsystems {
+		return ref
+	}
+
+	named := *ref
+	named.Route = ""
+
+	if ref.Route != "" {
+		named.Value = ref.Route
+	}
+
+	action := ref.Source != SourceFunctionArg || !NamesView(ref.Name)
+	at := strings.TrimSpace(named.Value)
+
+	switch {
+	case r.Config.Subsystems && action && strings.Contains(at, ":"):
+		subsystem, of, _ := strings.Cut(at, ":")
+		if of != "" && !strings.Contains(of, ".") {
+			of += ".default"
+		}
+
+		at = strings.TrimPrefix(subsystem+"."+of, ".")
+	case r.Config.ControllerActions && !action && ref.Route == "":
+		if strings.HasPrefix(at, "/") {
+			at = at[1:]
+		} else if at != "" {
+			at = "." + at
+		}
+	}
+
+	if strings.HasPrefix(at, ".") {
+		if own := section(file); own != "" {
+			at = own + "/" + at[1:]
+		} else {
+			at = ""
+		}
+	}
+
+	named.Value = at
+
+	return &named
+}
+
+// section is the controller file belongs to, `admin/orders`: a controller's
+// own, or that of the folder a view is in, below the innermost controllers or
+// views folder.
+func section(file string) string {
+	segs := strings.Split(filepath.ToSlash(file), "/")
+
+	for i := len(segs) - 2; i >= 0; i-- {
+		below := segs[i+1:]
+
+		switch strings.ToLower(segs[i]) {
+		case "views":
+			return strings.Join(below[:len(below)-1], "/")
+		case "controllers":
+			name := below[len(below)-1]
+			below[len(below)-1] = name[:len(name)-len(filepath.Ext(name))]
+
+			return strings.Join(below, "/")
+		}
+	}
+
+	return ""
+}
+
+// resolveNamed is ResolveFrom for a ref whose Value is the whole route.
+func (r *Resolver) resolveNamed(file string, ref *Ref) []Target {
 	if dirs, event := r.Module(file, ref.Value); len(dirs) > 0 {
 		return r.inModule(dirs, event, ref)
 	}
@@ -70,6 +147,7 @@ func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
 	if r.namesView(ref) {
 		views := *r
 		views.Config.Controllers = nil
+		views.Config.Views = ViewRulesOf(ref.Name, r.Config.Views)
 		r = &views
 
 		// Of a module only the running application knows, the file's own is the
@@ -91,6 +169,20 @@ func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
 
 	return app.inDirs(app.EntryPoint(file, ref))
 }
+
+// ViewRulesOf is the rules for the views a function shows: a partial's file
+// starts with an underscore, and no other view's does.
+func ViewRulesOf(function string, rules []ViewRule) []ViewRule {
+	if !slices.ContainsFunc(rules, isPartialRule) {
+		return rules
+	}
+
+	partial := strings.HasSuffix(strings.ToLower(function), "partial")
+
+	return slices.DeleteFunc(slices.Clone(rules), func(rule ViewRule) bool { return isPartialRule(rule) != partial })
+}
+
+func isPartialRule(rule ViewRule) bool { return strings.Contains(rule.Path, "/_$") }
 
 // namesView reports whether ref is given to a preset's function that shows a
 // view.
@@ -158,6 +250,8 @@ func (r *Resolver) Module(file, value string) (dirs []string, event string) {
 // a preset, relocate( "main" ) or setView( "home" ), only where it has a
 // target: nothing about it says that it is one.
 func (r *Resolver) Follows(file string, ref *Ref) bool {
+	ref = r.Named(file, ref)
+
 	if Plausible(ref.Value) {
 		return true
 	}
@@ -169,7 +263,7 @@ func (r *Resolver) Follows(file string, ref *Ref) bool {
 	segs := Split(ref.Value)
 
 	return r.Config.PerApplication && len(segs) == 1 && !strings.ContainsAny(ref.Value, "./") && identifiers(segs) &&
-		len(r.ResolveFrom(file, ref)) > 0
+		len(r.resolveNamed(file, ref)) > 0
 }
 
 // inModule resolves event in the first of dirs, module folders, that has it.

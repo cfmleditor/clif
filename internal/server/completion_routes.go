@@ -49,6 +49,8 @@ var routeActionFunctions = map[string]bool{
 	"buildurl":     true,
 	"to":           true,
 	"linkto":       true,
+	"buttonto":     true,
+	"startformtag": true,
 	"urlfor":       true,
 }
 

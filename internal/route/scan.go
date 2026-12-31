@@ -41,6 +41,11 @@ type Ref struct {
 	// Module is the call's module argument, view( view = "x", module = "shop" ),
 	// or ComputedModule where that is no literal.
 	Module string
+
+	// Route is what is resolved where that is not Value: `users/show`, of
+	// either string in redirectTo( controller = "users", action = "show" ).
+	// One that starts with a dot is of the controller the file belongs to.
+	Route string
 }
 
 // ComputedModule is the Ref.Module of a call whose module is an expression.
@@ -49,6 +54,7 @@ const ComputedModule = "#"
 // notRoutes are the arguments of the presets' functions that name no route.
 var notRoutes = []string{
 	"args", "eventarguments", "module", "layout", "querystring", "params", "url", "uri", "baseurl",
+	"append", "preserve", "path", "text", "anchor", "host", "protocol", "key", "default", "controller",
 	"suffix", "cachesuffix", "cacheprovider", "defaultcacheprovider", "persist", "persiststruct",
 }
 
@@ -74,7 +80,7 @@ func Scan(content string, cfg *Config) []Ref {
 	found = append(found, scanAttributes(content, normalise(cfg.Attributes))...)
 	found = append(found, scanQueryParams(content, normalise(cfg.QueryParams))...)
 	found = append(found, scanProperties(content, normalise(cfg.Properties))...)
-	found = append(found, scanFunctionArgs(content, normalise(cfg.Functions), cfg.PerApplication)...)
+	found = append(found, scanFunctionArgs(content, normalise(cfg.Functions), cfg)...)
 
 	if len(found) == 0 {
 		return nil
@@ -422,7 +428,7 @@ func matchPropertyValue(content string, i int, names []string, keyQuote byte) (k
 // Of a preset's functions, whose arguments are known, a string that is no
 // route is left out: one of an argument that names none (notRoutes), or in a
 // struct or an array.
-func scanFunctionArgs(content string, names []string, preset bool) []Ref {
+func scanFunctionArgs(content string, names []string, cfg *Config) []Ref {
 	if len(names) == 0 {
 		return nil
 	}
@@ -451,17 +457,24 @@ func scanFunctionArgs(content string, names []string, preset bool) []Ref {
 			continue
 		}
 
-		module := ""
-
-		for i := range spans {
-			if spans[i].module != "" {
-				module = spans[i].module
-			}
+		var module, pair string
+		if cfg.PerApplication {
+			module, pair = argValue(spans, "module"), actionPair(cfg, spans)
 		}
 
 		for i := range spans {
 			span := &spans[i]
-			if span.start == span.end || preset && (span.nested || slices.Contains(notRoutes, span.arg)) {
+			if span.start == span.end {
+				continue
+			}
+
+			route := ""
+
+			if cfg.ControllerActions && !span.nested && (span.arg == "controller" || span.arg == "action") {
+				if route = pair; route == "" {
+					continue
+				}
+			} else if cfg.PerApplication && !mayNameRoute(cfg, span) {
 				continue
 			}
 
@@ -483,7 +496,7 @@ func scanFunctionArgs(content string, names []string, preset bool) []Ref {
 			out = append(out, Ref{
 				Source: SourceFunctionArg, Name: name, Value: value,
 				Start: conv.Uint32(span.start), End: conv.Uint32(span.start + len(value)),
-				Module: module,
+				Module: module, Route: route,
 			})
 		}
 
@@ -589,12 +602,58 @@ func matchCallArgs(content string, i int, names []string) (string, []argString, 
 	return "", nil, 0
 }
 
+// mayNameRoute reports whether a string given to a preset's function can be a
+// route. Wheels' functions take any argument, a flash message or a parameter
+// of the URL, so only those that name a template or a route can there.
+func mayNameRoute(cfg *Config, span *argString) bool {
+	if span.nested || slices.Contains(notRoutes, span.arg) {
+		return false
+	}
+
+	return !cfg.ControllerActions || slices.Contains([]string{"", "template", "partial", "view", "route", "to", "event", "action"}, span.arg)
+}
+
+// argValue is the value of the argument name among a call's: "" where it is
+// not given, ComputedModule where it is no literal.
+func argValue(spans []argString, name string) string {
+	for i := range spans {
+		if spans[i].start == spans[i].end && spans[i].arg == name {
+			return spans[i].value
+		}
+	}
+
+	return ""
+}
+
+// actionPair is the route of a call that names its controller and action in
+// an argument each (Config.ControllerActions), or "" where it names neither, or
+// one is no literal. The action is index where only the controller is given,
+// and the controller is the file's where only the action is.
+func actionPair(cfg *Config, spans []argString) string {
+	if !cfg.ControllerActions {
+		return ""
+	}
+
+	controller, action := argValue(spans, "controller"), argValue(spans, "action")
+
+	switch {
+	case controller == ComputedModule || action == ComputedModule || controller == "" && action == "":
+		return ""
+	case controller == "":
+		return "." + action
+	case action == "":
+		action = "index"
+	}
+
+	return strings.ReplaceAll(strings.Trim(controller, "/"), ".", "/") + "/" + action
+}
+
 // argString is a quoted string in a call's argument list.
 type argString struct {
 	start, end int    // the string's text
 	arg        string // the named argument it is in, lowercased
 	nested     bool   // in a struct or an array
-	module     string // a module argument's value; the span may be empty
+	value      string // of an argument in valuedArgs, whose span is empty
 }
 
 func isBlank(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
@@ -624,8 +683,11 @@ func argNameAt(content string, open, i int) string {
 	return strings.ToLower(content[start:end])
 }
 
-// moduleAt is the module argument's value, which starts at i.
-func moduleAt(content string, i int) string {
+// valuedArgs are the arguments that say something of the call's others.
+var valuedArgs = []string{"module", "controller", "action"}
+
+// literalAt is the argument's value that starts at i, or ComputedModule.
+func literalAt(content string, i int) string {
 	i = lex.SkipSpace(content, i)
 	if i < len(content) && (content[i] == '"' || content[i] == '\'') {
 		if n := strings.IndexByte(content[i+1:], content[i]); n > 0 && !strings.ContainsAny(content[i+1:i+1+n], "#\n") {
@@ -669,8 +731,8 @@ func stringsInCall(content string, open int) ([]argString, int, bool) {
 
 			if name := argNameAt(content, open, j); name != "" {
 				arg = name
-				if name == "module" {
-					spans = append(spans, argString{arg: name, module: moduleAt(content, j+1)})
+				if slices.Contains(valuedArgs, name) {
+					spans = append(spans, argString{arg: name, value: literalAt(content, j+1)})
 				}
 			}
 		case '"', '\'':
@@ -700,7 +762,7 @@ func stringsInCall(content string, open int) ([]argString, int, bool) {
 
 func isURLDelimiter(c byte) bool {
 	switch c {
-	case '&', '"', '\'', '#', '<', '>', ' ', '\t', '\r', '\n', ')', '}':
+	case '&', '?', '"', '\'', '#', '<', '>', ' ', '\t', '\r', '\n', ')', '}':
 		return true
 	default:
 		return false

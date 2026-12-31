@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- With the `wheels` preset, a call that names its controller and action is followed, `redirectTo( controller = "users",
+  action = "show" )`, and one that leaves out the controller goes to the file's own: `redirectTo( action = "index" )`,
+  `renderView( action = "edit" )`, `includePartial( "form" )`. So are `buttonTo()`, `startFormTag()`, a controller in a
+  folder (`admin.orders`) and a template from the views folder (`"/shared/nav"`). Of a hundred and thirty such calls in
+  Wheels' own examples five were followed. A link's text and a flash message are no longer taken for a route.
+- With the `fw1` preset, an action is read as FW/1 reads it: `"user"` is `user.default`, `"admin:main.save"` a subsystem's
+  and `".save"` the section's own, and a query string may follow it. `append` and `preserve` are not actions.
 - With the `coldbox` preset, a view goes to the module its call names, `view( view = "cart/index", module = "shop" )`:
   it went to the application's view of that name, or was reported missing.
 - With the `coldbox` preset, `event.buildLink( "cbadmin.menus.edit" )` and `relocate()` follow the entry point of a
