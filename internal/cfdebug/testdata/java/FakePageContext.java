@@ -10,6 +10,9 @@ public class FakePageContext {
         scopes.clear();
         scope("URL").put("ID", String.valueOf(req));
         scope("CGI").put("SCRIPT_NAME", "/index.cfm");
+        scope("REQUEST").put("Q", FakeQueryTable.fill(new FakeQueryTable.Current(), 0));
+        scope("REQUEST").put("LOOPED", FakeQueryTable.fill(new FakeQueryTable.Current(), 2));
+        scope("REQUEST").put("Q10", FakeQueryTable.fill(new FakeQueryTable.V10(), 0));
     }
 
     private Map<String, Object> scope(String name) {

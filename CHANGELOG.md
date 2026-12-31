@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- The debugger reads queries (#847): `q.recordCount`, `q.columnList`, `q.currentRow`, `q.name`, `q.name[2]` and
+  `q["name"][2]` work in expressions, conditions and log messages, where they said the query had no such field. A
+  ColdFusion 10 query is shown as a table, as later versions' are.
 - `ARG_VAR_CONFLICT` no longer reports setting a key of an argument (`prc.title = "Orders"`), which makes no variable: a
   ColdBox handler does it in every action (#848). Replacing the argument (`prc = {}`) or declaring a local variable of
   its name is still reported.
