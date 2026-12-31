@@ -418,6 +418,10 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 				return tagItems, false
 			}
 
+			if cc.inScriptRegion && !cc.inScriptCode {
+				return s.scriptStringItems(params, cc, content), true
+			}
+
 			items = slices.Concat(tagItems, s.expressionItems(params, content, char))
 		} else {
 			items = s.completionFromCache(params.TextDocument.URI, int(params.Position.Line))
@@ -1271,8 +1275,8 @@ func isLoopTag(name string) bool {
 	return strings.EqualFold(name, "cfloop") || strings.EqualFold(name, "cfwhile")
 }
 
-// attrValueCompletion is what completes in an attribute's value, and whether
-// functions are among it.
+// attrValueCompletion is what completes in an attribute's value, or in a string
+// of a tag's expression, and whether functions are among it.
 func (s *Server) attrValueCompletion(params *protocol.CompletionParams, cc *completionContext, content string, hasDoc bool) ([]protocol.CompletionItem, bool) {
 	line := int(params.Position.Line)
 
@@ -1293,10 +1297,43 @@ func (s *Server) attrValueCompletion(params *protocol.CompletionParams, cc *comp
 		items = attrValueItems(content, line, cc.char, cc.tagName)
 	}
 
-	// Not at the end of a sentence: hint="Saves it."
-	if !CompletionBuiltinFunctions || cc.triggeredByDot {
-		return items, false
+	if !cc.triggeredByDot && s.inExpressionArgument(params, content) {
+		return s.expressionItems(params, content, cc.char), true
 	}
 
-	return append(items, s.builtinFuncItems()...), true
+	// No function: the value is text but for its `#…#`, align="left".
+	return items, false
+}
+
+// expressionArguments are the functions that run a string they are given.
+var expressionArguments = []string{"evaluate", "precisionEvaluate", "iif"}
+
+// inExpressionArgument reports whether the string the cursor is in is given to
+// a function that runs it: evaluate( "len( x )" ).
+func (s *Server) inExpressionArgument(params *protocol.CompletionParams, content string) bool {
+	call := s.parseResultOf(params.TextDocument.URI).SignatureCallAt(content, int(params.Position.Line), params.Position.Character)
+
+	return call.Qualifier == "" && slices.ContainsFunc(expressionArguments, func(name string) bool { return strings.EqualFold(name, call.Name) })
+}
+
+// scriptStringItems is what completes in a string of script. It is text, so a
+// function would be no call of it; a variable can be named in one, as
+// isDefined( "total" ) does. A loop's condition and what evaluate() is given
+// are expressions.
+func (s *Server) scriptStringItems(params *protocol.CompletionParams, cc *completionContext, content string) []protocol.CompletionItem {
+	items := s.expressionItems(params, content, cc.char)
+
+	pr := s.parseResultOf(params.TextDocument.URI)
+	if pr.InStringHash(content, int(params.Position.Line), cc.char) || s.inExpressionArgument(params, content) {
+		return items
+	}
+
+	if tag, ok := parser.ScriptTagAttrAt(pr.RegionsOf(content), cursorOffset(content, int(params.Position.Line), cc.char)); ok &&
+		strings.EqualFold(tag.Value, "condition") && isLoopTag("cf"+strings.TrimPrefix(strings.ToLower(tag.Tag), "cf")) {
+		return items
+	}
+
+	return slices.DeleteFunc(slices.Clone(items), func(item protocol.CompletionItem) bool {
+		return item.Kind != protocol.CompletionItemKindVariable && item.Kind != protocol.CompletionItemKindKeyword
+	})
 }

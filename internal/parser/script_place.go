@@ -15,7 +15,7 @@ const (
 // InScriptCode reports whether the byte column char of line is in script and
 // not in one of its strings. A comment counts: InComment tells it apart.
 func (pr *ParseResult) InScriptCode(content string, line, char int) bool {
-	place := pr.scriptPlaceAt(content, line, char)
+	place, _ := pr.scriptPlaceAt(content, line, char)
 
 	return place == placeCode || place == placeComment
 }
@@ -29,7 +29,8 @@ func (pr *ParseResult) InComment(content string, line, char int) bool {
 		return false
 	}
 
-	switch pr.scriptPlaceAt(content, line, char) {
+	place, _ := pr.scriptPlaceAt(content, line, char)
+	switch place {
 	case placeComment:
 		return true
 	case placeCode, placeString:
@@ -67,19 +68,28 @@ func (pr *ParseResult) InComment(content string, line, char int) bool {
 	return false
 }
 
-// scriptPlaceAt is what the byte column char of line stands in.
-func (pr *ParseResult) scriptPlaceAt(content string, line, char int) scriptPlace {
+// InStringHash reports whether the byte column char of line is in the `#…#` of
+// a string of script, on whatever line it began and however deep it nests.
+func (pr *ParseResult) InStringHash(content string, line, char int) bool {
+	place, start := pr.scriptPlaceAt(content, line, char)
+
+	return place == placeString && endsInHash(content[start:pr.byteOffsetAt(line, char)])
+}
+
+// scriptPlaceAt is what the byte column char of line stands in, and where the
+// string it is in starts.
+func (pr *ParseResult) scriptPlaceAt(content string, line, char int) (place scriptPlace, from int) {
 	region := pr.scriptRegionAt(content, line, char)
 	if region == nil {
-		return placeNone
+		return placeNone, 0
 	}
 
 	cursor := pr.byteOffsetAt(line, char)
 	start := region.Offset
 
 	if scope := pr.FuncScopeAt(line); scope.Start >= 0 {
-		from, _ := pr.lineStartsTable().Span(scope.Start, scope.End, len(content))
-		start = min(max(start, from), cursor)
+		scopeStart, _ := pr.lineStartsTable().Span(scope.Start, scope.End, len(content))
+		start = min(max(start, scopeStart), cursor)
 	}
 
 	scanner := NewScriptScanner(region.Text[start-region.Offset:])
@@ -87,7 +97,7 @@ func (pr *ParseResult) scriptPlaceAt(content string, line, char int) scriptPlace
 	for {
 		tok := scanner.next()
 		if tok.Kind == TokEOF || start+tok.Offset >= cursor {
-			return placeCode
+			return placeCode, 0
 		}
 
 		end := start + tok.Offset + len(tok.Value)
@@ -95,16 +105,16 @@ func (pr *ParseResult) scriptPlaceAt(content string, line, char int) scriptPlace
 		switch tok.Kind {
 		case TokString:
 			if cursor < end {
-				return placeString
+				return placeString, start + tok.Offset
 			}
 		case TokLineComment:
 			// The cursor at its end still writes it.
 			if cursor <= end {
-				return placeComment
+				return placeComment, 0
 			}
 		case TokBlockComment, TokCFComment:
 			if cursor < end || cursor == end && !strings.HasSuffix(tok.Value, "*/") && !strings.HasSuffix(tok.Value, "--->") {
-				return placeComment
+				return placeComment, 0
 			}
 		default:
 		}

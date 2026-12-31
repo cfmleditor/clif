@@ -205,13 +205,49 @@ func IsInsideHashExpr(content string, line, char int) bool {
 }
 
 // IsInsideTagHash reports whether the cursor is in a `#...#` of the tag around
-// it, begun on its line or an earlier one.
+// it, begun on its line or an earlier one, or in a string of another:
+// href="#url( 'id=#x#' )#".
 func IsInsideTagHash(content string, line, char int) bool {
 	before := TextBeforeCursor(content, line, char)
 
 	open := lastTagOpen(before)
 
-	return open >= 0 && strings.Count(before[open:], "#")%2 == 1
+	return open >= 0 && (strings.Count(before[open:], "#")%2 == 1 || endsInHash(before[open:]))
+}
+
+// endsInHash reports whether code ends inside a `#…#`, and not in a string of
+// the expression there.
+func endsInHash(code string) bool {
+	const hash = '#'
+
+	// What is open, outermost first: a '#', or the quote of a string.
+	var open []byte
+
+	for i := 0; i < len(code); i++ {
+		c, top := code[i], byte(0)
+		if len(open) > 0 {
+			top = open[len(open)-1]
+		}
+
+		switch {
+		case c != hash && !isQuoteByte(c):
+		case c == top:
+			// A quote doubled is a character of its string.
+			if c != hash && i+1 < len(code) && code[i+1] == c {
+				i++
+
+				continue
+			}
+
+			open = open[:len(open)-1]
+		case isQuoteByte(top) && c == hash && i+1 < len(code) && code[i+1] == hash:
+			i++
+		case c == hash || !isQuoteByte(top):
+			open = append(open, c)
+		}
+	}
+
+	return len(open) > 0 && open[len(open)-1] == hash
 }
 
 // IsInsideAttrValue returns true if the cursor is inside a quoted attribute value.
