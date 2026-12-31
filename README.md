@@ -671,6 +671,11 @@ looked for in the folders above the file it is written in, the nearest first, an
 then in the workspace's root. The rules of a `routes` block are always relative to
 the root.
 
+The `wheels` preset also reads the application's `config/routes.cfm`, so
+`linkTo( route = "editUser" )` leads to the action that route is drawn for, and the
+names are offered in completion. A route the file draws in a loop, or from an
+expression or another file, is not known.
+
 **Four syntaxes, because routes are not written one way.** A URL parameter's value
 sits inside the enclosing `href`'s quotes, so it runs to the next delimiter rather
 than to a quote; a function argument often carries a query string or fragment after
@@ -1465,7 +1470,7 @@ misbehaves on a real workspace and the alternative is downgrading the binary.
 | `inlayHints` | on | Inlay hints: a component's own dot path beside its declaration, `Path: (models.User)`, the name `new` and `createObject` take. None in an `Application.cfc`. A parameter-name hint shows the parameter's declaration (type, default and hint) on hover. An editor that draws its own hints would show each twice, so turn it off there. |
 | `inlayHintsComponentPath` | on | The `Path:` hint, when `inlayHints` is on. |
 | `inlayHintsParameterNames` | on | The parameter-name hints, when `inlayHints` is on. |
-| `routeDiagnostics` | off | A warning where a route written as a string (ColdBox `setView`, `relocate`; Wheels `renderView`, `redirectTo`) names a view file or a handler action that does not exist, with quick fixes to create it. |
+| `routeDiagnostics` | off | A warning where a route written as a string (ColdBox `setView`, `relocate`; Wheels `renderView`, `redirectTo`) names a view file or a handler action that does not exist, with quick fixes to create it. A call that names no controller is checked against the one that runs the file, where that is known. |
 | `variableDefinitions` | on | Go-to-definition on a variable, to where it is assigned. Off, it still answers for components and functions. |
 | `routes` | on | Go-to-definition and links on framework routes. |
 | `rename` | on | Rename a local variable of a script function: the variable under the cursor, every place the function writes it (`var x`, `local.x`, its uses, a use in a string's `#...#`), in that document. It does not rename an argument (callers pass it by name) or anything outside a function, and it refuses, saying why, where it cannot show it has every use: the name in a string (`structKeyExists( local, "x" )`), `evaluate()`, a closure or arrow function that declares or takes the same name, a `catch` that binds it, CF tags in the body. A new name is refused when CFML reserves it (`return`, `local`, `true`, a scope), when it is a statement word (`lock`, `param`, `thread`, `static`, …) and the variable is written at the start of a statement, where the engine would read it as that statement, and when the function already means something by it: an argument, a variable, a catch variable, a variable it reads from outside, a function it calls. The refusal says which. A struct key, a named argument's label, another object's member and a type are not names the function means anything by. A rename sent from a name that is spelled like the variable but is not it (a struct key, `o.x`, a label) is refused too. Switch it off to stop the editor offering a rename that edits code. |

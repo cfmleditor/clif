@@ -331,18 +331,25 @@ var frameworkPresets = map[string]frameworkPreset{
 		// model and view (resolve.wheelsGlobals).
 		helperDirs: []string{"controllers", "models", "views", "layouts"},
 		routes: route.Config{
-			Functions: []string{"renderView", "renderPartial", "includePartial", "redirectTo", "urlFor", "linkTo"},
+			Functions: []string{"renderView", "renderPartial", "includePartial", "redirectTo", "urlFor", "linkTo", "buttonTo", "startFormTag", "paginationLinks"},
+			// controller = "admin.orders" is controllers/admin/Orders.cfc.
 			Controllers: []route.ControllerRule{
 				{Component: "controllers.${1}", Method: "${2}"},
+				{Component: "controllers.${1}.${2}", Method: "${3}"},
+				{Component: "controllers.${1}.${2}.${3}", Method: "${4}"},
 			},
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},
+				{Path: "views/${1}/${2}/${3}.cfm"},
+				{Path: "views/${1}/${2}/${3}/${4}.cfm"},
 				// A partial, looked for from the view it is named in.
 				{Path: "${1}/_${2}.cfm"},
 				{Path: "views/${1}/_${2}.cfm"},
 				{Path: "${1}/${2}/_${3}.cfm"},
 				{Path: "views/${1}/${2}/_${3}.cfm"},
+				{Path: "views/${1}/${2}/${3}/_${4}.cfm"},
 			},
+			ControllerActions: true,
 		},
 	},
 
@@ -452,12 +459,17 @@ var frameworkPresets = map[string]frameworkPreset{
 			Controllers: []route.ControllerRule{
 				{Component: "controllers.${1}", Method: "${2}"},
 				{Component: "subsystems.${1}.controllers.${2}", Method: "${3}"},
+				// FW/1 before 3 has the subsystems at the top.
+				{Component: "${1}.controllers.${2}", Method: "${3}"},
+				{Component: "controllers.${1}", Method: "default"},
 			},
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},
 				{Path: "subsystems/${1}/views/${2}/${3}.cfm"},
+				{Path: "${1}/views/${2}/${3}.cfm"},
 				{Path: "views/${1+:slash}.cfm"},
 			},
+			Subsystems: true,
 		},
 	},
 }
@@ -549,6 +561,8 @@ func FrameworkRoutes(frameworks []string) route.Config {
 		out.Controllers = append(out.Controllers, rc.Controllers...)
 		out.Views = append(out.Views, rc.Views...)
 		out.PerApplication = true
+		out.ControllerActions = out.ControllerActions || rc.ControllerActions
+		out.Subsystems = out.Subsystems || rc.Subsystems
 	}
 
 	return out

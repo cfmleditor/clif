@@ -212,11 +212,18 @@ func (s *Server) diagnoseRouteRef(
 		return protocol.Diagnostic{}, false
 	}
 
+	written := ref
+	ref = r.Named(file, ref)
+
+	// Of the controller that runs the file, which is not named.
+	relative := strings.HasPrefix(written.Route, ".") ||
+		written.Route == "" && ref.Value != written.Value && !strings.Contains(written.Value, ":") && !strings.HasPrefix(written.Value, "/")
+
 	if routepkg.MatchesAlias(&r.Config, ref.Value) || namedRoutes[strings.ToLower(ref.Value)] {
 		return protocol.Diagnostic{}, false
 	}
 
-	if len(r.ResolveFrom(file, ref)) > 0 {
+	if len(r.ResolveFrom(file, written)) > 0 || relative && !s.missesInEveryController(r, file, written, roots) {
 		return protocol.Diagnostic{}, false
 	}
 
@@ -247,7 +254,7 @@ func (s *Server) diagnoseRouteRef(
 		msg, fix, ok = s.missingRouteDetail(r, ref, roots)
 	}
 
-	if !ok {
+	if !ok || written.Route != "" && !relative && !namesTheMissing(written, fix) {
 		return protocol.Diagnostic{}, false
 	}
 
@@ -257,7 +264,7 @@ func (s *Server) diagnoseRouteRef(
 
 	rng := protocol.Range{
 		Start: protocol.Position{Line: ref.Line, Character: cols.col(ref.Line, ref.Col)},
-		End:   protocol.Position{Line: ref.Line, Character: cols.col(ref.Line, ref.Col+conv.Uint32(len(ref.Value)))},
+		End:   protocol.Position{Line: ref.Line, Character: cols.col(ref.Line, ref.Col+conv.Uint32(len(written.Value)))},
 	}
 
 	diag := protocol.Diagnostic{
@@ -275,12 +282,24 @@ func (s *Server) diagnoseRouteRef(
 	return diag, true
 }
 
+// namesTheMissing reports whether ref, one of the two strings of a controller
+// and an action given an argument each, is the one there is nothing for: the
+// action where the controller is there, and the controller where it is not.
+func namesTheMissing(ref *routepkg.Ref, fix *routeFixData) bool {
+	isAction := strings.HasSuffix(ref.Route, "/"+ref.Value)
+
+	return isAction == (fix != nil && fix.Kind == "add-action")
+}
+
 func (s *Server) missingRouteDetail(r *routepkg.Resolver, ref *routepkg.Ref, roots []string) (msg string, fix *routeFixData, ok bool) {
 	lowerName := strings.ToLower(ref.Name)
 
 	// 1. View-specific functions (setView, view, renderView, ...): check view path.
 	if ref.Source == routepkg.SourceFunctionArg && routepkg.NamesView(ref.Name) {
-		return s.missingViewDetail(&r.Config, ref.Value, roots)
+		cfg := r.Config
+		cfg.Views = routepkg.ViewRulesOf(ref.Name, cfg.Views)
+
+		return s.missingViewDetail(&cfg, ref.Value, roots)
 	}
 
 	// 2. Controller/action functions and query params (relocate, runEvent, event=, ...).

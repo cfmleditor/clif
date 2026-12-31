@@ -80,6 +80,17 @@ type Config struct {
 	// PerApplication marks a framework preset's rules, which hold in each
 	// application of a workspace (see [Resolver.ResolveFrom]).
 	PerApplication bool `json:"-"`
+
+	// ControllerActions marks a preset whose functions name a controller and
+	// an action in an argument each, as Wheels' do, or a route by its name in
+	// config/routes.cfm, and find a view that is written without a leading
+	// slash in the controller's own.
+	ControllerActions bool `json:"-"`
+
+	// Subsystems marks a preset of FW/1's actions: `admin:main.save` is of
+	// the subsystem admin, `main` its default action, and `.save` of the
+	// section the file belongs to.
+	Subsystems bool `json:"-"`
 }
 
 // ControllerRule maps a route onto a component and a method.

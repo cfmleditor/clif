@@ -247,6 +247,12 @@ method reads as uncalled. The convention lives in the `routes` config block, not
 in Go — `TestFw1Convention` resolves FW/1 with the same machinery as Acme, and is
 there to stop the grammar quietly becoming one framework's rules.
 
+**Wheels' named routes come from `config/routes.cfm`**, which `ScanWheelsRoutes`
+(`internal/route/wheels_routes.go`) reads by keeping the scope stack Wheels' own `Mapper.cfc` keeps: a
+route's name, URL and controller are built from it, so check a change there against `mapper/matching.cfc`,
+`resources.cfc` and `scoping.cfc`, not against the documentation. A block with a computed name draws nothing
+but still pushes, or every `.end()` after it would close the wrong one.
+
 **A preset's rules hold per application (`Config.PerApplication`).** Every caller
 that knows the file a route is in asks `ResolveFrom`, which tries each folder above
 it, nearest first, and keeps only a target inside that folder: component lookup

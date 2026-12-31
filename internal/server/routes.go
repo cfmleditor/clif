@@ -77,7 +77,16 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 			},
 			ModuleDirs: func(name, near string) []string { return s.getResolver().ModuleDirs(name, near) },
 			EntryPoint: func(segs []string, near string) ([]string, string) { return s.getResolver().EntryPointDirs(segs, near) },
-			HasMethod:  func(cfcPath, method string) bool { return s.getResolver().HandlerAction(cfcPath, method) != nil },
+			NamedRoutes: routepkg.NamedRoutesReader(func(path string) (string, bool) {
+				if text, ok := s.getDocument(cfpath.ToURI(path)); ok {
+					return text, true
+				}
+
+				text, err := s.readDiskFile(path)
+
+				return text, err == nil
+			}),
+			HasMethod: func(cfcPath, method string) bool { return s.getResolver().HandlerAction(cfcPath, method) != nil },
 			DirExists: func(rel string) bool {
 				dirMu.Lock()
 				defer dirMu.Unlock()

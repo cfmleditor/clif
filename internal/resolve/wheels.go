@@ -8,6 +8,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/route"
 )
 
 // A Wheels model's methods are mostly not written anywhere: the finders are
@@ -158,7 +159,7 @@ func wheelsAssociations(src string, parse func() *parser.ParseResult) map[string
 
 	for _, a := range wheelsAssociationCalls(parse()) {
 		assoc := a.name
-		singular := singularize(assoc)
+		singular := route.Singularize(assoc)
 
 		model := ucFirstWord(singular)
 		if a.model != "" {
@@ -227,23 +228,6 @@ func associationMethods(kind, assoc, singular string) []associationMethod {
 	}
 
 	return nil
-}
-
-// singularize is the English singular Wheels derives an association's
-// object name from, for the regular plurals a model name has.
-func singularize(word string) string {
-	lower := strings.ToLower(word)
-
-	switch {
-	case strings.HasSuffix(lower, "ies") && len(word) > 3:
-		return word[:len(word)-3] + "y"
-	case strings.HasSuffix(lower, "sses"), strings.HasSuffix(lower, "xes"), strings.HasSuffix(lower, "ches"), strings.HasSuffix(lower, "shes"):
-		return word[:len(word)-2]
-	case strings.HasSuffix(lower, "s") && !strings.HasSuffix(lower, "ss") && len(word) > 1:
-		return word[:len(word)-1]
-	}
-
-	return word
 }
 
 func ucFirstWord(s string) string {
