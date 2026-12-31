@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
@@ -198,10 +199,7 @@ var frameworkPresets = map[string]frameworkPreset{
 		routes: route.Config{
 			QueryParams: []string{"event"},
 			Functions:   []string{"setNextEvent", "relocate", "runEvent", "view", "setView", "buildLink", "to"},
-			Controllers: []route.ControllerRule{
-				{Component: "handlers.${1}", Method: "${2}"},
-				{Component: "handlers.${1}.${2}", Method: "${3}"},
-			},
+			Controllers: coldboxHandlers(),
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},
 				{Path: "views/${1}/${2}/${3}.cfm"},
@@ -618,6 +616,32 @@ func PresetComponents(name string) []string {
 	}
 
 	return out
+}
+
+// coldboxHandlers are the rules for an event of ColdBox, which registers the
+// handlers in every folder below handlers/ by their dotted path: `a.b.Order.save`
+// is save() of handlers/a/b/Order.cfc, and `a.b.Order` its index(). A preset's
+// rule applies only to a route it reads every segment of, so there is one for
+// each depth, to more folders than anyone nests.
+func coldboxHandlers() []route.ControllerRule {
+	const depth = 8
+
+	actions := make([]route.ControllerRule, 0, 2*depth-1)
+	defaults := make([]route.ControllerRule, 0, depth-1)
+	path := make([]string, 0, depth+1)
+	path = append(path, "handlers")
+
+	for n := 1; n <= depth; n++ {
+		path = append(path, "${"+strconv.Itoa(n)+"}")
+		component := strings.Join(path, ".")
+		actions = append(actions, route.ControllerRule{Component: component, Method: "${" + strconv.Itoa(n+1) + "}"})
+
+		if n > 1 { // one word is no route: see route.Plausible
+			defaults = append(defaults, route.ControllerRule{Component: component, Method: "index"})
+		}
+	}
+
+	return append(actions, defaults...)
 }
 
 // ImplicitExtends returns the rule the named frameworks set for a file that

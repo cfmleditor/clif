@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- With the `coldbox` preset, an event reaches a handler in any folder below `handlers/`: `relocate( "a.b.Order.save" )`
+  was followed one folder deep only, for go to definition, links, completion, the code map and the warning on a missing
+  action. An event that names only a handler in a folder (`po.PurchaseOrder`) reaches its `index()`, where it was
+  reported as missing.
 - `MISSING_VAR` no longer reports the settings a ColdBox configuration file is there to make (`settings = { … }`,
   `interceptors = [ … ]` in the `configure()` of a `ModuleConfig.cfc` or a `ColdBox`, `WireBox`, `CacheBox` or
   `LogBox.cfc`). ColdBox reads them from the component, and the `var` the finding asked for would lose them.
