@@ -8,8 +8,9 @@ import (
 
 // outlineBytes are the characters that can move where a function, a comment or
 // a string ends. A `(` or `[` left open takes in what follows it, so what closes
-// it counts as much.
-const outlineBytes = "{}()[]\"'<>/*-"
+// it counts as much. A `#` in a string opens an expression, whose quotes do not
+// end the string, and a backtick the SQL of a script's query.
+const outlineBytes = "{}()[]\"'<>/*-#`"
 
 // noteOutlineEdit records whether an edit on line, inside the function idx, could have
 // changed the file's functions: where they end, how many there are, or this

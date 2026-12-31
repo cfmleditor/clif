@@ -16,6 +16,8 @@ func TestOutlineDue(t *testing.T) {
 		{"a brace in the body", script, "}", 5, 12, 12, true},
 		{"an array's end", script, "]", 5, 12, 12, true},
 		{"a call's end", script, ")", 5, 12, 12, true},
+		{"a hash in a string", "component {\n function f(){\n  x = \"a \" & g( \"}\" ) & \"b\";\n }\n}\n", "#", 2, 8, 8, true},
+		{"the backticks of SQL", script, "```", 5, 12, 12, true},
 		{"a brace taken away", script, "", 3, 13, 14, true},
 		{"an argument's name", script, "bc", 2, 12, 12, true},
 		{"an argument after a struct default", script, " ", 3, 15, 15, true},

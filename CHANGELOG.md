@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Typing a `#` in a string, or the backticks of a script query's SQL, brings the outline, folding and
+  highlighting up to date when it moves where a function ends; they stayed as they were until another edit or a save.
 - Typing `</` offers the tag to close first in many more places: a CF tag among an HTML tag's
   attributes (`class="<cfoutput>#x#</`) was never offered, and tags in comments, `i <= 3` in a script, and
   tags that need no closing one such as `<cfmodule>` came before the right answer.
