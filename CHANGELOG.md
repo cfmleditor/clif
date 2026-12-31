@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- Typing `</` offers the tag to close first in many more places: a CF tag among an HTML tag's
+  attributes (`class="<cfoutput>#x#</`) was never offered, and tags in comments, `i <= 3` in a script, and
+  tags that need no closing one such as `<cfmodule>` came before the right answer.
+- Typing the `>` of a tag among the attributes of one begun on an earlier line no longer removes that tag's own `>`.
+- `/**` above `variables.save = function( a ) { }` lists the function's arguments.
 - The "Suppress" quick fix on a line of SQL in a script `query { }` block, or on the line that opens one,
   puts its comment above the statement; it wrote `// cflint ignore:` into the SQL sent to the database.
 - Renaming a local variable renames it as a table in a query of queries' SQL too, and refuses when

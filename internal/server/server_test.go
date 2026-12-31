@@ -570,7 +570,7 @@ func TestCompletionClosingTagAlreadyClosed(t *testing.T) {
 	}
 }
 
-func TestFindUnclosedTags(t *testing.T) {
+func TestUnclosedTags(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
@@ -586,17 +586,30 @@ func TestFindUnclosedTags(t *testing.T) {
 		{"cfif closed", "<cfif true></cfif></", 0, 19, nil},
 		{"cfelse not in stack", "<cfif true><cfelse></", 0, 20, []string{"cfif"}},
 		{"cfelseif not in stack", "<cfif true><cfelseif false></", 0, 29, []string{"cfif"}},
+		{"in an attribute", "<td><td class=\"<cfoutput>#x#</", 0, 31, []string{"cfoutput", "td"}},
+		{"among attributes", "<option <cfif x eq \"a>b\">selected</cf", 0, 37, []string{"cfif"}},
+		{"a comparison", "<script>if ( i <= 3 ) x = \"<b>\";\n</", 1, 2, []string{"script", "b"}},
+		{"a comment", "<div><!--- <p> --->\n<cfmodule template=\"a\"></", 1, 25, []string{"div", "cfmodule"}},
+		{"a tag never closed", "<cfcase value=\"1\"><cfadmin type=\"x\"></", 0, 39, []string{"cfcase", "cfadmin"}},
+		{"an invoke with arguments", "<cftry><cfinvoke method=\"a\"><cfinvokeargument name=\"b\"></", 0, 60, []string{"cfinvoke", "cftry"}},
+		{"left open in a branch", "<cfif x><div><cfif y><p></cfif></", 0, 33, []string{"p", "div", "cfif"}},
+		{"in a string", "<cfoutput><cfset x = \"<b>a</", 0, 28, []string{"b", "cfoutput"}},
+		{"in a comment", "<div><!--- <p>a</", 0, 17, []string{"p", "div"}},
+		{"in a script's string", "<script>x = '<p>a</", 0, 19, []string{"p", "script"}},
+		{"cfscript", "<cfif x><cfscript>for ( i = 1; i <n ; i++ ) {}</", 0, 48, []string{"cfscript", "cfif"}},
+		{"SQL", "<cfquery name=\"q\">select 1 where a <b and c > 1</cfquery><p></", 0, 63, []string{"p"}},
+		{"left open in its parent", "<ul><li>a<li>b</ul></", 0, 21, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := parser.FindUnclosedTags(tt.content, 0, tt.line, tt.char)
+			got := unclosedTags(tt.content, 0, tt.line, tt.char)
 			if len(got) != len(tt.want) {
-				t.Fatalf("findUnclosedTags() = %v, want %v", got, tt.want)
+				t.Fatalf("unclosedTags() = %v, want %v", got, tt.want)
 			}
 
 			for i := range got {
 				if got[i] != tt.want[i] {
-					t.Errorf("findUnclosedTags()[%d] = %q, want %q", i, got[i], tt.want[i])
+					t.Errorf("unclosedTags()[%d] = %q, want %q", i, got[i], tt.want[i])
 				}
 			}
 		})

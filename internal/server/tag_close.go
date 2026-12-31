@@ -1,6 +1,10 @@
 package server
 
-import "github.com/cfmleditor/clif/internal/lex"
+import (
+	"strings"
+
+	"github.com/cfmleditor/clif/internal/lex"
+)
 
 // openTag is a tag a line has begun and not closed.
 type openTag struct {
@@ -77,4 +81,44 @@ func gtClosesTag(lineText string, char int) (around []openTag, ok bool) {
 	}
 
 	return tags[:len(tags)-1], true
+}
+
+// maxTagLookback bounds how far above a line openTagAbove reads.
+const maxTagLookback = 4096
+
+// openTagAbove reports whether a tag begun above line is still open at byte
+// column char of it, so that a `>` further on may be that tag's:
+//
+//	<input type="checkbox"
+//	    <cfif x>checked</cfif|>>
+//
+// It is asked only once an edit is about to take a `>` away, and errs towards
+// leaving it.
+func openTagAbove(content string, line, char int) bool {
+	start := lineStartOffset(content, line)
+	from := max(0, start-maxTagLookback)
+
+	text := content[from:min(start+char-1, len(content))]
+
+	for i := range min(start-from, len(text)) {
+		// A tag that spans several lines begins its own.
+		if text[i] != '<' || !startsTag(text[i:]) || !beginsLine(text[:i]) {
+			continue
+		}
+
+		// The last one open is the tag just closed.
+		if len(openTagsAt(text[i:], len(text)-i)) > 1 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// beginsLine reports whether only blanks stand between before's end and the
+// start of its last line.
+func beginsLine(before string) bool {
+	before = strings.TrimRight(before, " \t")
+
+	return before == "" || before[len(before)-1] == '\n'
 }

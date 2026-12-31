@@ -75,7 +75,7 @@ func onTypeEdits(content string, line, char int) []protocol.TextEdit {
 		needed++
 	}
 
-	if found <= needed {
+	if found <= needed || openTagAbove(content, line, char) {
 		return []protocol.TextEdit{}
 	}
 

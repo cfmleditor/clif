@@ -47,6 +47,10 @@ func docTarget(after string) docKind {
 		return docFunction
 	}
 
+	if _, ok := docAssignedFunction(after); ok {
+		return docFunction
+	}
+
 	// `abstract component`, `final property`.
 	for {
 		tok, end := docToken(after, lex.SkipRegexpSpace(after, 0))
@@ -231,6 +235,10 @@ func escapeSnippet(s string) string {
 // its own: the comment being typed is usually not closed yet, and an unclosed
 // comment hides the rest of the file from the document's own parse.
 func docFunctionArguments(after string) []string {
+	if header, ok := docAssignedFunction(after); ok {
+		after = header
+	}
+
 	end, found := docFunctionEnd(after)
 
 	var content string
@@ -260,6 +268,43 @@ func docFunctionArguments(after string) []string {
 	}
 
 	return out
+}
+
+// docAssignedFunction reads a function given to a name
+// at the start of s, as the header of a declaration:
+// `variables.save = function( x ) {` is `function save( x ) {`.
+func docAssignedFunction(s string) (header string, ok bool) {
+	if _, declared := docFunctionEnd(s); declared {
+		return "", false
+	}
+
+	sc := parser.NewSourceScanner(s)
+	name := ""
+
+	for prev := (parser.Token{}); ; {
+		t := sc.NextSkipComments()
+
+		switch {
+		case t.Kind == parser.TokIdent && prev.Kind == parser.TokEquals && strings.EqualFold(t.Value, "function"):
+			from := t.Offset + len(t.Value)
+
+			open := sc.NextSkipComments()
+			if name == "" || open.Kind != parser.TokLParen {
+				return "", false
+			}
+
+			params, closed := closedParameters(s[from:])
+
+			return "function " + name + params + " {", closed
+		case t.Kind == parser.TokIdent && prev.Kind != parser.TokEquals:
+			name = t.Value
+		case t.Kind == parser.TokDot && prev.Kind == parser.TokIdent, t.Kind == parser.TokEquals && prev.Kind == parser.TokIdent:
+		default:
+			return "", false
+		}
+
+		prev = t
+	}
 }
 
 // closedParameters is the header that begins s, up to the `)` that closes its
