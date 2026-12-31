@@ -60,20 +60,22 @@ func hasLabel(labels []string, want string) bool {
 	return slices.Contains(labels, want)
 }
 
-// Inside an attribute's value the tag's own values come first and every
-// built-in function follows, since the value may be an expression.
-func TestAnAttributeValueOffersTheTagsValuesAndTheBuiltins(t *testing.T) {
+// Inside an attribute's value the tag's own values are offered, and no function:
+// accepting one in align="left" wrote left( string, count ).
+func TestAnAttributeValueOffersTheTagsValuesAlone(t *testing.T) {
 	text := `<cffunction output="">`
 	got := completionLabels(t, text, 0, 20, protocol.CompletionContext{})
 
-	for _, want := range []string{"true", "false", "arrayLen"} {
+	for _, want := range []string{"true", "false"} {
 		if !hasLabel(got, want) {
 			t.Errorf("no %q among %d items inside output=\"\"", want, len(got))
 		}
 	}
 
-	if hasLabel(got, "cfset") {
-		t.Error("a tag name is offered inside an attribute value")
+	for _, not := range []string{"arrayLen", "cfset"} {
+		if hasLabel(got, not) {
+			t.Errorf("%s is offered inside an attribute value", not)
+		}
 	}
 }
 

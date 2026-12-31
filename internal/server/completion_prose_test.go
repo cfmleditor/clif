@@ -49,7 +49,17 @@ func TestCompletionOffersNothingInProse(t *testing.T) {
 		{"a.cfm", "<cfset f = () => b.|>", "len"},
 		{"a.cfm", "<cfset f = \"a > b\" & |>", "len"},
 		{"a.cfm", "<cfset f = () =>\n b.|\n>", "len"},
-		{"a.cfm", "<div class=\"|\"></div>", "len"},
+		{"a.cfm", "<div class=\"|\"></div>", ""},
+		{"a.cfm", "<td align=\"left|\">a</td>", ""},
+		{"a.cfm", "<td title=\"#le|#\">a</td>", "len"},
+		{"a.cfm", "<td title=\"a\n#le|\n#\">a</td>", "len"},
+		{"a.cfm", "<a href=\"#url( q='id=#le|#' )#\">a</a>", "len"},
+		{"a.cfm", "<a href=\"#url( q='id=#x#', r=le| )#\">a</a>", "len"},
+		{"a.cfm", "<a title=\"##le|\">a</a>", ""},
+		{"a.cfm", "<cfset x = \"left|\">", ""},
+		{"a.cfm", "<cfset x = \"a\" & le|>", "len"},
+		{"a.cfm", "<cfset x = evaluate( \"le|\" )>", "len"},
+		{"a.cfm", "<cfloop condition=\"le|\"></cfloop>", "len"},
 		{"a.cfm", "<p>See http://a.b <|", "cfset"},
 		{"a.cfm", "<p>The end.|", ""},
 		{"a.cfm", "x = 1;\nle|", "len"},
@@ -62,6 +72,38 @@ func TestCompletionOffersNothingInProse(t *testing.T) {
 			t.Errorf("%s: %d items in %q", c.file, len(got), c.src)
 		case c.offers != "" && !slices.ContainsFunc(got, func(l string) bool { return strings.EqualFold(l, c.offers) }):
 			t.Errorf("%s: no %s among %d items in %q", c.file, c.offers, len(got), c.src)
+		}
+	}
+}
+
+// A string of script is text: it can name a variable, and offers no function but
+// in its `#…#` or where it is run.
+func TestAStringOfScriptOffersNoFunctions(t *testing.T) {
+	for code, want := range map[string]bool{
+		"x = \"must throw|\";":                false,
+		"x = 'le|';":                          false,
+		"x = isDefined( \"to|\" );":           false,
+		"f( \"le|\" );":                       false,
+		"x = \"#le|#\";":                      true,
+		"x = \"#(\n\t\t\tle|\n\t\t)# b\";":    true,
+		"x = \"#g( 'a #le|#' )#\";":           true,
+		"x = \"#g( 'a #b#' )# le|\";":         false,
+		"x = \"a \"\"b\"\" le|\";":            false,
+		"x = \"\n##b le|\";":                  false,
+		"x = \"a\" & le|;":                    true,
+		"x = evaluate( \"le|\" );":            true,
+		"x = iif( a, \"le|\", \"b\" );":       true,
+		"cfloop( condition=\"i < le|\" ) { }": true,
+		"x = s.evaluate( \"le|\" );":          false,
+	} {
+		got := callLabelsAt(t, "A.cfc", "component {\n\tfunction f( total ) {\n\t\t"+code+"\n\t}\n}\n")
+
+		if has := slices.ContainsFunc(got, func(l string) bool { return strings.EqualFold(l, "len") }); has != want {
+			t.Errorf("%s: len offered: %v", code, has)
+		}
+
+		if !hasLabel(got, "total") {
+			t.Errorf("%s: the argument is not offered among %d items", code, len(got))
 		}
 	}
 }

@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Completion no longer suggests functions in text: accepting `left` in `align="left"`, or a word of an ordinary string,
+  wrote `left(string, count)`. They are still suggested in `#…#`, a loop's `condition`, and what `evaluate()` and
+  `iif()` are given. A string in script still offers variables.
+- A `#…#` in a string of another one, `href="#url( 'id=#x#' )#"`, completes as the expression it is.
 - Typing a `#` in a string, or the backticks of a script query's SQL, brings the outline, folding and
   highlighting up to date when it moves where a function ends; they stayed as they were until another edit or a save.
 - Typing `</` offers the tag to close first in many more places: a CF tag among an HTML tag's

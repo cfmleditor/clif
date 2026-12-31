@@ -61,7 +61,7 @@ func TestCompletionOffersTheTemplatesAnIncludeCanName(t *testing.T) {
 		{"page.cfm", `<cfmodule template="sub/|">`, "deep.cfm", "header.cfm"},
 		{"page.cfm", `<cfmodule name="|">`, "", "header.cfm"},
 		{"page.cfm", `<cfinclude template="été/|">`, "juin.cfm", ""},
-		{"page.cfm", `<cfinclude template="#x#/|">`, "abs", "header.cfm"},
+		{"page.cfm", `<cfinclude template="#x#/|">`, "", "abs header.cfm"},
 		{"page.cfm", `<cfinclude template="#le|#">`, "abs", "header.cfm"},
 		{"page.cfm", `<a href="|">`, "", "header.cfm"},
 		{"page.cfc", script(`include "|";`), "header.cfm page.cfm", "abs"},
