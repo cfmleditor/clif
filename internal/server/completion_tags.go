@@ -343,7 +343,7 @@ func tagNameItems() []protocol.CompletionItem {
 func (s *Server) findUnclosedTagsScoped(content string, docURI uri.URI, line, char int) []string {
 	scope, _ := s.funcScopeAt(docURI, line)
 
-	return parser.FindUnclosedTags(content, max(0, scope.Start), line, char)
+	return unclosedTags(content, max(0, scope.Start), line, char)
 }
 
 // duplicateGtCompletion offers to remove a duplicate '>' when the user types
@@ -363,7 +363,7 @@ func duplicateGtCompletion(content string, line, char int) (protocol.CompletionI
 		return protocol.CompletionItem{}, false
 	}
 	// The previous '>' closes a tag, and this one none around it.
-	if around, ok := gtClosesTag(lineText, char-1); !ok || len(around) > 0 {
+	if around, ok := gtClosesTag(lineText, char-1); !ok || len(around) > 0 || openTagAbove(content, line, char-1) {
 		return protocol.CompletionItem{}, false
 	}
 
@@ -417,7 +417,7 @@ func closeTagCompletion(content string, line, char int) (protocol.CompletionItem
 	}
 
 	// What follows is this tag's, not that of one around it.
-	if around, ok := gtClosesTag(lineText, char); !ok || len(around) > 0 {
+	if around, ok := gtClosesTag(lineText, char); !ok || len(around) > 0 || openTagAbove(content, line, char) {
 		return protocol.CompletionItem{}, false
 	}
 

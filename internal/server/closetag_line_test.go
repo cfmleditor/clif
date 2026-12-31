@@ -47,7 +47,8 @@ var closeTagDocs = []string{
 
 // TestOneLineReadAgreesWithTheSplit walks every line and every character
 // position of each document, including positions past the end of a line, and
-// requires the decision the line makes on its own.
+// requires the decision the line makes on its own, but for a tag begun above it
+// that is still open: the `>` may be that tag's.
 func TestOneLineReadAgreesWithTheSplit(t *testing.T) {
 	for i, doc := range closeTagDocs {
 		t.Run(fmt.Sprintf("doc%d", i), func(t *testing.T) {
@@ -57,11 +58,11 @@ func TestOneLineReadAgreesWithTheSplit(t *testing.T) {
 				// Positions on the line, and one past its end. Not further:
 				// see TestAPositionPastTheEndOfALineIsRejected.
 				for char := range len(lineAt(doc, line)) + 1 {
-					if got, want := acceptDuplicateGt(doc, line, char), acceptDuplicateGt(lineAt(doc, line), 0, char); got != want {
+					if got, want := acceptDuplicateGt(doc, line, char), acceptDuplicateGt(lineAt(doc, line), 0, char) && !openTagAbove(doc, line, char-1); got != want {
 						t.Errorf("duplicateGt(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 					}
 
-					if got, want := acceptCloseTag(doc, line, char), acceptCloseTag(lineAt(doc, line), 0, char); got != want {
+					if got, want := acceptCloseTag(doc, line, char), acceptCloseTag(lineAt(doc, line), 0, char) && !openTagAbove(doc, line, char); got != want {
 						t.Errorf("closeTag(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 					}
 				}
@@ -107,11 +108,11 @@ func TestOneLineReadAgreesWithTheSplitOnRandomInput(t *testing.T) {
 
 		for line := range strings.Count(doc, "\n") + 2 {
 			for char := range len(lineAt(doc, line)) + 1 {
-				if got, want := acceptDuplicateGt(doc, line, char), acceptDuplicateGt(lineAt(doc, line), 0, char); got != want {
+				if got, want := acceptDuplicateGt(doc, line, char), acceptDuplicateGt(lineAt(doc, line), 0, char) && !openTagAbove(doc, line, char-1); got != want {
 					t.Fatalf("duplicateGt(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 				}
 
-				if got, want := acceptCloseTag(doc, line, char), acceptCloseTag(lineAt(doc, line), 0, char); got != want {
+				if got, want := acceptCloseTag(doc, line, char), acceptCloseTag(lineAt(doc, line), 0, char) && !openTagAbove(doc, line, char); got != want {
 					t.Fatalf("closeTag(line %d, char %d) = %v, want %v (doc %q)", line, char, got, want, doc)
 				}
 			}

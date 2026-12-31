@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -136,21 +135,11 @@ func IsSpecialTag(name string) bool {
 	return false
 }
 
-// IsSubordinateTag returns true for tags that share another tag's closing tag
-// (e.g. cfelse and cfelseif are closed by </cfif>).
-func IsSubordinateTag(name string) bool {
-	switch name {
-	case "cfelse", "cfelseif":
-		return true
-	}
-
-	return false
-}
-
-// IsVoidTag returns true for self-closing tags that have no closing tag.
+// IsVoidTag returns true for self-closing tags that have no closing tag, and
+// for the ones another tag closes: <cfelse> has its </cfif>.
 func IsVoidTag(name string) bool {
 	switch name {
-	case "cfparam", "cfreturn", "cfargument", "cfproperty", "cfrethrow", "cfthrow", "cfschedule", "cfhttpparam", "cfqueryparam", "cftimer", "cfflush", "cfcache", "cflogout", "cfprocessingdirective", "cfzipelement",
+	case "cfset", "cfelse", "cfelseif", "cfparam", "cfreturn", "cfargument", "cfproperty", "cfrethrow", "cfthrow", "cfschedule", "cfhttpparam", "cfqueryparam", "cfflush", "cfcache", "cflogout", "cfprocessingdirective", "cfzipelement",
 		"cfbreak", "cfcontinue", "cfabort", "cfexit", "cfinclude", "cflocation", "cfheader", "cfdump",
 		"cfcontent", "cfcookie", "cflog", "cffile", "cfdirectory", "cfsetting", "cfwddx",
 		"cfhtmlhead", "cfhtmlbody", "cfauthenticate", "cfntauthenticate", "cfreportparam",
@@ -163,114 +152,6 @@ func IsVoidTag(name string) bool {
 	}
 
 	return false
-}
-
-// FindUnclosedTags scans the document from startLine to the cursor and returns tag names
-// that have been opened but not yet closed, most recent first.
-func FindUnclosedTags(content string, startLine, line, char int) []string {
-	text := TextBeforeCursor(content, line, char)
-
-	if startLine > 0 {
-		offset := 0
-		for range startLine {
-			idx := strings.IndexByte(text[offset:], '\n')
-			if idx < 0 {
-				offset = len(text)
-
-				break
-			}
-
-			offset += idx + 1
-		}
-
-		text = text[offset:]
-	}
-
-	var stack []string
-
-	openCount := map[string]int{}
-	lastGT := strings.LastIndexByte(text, '>')
-	i := 0
-
-	for i < len(text) {
-		idx := strings.IndexByte(text[i:], '<')
-		if idx == -1 {
-			break
-		}
-
-		i += idx + 1
-		if i >= len(text) {
-			break
-		}
-
-		if text[i] == '/' {
-			i++
-
-			end := strings.IndexAny(text[i:], "> \t\r\n")
-			if end == -1 {
-				break
-			}
-
-			stack = popUnclosedTag(stack, openCount, toLowerASCII(text[i:i+end]))
-			i += end
-
-			continue
-		}
-
-		end := strings.IndexAny(text[i:], " \t\r\n/>")
-		if end == -1 {
-			break
-		}
-
-		name := toLowerASCII(text[i : i+end])
-		if name == "" || name[0] == '!' || name == "cfset" || IsSubordinateTag(name) || IsVoidTag(name) {
-			i += end
-
-			continue
-		}
-
-		closeIdx := -1
-		if i < lastGT {
-			closeIdx = strings.IndexByte(text[i:], '>')
-		}
-
-		if closeIdx > 0 && text[i+closeIdx-1] == '/' {
-			i += closeIdx + 1
-
-			continue
-		}
-
-		stack = append(stack, name)
-		openCount[name]++
-
-		if closeIdx != -1 {
-			i += closeIdx + 1
-		} else {
-			i += end
-		}
-	}
-
-	for i, j := 0, len(stack)-1; i < j; i, j = i+1, j-1 {
-		stack[i], stack[j] = stack[j], stack[i]
-	}
-
-	return stack
-}
-
-func popUnclosedTag(stack []string, openCount map[string]int, closeName string) []string {
-	if openCount[closeName] == 0 {
-		return stack
-	}
-
-	for j, s := range slices.Backward(stack) {
-		if s == closeName {
-			openCount[closeName]--
-
-			return append(stack[:j], stack[j+1:]...)
-		}
-	}
-
-	return stack
 }
 
 func toLowerASCII(s string) string {
