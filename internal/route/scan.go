@@ -54,6 +54,18 @@ type Ref struct {
 	Verb       string
 }
 
+// ActionStart is where the route spells action, its last word, as an offset in
+// Value: ok is false where it leaves the action to a default, or names only the
+// controller of a pair.
+func (r *Ref) ActionStart(action string) (at int, ok bool) {
+	at = len(r.Value) - len(action)
+	if action == "" || at < 0 || !strings.EqualFold(r.Value[at:], action) || at > 0 && strings.IndexByte("./:#", r.Value[at-1]) < 0 {
+		return 0, false
+	}
+
+	return at, r.Route == "" || r.Route == "."+r.Value || strings.HasSuffix(r.Route, "/"+r.Value)
+}
+
 // ComputedModule is the Ref.Module of a call whose module is an expression.
 const ComputedModule = "#"
 

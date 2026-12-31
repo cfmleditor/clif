@@ -40,6 +40,10 @@ type Lookups struct {
 	// NamedRoutes is the routes the file at path, an application's
 	// config/routes.cfm, declares. Nil where they are not read.
 	NamedRoutes func(path string) []DeclarativeRoute
+
+	// DefaultSubsystem is the subsystem an FW/1 action belongs to where it
+	// names none, of the application in dir, or "". Nil where it is not read.
+	DefaultSubsystem func(dir string) string
 }
 
 // Resolver applies a Config to routes.
@@ -109,7 +113,7 @@ func (r *Resolver) Named(file string, ref *Ref) *Ref {
 	}
 
 	if strings.HasPrefix(at, ".") {
-		if own := section(file); own != "" {
+		if own := Section(file); own != "" {
 			at = own + "/" + at[1:]
 		} else {
 			at = ""
@@ -121,10 +125,10 @@ func (r *Resolver) Named(file string, ref *Ref) *Ref {
 	return &named
 }
 
-// section is the controller file belongs to, `admin/orders`: a controller's
-// own, or that of the folder a view is in, below the innermost controllers or
-// views folder.
-func section(file string) string {
+// Section is the controller file belongs to, `admin/orders`: a controller's
+// own, or that of the folder a view is in, below the innermost controllers,
+// ColdBox's handlers, or views folder.
+func Section(file string) string {
 	segs := strings.Split(filepath.ToSlash(file), "/")
 
 	for i := len(segs) - 2; i >= 0; i-- {
@@ -133,7 +137,7 @@ func section(file string) string {
 		switch strings.ToLower(segs[i]) {
 		case "views":
 			return strings.Join(below[:len(below)-1], "/")
-		case "controllers":
+		case "controllers", "handlers":
 			name := below[len(below)-1]
 			below[len(below)-1] = name[:len(name)-len(filepath.Ext(name))]
 
@@ -180,7 +184,39 @@ func (r *Resolver) resolveNamed(file string, ref *Ref) []Target {
 		return ts
 	}
 
+	if ts := r.inDefaultSubsystem(ref.Value, append(dirs, root), root); len(ts) > 0 {
+		return ts
+	}
+
 	return app.inDirs(app.EntryPoint(file, ref))
+}
+
+// inDefaultSubsystem is the targets of an FW/1 action that names no subsystem
+// and is not of the file's own, `cArch.list` in admin/common/layouts: it is one
+// of the subsystem the application, in the nearest of dirs, says.
+func (r *Resolver) inDefaultSubsystem(value string, dirs []string, root string) []Target {
+	if !r.Config.Subsystems || r.Lookups.DefaultSubsystem == nil || len(Split(value)) > 2 {
+		return nil
+	}
+
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+
+		subsystem := r.Lookups.DefaultSubsystem(dir)
+		if subsystem == "" {
+			continue
+		}
+
+		if dir != root {
+			r = r.in(dir, root)
+		}
+
+		return r.Resolve(subsystem + "." + value)
+	}
+
+	return nil
 }
 
 // NamedRoutes is the routes of the application file is in, those its
@@ -226,14 +262,6 @@ func (r *Resolver) byName(file string, ref *Ref) []Target {
 		alike = ofVerb
 	}
 
-	// The controllers are beside config/, or since Wheels 3 in app/.
-	root := r.rootOf(file)
-	apps := []*Resolver{r.in(filepath.Join(cmp.Or(dir, root), "app"), root), r}
-
-	if dir != "" {
-		apps[1] = r.in(dir, root)
-	}
-
 	var out []Target
 
 	seen := map[string]bool{}
@@ -246,16 +274,56 @@ func (r *Resolver) byName(file string, ref *Ref) []Target {
 
 		seen[url], seen[strings.ToLower(action)] = true, true
 
-		for _, app := range apps {
-			if ts := app.Resolve(action); len(ts) > 0 {
-				out = append(out, ts...)
-
-				break
-			}
-		}
+		out = append(out, r.drawnIn(dir, r.rootOf(file), action)...)
 	}
 
 	return out
+}
+
+// drawnIn is the targets of action, `admin/users/show`, in the application in
+// dir, or in the workspace's root: the controllers are beside config/, or
+// since Wheels 3 in app/.
+func (r *Resolver) drawnIn(dir, root, action string) []Target {
+	if ts := r.in(filepath.Join(cmp.Or(dir, root), "app"), root).Resolve(action); len(ts) > 0 {
+		return ts
+	}
+
+	if dir != "" {
+		r = r.in(dir, root)
+	}
+
+	return r.Resolve(action)
+}
+
+// DrawnRoutes is the routes file draws, where it is an application's
+// config/routes.cfm.
+func (r *Resolver) DrawnRoutes(file string) []DeclarativeRoute {
+	if !r.Config.ControllerActions || r.Lookups.NamedRoutes == nil || !strings.HasSuffix(strings.ToLower(filepath.ToSlash(file)), "/"+routesFile) {
+		return nil
+	}
+
+	return r.Lookups.NamedRoutes(file)
+}
+
+// Drawn is the targets of a route that file draws.
+func (r *Resolver) Drawn(file string, dr *DeclarativeRoute) []Target {
+	dir, root := filepath.Dir(filepath.Dir(file)), r.rootOf(file)
+	if root == "" || filepath.Clean(dir) == filepath.Clean(root) {
+		dir = ""
+	}
+
+	return r.drawnIn(dir, root, strings.ReplaceAll(dr.Handler, ".", "/")+"/"+dr.Action)
+}
+
+// OwnAction is the targets of action in the controller file is: its method,
+// and the view a preset's framework shows for it.
+func (r *Resolver) OwnAction(file, action string) []Target {
+	own := Section(file)
+	if !r.Config.PerApplication || own == "" {
+		return nil
+	}
+
+	return r.resolveNamed(file, &Ref{Value: own + "/" + action})
 }
 
 // ViewRulesOf is the rules for the views a function shows: a partial's file

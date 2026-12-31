@@ -212,34 +212,35 @@ type Server struct {
 	// shadowChecked holds the directories whose .cflintrc was compared with
 	// linting.includes, and shadowWarned the .cflintrc files reported, so
 	// each is checked and reported once (see warnIncludesShadow).
-	shadowChecked    map[string]bool
-	shadowWarned     map[string]bool
-	compCache        *cache.Cache
-	reindexTimers    map[uri.URI]*time.Timer         // deferred-reparse timers; see scheduleReparse
-	docVersions      map[uri.URI]int32               // the version the client last gave each open document
-	clientDocChanges bool                            // the client takes versioned document edits
-	lifecycleCache   map[uri.URI]lifecycleCached     // the lifecycle actions of an Application.cfc, by text
-	inheritedCache   map[uri.URI]inheritedCached     // cached inherited completion items per open document, by index generation
-	usageCache       map[uri.URI]usageCount          // how often each open document's functions are called in the closed files; see usageCounts
-	restoredFiles    atomic.Uint64                   // moves when restoreFromDisk has indexed a file
-	closed           atomic.Bool                     // set once Close begins so background indexing/linter init exits early
-	diagSendMu       sync.Mutex                      // orders a diagnostics store with its publish/enqueue
-	diagSender       diagSender                      // coalescing async push sender for active sessions
-	structure        map[uri.URI]*structureState     // the open documents' structure checks; see scheduleStructureDiagnostics
-	structureStopped bool                            // the server is going: no more checks are scheduled
-	structureSeq     uint64                          // the last structure check started, over all documents
-	routeDiag        map[uri.URI]*structureState     // the open documents' route checks; see scheduleRouteDiagnostics
-	routeDiagStopped bool                            // the server is going: no more route checks are scheduled
-	routeDiagSeq     uint64                          // the last route check started, over all documents
-	writtenSums      map[uri.URI]uint64              // WrittenVars' sum at each open document's last completion rebuild
-	reparsePending   map[uri.URI]bool                // documents whose ParseResult lags their text; see flushReparse
-	docLocks         map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
-	parseResults     map[uri.URI]*parser.ParseResult // cached parse results per file
-	lastCalled       calledParse                     // the last parse for a call's target (calledFunc)
-	lastFinished     [2]calledParse                  // the last parses of a document with a line finished, by finishedAs
-	baseParses       map[string]*baseFile            // the components open ones extend, by path; see baseFiles
-	lastResolveKey   string                          // dedup key for hover/definition (uri:line:char)
-	lastResolveDef   *parser.FunctionDef             // cached result
+	shadowChecked      map[string]bool
+	shadowWarned       map[string]bool
+	compCache          *cache.Cache
+	reindexTimers      map[uri.URI]*time.Timer         // deferred-reparse timers; see scheduleReparse
+	docVersions        map[uri.URI]int32               // the version the client last gave each open document
+	clientDocChanges   bool                            // the client takes versioned document edits
+	clientRenamesFiles bool                            // and renames of files among them
+	lifecycleCache     map[uri.URI]lifecycleCached     // the lifecycle actions of an Application.cfc, by text
+	inheritedCache     map[uri.URI]inheritedCached     // cached inherited completion items per open document, by index generation
+	usageCache         map[uri.URI]usageCount          // how often each open document's functions are called in the closed files; see usageCounts
+	restoredFiles      atomic.Uint64                   // moves when restoreFromDisk has indexed a file
+	closed             atomic.Bool                     // set once Close begins so background indexing/linter init exits early
+	diagSendMu         sync.Mutex                      // orders a diagnostics store with its publish/enqueue
+	diagSender         diagSender                      // coalescing async push sender for active sessions
+	structure          map[uri.URI]*structureState     // the open documents' structure checks; see scheduleStructureDiagnostics
+	structureStopped   bool                            // the server is going: no more checks are scheduled
+	structureSeq       uint64                          // the last structure check started, over all documents
+	routeDiag          map[uri.URI]*structureState     // the open documents' route checks; see scheduleRouteDiagnostics
+	routeDiagStopped   bool                            // the server is going: no more route checks are scheduled
+	routeDiagSeq       uint64                          // the last route check started, over all documents
+	writtenSums        map[uri.URI]uint64              // WrittenVars' sum at each open document's last completion rebuild
+	reparsePending     map[uri.URI]bool                // documents whose ParseResult lags their text; see flushReparse
+	docLocks           map[uri.URI]*sync.Mutex         // serialises access to each document's ParseResult
+	parseResults       map[uri.URI]*parser.ParseResult // cached parse results per file
+	lastCalled         calledParse                     // the last parse for a call's target (calledFunc)
+	lastFinished       [2]calledParse                  // the last parses of a document with a line finished, by finishedAs
+	baseParses         map[string]*baseFile            // the components open ones extend, by path; see baseFiles
+	lastResolveKey     string                          // dedup key for hover/definition (uri:line:char)
+	lastResolveDef     *parser.FunctionDef             // cached result
 }
 
 // stopBackgroundWork halts all session-scoped timers, in-flight lint scans,

@@ -22,6 +22,11 @@ type DeclarativeRoute struct {
 	Action    string // Target method name when known
 	File      string // Source file declaring the route
 	Line      int    // 0-based line number of the declaration
+
+	// Of a Wheels route, Start and End are the byte offsets of the call that
+	// draws it, and ActionAt that of its action's name there, or 0 where the
+	// call leaves it to Wheels: resources( "users" ) names no action.
+	Start, End, ActionAt int
 }
 
 // IsHTTPPathQuery reports whether q looks like an HTTP route query (e.g.

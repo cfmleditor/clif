@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
@@ -217,6 +218,55 @@ func fw1Settings(content string) map[string][]string {
 	})
 
 	return out
+}
+
+// FW1DefaultSubsystem is the subsystem the FW/1 application in dir takes an
+// action to be in where it names none, or "" where dir holds no application
+// that says: `variables.framework.defaultSubsystem = "core"`, or the same in a
+// struct.
+func (r *Resolver) FW1DefaultSubsystem(dir string) string {
+	r.mu.RLock()
+	name, found := r.fw1Defaults[dir]
+	r.mu.RUnlock()
+
+	if found {
+		return name
+	}
+
+	if text, err := r.readText(filepath.Join(dir, "Application.cfc")); err == nil && lex.IndexFold(text, "defaultSubsystem") >= 0 {
+		name = fw1DefaultSubsystem(text)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.fw1Defaults == nil {
+		r.fw1Defaults = map[string]string{}
+	}
+
+	r.fw1Defaults[dir] = name
+
+	return name
+}
+
+func fw1DefaultSubsystem(text string) string {
+	name := ""
+
+	walkActiveTokens(text, 1, func(a *activeTokens, tok *parser.Token) bool {
+		if tok.Kind != parser.TokEquals && tok.Kind != parser.TokColon || len(a.Previous) == 0 ||
+			!strings.EqualFold(strings.Trim(a.Previous[len(a.Previous)-1].Value, `"'`), "defaultSubsystem") {
+			return false
+		}
+
+		value := a.Scanner.NextSkipComments()
+		if written := strings.Trim(value.Value, `"'`); value.Kind == parser.TokString && name == "" && !strings.ContainsAny(written, "#./ ") {
+			name = written
+		}
+
+		return true
+	})
+
+	return name
 }
 
 func fw1SettingName(tokens []parser.Token) string {

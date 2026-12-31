@@ -676,6 +676,10 @@ The `wheels` preset also reads the application's `config/routes.cfm`, so
 names are offered in completion. A route the file draws in a loop, or from an
 expression or another file, is not known.
 
+Find references on an action lists the routes to it. Renaming one renames it in
+those routes and renames the view the framework shows for it, and is refused where
+a route reaches the action by its name without spelling it (`resources( "users" )`).
+
 **Four syntaxes, because routes are not written one way.** A URL parameter's value
 sits inside the enclosing `href`'s quotes, so it runs to the next delimiter rather
 than to a quote; a function argument often carries a query string or fragment after

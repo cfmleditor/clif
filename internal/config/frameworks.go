@@ -198,7 +198,7 @@ var frameworkPresets = map[string]frameworkPreset{
 		helperDirs: []string{"handlers", "interceptors", "views", "layouts"},
 		routes: route.Config{
 			QueryParams: []string{"event"},
-			Functions:   []string{"setNextEvent", "relocate", "runEvent", "view", "setView", "renderView", "buildLink", "to"},
+			Functions:   []string{"setNextEvent", "relocate", "runEvent", "view", "setView", "renderView", "buildLink", "to", "execute"},
 			Controllers: coldboxHandlers(),
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},
@@ -358,6 +358,8 @@ var frameworkPresets = map[string]frameworkPreset{
 	// which an admin view reads as rc.$. getMuraScope() and the event's
 	// getValue( "muraScope" ) return it.
 	"mura": {
+		// Its admin is an FW/1 application that sets framework.action.
+		routes: route.Config{QueryParams: []string{"muraAction"}},
 		resolvers: append([]Resolver{
 			variableResolver("mura.MuraScope", "$", "m", "mura", "rc.$", "rc.m", "application.mura"),
 			// Standard startup installs these application objects. Custom
@@ -550,6 +552,9 @@ func FrameworkRoutes(frameworks []string) route.Config {
 	for _, f := range frameworks {
 		rc := frameworkPresets[strings.ToLower(f)].routes
 		if !rc.Enabled() {
+			// Mura names FW/1's own parameter, and has no rules of its own.
+			appendUnique(&out.QueryParams, rc.QueryParams)
+
 			continue
 		}
 

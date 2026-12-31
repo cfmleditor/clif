@@ -100,8 +100,13 @@ func (m *wheelsMapper) scan(content string, from, to, line int) {
 		}
 
 		m.args, m.line = args, line
-		depth := len(m.stack)
+		depth, drawn := len(m.stack), len(m.routes)
 		m.call(strings.ToLower(content[start:end]))
+
+		for k := range m.routes[drawn:] {
+			m.routes[drawn+k].Start, m.routes[drawn+k].End = i, closeAt+1
+			m.routes[drawn+k].ActionAt = actionAt(content, open, m.routes[drawn+k].Action)
+		}
 
 		// The blocks a callback draws in are closed for it.
 		if m.arg("callback", -1) != "" {
@@ -115,6 +120,29 @@ func (m *wheelsMapper) scan(content string, from, to, line int) {
 
 		i, line = closeAt+1, endLine
 	}
+}
+
+// actionAt is where the call whose arguments open at open names action,
+// `to = "users##show"` or `action = "show"`, or 0.
+func actionAt(content string, open int, action string) int {
+	spans, _, _ := stringsInCall(content, open)
+	for i := range spans {
+		span := &spans[i]
+		if span.start == span.end || span.nested {
+			continue
+		}
+
+		at := span.end - len(action)
+		if at < span.start || !strings.EqualFold(content[at:span.end], action) {
+			continue
+		}
+
+		if at > span.start && content[at-1] == '#' && (span.arg == "to" || span.arg == "") || at == span.start && span.arg == "action" {
+			return at
+		}
+	}
+
+	return 0
 }
 
 // top is the innermost block.

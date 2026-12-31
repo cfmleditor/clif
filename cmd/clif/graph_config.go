@@ -305,8 +305,9 @@ func routeResolver(fsys vfs.FS, resolver *resolve.Resolver, cfg *daemon.Config) 
 			ComponentPath: func(component, dir string) string {
 				return resolver.ComponentPath(component, cmp.Or(dir, root))
 			},
-			ModuleDirs: resolver.ModuleDirs,
-			EntryPoint: resolver.EntryPointDirs,
+			ModuleDirs:       resolver.ModuleDirs,
+			EntryPoint:       resolver.EntryPointDirs,
+			DefaultSubsystem: resolver.FW1DefaultSubsystem,
 			NamedRoutes: route.NamedRoutesReader(func(path string) (string, bool) {
 				data, err := fsys.ReadFile(path)
 

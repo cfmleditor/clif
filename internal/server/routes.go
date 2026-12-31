@@ -75,8 +75,9 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 
 				return s.getResolver().ComponentPath(component, base)
 			},
-			ModuleDirs: func(name, near string) []string { return s.getResolver().ModuleDirs(name, near) },
-			EntryPoint: func(segs []string, near string) ([]string, string) { return s.getResolver().EntryPointDirs(segs, near) },
+			ModuleDirs:       func(name, near string) []string { return s.getResolver().ModuleDirs(name, near) },
+			EntryPoint:       func(segs []string, near string) ([]string, string) { return s.getResolver().EntryPointDirs(segs, near) },
+			DefaultSubsystem: func(dir string) string { return s.getResolver().FW1DefaultSubsystem(dir) },
 			NamedRoutes: routepkg.NamedRoutesReader(func(path string) (string, bool) {
 				if text, ok := s.getDocument(cfpath.ToURI(path)); ok {
 					return text, true
@@ -236,9 +237,12 @@ func (s *Server) routeDefinitions(file string, ref *routepkg.Ref) []protocol.Loc
 		return nil
 	}
 
-	var out []protocol.Location
+	return s.targetLocations(r.ResolveFrom(file, ref))
+}
 
-	ts := r.ResolveFrom(file, ref)
+// targetLocations is where each of a route's targets is declared.
+func (s *Server) targetLocations(ts []routepkg.Target) []protocol.Location {
+	out := make([]protocol.Location, 0, len(ts))
 
 	for i := range ts {
 		t := &ts[i]
