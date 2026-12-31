@@ -138,6 +138,7 @@ func TestAFormsFieldIsARoute(t *testing.T) {
 	name = 'event'/> <button name="event" value="main.go">x</button>
 <script>form.event.value = 'main.find'; if (form.event.value == 'main.not') {}</script>
 <input name="event" value="save"> <input name="event" value="#rc.event#"> <input name="event"><input value="main.other">
+<script>$.post( u, { event : 'main.sent', 'event': "main.also", o: x.event } ); $.get( u, "event=main.got&id=" + id );</script>
 <cfparam name="event" value="main.param"> <input name="events" value="main.more">`
 
 	refs := Scan(page, &Config{QueryParams: []string{"event"}})
@@ -147,7 +148,7 @@ func TestAFormsFieldIsARoute(t *testing.T) {
 		got = append(got, refs[i].Value)
 	}
 
-	if want := "main.save users.edit main.go main.find"; strings.Join(got, " ") != want {
+	if want := "main.save users.edit main.go main.find main.sent main.also main.got"; strings.Join(got, " ") != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

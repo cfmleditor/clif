@@ -11,6 +11,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
+	"github.com/cfmleditor/clif/internal/refs"
 	routepkg "github.com/cfmleditor/clif/internal/route"
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -43,6 +44,37 @@ type actionUses struct {
 	family []string // the files that declare it
 	views  []string // the views it shows by default
 	found  []routeUse
+}
+
+// scannedRoutes is the routes written in a file, and where each leads, for the
+// uses of several actions to be looked for in.
+type scannedRoutes struct {
+	refs    []routepkg.Ref
+	targets [][]routepkg.Target // of each ref, nil where it is not followed
+	parsed  *parser.ParseResult // the file's, once it was asked for
+}
+
+func (u *actionUses) scanRoutes(file string, ef *entryFile) *scannedRoutes {
+	written := routepkg.Scan(ef.text, &u.routes.Config)
+	targets := make([][]routepkg.Target, len(written))
+
+	for i := range written {
+		if u.routes.Follows(file, &written[i]) {
+			targets[i] = u.routes.ResolveFrom(file, &written[i])
+		}
+	}
+
+	return &scannedRoutes{refs: written, targets: targets}
+}
+
+// parse is the file's parse, which a file with no route to the action does not
+// need.
+func (sc *scannedRoutes) parse(file string, ef *entryFile) *parser.ParseResult {
+	if sc.parsed == nil {
+		sc.parsed = snapshotParse(cfpath.ToURI(file), ef.text)
+	}
+
+	return sc.parsed
 }
 
 // newActionUses is nil where file is no controller of a framework whose routes
@@ -133,22 +165,129 @@ func (u *actionUses) find(files, controllers []string, done <-chan struct{}) {
 			continue
 		}
 
-		before := len(u.found)
-		u.inText(file, ef)
+		u.inFile(file, ef, u.scanRoutes(file, ef), controllers)
+	}
+}
 
-		switch strings.ToLower(filepath.Base(file)) {
-		case "routes.cfm":
-			u.inRouteFile(file, ef)
-		case "router.cfc":
-			u.inRouter(file, ef, u.found[before:])
+// inFile finds the uses in one file.
+func (u *actionUses) inFile(file string, ef *entryFile, sc *scannedRoutes, controllers []string) {
+	before := len(u.found)
+	u.inText(file, ef, sc)
+
+	switch strings.ToLower(filepath.Base(file)) {
+	case "routes.cfm":
+		u.inRouteFile(file, ef)
+	case "router.cfc":
+		u.inRouter(file, ef, u.found[before:])
+	}
+
+	if slices.ContainsFunc(controllers, func(c string) bool { return cfpath.SamePath(c, file) }) {
+		for _, at := range u.routes.Config.ListedNames(ef.text, u.name) {
+			u.add(file, ef, at[0], at[1], "")
+		}
+	}
+}
+
+// routeCounts is how many routes each file has to the functions named, which
+// file declares: by the file, then the lowercased name. known is asked which
+// files need not be read.
+func (s *Server) routeCounts(names []string, file string, also map[string][]string, known func(string) bool, done <-chan struct{}) map[string]map[string]int {
+	uses := make([]*actionUses, 0, len(names))
+	controllers := make([][]string, 0, len(names))
+
+	for _, name := range names {
+		u := s.newActionUses(name, file, append([]string{file}, also[strings.ToLower(name)]...))
+		if u == nil {
+			return nil
 		}
 
-		if slices.ContainsFunc(controllers, func(c string) bool { return cfpath.SamePath(c, file) }) {
-			for _, at := range u.routes.Config.ListedNames(ef.text, u.name) {
-				u.add(file, ef, at[0], at[1], "")
+		runs := u.controllers()
+		u.findViews(runs)
+
+		uses, controllers = append(uses, u), append(controllers, runs)
+	}
+
+	counts := map[string]map[string]int{}
+
+	for _, path := range cfpath.CollectCFML(s.refsFS(), s.searchRootsFor(file)) {
+		select {
+		case <-done:
+			return counts
+		default:
+		}
+
+		if known(path) {
+			continue
+		}
+
+		ef := s.entryFile(path)
+		if ef == nil || len(uses) == 0 {
+			continue
+		}
+
+		sc := uses[0].scanRoutes(path, ef)
+
+		for i, u := range uses {
+			u.found = u.found[:0]
+			u.inFile(path, ef, sc, controllers[i])
+
+			slices.SortFunc(u.found, func(a, b routeUse) int { return a.at - b.at })
+
+			if n := len(slices.CompactFunc(u.found, func(a, b routeUse) bool { return a.rng == b.rng })); n > 0 {
+				if counts[path] == nil {
+					counts[path] = map[string]int{}
+				}
+
+				counts[path][strings.ToLower(u.name)] += n
 			}
 		}
 	}
+
+	return counts
+}
+
+// routeEntries are the routes to the function name of file, as the calls of it
+// are reported.
+func (s *Server) routeEntries(name, file string, family []string, done <-chan struct{}) []refs.Entry {
+	u := s.newActionUses(name, file, append([]string{file}, family...))
+	if u == nil {
+		return nil
+	}
+
+	var out []refs.Entry
+
+	runs := u.controllers()
+	u.findViews(runs)
+
+	for _, path := range cfpath.CollectCFML(s.refsFS(), s.searchRootsFor(file)) {
+		select {
+		case <-done:
+			return out
+		default:
+		}
+
+		ef := s.entryFile(path)
+		if ef == nil {
+			continue
+		}
+
+		sc := u.scanRoutes(path, ef)
+		u.found = u.found[:0]
+		u.inFile(path, ef, sc, runs)
+
+		slices.SortFunc(u.found, func(a, b routeUse) int { return a.at - b.at })
+
+		for _, use := range slices.CompactFunc(u.found, func(a, b routeUse) bool { return a.rng == b.rng }) {
+			line := use.rng.Start.Line
+
+			out = append(out, refs.Entry{
+				File: path, Line: line, Function: sc.parse(path, ef).FuncScopeAt(int(line)).Name,
+				Call: strings.TrimSpace(ef.lineText(line)), Resolved: true, Start: use.at, HasStart: true,
+			})
+		}
+	}
+
+	return out
 }
 
 func (u *actionUses) add(file string, ef *entryFile, from, to int, implied string) {
@@ -158,21 +297,10 @@ func (u *actionUses) add(file string, ef *entryFile, from, to int, implied strin
 }
 
 // inText finds the routes written in file.
-func (u *actionUses) inText(file string, ef *entryFile) {
-	var parsed *parser.ParseResult
-
-	refs := routepkg.Scan(ef.text, &u.routes.Config)
-	for i := range refs {
-		ref := &refs[i]
-		if !u.routes.Follows(file, ref) || !u.reaches(u.routes.ResolveFrom(file, ref)) {
-			continue
-		}
-
-		if parsed == nil {
-			parsed = snapshotParse(cfpath.ToURI(file), ef.text)
-		}
-
-		if parsed.InComment(ef.text, int(ref.Line), int(ref.Col)) {
+func (u *actionUses) inText(file string, ef *entryFile, sc *scannedRoutes) {
+	for i := range sc.refs {
+		ref := &sc.refs[i]
+		if !u.reaches(sc.targets[i]) || sc.parse(file, ef).InComment(ef.text, int(ref.Line), int(ref.Col)) {
 			continue
 		}
 
@@ -188,20 +316,12 @@ func (u *actionUses) inText(file string, ef *entryFile) {
 			}
 		case spelled:
 			u.add(file, ef, from+at, to, "")
-		case i > 0 && besideAction(&refs[i-1], ref, u.name), i+1 < len(refs) && besideAction(&refs[i+1], ref, u.name):
+		case routepkg.BesideAction(sc.refs, i, u.name):
 			// The controller of a call that names the action beside it.
 		default:
 			u.add(file, ef, from, to, "the route '"+ref.Value+"' goes to it by default")
 		}
 	}
-}
-
-// besideAction reports whether other names the action of the call ref names
-// the controller of.
-func besideAction(other, ref *routepkg.Ref, name string) bool {
-	_, spelled := other.ActionStart(name)
-
-	return ref.Route != "" && other.Route == ref.Route && spelled
 }
 
 // inRouteFile finds the routes a config/routes.cfm draws to the action.
@@ -294,7 +414,7 @@ func (u *actionUses) unfollowed(files, controllers []string) string {
 			section = section[strings.LastIndexByte(section, '/')+1:]
 
 			for from := 0; section != ""; {
-				at := pairAt(ef.text, from, section, u.name)
+				at := pairAt(ef.text, from, section, func(name string) bool { return strings.EqualFold(name, u.name) })
 				if at < 0 {
 					break
 				}
@@ -322,10 +442,10 @@ func (u *actionUses) unfollowed(files, controllers []string) string {
 	return ""
 }
 
-// pairAt is where text next has name behind section and a separator of routes,
+// pairAt is where text next has a name isName accepts behind section and a separator of routes,
 // from from, or -1. A call or a value of a variable so named is neither:
 // user.save(), #user.name#, user.name.first.
-func pairAt(text string, from int, section, name string) int {
+func pairAt(text string, from int, section string, isName func(string) bool) int {
 	for from < len(text) {
 		at := lex.IndexFold(text[from:], section)
 		if at < 0 {
@@ -347,8 +467,12 @@ func pairAt(text string, from int, section, name string) int {
 			continue
 		}
 
-		end := action + len(name)
-		if end > len(text) || !strings.EqualFold(text[action:end], name) || end < len(text) && lex.IsWord(text[end]) {
+		end := action
+		for end < len(text) && lex.IsWord(text[end]) {
+			end++
+		}
+
+		if !isName(text[action:end]) {
 			continue
 		}
 

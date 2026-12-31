@@ -32,11 +32,7 @@ func Redraw(file, content string, dr *DeclarativeRoute, renamed string) (edits [
 		return nil, false
 	}
 
-	scan := ScanWheelsRoutes
-	if dr.Framework == "coldbox" {
-		scan = scanColdBoxRouter
-	}
-
+	scan := scannerOf(dr)
 	drawn := scan(file, content)
 	want := make([]string, 0, len(drawn))
 
@@ -65,21 +61,33 @@ func Redraw(file, content string, dr *DeclarativeRoute, renamed string) (edits [
 	slices.Sort(want)
 
 	for _, edits := range redrawn(content, dr, call, args, open, renamed) {
-		again := scan(file, applyEdits(content, edits))
-		got := make([]string, 0, len(again))
-
-		for i := range again {
-			got = append(got, drawnKey(&again[i], again[i].Action))
-		}
-
-		slices.Sort(got)
-
-		if slices.Equal(got, want) {
+		if draws(scan(file, applyEdits(content, edits)), want) {
 			return edits, true
 		}
 	}
 
 	return nil, false
+}
+
+// scannerOf is what reads the kind of file dr is drawn in.
+func scannerOf(dr *DeclarativeRoute) func(file, content string) []DeclarativeRoute {
+	if dr.Framework == "coldbox" {
+		return scanColdBoxRouter
+	}
+
+	return ScanWheelsRoutes
+}
+
+// draws reports whether drawn are the routes of want, the sorted drawnKeys.
+func draws(drawn []DeclarativeRoute, want []string) bool {
+	got := make([]string, 0, len(drawn))
+	for i := range drawn {
+		got = append(got, drawnKey(&drawn[i], drawn[i].Action))
+	}
+
+	slices.Sort(got)
+
+	return slices.Equal(got, want)
 }
 
 // leadsWhere reports whether r goes to the action dr does.

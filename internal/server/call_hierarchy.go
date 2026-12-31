@@ -152,6 +152,7 @@ func (s *Server) handleCallHierarchyIncomingCalls(ctx context.Context, rawParams
 
 	byName := refs.FindCallsMany(ctx.Done(), s.refsFS(), s.searchRootsFor(sourceFile, asked), []string{name}, sourceFile, also, nil, s.getResolver())
 	entries := byName[strings.ToLower(name)]
+	entries = append(entries, s.routeEntries(name, sourceFile, also[strings.ToLower(name)], ctx.Done())...)
 
 	if len(entries) == 0 {
 		return []protocol.CallHierarchyIncomingCall{}, nil

@@ -287,6 +287,8 @@ func mcpFindRefsWithResolver(resolver *resolve.Resolver, resolverFor func(string
 
 	entries, scanned := refs.FindTarget(fsys, abs, target, resolver, resolverFor)
 
+	entries = append(entries, routeReferences(fsys, abs, target)...)
+
 	return referencesResult(entries, scanned, target, limit), nil
 }
 

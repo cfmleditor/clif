@@ -52,6 +52,10 @@ type Ref struct {
 	// that is an expression.
 	NamedRoute bool
 	Verb       string
+
+	// Unsure marks a value under the name of a URL parameter in what may be
+	// anything, { event : "user.created" }: a route only where it has a target.
+	Unsure bool
 }
 
 // ActionStart is where the route spells action, its last word, as an offset in
@@ -105,7 +109,9 @@ func Scan(content string, cfg *Config) []Ref {
 		return nil
 	}
 
-	sort.Slice(found, func(i, j int) bool { return found[i].Start < found[j].Start })
+	sort.Slice(found, func(i, j int) bool {
+		return found[i].Start < found[j].Start || found[i].Start == found[j].Start && !found[i].Unsure && found[j].Unsure
+	})
 
 	// An attribute value can hold a query parameter — href="x.cfm?do=a.b.c" is
 	// matched by both an attribute rule for href and a query rule for do — so of
@@ -330,7 +336,8 @@ func scanQueryParams(content string, names []string) []Ref {
 
 // scanFields finds the route a form sends under a URL parameter's name:
 // <input type="hidden" name="muraAction" value="cArch.list">, and what a script
-// gives it, form.muraAction.value = 'cArch.list'. The name of one is often
+// gives it, form.muraAction.value = 'cArch.list', or sends with a request,
+// { muraAction : "cArch.list" } or "muraAction=cArch.list&id=1". The name of one is often
 // `action` or `event`, and of no route, so one word is not taken for one.
 func scanFields(content string, names []string) []Ref {
 	var out []Ref
@@ -349,9 +356,29 @@ func scanFields(content string, names []string) []Ref {
 				continue
 			}
 
-			start := -1
+			start, unsure := -1, false
 
-			switch {
+			after := from
+			if (content[from] == '"' || content[from] == '\'') && content[from] == content[at-1] {
+				after++
+			}
+
+			switch colon := lex.SkipSpace(content, after); {
+			case colon < len(content) && content[colon] == ':' && content[at-1] != '.' && !lex.IsWord(content[at-1]):
+				// $.post( url, { event : "main.save" } ).
+				start, unsure = lex.SkipSpace(content, colon+1), true
+			case (content[at-1] == '"' || content[at-1] == '\'') && content[from] == '=':
+				// $.get( url, "event=main.save&id=" + id ).
+				if end := from + 1 + strings.IndexAny(content[from+1:], "&\"' \t\r\n<>#()"); end > from+1 {
+					if value := content[from+1 : end]; strings.ContainsAny(value, ".:") {
+						out = append(out, Ref{
+							Source: SourceQueryParam, Name: name, Value: value, Unsure: true,
+							Start: conv.Uint32(from + 1), End: conv.Uint32(end),
+						})
+					}
+				}
+
+				continue
 			case (content[at-1] == '"' || content[at-1] == '\'') && content[from] == content[at-1]:
 				start = fieldValue(content, at-1)
 			case content[at-1] == '.' && lex.HasPrefixFold(content[from:], ".value"):
@@ -375,7 +402,7 @@ func scanFields(content string, names []string) []Ref {
 			}
 
 			out = append(out, Ref{
-				Source: SourceQueryParam, Name: name, Value: value,
+				Source: SourceQueryParam, Name: name, Value: value, Unsure: unsure,
 				Start: conv.Uint32(start + 1), End: conv.Uint32(start + 1 + length),
 			})
 		}
