@@ -245,11 +245,23 @@ func (a *Assignment) written() (name string, scope Scope, scoped bool) {
 	}
 
 	name = extractIdent(target)
+	if !scoped && name != target && isScopeWord(name) {
+		return "", 0, false // this[ key ] = 1 sets a field, and no variable called this
+	}
+
 	if name != target && target[len(name)] != '.' && target[len(name)] != '[' {
 		return "", 0, false
 	}
 
 	return name, scope, scoped
+}
+
+// isScopeWord reports whether name, with a field after it, is a scope: one that
+// ScopeForPrefix knows, or one of a custom tag's.
+func isScopeWord(name string) bool {
+	_, scope := ScopeForPrefix(name)
+
+	return scope || strings.EqualFold(name, "attributes") || strings.EqualFold(name, "caller") || strings.EqualFold(name, "thistag")
 }
 
 // foldedNames collects names in the order first seen, one for every spelling.

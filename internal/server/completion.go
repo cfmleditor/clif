@@ -70,9 +70,12 @@ func getBuiltinFuncLabels() map[string]struct{} {
 func getBuiltinFuncItems() []protocol.CompletionItem {
 	builtinFuncItemsOnce.Do(func() {
 		fns := docs.AllFunctions()
-		scopes := []string{"VARIABLES", "ARGUMENTS", "THIS", "SERVER", "APPLICATION", "REQUEST", "SESSION"}
+		scopes := []string{
+			"VARIABLES", "ARGUMENTS", "LOCAL", "THIS", "SERVER", "APPLICATION", "REQUEST", "SESSION",
+			"FORM", "URL", "CGI", "COOKIE", "CLIENT", "ATTRIBUTES", "CALLER", "THISTAG",
+		}
 		builtinFuncItems = make([]protocol.CompletionItem, 0, len(fns)+len(scopes))
-		builtinFuncLabels = make(map[string]struct{}, len(fns)+len(scopes))
+		builtinFuncLabels = make(map[string]struct{}, len(fns))
 
 		for _, fn := range fns {
 			var required []string
@@ -100,9 +103,8 @@ func getBuiltinFuncItems() []protocol.CompletionItem {
 			builtinFuncItems = append(builtinFuncItems, protocol.CompletionItem{
 				Label:    s,
 				Kind:     protocol.CompletionItemKindKeyword,
-				SortText: optStr(fmt.Sprintf("%s%d%s", SortScopes, i, s)),
+				SortText: optStr(fmt.Sprintf("%s%02d%s", SortScopes, i, s)),
 			})
-			builtinFuncLabels[strings.ToLower(s)] = struct{}{}
 		}
 	})
 

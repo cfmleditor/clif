@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- Completion offers every scope: `LOCAL`, `FORM`, `URL`, `CGI`, `COOKIE`, `CLIENT`, `ATTRIBUTES`, `CALLER` and `THISTAG`
+  were missing. A file that wrote `this[ key ] = 1` was offered `variables.this`, and so for the other scopes.
+- Completion offers an inherited method that has a scope's name, `session()`.
+- Go to definition on a variable or call in a link's query string, `href="a.cfm?id=#url.id#"`, goes to it, not to the
+  page linked to, and on an argument whose `name="…"` is on a later line than its `<cfargument`, to the name.
 - Completion no longer suggests functions in text: accepting `left` in `align="left"`, or a word of an ordinary string,
   wrote `left(string, count)`. They are still suggested in `#…#`, a loop's `condition`, and what `evaluate()` and
   `iif()` are given. A string in script still offers variables.
