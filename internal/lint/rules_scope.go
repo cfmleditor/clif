@@ -119,6 +119,9 @@ var queryLoopProperties = map[string]bool{
 type identUse struct {
 	name   string
 	offset int
+	// inside is set for a write that leaves the variable `name` itself as it
+	// is: to a key or an element of it (`name.x = 1`), or to `variables.name`.
+	inside bool
 }
 
 // scriptTagOutputAttrs is the attributes naming the variables each tag sets. A
@@ -288,11 +291,11 @@ func recordOutputVarName(raw string, offset int, a *funcScopeAnalysis) {
 		// unscoped (`#x#`). The variables scope was skipped as a scope.
 		if prefix == "variables" && after != "" {
 			root, _, _ := strings.Cut(after, ".")
-			a.bareWrites = append(a.bareWrites, identUse{name: val[len(prefix)+1 : len(prefix)+1+len(root)], offset: offset})
+			a.bareWrites = append(a.bareWrites, identUse{name: val[len(prefix)+1 : len(prefix)+1+len(root)], offset: offset, inside: true})
 		}
 
 		if !reservedName(prefix) {
-			a.bareWrites = append(a.bareWrites, identUse{name: val[:len(prefix)], offset: offset})
+			a.bareWrites = append(a.bareWrites, identUse{name: val[:len(prefix)], offset: offset, inside: true})
 		}
 
 		return
@@ -888,7 +891,8 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 
 	// Bare or dotted/indexed assignment `x = ...`, `x.y = ...`, `x["y"] = ...`.
 	if isAssignLHS(toks, idx) {
-		a.bareWrites = append(a.bareWrites, identUse{name: cur.Value, offset: baseOffset + cur.Offset})
+		inside := next.Kind == parser.TokDot || next.Kind == parser.TokLBracket
+		a.bareWrites = append(a.bareWrites, identUse{name: cur.Value, offset: baseOffset + cur.Offset, inside: inside})
 
 		return
 	}
@@ -1437,11 +1441,12 @@ func checkArgVarConflict(fc *FileContext) []report.Issue {
 			}
 		}
 
-		// Matching ArgVarChecker: unscoped assignment to an argument name in a
-		// function body also triggers ARG_VAR_CONFLICT.
+		// An unscoped assignment to an argument's name conflicts too. Setting
+		// a key of the argument (`prc.title = 1`, as every ColdBox handler
+		// does) uses it and makes no variable.
 		for _, w := range a.bareWrites {
 			low := strings.ToLower(w.name)
-			if !a.params[low] || reported[low] {
+			if w.inside || !a.params[low] || reported[low] {
 				continue
 			}
 

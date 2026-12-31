@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- `ARG_VAR_CONFLICT` no longer reports setting a key of an argument (`prc.title = "Orders"`), which makes no variable: a
+  ColdBox handler does it in every action (#848). Replacing the argument (`prc = {}`) or declaring a local variable of
+  its name is still reported.
 - `this.save()` in a function with an argument or a local variable `save` is read as the component's own method: "Find
   uses" and the callers of an inherited `save` left it out, and one that no component declares was not reported.
 - Go-to-definition on `server.keyExists()`, and a struct's other functions on a scope, no longer jumps to a component that
