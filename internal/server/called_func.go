@@ -8,6 +8,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/lex"
+	"github.com/cfmleditor/clif/internal/nativetype"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	"github.com/cfmleditor/clif/internal/refs"
@@ -184,11 +185,27 @@ func (s *Server) calleeOf(call *parser.CallSite, pr *parser.ParseResult, dir str
 	receiver.FuncName = resolve.AnyMethod
 
 	value := s.getResolver().ReceiverOf(&receiver, pr, dir).Value
+	if value == "" && len(call.Chain) == 0 && isScopeStruct(call.Variable) &&
+		(!strings.EqualFold(call.Variable, "variables") || !pr.HasScopedAssignment(parser.ScopeVariables, call.FuncName)) {
+		value = nativetype.Type("struct")
+	}
+
 	if value == "" || docs.ValueMember(value, call.FuncName) == nil {
 		return callee{}
 	}
 
 	return callee{value: value, name: call.FuncName}
+}
+
+// isScopeStruct reports whether name is a scope that is a struct, whose
+// methods `server.keyExists( "lucee" )` calls.
+func isScopeStruct(name string) bool {
+	switch strings.ToLower(name) {
+	case "variables", "local", "arguments", "server", "application", "session", "request", "form", "url", "cgi", "cookie", "client":
+		return true
+	default:
+		return false
+	}
 }
 
 // funcAt is calledFunc for this document.

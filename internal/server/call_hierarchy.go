@@ -416,7 +416,7 @@ func (s *Server) callHierarchyItemForFunc(def *parser.FunctionDef, pr *parser.Pa
 		if scope := findMatchingScope(pr, def.Name, int(def.Line)); scope.Start >= 0 {
 			full = protocol.Range{
 				Start: protocol.Position{Line: conv.Uint32(scope.Start), Character: 0},
-				End:   protocol.Position{Line: conv.Uint32(scope.End), Character: 0},
+				End:   protocol.Position{Line: conv.Uint32(scope.End), Character: conv.Uint32(lex.UTF16Len(parser.LineTextAt(pr.Content, scope.End)))},
 			}
 			// SelectionRange must be contained inside Range per LSP spec.
 			if posBefore(sel.Start, full.Start) {

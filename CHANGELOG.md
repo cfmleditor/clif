@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- `this.save()` in a function with an argument or a local variable `save` is read as the component's own method: "Find
+  uses" and the callers of an inherited `save` left it out, and one that no component declares was not reported.
+- Go-to-definition on `server.keyExists()`, and a struct's other functions on a scope, no longer jumps to a component that
+  has a method of that name; hover shows the built-in function.
+- A call hierarchy item covers the whole function, one written on a single line too.
 - Completion where a component is named (`extends`, `new`, `createObject`, a type) offers the components of the
   configured `frameworks` when their source is not in the workspace: `extends="coldbox.system.` offered nothing.
 - Completion offers a component's methods where a string names one (`<cfinvoke method="">`, `invoke( svc, "" )`,
