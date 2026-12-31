@@ -198,7 +198,7 @@ var frameworkPresets = map[string]frameworkPreset{
 		helperDirs: []string{"handlers", "interceptors", "views", "layouts"},
 		routes: route.Config{
 			QueryParams: []string{"event"},
-			Functions:   []string{"setNextEvent", "relocate", "runEvent", "view", "setView", "buildLink", "to"},
+			Functions:   []string{"setNextEvent", "relocate", "runEvent", "view", "setView", "renderView", "buildLink", "to"},
 			Controllers: coldboxHandlers(),
 			Views: []route.ViewRule{
 				{Path: "views/${1}/${2}.cfm"},

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 )
 
@@ -18,7 +19,61 @@ func (r *Resolver) ModuleDirs(name, near string) []string {
 		return nil
 	}
 
-	dirs := slices.Clone(wb.modules[strings.ToLower(name)])
+	return nearestFirst(wb.modules[strings.ToLower(name)], near)
+}
+
+// EntryPointDirs are the folders of the ColdBox modules whose URLs start with
+// the first of segs, `cbadmin.menus.edit`, as many as any module's entry point
+// has, nearest to the file near first, and the event the rest name.
+func (r *Resolver) EntryPointDirs(segs []string, near string) (dirs []string, event string) {
+	wb := r.wirebox()
+	if wb == nil {
+		return nil, ""
+	}
+
+	for n := len(segs) - 1; n > 0; n-- {
+		if at := wb.entryPoints[strings.ToLower(strings.Join(segs[:n], "/"))]; len(at) > 0 {
+			return nearestFirst(at, near), strings.Join(segs[n:], ".")
+		}
+	}
+
+	return nil, ""
+}
+
+// HandlerAction is the function name of the handler at cfcPath, its own or one
+// a component it extends declares, RestHandler's onInvalidRoute among them.
+// What every handler inherits from the framework, relocate() say, is no action.
+func (r *Resolver) HandlerAction(cfcPath, name string) *parser.FunctionDef {
+	if def := r.funcInFile(cfcPath, name); def != nil {
+		return def
+	}
+
+	def := r.LookupFuncWithExtends(cfcPath, name)
+	if def == nil {
+		return nil
+	}
+
+	if at := strings.ToLower(string(def.URI)); strings.HasSuffix(at, "/coldbox/system/frameworksupertype.cfc") || strings.HasSuffix(at, "/coldbox/system/eventhandler.cfc") {
+		return nil
+	}
+
+	return def
+}
+
+// ExtendsUnknown reports whether the component at path extends, itself or
+// through another, one that is not in the workspace: what it inherits is not
+// known.
+func (r *Resolver) ExtendsUnknown(path string) bool {
+	chain := r.ExtendsChain(path)
+	last := chain[len(chain)-1]
+	ext, ok := r.forCaller(filepath.Dir(last)).declaredExtendsOf(last, cfpath.ToURI(last))
+
+	return ok && ext != "" && r.ComponentPath(ext, filepath.Dir(last)) == ""
+}
+
+// nearestFirst is a copy of dirs, those nearest to the file near first.
+func nearestFirst(dirs []string, near string) []string {
+	dirs = slices.Clone(dirs)
 	near = filepath.ToSlash(near)
 
 	slices.SortFunc(dirs, func(a, b string) int {

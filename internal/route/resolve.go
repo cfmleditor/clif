@@ -29,6 +29,11 @@ type Lookups struct {
 	// ModuleDirs are the absolute folders of the framework's modules called
 	// name, the nearest to the file near first. Nil where there are none.
 	ModuleDirs func(name, near string) []string
+
+	// EntryPoint is the folders of the modules whose URLs start with route's
+	// first segments, `cbadmin.menus.edit`, and the event after them. Nil
+	// where there are none.
+	EntryPoint func(segs []string, near string) (dirs []string, event string)
 }
 
 // Resolver applies a Config to routes.
@@ -60,11 +65,18 @@ func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
 	}
 
 	dirs, root := r.applications(file)
+	app := r
 
-	if r.Config.PerApplication && ref.Source == SourceFunctionArg && NamesView(ref.Name) {
+	if r.namesView(ref) {
 		views := *r
 		views.Config.Controllers = nil
 		r = &views
+
+		// Of a module only the running application knows, the file's own is the
+		// likeliest.
+		if ref.Module != "" && ref.Module != ComputedModule {
+			return r.inDirs(r.ViewModule(file, ref), ref.Value)
+		}
 	}
 
 	for _, dir := range dirs {
@@ -73,7 +85,51 @@ func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
 		}
 	}
 
-	return r.Resolve(ref.Value)
+	if ts := r.Resolve(ref.Value); len(ts) > 0 {
+		return ts
+	}
+
+	return app.inDirs(app.EntryPoint(file, ref))
+}
+
+// namesView reports whether ref is given to a preset's function that shows a
+// view.
+func (r *Resolver) namesView(ref *Ref) bool {
+	return r.Config.PerApplication && ref.Source == SourceFunctionArg && NamesView(ref.Name)
+}
+
+// ViewModule is the folders of the module a view is shown from,
+// `view( view = "x", module = "shop" )`: none where it is not in the workspace
+// or no literal.
+func (r *Resolver) ViewModule(file string, ref *Ref) []string {
+	if ref.Module == "" || ref.Module == ComputedModule || r.Lookups.ModuleDirs == nil {
+		return nil
+	}
+
+	return r.Lookups.ModuleDirs(ref.Module, file)
+}
+
+// EntryPoint reads a link into a module by its URL, buildLink(
+// "cbadmin.menus.edit" ), `cbadmin` being the module's entry point: the
+// module's folders, and the event below it. Only a function that makes a URL
+// is given one.
+func (r *Resolver) EntryPoint(file string, ref *Ref) (dirs []string, event string) {
+	if !r.Config.PerApplication || r.Lookups.EntryPoint == nil || ref.Source != SourceFunctionArg || !MakesURL(ref.Name) {
+		return nil, ""
+	}
+
+	return r.Lookups.EntryPoint(Split(ref.Value), file)
+}
+
+// MakesURL reports whether a framework's function, by name in any case, turns
+// its route into a URL, which the routes of a Router.cfc then read.
+func MakesURL(function string) bool {
+	switch strings.ToLower(function) {
+	case "buildlink", "relocate", "setnextevent":
+		return true
+	default:
+		return false
+	}
 }
 
 // Module reads a route of a ColdBox module, `shop:api.Cart.save`: the folders
@@ -97,16 +153,23 @@ func (r *Resolver) Module(file, value string) (dirs []string, event string) {
 	return dirs, event
 }
 
-// Follows reports whether value, written in file, is worth resolving: it is
-// Plausible, or an event of a module in the workspace.
-func (r *Resolver) Follows(file, value string) bool {
-	if Plausible(value) {
+// Follows reports whether ref, written in file, is worth resolving: it is
+// Plausible, or an event of a module in the workspace. One word is a route of
+// a preset, relocate( "main" ) or setView( "home" ), only where it has a
+// target: nothing about it says that it is one.
+func (r *Resolver) Follows(file string, ref *Ref) bool {
+	if Plausible(ref.Value) {
 		return true
 	}
 
-	dirs, _ := r.Module(file, value)
+	if dirs, _ := r.Module(file, ref.Value); len(dirs) > 0 {
+		return true
+	}
 
-	return len(dirs) > 0
+	segs := Split(ref.Value)
+
+	return r.Config.PerApplication && len(segs) == 1 && !strings.ContainsAny(ref.Value, "./") && identifiers(segs) &&
+		len(r.ResolveFrom(file, ref)) > 0
 }
 
 // inModule resolves event in the first of dirs, module folders, that has it.
@@ -115,6 +178,12 @@ func (r *Resolver) inModule(dirs []string, event string, ref *Ref) []Target {
 		return nil // a view is named with a module argument, not a prefix
 	}
 
+	return r.inDirs(dirs, event)
+}
+
+// inDirs resolves event in the first of dirs, each in a workspace root, that
+// has it.
+func (r *Resolver) inDirs(dirs []string, event string) []Target {
 	for _, dir := range dirs {
 		if root := r.rootOf(dir); root != "" {
 			if ts := r.in(dir, root).Resolve(event); len(ts) > 0 {

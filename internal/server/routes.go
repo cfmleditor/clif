@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	cfpath "github.com/cfmleditor/clif/internal/path"
 	routepkg "github.com/cfmleditor/clif/internal/route"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -75,15 +76,8 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 				return s.getResolver().ComponentPath(component, base)
 			},
 			ModuleDirs: func(name, near string) []string { return s.getResolver().ModuleDirs(name, near) },
-			HasMethod: func(cfcPath, method string) bool {
-				for _, fn := range s.getResolver().EnsureIndexed(cfcPath) {
-					if strings.EqualFold(fn.Name, method) {
-						return true
-					}
-				}
-
-				return false
-			},
+			EntryPoint: func(segs []string, near string) ([]string, string) { return s.getResolver().EntryPointDirs(segs, near) },
+			HasMethod:  func(cfcPath, method string) bool { return s.getResolver().HandlerAction(cfcPath, method) != nil },
 			DirExists: func(rel string) bool {
 				dirMu.Lock()
 				defer dirMu.Unlock()
@@ -165,7 +159,9 @@ func (s *Server) routeAtPosition(content string, line, char int) (routepkg.Ref, 
 
 	want := line - baseLine
 
-	for _, ref := range routepkg.Scan(window, &r.Config) {
+	refs := routepkg.Scan(window, &r.Config)
+	for i := range refs {
+		ref := refs[i]
 		if int(ref.Line) != want {
 			continue
 		}
@@ -225,15 +221,15 @@ func linesAround(content string, line, n int) (window string, baseLine int) {
 // which one serves a shared page is a runtime fact, and an editor showing a
 // picker is a truer answer than silently jumping to whichever happened to sort
 // first.
-func (s *Server) routeDefinitions(file string, ref routepkg.Ref) []protocol.Location {
+func (s *Server) routeDefinitions(file string, ref *routepkg.Ref) []protocol.Location {
 	r := s.routeResolver()
-	if r == nil || !r.Follows(file, ref.Value) {
+	if r == nil || !r.Follows(file, ref) {
 		return nil
 	}
 
 	var out []protocol.Location
 
-	ts := r.ResolveFrom(file, &ref)
+	ts := r.ResolveFrom(file, ref)
 
 	for i := range ts {
 		t := &ts[i]
@@ -241,8 +237,8 @@ func (s *Server) routeDefinitions(file string, ref routepkg.Ref) []protocol.Loca
 		loc := protocol.Location{URI: cfpath.ToURI(t.Path)}
 
 		if t.Kind == routepkg.KindController && t.Method != "" {
-			if fn := s.findMethodPosition(t.Path, t.Method); fn != nil {
-				loc.Range = *fn
+			if at := s.routeAction(t); at != nil {
+				loc = *at
 			}
 		}
 
@@ -250,6 +246,28 @@ func (s *Server) routeDefinitions(file string, ref routepkg.Ref) []protocol.Loca
 	}
 
 	return out
+}
+
+// routeAction is where the action t names is declared: in the handler, or in a
+// component it extends.
+func (s *Server) routeAction(t *routepkg.Target) *protocol.Location {
+	fn := s.getResolver().HandlerAction(t.Path, t.Method)
+	if fn == nil {
+		return nil
+	}
+
+	// Of a base class only clif's bundled copy is here: the handler is what
+	// there is to open.
+	if frameworkapi.IsStubURI(string(fn.URI)) {
+		return nil
+	}
+
+	loc := protocol.Location{URI: cfpath.ToURI(t.Path), Range: funcDefRange(fn)}
+	if fn.URI != "" {
+		loc.URI = fn.URI
+	}
+
+	return &loc
 }
 
 // findMethodPosition locates a method inside a component so the jump lands on the
@@ -286,12 +304,14 @@ func (s *Server) routeLinks(file, docContent string) []protocol.DocumentLink {
 
 	cols := newColMapper(docContent)
 
-	for _, ref := range s.scanDocumentRoutes(docContent, r) {
-		if !r.Follows(file, ref.Value) {
+	refs := s.scanDocumentRoutes(docContent, r)
+	for i := range refs {
+		ref := &refs[i]
+		if !r.Follows(file, ref) {
 			continue
 		}
 
-		best, ok := linkTarget(r.ResolveFrom(file, &ref))
+		best, ok := linkTarget(r.ResolveFrom(file, ref))
 		if !ok {
 			continue
 		}
@@ -440,7 +460,7 @@ func (s *Server) handleResolveRoute(params []protocol.LSPAny) (any, error) {
 		file = cfpath.FromURI(file)
 	}
 
-	if !r.Follows(file, route) {
+	if !r.Follows(file, &routepkg.Ref{Value: route}) {
 		return map[string]any{
 			"route":   route,
 			"targets": []any{},
@@ -469,8 +489,12 @@ func (s *Server) handleResolveRoute(params []protocol.LSPAny) (any, error) {
 
 			// The declaration line, so the caller reveals the method rather than
 			// the top of a ten-thousand-line controller.
-			if rng := s.findMethodPosition(t.Path, t.Method); rng != nil {
-				entry["range"] = *rng
+			if at := s.routeAction(t); at != nil {
+				entry["range"] = at.Range
+
+				if at.URI != cfpath.ToURI(t.Path) { // inherited
+					entry["uri"], entry["path"] = string(at.URI), cfpath.FromURI(string(at.URI))
+				}
 			}
 		}
 

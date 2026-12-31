@@ -306,15 +306,8 @@ func routeResolver(fsys vfs.FS, resolver *resolve.Resolver, cfg *daemon.Config) 
 				return resolver.ComponentPath(component, cmp.Or(dir, root))
 			},
 			ModuleDirs: resolver.ModuleDirs,
-			HasMethod: func(cfcPath, method string) bool {
-				for _, fn := range resolver.EnsureIndexed(cfcPath) {
-					if strings.EqualFold(fn.Name, method) {
-						return true
-					}
-				}
-
-				return false
-			},
+			EntryPoint: resolver.EntryPointDirs,
+			HasMethod:  func(cfcPath, method string) bool { return resolver.HandlerAction(cfcPath, method) != nil },
 			DirExists: func(rel string) bool {
 				mu.Lock()
 				defer mu.Unlock()

@@ -317,8 +317,10 @@ func scanFileRoutes(fsys vfs.FS, root string, scanRoots []string, file string, c
 }
 
 func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (resolved, unresolved []routeFinding) {
-	for _, ref := range route.Scan(text, &resolver.Config) {
-		if !resolver.Follows(filepath.Join(root, filepath.FromSlash(rel)), ref.Value) {
+	refs := route.Scan(text, &resolver.Config)
+	for i := range refs {
+		ref := &refs[i]
+		if !resolver.Follows(filepath.Join(root, filepath.FromSlash(rel)), ref) {
 			continue
 		}
 
@@ -327,7 +329,7 @@ func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (res
 			File: rel, Line: ref.Line + 1,
 		}
 
-		ts := resolver.ResolveFrom(filepath.Join(root, filepath.FromSlash(rel)), &ref)
+		ts := resolver.ResolveFrom(filepath.Join(root, filepath.FromSlash(rel)), ref)
 
 		for i := range ts {
 			t := &ts[i]

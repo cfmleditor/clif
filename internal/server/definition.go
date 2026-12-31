@@ -204,7 +204,7 @@ func (s *Server) routeStage(file, content string, line, char int, dt *defTimer) 
 	dt.mark("routeScan")
 
 	if isRoute {
-		if locs := s.routeDefinitions(file, ref); len(locs) > 0 {
+		if locs := s.routeDefinitions(file, &ref); len(locs) > 0 {
 			dt.mark("routeResolve")
 
 			s.log.Debug("definition: route resolved",

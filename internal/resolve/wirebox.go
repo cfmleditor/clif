@@ -37,6 +37,7 @@ type wireboxWorkspace struct {
 	cfmappings  map[string]string   // lowercased cfmapping -> module directory
 	ids         map[string]idTarget // lowercased id -> what it is mapped to
 	modules     map[string][]string // lowercased folder name or alias -> module directories
+	entryPoints map[string][]string // lowercased `a/b` that a module's URLs start with -> module directories
 }
 
 // idTarget is a `map( id ).to( path )`: path is a dot-path, read from dir.
@@ -80,6 +81,7 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 		cfmappings:  map[string]string{},
 		ids:         map[string]idTarget{},
 		modules:     map[string][]string{},
+		entryPoints: map[string][]string{},
 	}
 
 	for _, m := range modules {
@@ -107,6 +109,11 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 			if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !slices.Contains(wb.modules[name], dir) {
 				wb.modules[name] = append(wb.modules[name], dir)
 			}
+		}
+
+		// `shop:home.index` is the event it starts at, and no path.
+		if entry := strings.ToLower(strings.Trim(strings.TrimSpace(diString(properties["entrypoint"])), "/")); entry != "" && !strings.Contains(entry, ":") {
+			wb.entryPoints[entry] = append(wb.entryPoints[entry], dir)
 		}
 
 		wb.namespaces[strings.ToLower(ns)] = append(wb.namespaces[strings.ToLower(ns)], dir)
@@ -561,12 +568,13 @@ func readModuleAssignments(source string, public bool) (map[string][]parser.Toke
 		switch {
 		case public && strings.HasPrefix(target, "this."):
 			key = strings.TrimPrefix(target, "this.")
-			if !slices.Contains([]string{"automapmodels", "modelnamespace", "moduleinjector", "activate", "disabled", "cfmapping", "classmapping", "aliases"}, key) {
+			if !slices.Contains([]string{"automapmodels", "modelnamespace", "moduleinjector", "activate", "disabled", "cfmapping", "classmapping", "aliases", "entrypoint"}, key) {
 				continue
 			}
 
-			// Another name for the module changes nothing the rest say.
-			if key == "aliases" && guarded {
+			// Another name for the module, or its URL, changes nothing the
+			// rest say.
+			if (key == "aliases" || key == "entrypoint") && guarded {
 				continue
 			}
 		case !public:
