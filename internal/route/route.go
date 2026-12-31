@@ -486,10 +486,13 @@ func Plausible(route string) bool {
 	}
 
 	segs := Split(route)
-	if len(segs) < 2 {
-		return false
-	}
 
+	return len(segs) >= 2 && identifiers(segs)
+}
+
+// identifiers reports whether there are segments and each is made of
+// identifier characters, lowercased.
+func identifiers(segs []string) bool {
 	for _, s := range segs {
 		for _, c := range s {
 			switch {
@@ -500,7 +503,7 @@ func Plausible(route string) bool {
 		}
 	}
 
-	return true
+	return len(segs) > 0
 }
 
 // expansion is one candidate reading of a route: its segments, and which alias

@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- With the `coldbox` preset, an event of a module, `relocate( "shop:api.Cart.save" )`, is followed: the module is found
+  by its folder or by `this.aliases`, the nearest first, and its handler in any folder. Go to definition, links,
+  completion, `clif routes`, the code map and the MCP server follow it, `.to( "shop:Cart" )` in a `Router.cfc` too, and
+  an action or handler the module does not have is reported, but only where that module is installed.
 - With the `coldbox` preset, an event reaches a handler in any folder below `handlers/`: `relocate( "a.b.Order.save" )`
   was followed one folder deep only, for go to definition, links, completion, the code map and the warning on a missing
   action. An event that names only a handler in a folder (`po.PurchaseOrder`) reaches its `index()`, where it was

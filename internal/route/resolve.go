@@ -25,6 +25,10 @@ type Lookups struct {
 	// FindFile returns the absolute path of a slash-separated file relative to the
 	// workspace root, or "".
 	FindFile func(rel string) string
+
+	// ModuleDirs are the absolute folders of the framework's modules called
+	// name, the nearest to the file near first. Nil where there are none.
+	ModuleDirs func(name, near string) []string
 }
 
 // Resolver applies a Config to routes.
@@ -51,6 +55,10 @@ type Resolver struct {
 // There, a function that shows a view names no controller: setView( "main/index" )
 // does not call main.index().
 func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
+	if dirs, event := r.Module(file, ref.Value); len(dirs) > 0 {
+		return r.inModule(dirs, event, ref)
+	}
+
 	dirs, root := r.applications(file)
 
 	if r.Config.PerApplication && ref.Source == SourceFunctionArg && NamesView(ref.Name) {
@@ -66,6 +74,69 @@ func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
 	}
 
 	return r.Resolve(ref.Value)
+}
+
+// Module reads a route of a ColdBox module, `shop:api.Cart.save`: the folders
+// of the modules of that name, the nearest to file first, and the event the
+// module is given. Both are empty for any other route, one of a module that
+// is not in the workspace included.
+func (r *Resolver) Module(file, value string) (dirs []string, event string) {
+	if !r.Config.PerApplication || r.Lookups.ModuleDirs == nil {
+		return nil, ""
+	}
+
+	name, event, ok := strings.Cut(strings.TrimSpace(value), ":")
+	if !ok || name == "" || !identifiers(Split(event)) {
+		return nil, ""
+	}
+
+	if dirs = r.Lookups.ModuleDirs(name, file); len(dirs) == 0 {
+		return nil, ""
+	}
+
+	return dirs, event
+}
+
+// Follows reports whether value, written in file, is worth resolving: it is
+// Plausible, or an event of a module in the workspace.
+func (r *Resolver) Follows(file, value string) bool {
+	if Plausible(value) {
+		return true
+	}
+
+	dirs, _ := r.Module(file, value)
+
+	return len(dirs) > 0
+}
+
+// inModule resolves event in the first of dirs, module folders, that has it.
+func (r *Resolver) inModule(dirs []string, event string, ref *Ref) []Target {
+	if ref.Source == SourceFunctionArg && NamesView(ref.Name) {
+		return nil // a view is named with a module argument, not a prefix
+	}
+
+	for _, dir := range dirs {
+		if root := r.rootOf(dir); root != "" {
+			if ts := r.in(dir, root).Resolve(event); len(ts) > 0 {
+				return ts
+			}
+		}
+	}
+
+	return nil
+}
+
+// rootOf is the innermost workspace root that holds path, or "".
+func (r *Resolver) rootOf(path string) string {
+	root := ""
+
+	for _, candidate := range r.Roots {
+		if len(candidate) > len(root) && under(path, candidate) {
+			root = candidate
+		}
+	}
+
+	return root
 }
 
 // NamesView reports whether a framework's function, by name in any case, is
@@ -92,13 +163,7 @@ func (r *Resolver) applications(file string) (dirs []string, root string) {
 		return nil, ""
 	}
 
-	for _, candidate := range r.Roots {
-		if len(candidate) > len(root) && under(file, candidate) {
-			root = candidate
-		}
-	}
-
-	if root == "" {
+	if root = r.rootOf(file); root == "" {
 		return nil, ""
 	}
 

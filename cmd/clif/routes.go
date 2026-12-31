@@ -318,7 +318,7 @@ func scanFileRoutes(fsys vfs.FS, root string, scanRoots []string, file string, c
 
 func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (resolved, unresolved []routeFinding) {
 	for _, ref := range route.Scan(text, &resolver.Config) {
-		if !route.Plausible(ref.Value) {
+		if !resolver.Follows(filepath.Join(root, filepath.FromSlash(rel)), ref.Value) {
 			continue
 		}
 
@@ -483,7 +483,22 @@ func routeScanSetup(fsys vfs.FS, root string, paths []string, quiet bool) (confi
 	seedRootConfig(fsys, configs, root, &fallback)
 	configs.preload(roots)
 
-	return configs, roots, cfpath.CollectCFML(fsys, roots)
+	files = cfpath.CollectCFML(fsys, roots)
+
+	// The workspace is not indexed for this, only what a route needs, as it
+	// needs it. Which modules there are is asked of the index, so the files
+	// that say so go in first.
+	var modules []string
+
+	for _, file := range files {
+		if strings.EqualFold(filepath.Base(file), "ModuleConfig.cfc") {
+			modules = append(modules, file)
+		}
+	}
+
+	fallback.Resolver.IndexFiles(modules, nil)
+
+	return configs, roots, files
 }
 
 // writeRouteText groups the findings by the leading segments of the route,

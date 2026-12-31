@@ -626,8 +626,8 @@ func PresetComponents(name string) []string {
 func coldboxHandlers() []route.ControllerRule {
 	const depth = 8
 
-	actions := make([]route.ControllerRule, 0, 2*depth-1)
-	defaults := make([]route.ControllerRule, 0, depth-1)
+	actions := make([]route.ControllerRule, 0, 2*depth)
+	defaults := make([]route.ControllerRule, 0, depth)
 	path := make([]string, 0, depth+1)
 	path = append(path, "handlers")
 
@@ -635,10 +635,7 @@ func coldboxHandlers() []route.ControllerRule {
 		path = append(path, "${"+strconv.Itoa(n)+"}")
 		component := strings.Join(path, ".")
 		actions = append(actions, route.ControllerRule{Component: component, Method: "${" + strconv.Itoa(n+1) + "}"})
-
-		if n > 1 { // one word is no route: see route.Plausible
-			defaults = append(defaults, route.ControllerRule{Component: component, Method: "index"})
-		}
+		defaults = append(defaults, route.ControllerRule{Component: component, Method: "index"})
 	}
 
 	return append(actions, defaults...)

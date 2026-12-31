@@ -36,6 +36,7 @@ type wireboxWorkspace struct {
 	modelRoots  map[string][]string // eligible auto-mapped roots in those modules
 	cfmappings  map[string]string   // lowercased cfmapping -> module directory
 	ids         map[string]idTarget // lowercased id -> what it is mapped to
+	modules     map[string][]string // lowercased folder name or alias -> module directories
 }
 
 // idTarget is a `map( id ).to( path )`: path is a dot-path, read from dir.
@@ -78,6 +79,7 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 		modelRoots:  map[string][]string{},
 		cfmappings:  map[string]string{},
 		ids:         map[string]idTarget{},
+		modules:     map[string][]string{},
 	}
 
 	for _, m := range modules {
@@ -93,6 +95,18 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 		ns := filepath.Base(dir)
 		if value := diString(properties["modelnamespace"]); propertiesKnown && value != "" {
 			ns = strings.TrimSpace(value)
+		}
+
+		// An event names a module by its folder or by one of its aliases.
+		names := []string{filepath.Base(dir)}
+		for _, alias := range diStrings(properties["aliases"]) {
+			names = append(names, strings.Split(alias, ",")...)
+		}
+
+		for _, name := range names {
+			if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !slices.Contains(wb.modules[name], dir) {
+				wb.modules[name] = append(wb.modules[name], dir)
+			}
 		}
 
 		wb.namespaces[strings.ToLower(ns)] = append(wb.namespaces[strings.ToLower(ns)], dir)
@@ -547,7 +561,12 @@ func readModuleAssignments(source string, public bool) (map[string][]parser.Toke
 		switch {
 		case public && strings.HasPrefix(target, "this."):
 			key = strings.TrimPrefix(target, "this.")
-			if !slices.Contains([]string{"automapmodels", "modelnamespace", "moduleinjector", "activate", "disabled", "cfmapping", "classmapping"}, key) {
+			if !slices.Contains([]string{"automapmodels", "modelnamespace", "moduleinjector", "activate", "disabled", "cfmapping", "classmapping", "aliases"}, key) {
+				continue
+			}
+
+			// Another name for the module changes nothing the rest say.
+			if key == "aliases" && guarded {
 				continue
 			}
 		case !public:
