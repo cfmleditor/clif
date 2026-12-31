@@ -919,9 +919,11 @@ func (p *tagParser) parseCFArguments(block string, blockStart int) []Argument {
 
 			p.argSlab = append(p.argSlab, a)
 
+			at, _, _ := attrSpan(tag, "name")
 			p.vars = append(p.vars, VarDef{
 				Name: name, Scope: ScopeArguments,
-				Line: conv.Uint32(p.lineAt(blockStart + idx)),
+				Line:      conv.Uint32(p.lineAt(blockStart + idx)),
+				NameStart: p.srcOffset + blockStart + idx + at,
 			})
 		}
 

@@ -79,6 +79,18 @@ func TestAnAttributeValueOffersTheTagsValuesAlone(t *testing.T) {
 	}
 }
 
+// Every scope is offered; seven were, so attributes in a custom tag and local in
+// a function completed to nothing.
+func TestCompletionOffersEveryScope(t *testing.T) {
+	got := completionLabels(t, "<cfset x = >", 0, 11, protocol.CompletionContext{})
+
+	for _, want := range []string{"VARIABLES", "ARGUMENTS", "LOCAL", "THIS", "SERVER", "APPLICATION", "REQUEST", "SESSION", "FORM", "URL", "CGI", "COOKIE", "CLIENT", "ATTRIBUTES", "CALLER", "THISTAG"} {
+		if !hasLabel(got, want) {
+			t.Errorf("no %s among %d items", want, len(got))
+		}
+	}
+}
+
 // A tag name being typed, with no trigger character, offers tag names and not
 // the functions or the ordinary scope's variables.
 func TestATagNameBeingTypedOffersTags(t *testing.T) {

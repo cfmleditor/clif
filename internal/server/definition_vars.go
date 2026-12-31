@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
@@ -474,9 +475,12 @@ func varLocation(docURI uri.URI, content string, v parser.VarDef, name string) *
 		lineStart := strings.LastIndexByte(content[:v.NameStart], '\n') + 1
 		col := utf16Len(content[lineStart:v.NameStart])
 
+		// Not v.Line, the tag's: its name="…" can be on a later one.
+		line := conv.Uint32(strings.Count(content[:lineStart], "\n"))
+
 		return &protocol.Location{URI: docURI, Range: protocol.Range{
-			Start: protocol.Position{Line: v.Line, Character: col},
-			End:   protocol.Position{Line: v.Line, Character: col + utf16Len(v.Name)},
+			Start: protocol.Position{Line: line, Character: col},
+			End:   protocol.Position{Line: line, Character: col + utf16Len(v.Name)},
 		}}
 	}
 

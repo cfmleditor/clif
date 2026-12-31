@@ -545,6 +545,11 @@ func FilePathAtCursor(content string, line, char int) string {
 		return ""
 	}
 
+	// A `#…#` of the query string is an expression, "a.cfm?id=#url.id#".
+	if _, query, ok := strings.Cut(lineText[qStart+1:pos], "?"); ok && strings.Count(query, "#")%2 == 1 {
+		return ""
+	}
+
 	value := PagePath(lineText[qStart+1 : qEnd])
 	before := strings.ToLower(strings.TrimRight(lineText[:qStart], " \t"))
 
