@@ -141,6 +141,10 @@ func (s *Server) isMethodVariable(word, content string, docURI uri.URI, line, ch
 func (s *Server) componentPathAt(content string, line, char int, docURI uri.URI) string {
 	comp := parser.ComponentPathAtCursor(content, line, char)
 	if comp == "" {
+		if id := s.injectedNameAt(content, line, char, docURI); id != "" {
+			return id
+		}
+
 		return componentNameAt(content, line, char)
 	}
 

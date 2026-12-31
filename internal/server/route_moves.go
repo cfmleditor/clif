@@ -39,7 +39,7 @@ func (s *Server) newRouteMoves(plans []fileRenamePlan) *routeMoves {
 
 	for i := range plans {
 		p := &plans[i]
-		if r.Config.PerApplication && routepkg.Section(p.oldPath) == "" && routepkg.Section(filepath.Dir(p.oldPath)) == "" && !inViews(p.oldPath) {
+		if r.Config.PerApplication && routepkg.Section(p.oldPath) == "" && routepkg.Section(filepath.Dir(p.oldPath)) == "" && !inFolder(p.oldPath, "views") && !inFolder(p.oldPath, "layouts") {
 			continue
 		}
 
@@ -69,9 +69,9 @@ func (s *Server) newRouteMoves(plans []fileRenamePlan) *routeMoves {
 	return m
 }
 
-// inViews reports whether file is a view of its application, of no controller.
-func inViews(file string) bool {
-	return strings.EqualFold(filepath.Base(filepath.Dir(file)), "views")
+// inFolder reports whether file is below a folder called name.
+func inFolder(file, name string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(filepath.Dir(file)), "/"), func(seg string) bool { return strings.EqualFold(seg, name) })
 }
 
 // movedTarget is the one target that moves, and where to.
@@ -119,6 +119,14 @@ func (m *routeMoves) edits(file, content string) []protocol.TextEdit {
 				found = append(found, e)
 
 				break
+			}
+		}
+	}
+
+	for _, l := range m.routes.Layouts(file, content) {
+		if to, moves := m.byFile[strings.ToLower(filepath.Clean(l.Path))]; moves {
+			if moved := routepkg.MovedName(content[l.Start:l.End], l.Path, to); moved != "" {
+				found = append(found, routepkg.Edit{Start: l.Start, End: l.End, Text: moved})
 			}
 		}
 	}
