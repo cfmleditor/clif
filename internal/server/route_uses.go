@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,9 @@ type routeUse struct {
 	// implied is why the text at rng does not spell the action, though the
 	// framework gets there by its name: "" where it does.
 	implied string
+
+	// drawn is the route of a route file it is, where it is implied there.
+	drawn *routepkg.DeclarativeRoute
 
 	// free is a use by a route's own name, which the action's does not change.
 	free bool
@@ -204,52 +208,73 @@ func besideAction(other, ref *routepkg.Ref, name string) bool {
 func (u *actionUses) inRouteFile(file string, ef *entryFile) {
 	drawn := u.routes.DrawnRoutes(file)
 	for i := range drawn {
-		dr := &drawn[i]
-		if dr.End > len(ef.text) || !strings.EqualFold(dr.Action, u.name) || !u.reaches(u.routes.Drawn(file, dr)) {
-			continue
+		if dr := &drawn[i]; strings.EqualFold(dr.Action, u.name) && u.reaches(u.routes.Drawn(file, dr)) {
+			u.addDrawn(file, ef, dr)
 		}
-
-		if dr.ActionAt > 0 {
-			u.add(file, ef, dr.ActionAt, dr.ActionAt+len(dr.Action), "")
-
-			continue
-		}
-
-		to := strings.IndexByte(ef.text[dr.Start:dr.End], '(')
-		u.add(file, ef, dr.Start+1, dr.Start+max(1, to), "a route of the application is drawn to it by that name")
 	}
 }
 
-// inRouter finds the routes a ColdBox Router.cfc draws to the action without
-// writing `users.show`: route( "/x" ).withHandler( "users" ).toAction( "show" ),
-// resources( "users" ). found are those that do write it.
+// inRouter finds the routes a ColdBox Router.cfc draws to the action. found are
+// the uses inText has of the file, which are those that write `users.show`.
 func (u *actionUses) inRouter(file string, ef *entryFile, found []routeUse) {
 	drawn := routepkg.ScanDeclarativeRoutes(file, ef.text)
 	for i := range drawn {
 		dr := &drawn[i]
-		if dr.Handler == "" || !strings.EqualFold(dr.Action, u.name) {
-			continue
-		}
-
-		next := len(ef.text)
-		for k := i + 1; k < len(drawn) && next == len(ef.text); k++ {
-			if drawn[k].Line > dr.Line {
-				next = parser.PositionToOffset(ef.text, drawn[k].Line, 0)
-			}
-		}
-
-		at := parser.PositionToOffset(ef.text, dr.Line, 0)
-
-		if slices.ContainsFunc(found, func(use routeUse) bool { return use.at >= at && use.at < next }) {
+		if dr.Handler == "" || !strings.EqualFold(dr.Action, u.name) ||
+			slices.ContainsFunc(found, func(use routeUse) bool { return use.at >= dr.Start && use.at < dr.End }) {
 			continue
 		}
 
 		if u.reaches(u.routes.ResolveFrom(file, &routepkg.Ref{Value: dr.Handler + "." + dr.Action, Name: "to"})) {
-			start := lex.SkipSpace(ef.text, at)
-			u.add(file, ef, start, max(start, start+len(strings.TrimRight(ef.lineText(ef.lineOf(start)), " \t\r"))-(start-at)),
-				"a route of the application is drawn to it by that name")
+			u.addDrawn(file, ef, dr)
 		}
 	}
+}
+
+// addDrawn adds the use a route file makes of the action in drawing dr: its
+// name, or the name of the call that leaves it out.
+func (u *actionUses) addDrawn(file string, ef *entryFile, dr *routepkg.DeclarativeRoute) {
+	if dr.End > len(ef.text) || dr.End <= dr.Start {
+		return
+	}
+
+	if dr.ActionAt > 0 {
+		u.add(file, ef, dr.ActionAt, dr.ActionAt+len(dr.Action), "")
+
+		return
+	}
+
+	from := dr.Start
+	if ef.text[from] == '.' {
+		from++
+	}
+
+	had := len(u.found)
+	u.add(file, ef, from, dr.Start+max(1, strings.IndexByte(ef.text[dr.Start:dr.End], '(')), "a route of the application is drawn to it by that name")
+
+	if len(u.found) > had {
+		u.found[had].drawn = dr
+	}
+}
+
+// redraw is the edits by which a route file draws use's route to renamed, or
+// nil where it cannot be told how.
+func (u *actionUses) redraw(use *routeUse, renamed string) []protocol.TextEdit {
+	ef := u.srv.entryFile(use.file)
+	if ef == nil || use.drawn == nil {
+		return nil
+	}
+
+	edits, _ := routepkg.Redraw(use.file, ef.text, use.drawn, renamed)
+	pos := rangePositioner(ef.text, parser.NewLineTable(ef.text))
+	out := make([]protocol.TextEdit, 0, len(edits))
+
+	for i := range edits {
+		e := &edits[i]
+		out = append(out, protocol.TextEdit{Range: protocol.Range{Start: pos(e.Start), End: pos(e.End)}, NewText: e.Text})
+	}
+
+	return out
 }
 
 // unfollowed is the first place a file writes the action as a route does,
@@ -371,6 +396,14 @@ func (s *Server) renameRoutes(t *crossFileRenameTarget, newName string, family [
 	for i := range u.found {
 		use := &u.found[i]
 		if use.implied != "" {
+			// One call may draw several routes to it: they have one use.
+			if redrawn := u.redraw(use, newName); len(redrawn) > 0 {
+				at := cfpath.ToURI(use.file)
+				edits[at] = append(edits[at], redrawn...)
+
+				continue
+			}
+
 			return nil, fmt.Errorf("cannot rename '%s': %s at %s:%d", t.name, use.implied, filepath.Base(use.file), use.rng.Start.Line+1)
 		}
 
@@ -394,17 +427,25 @@ func (s *Server) renameRoutes(t *crossFileRenameTarget, newName string, family [
 
 	moved := make([]protocol.DocumentChange, 0, len(u.views))
 
-	for _, view := range u.views {
-		if !renames {
-			return nil, fmt.Errorf("cannot rename '%s': its view %s would have to be renamed with it, which this editor does not do", t.name, filepath.Base(view))
-		}
+	var byHand []string
 
+	for _, view := range u.views {
 		to := filepath.Join(filepath.Dir(view), newName+filepath.Ext(view))
 		if _, err := s.refsFS().Stat(to); err == nil {
 			return nil, fmt.Errorf("cannot rename '%s': its view would become %s, which exists", t.name, filepath.Base(to))
 		}
 
+		if !renames {
+			byHand = append(byHand, filepath.Base(filepath.Dir(view))+"/"+filepath.Base(view)+" to "+filepath.Base(to))
+
+			continue
+		}
+
 		moved = append(moved, &protocol.RenameFile{Kind: "rename", OldURI: cfpath.ToURI(view), NewURI: cfpath.ToURI(to)})
+	}
+
+	if len(byHand) > 0 {
+		s.notifyWarning(context.Background(), "This editor does not rename files for a server. Rename the view of '"+newName+"' yourself: "+strings.Join(byHand, ", "))
 	}
 
 	return moved, nil

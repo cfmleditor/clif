@@ -596,7 +596,10 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   Find references and rename ask `actionUses` for them: each route `route.Scan` finds is resolved
   as go-to-definition resolves it, and counts when it leads to a file of the method's family.
   Rename must see every use or refuse: a route that gets there without spelling the name
-  (`resources( "users" )`, `relocate( "Main" )`) is `implied`, and stops it.
+  (`relocate( "Main" )`) is `implied`, and stops it. One that `resources( "users" )` draws is drawn
+  again beside the call (`route.Redraw`), which reads the edited file back and gives up unless every
+  URL, verb and name is as it was. The order is not checked there: `users/new` has to come before
+  `users/[key]`. `TestRedrawKeepsEveryRouteButTheAction`.
   `TestRenamingAnActionRenamesItsRoutes`, `TestAColdBoxEventIsAUseOfItsAction`.
 
   **`generateCodeMap` reuses the server's index instead of building one** — it is

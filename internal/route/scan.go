@@ -97,6 +97,7 @@ func Scan(content string, cfg *Config) []Ref {
 	found := make([]Ref, 0, 8)
 	found = append(found, scanAttributes(content, normalise(cfg.Attributes))...)
 	found = append(found, scanQueryParams(content, normalise(cfg.QueryParams))...)
+	found = append(found, scanFields(content, normalise(cfg.QueryParams))...)
 	found = append(found, scanProperties(content, normalise(cfg.Properties))...)
 	found = append(found, scanFunctionArgs(content, normalise(cfg.Functions), cfg)...)
 
@@ -325,6 +326,115 @@ func scanQueryParams(content string, names []string) []Ref {
 	}
 
 	return out
+}
+
+// scanFields finds the route a form sends under a URL parameter's name:
+// <input type="hidden" name="muraAction" value="cArch.list">, and what a script
+// gives it, form.muraAction.value = 'cArch.list'. The name of one is often
+// `action` or `event`, and of no route, so one word is not taken for one.
+func scanFields(content string, names []string) []Ref {
+	var out []Ref
+
+	for _, name := range names {
+		for from := 0; ; {
+			at := lex.IndexFold(content[from:], name)
+			if at < 0 {
+				break
+			}
+
+			at += from
+			from = at + len(name)
+
+			if at == 0 || from >= len(content) {
+				continue
+			}
+
+			start := -1
+
+			switch {
+			case (content[at-1] == '"' || content[at-1] == '\'') && content[from] == content[at-1]:
+				start = fieldValue(content, at-1)
+			case content[at-1] == '.' && lex.HasPrefixFold(content[from:], ".value"):
+				if eq := lex.SkipSpace(content, from+len(".value")); eq+1 < len(content) && content[eq] == '=' && content[eq+1] != '=' {
+					start = lex.SkipSpace(content, eq+1)
+				}
+			}
+
+			if start < 0 || start >= len(content) || content[start] != '"' && content[start] != '\'' {
+				continue
+			}
+
+			length := strings.IndexByte(content[start+1:], content[start])
+			if length < 0 {
+				continue
+			}
+
+			value := content[start+1 : start+1+length]
+			if !strings.ContainsAny(value, ".:") || strings.ContainsAny(value, "# \t\r\n<>()") {
+				continue
+			}
+
+			out = append(out, Ref{
+				Source: SourceQueryParam, Name: name, Value: value,
+				Start: conv.Uint32(start + 1), End: conv.Uint32(start + 1 + length),
+			})
+		}
+	}
+
+	return out
+}
+
+// maxFieldTag is the longest <input> tag a field is looked for in.
+const maxFieldTag = 2048
+
+// fieldValue is where the value attribute's quote is, of the field whose name
+// attribute's opening quote is at quote, or -1.
+func fieldValue(content string, quote int) int {
+	base := max(0, quote-maxFieldTag)
+	before := strings.TrimRight(content[base:quote], " \t\r\n")
+
+	before, named := strings.CutSuffix(before, "=")
+	if before = strings.TrimRight(before, " \t\r\n"); !named || len(before) < 4 || !strings.EqualFold(before[len(before)-4:], "name") {
+		return -1
+	}
+
+	open := strings.LastIndexByte(before, '<')
+	if open < 0 || !slices.ContainsFunc([]string{"<input", "<cfinput", "<button"}, func(tag string) bool { return lex.HasPrefixFold(before[open:], tag) }) {
+		return -1
+	}
+
+	open += base
+	attr := ""
+
+	for i, limit := open+1, min(len(content), open+maxFieldTag); i < limit; {
+		switch c := content[i]; {
+		case c == '>':
+			return -1
+		case c == '"' || c == '\'':
+			if strings.EqualFold(attr, "value") {
+				return i
+			}
+
+			length := strings.IndexByte(content[i+1:limit], c)
+			if length < 0 {
+				return -1
+			}
+
+			i += length + 2
+			attr = ""
+		case lex.IsWordStart(c):
+			start := i
+			for i < limit && isNamePart(content[i]) {
+				i++
+			}
+
+			attr = content[start:i]
+		default:
+			i++
+		}
+	}
+
+	return -1
 }
 
 // matchNamedValue reads `name=value` at i. With quotedOnly the value must be

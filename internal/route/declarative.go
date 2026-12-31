@@ -23,10 +23,17 @@ type DeclarativeRoute struct {
 	File      string // Source file declaring the route
 	Line      int    // 0-based line number of the declaration
 
-	// Of a Wheels route, Start and End are the byte offsets of the call that
-	// draws it, and ActionAt that of its action's name there, or 0 where the
-	// call leaves it to Wheels: resources( "users" ) names no action.
+	// Of a Wheels or a ColdBox route, Start and End are the byte offsets of the
+	// call that draws it, and ActionAt that of its action's name there, or 0
+	// where the call does not write it: resources( "users" ) names no action.
 	Start, End, ActionAt int
+
+	// resources is the call that draws all of a resource's routes, or "", and
+	// blockEnd where the block it opens ends. Of a Wheels route, scope… is what
+	// the blocks around the call give it.
+	resources                      string
+	blockEnd                       int
+	scopeName, scopePath, scopePkg string
 }
 
 // IsHTTPPathQuery reports whether q looks like an HTTP route query (e.g.
@@ -254,7 +261,7 @@ func scanColdBoxCallAt(filePath string, vars *routerVars, i, line int) (found []
 	content := vars.content
 
 	n := len(content)
-	if i > 0 && content[i-1] == '.' {
+	if i > 0 && content[i-1] == '.' && !chainsRoute(content, i) {
 		for i < n && lex.IsIdent(content[i]) {
 			i++
 		}
@@ -310,17 +317,16 @@ func scanColdBoxCallAt(filePath string, vars *routerVars, i, line int) (found []
 				chain.method = "ANY"
 			}
 
-			h, a := splitHandlerAction(chain.handler, chain.action)
-			found = append(found, DeclarativeRoute{
+			found = append(found, chain.routes(&DeclarativeRoute{
 				Framework: "coldbox",
 				Method:    chain.method,
 				Pattern:   vars.pattern(pattern),
 				Name:      chain.routeName,
-				Handler:   h,
-				Action:    a,
 				File:      filePath,
 				Line:      callLine,
-			})
+				Start:     tokStart,
+				End:       endIdx,
+			})...)
 		}
 
 		return found, endIdx, endLine
@@ -329,7 +335,12 @@ func scanColdBoxCallAt(filePath string, vars *routerVars, i, line int) (found []
 		return scanColdBoxVerbCall(filePath, vars, name, args, callLine, closeIdx, newLine)
 
 	case "resources", "apiresources":
-		return scanColdBoxResourcesCall(filePath, vars, args, callLine, name == "apiresources"), closeIdx + 1, newLine
+		found = scanColdBoxResourcesCall(filePath, vars, args, callLine, name == "apiresources")
+		for k := range found {
+			found[k].Start, found[k].End, found[k].resources = tokStart, closeIdx+1, name
+		}
+
+		return found, closeIdx + 1, newLine
 	}
 
 	return nil, i, line
@@ -369,17 +380,15 @@ func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []
 		if pattern != "" {
 			chain, endIdx, endLine := readColdBoxChain(vars.content, closeIdx+1, newLine)
 			if chain.handler != "" || chain.action != "" || chain.routeName != "" {
-				h, a := splitHandlerAction(chain.handler, chain.action)
-				found = append(found, DeclarativeRoute{
+				chain.actions = nil
+				found = append(found, chain.routes(&DeclarativeRoute{
 					Framework: "coldbox",
 					Method:    strings.ToUpper(name),
 					Pattern:   vars.pattern(pattern),
 					Name:      chain.routeName,
-					Handler:   h,
-					Action:    a,
 					File:      filePath,
 					Line:      callLine,
-				})
+				})...)
 			}
 
 			return found, endIdx, endLine
@@ -389,11 +398,115 @@ func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []
 	return nil, closeIdx + 1, newLine
 }
 
+// chainsRoute reports whether the call at i, after a dot, draws a route on the
+// chain of the one before it: route( … ).to( … ).route( … ).
+func chainsRoute(content string, i int) bool {
+	before := strings.TrimRight(content[:i-1], " \t\r\n")
+	if !strings.HasSuffix(before, ")") {
+		return false
+	}
+
+	end := i
+	for end < len(content) && lex.IsIdent(content[end]) {
+		end++
+	}
+
+	switch strings.ToLower(content[i:end]) {
+	case "route", "resources", "apiresources":
+		return true
+	default:
+		return false
+	}
+}
+
 type coldBoxChain struct {
 	handler   string
 	action    string
 	method    string
 	routeName string
+
+	actionAt int
+	actions  []verbAction
+}
+
+// verbAction is one entry of toAction( { GET : "index", POST : "save" } ).
+type verbAction struct {
+	verb, action string
+	at           int
+}
+
+// routes are the routes a chain draws, one for each verb its action names.
+func (c *coldBoxChain) routes(r *DeclarativeRoute) []DeclarativeRoute {
+	if len(c.actions) == 0 {
+		r.Handler, r.Action = splitHandlerAction(c.handler, c.action)
+		r.ActionAt = c.actionAt
+
+		return []DeclarativeRoute{*r}
+	}
+
+	out := make([]DeclarativeRoute, 0, len(c.actions))
+
+	for _, a := range c.actions {
+		r.Handler, r.Method, r.Action, r.ActionAt = c.handler, a.verb, a.action, a.at
+		out = append(out, *r)
+	}
+
+	return out
+}
+
+// verbActions reads the struct of actions by verb in the one argument of the
+// call whose parenthesis is at open.
+func verbActions(content string, open, closeAt int) []verbAction {
+	var out []verbAction
+
+	i := lex.SkipSpace(content, open+1)
+	if i >= closeAt || content[i] != '{' {
+		return nil
+	}
+
+	for i++; i < closeAt; {
+		i = lex.SkipSpace(content, i)
+
+		start := i
+		if start < closeAt && (content[start] == '"' || content[start] == '\'') {
+			start++
+		}
+
+		end := start
+		for end < closeAt && lex.IsWord(content[end]) {
+			end++
+		}
+
+		next := end
+		if start > i {
+			next++
+		}
+
+		next = lex.SkipSpace(content, min(next, closeAt))
+		if end == start || next >= closeAt || content[next] != ':' && content[next] != '=' {
+			return out
+		}
+
+		at := lex.SkipSpace(content, next+1)
+		if at >= closeAt || content[at] != '"' && content[at] != '\'' {
+			return out
+		}
+
+		stop := parser.SkipOpaque(content, at)
+		if stop <= at+1 || stop > closeAt {
+			return out
+		}
+
+		out = append(out, verbAction{verb: strings.ToUpper(content[start:end]), action: content[at+1 : stop-1], at: at + 1})
+
+		if i = lex.SkipSpace(content, stop); i >= closeAt || content[i] != ',' {
+			return out
+		}
+
+		i++
+	}
+
+	return out
 }
 
 func readColdBoxChain(content string, start, startLine int) (chain coldBoxChain, endIdx, endLine int) {
@@ -427,6 +540,8 @@ func readColdBoxChain(content string, start, startLine int) (chain coldBoxChain,
 		}
 
 		switch chainName {
+		case "route", "resources", "apiresources":
+			return chain, i, line // the next route of the chain
 		case "to":
 			if v := firstStringArg(args, "event"); v != "" {
 				chain.handler = v
@@ -436,8 +551,11 @@ func readColdBoxChain(content string, start, startLine int) (chain coldBoxChain,
 				chain.handler = v
 			}
 		case "toaction", "withaction":
+			chain.actions = verbActions(content, k, closeIdx)
+
 			if v := firstStringArg(args, "action"); v != "" {
 				chain.action = v
+				chain.actionAt = k + strings.Index(content[k:closeIdx], v)
 			}
 		case "withhandler":
 			if v := firstStringArg(args, "handler"); v != "" {

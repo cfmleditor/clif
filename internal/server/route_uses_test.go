@@ -223,17 +223,33 @@ func TestRenamingAnActionRenamesItsRoutes(t *testing.T) {
 	changed, _ = a.rename(t, "app/controllers/Users.cfc", "function aud|it()")
 	wantList(t, "a filter", changed, "app/controllers/Users.cfc:3:audit", "app/controllers/Users.cfc:12:audit")
 
-	// resources( "orders" ) draws a route to show, and writes no "show".
-	_, refused := a.rename(t, "app/controllers/Orders.cfc", "function sh|ow()")
-	if want := "cannot rename 'show': a route of the application is drawn to it by that name at routes.cfm:3"; refused != want {
-		t.Errorf("refused %q, want %q", refused, want)
+	// resources( "orders" ) draws a route to show, and writes no "show": it is
+	// drawn beside it.
+	changed, refused := a.rename(t, "app/controllers/Orders.cfc", "function sh|ow()")
+	if refused != "" {
+		t.Error(refused)
 	}
 
+	wantList(t, "drawn by resources", changed, "app/controllers/Orders.cfc:2:show", "app/controllers/Users.cfc:11:show",
+		"app/views/orders/show.cfm -> app/views/orders/renamed.cfm",
+		"config/routes.cfm:3:", "config/routes.cfm:3:", "config/routes.cfm:3:")
+}
+
+// An editor that renames no files for a server is told which to rename.
+func TestAnEditorThatRenamesNoFilesIsTold(t *testing.T) {
+	a := newRoutedApp(t, "wheels", wheelsApp())
 	a.clientRenamesFiles = false
 
-	_, refused = a.rename(t, "app/controllers/Users.cfc", "function sig|nup()")
-	if !strings.Contains(refused, "its view signup.cfm would have to be renamed with it") {
-		t.Errorf("refused %q", refused)
+	conn := &messageConn{}
+	a.conn = conn
+
+	changed, refused := a.rename(t, "app/controllers/Users.cfc", "function sig|nup()")
+	if refused != "" || len(changed) != 5 {
+		t.Errorf("changed %q, refused %q", changed, refused)
+	}
+
+	if want := "Rename the view of 'renamed' yourself: users/signup.cfm to renamed.cfm"; len(conn.messages) != 1 || !strings.HasSuffix(conn.messages[0], want) {
+		t.Errorf("sent %q, want %q", conn.messages, want)
 	}
 }
 
@@ -266,10 +282,11 @@ func TestAColdBoxEventIsAUseOfItsAction(t *testing.T) {
 	wantList(t, "rename", changed, append(save, "handlers/Main.cfc:5:save")...)
 
 	for text, want := range map[string]string{
-		"component { function configure() { route( \"/x\" ).withHandler( \"main\" ).toAction( \"save\" ); } }": "drawn to it by that name at Router.cfc:1",
-		"component { function configure() { resources( \"main\" );\n route( \"/x\" ).to( \"main.edit\" ); } }": "",
-		"component { function url() { return \"#base#/main/save\"; } }":                                        "what may be a route to it at Router.cfc:1",
-		"component { function run() { x = main.save; /* main.save */ } }":                                      "",
+		"component { function configure() { route( \"/x\" ).withHandler( \"main\" ).toAction( \"save\" ); } }":           "",
+		"component { function configure() { route( \"/x\" ).toHandler( \"main\" ).withAction( { GET : \"save\" } ); } }": "",
+		"component { function configure() { resources( \"main\" );\n route( \"/x\" ).to( \"main.edit\" ); } }":           "",
+		"component { function url() { return \"#base#/main/save\"; } }":                                                  "what may be a route to it at Router.cfc:1",
+		"component { function run() { x = main.save; /* main.save */ } }":                                                "",
 	} {
 		a.files["config/Router.cfc"] = text
 		writeTestFile(t, filepath.Join(a.root, "config", "Router.cfc"), text)
