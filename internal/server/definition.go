@@ -138,6 +138,15 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 		return locs[0], nil
 	}
 
+	place := codePlace
+	if isCallAt(content, line, char) {
+		place = s.callPlaceAt(docURI, content, line, char)
+	}
+
+	if place == textPlace {
+		return nil, nil
+	}
+
 	if called := s.calledAt(docURI, content, line, char); called.known() {
 		outcome = "call"
 
@@ -165,7 +174,11 @@ func (s *Server) definitionAnswer(_ context.Context, rawParams []byte) (any, err
 	if qualifier := parser.QualifierBeforeWord(content, line, char); qualifier != "" {
 		defer dt.mark("qualified")
 
-		return s.qualifiedDefinition(qualifier, word, docURI, line), nil
+		return s.qualifiedDefinition(qualifier, word, docURI, line, place == codePlace), nil
+	}
+
+	if place != codePlace {
+		return nil, nil
 	}
 
 	// No qualifier — prefer current file's definition
@@ -215,7 +228,8 @@ func (s *Server) routeStage(file, content string, line, char int, dt *defTimer) 
 // of a call a componentResolver matches, a component dot-path, a file path, a
 // <cfinvoke> component. stage names the one that answered, for the timing
 // report. A cursor inside a file path that resolves to nothing is handled with
-// no answer: it never falls through to the word under it. handled is false
+// no answer, unless it is in a `#…#` there: it does not fall through to the word
+// under it. handled is false
 // when none applies.
 func (s *Server) cursorContextStage(content, word string, line, char int, docURI uri.URI, dt *defTimer) (v any, stage string, handled bool) {
 	// Check if cursor is inside a resolver-matched call (e.g. getService("UserService"))
@@ -238,6 +252,11 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 		}
 
 		s.log.Debug("definition: component path not resolved", cflog.String("path", comp))
+
+		// `new models.Order()` that is not found is no call of a function order.
+		if isCallAt(content, line, char) {
+			return nil, "none", true
+		}
 	}
 
 	// Check if cursor is on a file path (cfinclude, cfmodule template)
@@ -262,8 +281,11 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 			}
 		}
 
-		// Cursor is inside a file path — don't fall through to word-based lookup
-		return nil, "none", true
+		// In the path's text, not a `#…#` of it: don't fall through to the
+		// word-based lookup.
+		if !parser.IsInsideHashExpr(content, line, char) && !parser.IsInsideTagHash(content, line, char) {
+			return nil, "none", true
+		}
 	}
 
 	// Check if cursor is inside a <cfinvoke> method attribute
@@ -279,9 +301,9 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 }
 
 // qualifiedDefinition answers go-to-definition on `qualifier.word`: the
-// method the receiver resolves to, else every declaration of the name when
-// global resolution is on.
-func (s *Server) qualifiedDefinition(qualifier, word string, docURI uri.URI, line int) any {
+// method the receiver resolves to, else, with byName, every declaration of the
+// name when global resolution is on.
+func (s *Server) qualifiedDefinition(qualifier, word string, docURI uri.URI, line int, byName bool) any {
 	s.log.Debug("definition: qualifier found", cflog.String("qualifier", qualifier), cflog.String("word", word))
 
 	if def := s.resolveUserFunc(qualifier, word, docURI, conv.Uint32(line)); def != nil {
@@ -289,7 +311,7 @@ func (s *Server) qualifiedDefinition(qualifier, word string, docURI uri.URI, lin
 	}
 
 	// Qualified call that can't be resolved — fall through to all matches
-	if !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
+	if !byName || !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
 		return nil
 	}
 

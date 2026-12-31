@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- Go to definition, hover and signature help leave a page's JavaScript alone: `$( this ).val()` and `proxy.post( … )`
+  answered with a CFML function of the same name. An expression in a page is followed as before.
+- Go to definition on `new models.Order()`, where no such component is found, no longer goes to a function called `order`.
+- Hover and find references work on the call in `contentType=bean.getType()` and `dbtype=…`, which were read as the
+  attribute `type=` that names a component.
+- Go to definition follows a function called by name in a link, `href="#page( 1 )#"`, to the file that declares it.
 - Completion offers every scope: `LOCAL`, `FORM`, `URL`, `CGI`, `COOKIE`, `CLIENT`, `ATTRIBUTES`, `CALLER` and `THISTAG`
   were missing. A file that wrote `this[ key ] = 1` was offered `variables.this`, and so for the other scopes.
 - Completion offers an inherited method that has a scope's name, `session()`.

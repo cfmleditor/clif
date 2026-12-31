@@ -59,6 +59,15 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 
 	// A call that is followed to its declaration, before a built-in of its name.
 
+	call, place := isCallAt(content, line, char), codePlace
+	if call {
+		place = s.callPlaceAt(docURI, content, line, char)
+	}
+
+	if place == textPlace {
+		return nil, nil
+	}
+
 	called := s.calledAt(docURI, content, line, char)
 	if called.def != nil {
 		return userFuncHover(called.def), nil
@@ -79,8 +88,6 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 		return tagHover(e), nil
 	}
 
-	call := isCallAt(content, line, char)
-
 	// A tag written in script, or one of its attributes.
 	if !call {
 		if h := scriptTagHover(content, line, char); h != nil {
@@ -100,7 +107,7 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 			return s.nameHover(content, line, char, word, docURI), nil
 		}
 
-		if !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
+		if place != codePlace || !s.GlobalFunctionResolution || isComponentThis(qualifier, docURI) {
 			return nil, nil
 		}
 	}
@@ -111,6 +118,10 @@ func (s *Server) handleHover(_ context.Context, rawParams []byte) (any, error) {
 	// `method="save"`.
 	if !call {
 		return s.nameHover(content, line, char, word, docURI), nil
+	}
+
+	if place != codePlace {
+		return nil, nil
 	}
 
 	// Builtin function
