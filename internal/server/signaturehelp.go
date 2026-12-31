@@ -40,7 +40,8 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 	pr := s.parseResultOf(docURI)
 	call := pr.SignatureCallAt(content, line, params.Position.Character)
 
-	if call.Name == "" || pr != nil && pr.InComment(content, line, byteCol(content, line, params.Position.Character)) {
+	char := byteCol(content, line, params.Position.Character)
+	if call.Name == "" || pr != nil && pr.InComment(content, line, char) || s.callPlaceAt(docURI, content, line, char) == textPlace {
 		return nil, nil
 	}
 

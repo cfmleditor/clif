@@ -353,7 +353,7 @@ func ComponentPathAtCursor(content string, line, char int) string {
 	before := strings.TrimRight(lineText[:start], " \t")
 	lowerBefore := strings.ToLower(before)
 
-	if strings.HasSuffix(lowerBefore, "new") {
+	if word, ok := strings.CutSuffix(lowerBefore, "new"); ok && !endsInName(word) {
 		return dotPath
 	}
 
@@ -375,6 +375,11 @@ func ComponentPathAtCursor(content string, line, char int) string {
 	for _, prefix := range attrPrefixes {
 		if idx := strings.LastIndex(lowerBefore, prefix); idx >= 0 {
 			afterAttr := before[idx+len(prefix):]
+
+			// Not contentType=bean.getType(), nor the call in type=bean.getType().
+			if endsInName(before[:idx]) || afterAttr == "" && strings.HasPrefix(strings.TrimLeft(lineText[end:], " \t"), "(") {
+				continue
+			}
 
 			trimmed := strings.TrimLeft(afterAttr, " \t\"'")
 			if trimmed == "" {
@@ -409,6 +414,12 @@ func ComponentPathAtCursor(content string, line, char int) string {
 	}
 
 	return ""
+}
+
+// endsInName reports whether what follows text goes on with a name in it, or is
+// a field of one.
+func endsInName(text string) bool {
+	return text != "" && (IsWordChar(text[len(text)-1]) || text[len(text)-1] == '.')
 }
 
 // CfInvokeComponentAtCursor returns the component path if the cursor is inside
