@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 
+	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -24,6 +26,8 @@ const (
 	// componentPathObject is createObject's first argument: a component's name,
 	// or the kind of object the second argument names.
 	componentPathObject
+	// componentPathJava is where a Java class is named.
+	componentPathJava
 )
 
 type componentPathCtx struct {
@@ -119,7 +123,7 @@ func tagAttrComponentKind(tagName, attrName, afterOpen string) componentPathKind
 			}
 
 			if hasType && typeVal != "" {
-				return componentPathOther
+				return classKind(typeVal)
 			}
 		}
 	case "cfinvoke":
@@ -477,7 +481,7 @@ func classifyCreateObjectArg(prevArgs []callArgInfo, activeName string) componen
 			return componentPathCFC
 		}
 
-		return componentPathOther
+		return classKind(typeVal)
 	case "":
 		if len(prevArgs) == 0 {
 			return componentPathObject
@@ -491,10 +495,19 @@ func classifyCreateObjectArg(prevArgs []callArgInfo, activeName string) componen
 			return componentPathCFC
 		}
 
-		return componentPathOther
+		return classKind(typeVal)
 	default:
 		return componentPathNone
 	}
+}
+
+// classKind is what the class of an object of a type other than component is.
+func classKind(typeVal string) componentPathKind {
+	if strings.EqualFold(typeVal, "java") {
+		return componentPathJava
+	}
+
+	return componentPathOther
 }
 
 func createObjectTypeArg(prevArgs []callArgInfo) (string, bool) {
@@ -514,7 +527,11 @@ func createObjectTypeArg(prevArgs []callArgInfo) (string, bool) {
 // componentPathItems builds completion items for indexed workspace CFCs whose
 // dot-path matches ctx.prefix.
 func (s *Server) componentPathItems(docPath string, pos protocol.Position, content string, ctx componentPathCtx) []protocol.CompletionItem {
-	files := s.index.ComponentFiles()
+	var files []uri.URI
+	if ctx.kind != componentPathJava {
+		files = s.index.ComponentFiles()
+	}
+
 	seen := make(map[string]struct{}, len(files))
 
 	var paths []string
@@ -558,6 +575,17 @@ func (s *Server) componentPathItems(docPath string, pos protocol.Position, conte
 		}
 	}
 
+	// A preset's framework that is not in the workspace is found in clif's own
+	// copy of its API.
+	bundled := frameworkapi.JavaClasses
+	if ctx.kind != componentPathJava {
+		bundled = s.getResolver().Stubs.Components
+	}
+
+	for _, dotPath := range bundled() {
+		addPath(dotPath)
+	}
+
 	slices.Sort(paths)
 
 	builtins := componentKindNames[ctx.kind]
@@ -573,12 +601,17 @@ func (s *Server) componentPathItems(docPath string, pos protocol.Position, conte
 		}
 	}
 
+	detail := "component"
+	if ctx.kind == componentPathJava {
+		detail = "Java class"
+	}
+
 	items := make([]protocol.CompletionItem, 0, len(paths)+len(builtins))
 	for i, dotPath := range slices.Concat(builtins, paths) {
 		item := protocol.CompletionItem{
 			Label:    dotPath,
 			Kind:     protocol.CompletionItemKindClass,
-			Detail:   optStr("component"),
+			Detail:   optStr(detail),
 			SortText: optStr(SortProperties + dotPath),
 		}
 		if i < len(builtins) {

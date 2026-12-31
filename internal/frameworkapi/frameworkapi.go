@@ -123,6 +123,33 @@ func (s *Set) Path(dotted string) string {
 	return ""
 }
 
+// Components lists the dot-paths of the components the set's stubs stand for,
+// in order. The stubs of the helper templates (HelperPaths) are no
+// component's, nor are Playwright's, whose classes are Java.
+func (s *Set) Components() []string {
+	if s == nil {
+		return nil
+	}
+
+	var out []string
+
+	for _, fw := range s.frameworks {
+		if fw == "playwright" {
+			continue
+		}
+
+		for key, rel := range index()[fw] {
+			if !strings.Contains(key, "/helpers/") {
+				out = append(out, strings.ReplaceAll(strings.TrimSuffix(rel, ".cfc"), "/", "."))
+			}
+		}
+	}
+
+	slices.Sort(out)
+
+	return slices.Compact(out)
+}
+
 // Packages lists the dot-path packages the set's stubs hold components in.
 func (s *Set) Packages() []string {
 	if s == nil {
@@ -316,6 +343,19 @@ func JavaStub(class string) string {
 
 	return ""
 }
+
+// JavaClasses lists the Java classes there are stubs of, in order.
+var JavaClasses = sync.OnceValue(func() []string {
+	out := make([]string, 0, len(index()["java"]))
+
+	for _, rel := range index()["java"] {
+		out = append(out, strings.ReplaceAll(strings.TrimSuffix(rel, ".cfc"), "/", "."))
+	}
+
+	slices.Sort(out)
+
+	return out
+})
 
 // NamespaceOf is the framework whose namespace dotted is in, or "".
 func NamespaceOf(dotted string) string {
