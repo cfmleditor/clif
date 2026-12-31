@@ -381,7 +381,7 @@ func (d *docCalls) receiverAt(dot int) resolve.Receiver {
 			return resolve.Receiver{Files: d.constructedBefore(line, dot)}
 		}
 
-		call.Variable, call.Component, call.This = last.Variable, last.Component, last.This
+		call.Variable, call.Component, call.Own = last.Variable, last.Component, last.Own
 		call.Line, call.Caller, call.Text = last.Line, last.Caller, last.Text
 		call.Chain = append(slices.Clone(last.Chain), parser.CallHop(d.content[last.StartByte:last.EndByte]))
 	} else {

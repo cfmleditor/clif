@@ -308,7 +308,7 @@ func scopeReceiver(word string) (variable, component string, ok bool) {
 // onScope gives c the receiver scopeReceiver says a call made directly on
 // the scope word has, when word is one, and records whether it was `this.`:
 // the parser records `this.f()` and `f()` alike, and only the first reaches
-// onMissingMethod.
+// onMissingMethod, and neither it nor `variables.f()` calls an argument f.
 func (c *CallSite) onScope(word string) {
 	v, comp, ok := scopeReceiver(word)
 	if !ok {
@@ -316,7 +316,19 @@ func (c *CallSite) onScope(word string) {
 	}
 
 	c.Variable, c.Component, c.Resolved = v, comp, comp != ""
-	c.This = identEq(word, "this")
+	c.Own = ownScopeOf(word)
+}
+
+// ownScopeOf is which of the component's own scopes word names.
+func ownScopeOf(word string) OwnScope {
+	switch {
+	case identEq(word, "this"):
+		return OwnThis
+	case identEq(word, "variables"):
+		return OwnVariables
+	default:
+		return OwnNone
+	}
 }
 
 // recordCallFromChain records a call site when a dot chain ending in ( is detected.
@@ -442,8 +454,11 @@ func (p *scriptParser) skipParensResolving(callExpr string) (comp, hop string, o
 // the caller read its arguments before consuming them.
 func (p *scriptParser) recordChainContinuation(baseVar, funcName, baseComp string, line int) (consumed []string) {
 	// A chain on `this.f()` is on a call onMissingMethod can answer, which
-	// a chain on a bare f() is not: each hop says so (CallSite.This).
-	viaThis := identEq(baseVar, "this") && baseComp == ""
+	// a chain on a bare f() is not: each hop says so (CallSite.Own).
+	own := OwnNone
+	if baseComp == "" {
+		own = ownScopeOf(baseVar)
+	}
 
 	// A chain on a call made directly on a scope carries the receiver
 	// scopeReceiver gives that call: none for this component's own scopes,
@@ -456,13 +471,13 @@ func (p *scriptParser) recordChainContinuation(baseVar, funcName, baseComp strin
 		}
 	}
 
-	return p.recordChainContinuationFrom(baseVar, nil, funcName, baseComp, line, viaThis, false)
+	return p.recordChainContinuationFrom(baseVar, nil, funcName, baseComp, line, own, false)
 }
 
 // recordChainContinuationFrom is recordChainContinuation for a chain that
 // already has hops before funcName: prior is carried at the front of every
 // hop's Chain.
-func (p *scriptParser) recordChainContinuationFrom(baseVar string, prior []string, funcName, baseComp string, _ int, viaThis, static bool) (consumed []string) {
+func (p *scriptParser) recordChainContinuationFrom(baseVar string, prior []string, funcName, baseComp string, _ int, own OwnScope, static bool) (consumed []string) {
 	caller := ""
 	if p.inFunc.in && len(p.funcs) > 0 {
 		caller = p.currentFunc().Name
@@ -515,7 +530,7 @@ func (p *scriptParser) recordChainContinuationFrom(baseVar string, prior []strin
 			call = CallSite{
 				FuncName: funcName, Variable: baseVar, Component: baseComp,
 				Chain: chainSoFar(chainHops), Line: conv.Uint32(p.baseLine + int(methTok.Line)),
-				Caller: caller, Resolved: baseComp != "", This: viaThis, Static: static,
+				Caller: caller, Resolved: baseComp != "", Own: own, Static: static,
 			}
 			// Each hop has its own lexical origin. Capture it while the
 			// scanner still points at this hop's argument list, then retain

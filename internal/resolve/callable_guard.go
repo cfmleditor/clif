@@ -19,7 +19,7 @@ func callableGuard(pr *parser.ParseResult, call *parser.CallSite, at int) string
 	guards := pr.CallsNamed("isCustomFunction", "isClosure")
 	for i := range guards {
 		guard := &guards[i]
-		if !guard.HasSpan || guard.This || guard.Variable != "" || guard.Component != "" || guard.Caller != call.Caller || len(guard.Chain) != 0 {
+		if !guard.HasSpan || guard.OnThis() || guard.Variable != "" || guard.Component != "" || guard.Caller != call.Caller || len(guard.Chain) != 0 {
 			continue
 		}
 

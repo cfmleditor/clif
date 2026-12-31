@@ -859,3 +859,9 @@ name used without its scope where the file shows which scope it has.
 **Left as they are:** Lucee's `dump()` is not reported, as components declare methods of that name; output written by `cfquery( … ) { writeOutput( "… #x#" ); }` is not read as SQL.
 
 **Tests:** `TestAMistakeIsReportedInEveryForm`, `TestTheSQLOfACallKeepsItsPlace`, `TestACallIsReportedOnce`.
+
+## ARG_VAR_CONFLICT: setting a key of an argument is no conflict
+
+**Decision:** `prc.title = 1`, `prc[ "k" ] = 1` and `<cfquery name="prc.rows">` use the argument `prc` and make no variable, so they are not reported, whatever the argument is called and whichever framework runs the code (#848: every ColdBox handler sets keys of `prc`). A write to the name itself (`prc = {}`, `prc &= "x"`, a loop's variable) and `var prc` are. CFLint reports both.
+
+**Test:** `TestSettingAKeyOfAnArgumentIsNoConflict`.

@@ -72,7 +72,7 @@ func (r *Resolver) resolveBareCall(call *parser.CallSite, pr *parser.ParseResult
 	// Nor a closure's parameter, checked only here, where the call would be
 	// reported: a file's closures are read in full, and most bare calls
 	// resolve before this.
-	if !call.This && call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
+	if call.Own == parser.OwnNone && call.HasSpan && r.closureDeclaresParameter(pr, int(call.StartByte), funcName) {
 		tr.addf("%q is a parameter of a closure enclosing the call — treating as a call through a function-reference value, not a missing function", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -123,8 +123,8 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	scope := pr.FuncScopeAt(int(call.Line))
 
 	// `rows.each( function( save ) { save(); } )` calls what it was passed,
-	// whatever functions the component has. `this.save()` does not.
-	if !call.This && scope.Start != -1 && pr.CallsCallbackParameter(call, scope, funcName) {
+	// whatever functions the component has. `this.save()` and `variables.save()` do not.
+	if call.Own == parser.OwnNone && scope.Start != -1 && pr.CallsCallbackParameter(call, scope, funcName) {
 		tr.addf("%q is an argument of the callback the call is in — treating as a call through a function-reference value", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -148,7 +148,7 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	// ARGUMENTS.x-as-function-reference case below — there's nothing further to
 	// verify statically, and it should not be reported as if it were a missing
 	// function.
-	if !call.This && scope.Start != -1 {
+	if call.Own == parser.OwnNone && scope.Start != -1 {
 		if pr.DeclaresFor(call, scope, funcName) {
 			tr.addf("%q is a declared local variable/argument in the enclosing function — treating as a call through a function-reference value, not a missing function", funcName)
 			tr.hit(TargetDynamic, "", nil)
@@ -161,7 +161,7 @@ func (r *Resolver) bareCallInComponent(call *parser.CallSite, pr *parser.ParseRe
 	// declares (FuncDeclares reads `var` locals and <cfargument> tags), so
 	// `function apply( fn, v ) { return fn( v ); }` was reported as a call to a
 	// function called fn. It is a call through the argument's value.
-	if !call.This && call.Caller != "" && anyTakesArgument(pr, call.Caller, funcName) {
+	if call.Own == parser.OwnNone && call.Caller != "" && anyTakesArgument(pr, call.Caller, funcName) {
 		tr.addf("%q is an argument of the enclosing function %q — treating as a call through a function-reference value, not a missing function", funcName, call.Caller)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -262,7 +262,7 @@ func (r *Resolver) bareCallThroughContext(call *parser.CallSite, pr *parser.Pars
 	}
 
 	// `this.done = arguments.done;` and then `this.done()`, the same.
-	if call.This && pr.HasScopedAssignment(parser.ScopeThis, funcName) {
+	if call.OnThis() && pr.HasScopedAssignment(parser.ScopeThis, funcName) {
 		tr.addf("%q is assigned in THIS scope — a call through a function-reference property", funcName)
 		tr.hit(TargetDynamic, "", nil)
 
@@ -356,7 +356,7 @@ func (r *Resolver) resolveSuperChain(call *parser.CallSite, pr *parser.ParseResu
 // resolveChainFrom follows call from its chain's first hop, first, which calls
 // def on this component; nil when nothing declares it.
 func (r *Resolver) resolveChainFrom(def *parser.FunctionDef, first, expression string, call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) string {
-	if def == nil && call.This && pr.URI.IsFile() {
+	if def == nil && call.OnThis() && pr.URI.IsFile() {
 		if e := r.slatwallGatewayReturn(fileuri.Path(pr.URI), call.Chain[0], baseDir); e != "" {
 			tr.addf("this.%s() is answered by Slatwall's BaseService onMissingMethod, which returns %q", first, e)
 
@@ -373,12 +373,12 @@ func (r *Resolver) resolveChainFrom(def *parser.FunctionDef, first, expression s
 			return answer
 		}
 
-		if call.This {
+		if call.OnThis() {
 			if ret, ok := nativetype.Method(nativetype.Type("struct"), first); ok && ret != "" {
 				tr.addf("this.%s() is a struct member method on this, returning %q", first, ret)
 
 				rest := *call
-				rest.This = false
+				rest.Own = parser.OwnNone
 				rest.Chain = call.Chain[1:]
 				rest.Component = ret
 

@@ -47,7 +47,9 @@ type unscopedUse struct {
 func checkUnscoped(fc *FileContext, code string) []report.Issue {
 	var out []report.Issue
 
-	for _, u := range fc.unscopedUses() {
+	uses := fc.unscopedUses()
+	for i := range uses {
+		u := &uses[i]
 		if u.code == code {
 			msg := unscopedNoun[code] + " " + u.name + " is used without its scope: write " + u.scope + "." + u.name + "."
 			out = append(out, issueInFunc(fc, u.offset, msg, u.name, u.funcName))
