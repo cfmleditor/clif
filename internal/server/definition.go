@@ -216,6 +216,8 @@ func (s *Server) routeStage(file, content string, line, char int, dt *defTimer) 
 
 			return locs, true
 		}
+	} else if locs := s.drawnDefinitions(file, content, line, char); len(locs) > 0 {
+		return locs, true
 	}
 
 	dt.mark("routeResolve")

@@ -592,6 +592,16 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   when no convention is configured, because a JSON-RPC error is not something a
   command handler can show anyone.
 
+  **An action's name is also its routes', its view file's and its filters'** (`route_uses.go`).
+  Find references and rename ask `actionUses` for them: each route `route.Scan` finds is resolved
+  as go-to-definition resolves it, and counts when it leads to a file of the method's family.
+  Rename must see every use or refuse: a route that gets there without spelling the name
+  (`relocate( "Main" )`) is `implied`, and stops it. One that `resources( "users" )` draws is drawn
+  again beside the call (`route.Redraw`), which reads the edited file back and gives up unless every
+  URL, verb and name is as it was. The order is not checked there: `users/new` has to come before
+  `users/[key]`. `TestRedrawKeepsEveryRouteButTheAction`.
+  `TestRenamingAnActionRenamesItsRoutes`, `TestAColdBoxEventIsAUseOfItsAction`.
+
   **`generateCodeMap` reuses the server's index instead of building one** — it is
   already current, and re-reading every `.cfc` is the more expensive half of a cold
   CLI run. It runs on `safeGo` with `context.Background()` (the handler's ctx is

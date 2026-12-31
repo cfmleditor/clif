@@ -13,6 +13,28 @@
   through the application's `config/routes.cfm`: `resources()`, scopes, namespaces and callbacks are read as Wheels'
   mapper reads them, and the call's method picks among routes of one name, so a form for `user` goes to `update` and a
   link to `show`. The names are offered in completion.
+- Find references on an action of a framework's controller lists the routes to it: `redirectTo( action = "show" )`,
+  `event.buildLink( "users.show" )`, `to = "users##show"` in `config/routes.cfm`, and the names in Wheels' `filters()`
+  and ColdBox's `this.prehandler_only`. It can be asked on a route too. Only the declaration was listed.
+- Renaming an action renames it in those routes and lists, and renames the view the framework shows for it. It left them
+  behind, and the page broken. Where `resources( "users" )` draws a route to the action, in a Wheels `config/routes.cfm`
+  or a ColdBox `Router.cfc`, the action is left out of it and its route is drawn beside it, with the URL and the name it
+  had. In an editor that renames no files, a message says which view to rename by hand. Where a string that may be a
+  route to the action cannot be followed, or a route cannot be drawn again as it was, the rename is refused with the
+  reason and place.
+- A route sent by a form, `<input type="hidden" name="event" value="main.save">`, or given it by a script,
+  `form.event.value = 'main.save'`, is followed as one in a URL is.
+- A route chained after another in a ColdBox `Router.cfc`, `route( … ).to( … ).route( … )`, is read as its own, and one
+  with an action for each verb, `toAction( { GET : "index", POST : "save" } )`, as a route for each.
+- With the `fw1` preset, an action that names no subsystem is looked for in the application's default one,
+  `variables.framework.defaultSubsystem`, and with `mura` too, `?muraAction=cArch.edit` is followed: of 688 routes in
+  Masa's source 646 are, up from 128 found.
+- With the `coldbox` preset, the event a test runs, `execute( event = "main.index" )`, is followed.
+- `to = "users##new"` in a Wheels application's `config/routes.cfm` leads to that controller's action, not to every
+  method named `new`, and `resources( "users" )` to the controller.
+- Completion of a Wheels route offers the controllers, actions and views of the file's own application, `app/`
+  included, also inside an attribute, `action="#urlFor( route = '…' )#"`, and after a comment with an apostrophe in it.
+  A private function is no longer offered as an action.
 - `features.routeDiagnostics` reports a missing action where the call names no controller, `redirectTo( action = "gone" )`
   in Wheels and `".gone"` in FW/1. It does so where the controller is known: in a controller, unless one that extends it
   has the action, and in a view that controller's own actions show.

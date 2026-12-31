@@ -381,6 +381,7 @@ func (s *Server) handleInitialize(_ context.Context, rawParams []byte) (any, err
 	s.plainCompletions = clientRefusesSnippets(params.Capabilities)
 	s.workspaceSymbolDefer = clientDefersWorkspaceSymbol(params.Capabilities)
 	s.clientDocChanges = clientTakesDocumentChanges(params.Capabilities)
+	s.clientRenamesFiles = clientRenamesFiles(params.Capabilities)
 
 	folders, _ := params.WorkspaceFolders.Get()
 
@@ -497,6 +498,12 @@ func clientTakesDocumentChanges(caps protocol.ClientCapabilities) bool {
 	}
 
 	return *w.WorkspaceEdit.DocumentChanges
+}
+
+func clientRenamesFiles(caps protocol.ClientCapabilities) bool {
+	w := caps.Workspace
+
+	return w != nil && w.WorkspaceEdit != nil && slices.Contains(w.WorkspaceEdit.ResourceOperations, protocol.ResourceOperationKindRename)
 }
 
 func clientWatchesFiles(caps protocol.ClientCapabilities) bool {

@@ -311,6 +311,12 @@ func (s *Server) notifyInfo(ctx context.Context, msg string) {
 	})
 }
 
+func (s *Server) notifyWarning(ctx context.Context, msg string) {
+	s.notify(ctx, protocol.MethodWindowShowMessage, &protocol.ShowMessageParams{
+		Type: protocol.MessageTypeWarning, Message: msg,
+	})
+}
+
 func (s *Server) notifyError(ctx context.Context, msg string) {
 	s.notify(ctx, protocol.MethodWindowShowMessage, &protocol.ShowMessageParams{
 		Type: protocol.MessageTypeError, Message: msg,

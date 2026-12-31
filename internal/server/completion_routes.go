@@ -32,6 +32,7 @@ const (
 
 type routeCompCtx struct {
 	file       string // the document the string is in
+	function   string // the call it is given to, lowercased
 	mode       routeCompMode
 	prefix     string
 	controller string // populated for Wheels controller="users", action="|"
@@ -141,13 +142,8 @@ func routeFunctionCallContext(content string, line, char int, cfg *routepkg.Conf
 
 	textBefore := parser.TextBeforeCursor(content, line, char)
 
-	openParen := findUnclosedParen(textBefore)
+	openParen, fnName := openRouteCall(textBefore, cfg.Functions)
 	if openParen < 0 {
-		return routeCompCtx{}
-	}
-
-	fnName := identBeforeIndex(textBefore, openParen)
-	if fnName == "" || !containsFoldSlice(cfg.Functions, fnName) {
 		return routeCompCtx{}
 	}
 
@@ -171,6 +167,7 @@ func routeFunctionCallContext(content string, line, char int, cfg *routepkg.Conf
 	}
 
 	return routeCompCtx{
+		function:   strings.ToLower(fnName),
 		mode:       mode,
 		prefix:     prefix,
 		controller: siblingCtrl,
@@ -287,6 +284,65 @@ func queryParamPrefix(attrPrefix string, params []string) (string, bool) {
 	}
 
 	return segment[eq+1:], true
+}
+
+// maxOpenCalls is how many parentheses back from the cursor openRouteCall
+// looks for the call around it.
+const maxOpenCalls = 64
+
+// openRouteCall is where the arguments open of the call to one of functions
+// that textBefore ends in a string argument of, and its name, or -1. It is read
+// from the cursor outwards, since what is before the call says nothing of it:
+// an apostrophe in a comment opens no string, and the call may itself be in
+// one, action="#urlFor( route = 'user' )#".
+func openRouteCall(textBefore string, functions []string) (open int, name string) {
+	open = len(textBefore)
+
+	for range maxOpenCalls {
+		if open = strings.LastIndexByte(textBefore[:open], '('); open < 0 {
+			break
+		}
+
+		if name = identBeforeIndex(textBefore, open); containsFoldSlice(functions, name) && endsInArgument(textBefore[open+1:]) {
+			return open, name
+		}
+	}
+
+	return -1, ""
+}
+
+// endsInArgument reports whether args, what follows a call's parenthesis, ends
+// in a string that is an argument of that call and of none inside it.
+func endsInArgument(args string) bool {
+	depth := 0
+
+	for i := 0; i < len(args); {
+		next := parser.SkipOpaque(args, i)
+		if next < 0 {
+			return depth == 0
+		}
+
+		if next > i {
+			i = next
+
+			continue
+		}
+
+		switch args[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+
+		if depth < 0 {
+			return false
+		}
+
+		i++
+	}
+
+	return false
 }
 
 func findUnclosedParen(s string) int {
@@ -451,7 +507,7 @@ func containsFoldSlice(list []string, target string) bool {
 }
 
 // routeCompletionItems enumerates and filters route candidates for rctx.
-func (s *Server) routeCompletionItems(pos protocol.Position, content string, rctx routeCompCtx) []protocol.CompletionItem {
+func (s *Server) routeCompletionItems(pos protocol.Position, content string, rctx *routeCompCtx) []protocol.CompletionItem {
 	r := s.routeResolver()
 	if r == nil {
 		return nil
@@ -552,7 +608,7 @@ func (s *Server) routeCompletionItems(pos protocol.Position, content string, rct
 	return items
 }
 
-func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx routeCompCtx) []routepkg.Candidate {
+func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx *routeCompCtx) []routepkg.Candidate {
 	var out []routepkg.Candidate
 
 	seen := map[string]bool{}
@@ -570,11 +626,20 @@ func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx routeCompCtx)
 	switch rctx.mode {
 	case routeCompView:
 		useDot := strings.Contains(rctx.prefix, ".") && !strings.Contains(rctx.prefix, "/")
-		for _, c := range s.enumerateViewCandidates(&r.Config, useDot) {
+		for _, c := range s.enumerateViewCandidates(r, rctx.file, rctx.function, useDot) {
 			add(c)
 		}
 	case routeCompAction:
-		for _, c := range s.enumerateControllerCandidates(&r.Config, false) {
+		if r.Config.ControllerActions {
+			// The controller that is left out is the file's own.
+			for _, c := range s.enumerateActionsForController(r, rctx.file, routepkg.Section(rctx.file)) {
+				add(c)
+			}
+
+			break
+		}
+
+		for _, c := range s.enumerateControllerCandidates(r, rctx.file, false) {
 			add(c)
 		}
 
@@ -586,19 +651,19 @@ func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx routeCompCtx)
 			add(c)
 		}
 	case routeCompControllerName:
-		for _, c := range s.enumerateControllerCandidates(&r.Config, true) {
+		for _, c := range s.enumerateControllerCandidates(r, rctx.file, true) {
 			add(c)
 		}
 	case routeCompActionForController:
-		for _, c := range s.enumerateActionsForController(&r.Config, rctx.controller) {
+		for _, c := range s.enumerateActionsForController(r, rctx.file, rctx.controller) {
 			add(c)
 		}
 	case routeCompAny:
-		for _, c := range s.enumerateControllerCandidates(&r.Config, false) {
+		for _, c := range s.enumerateControllerCandidates(r, rctx.file, false) {
 			add(c)
 		}
 
-		for _, c := range s.enumerateViewCandidates(&r.Config, true) {
+		for _, c := range s.enumerateViewCandidates(r, rctx.file, "", true) {
 			add(c)
 		}
 
@@ -611,22 +676,66 @@ func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx routeCompCtx)
 	return out
 }
 
-func (s *Server) enumerateControllerCandidates(cfg *routepkg.Config, namesOnly bool) []routepkg.Candidate {
+// applicationDirs is the folders the application of file may keep its
+// controllers and views in, the nearest first: those above it, the app/ folder
+// of each, which Wheels 3 has, and the workspace's roots. A project's own rules
+// are written from its roots.
+func (s *Server) applicationDirs(r *routepkg.Resolver, file string) []string {
 	roots := s.searchRoots()
+	if !r.Config.PerApplication {
+		return roots
+	}
+
+	above := append(r.Applications(file), roots...)
+	dirs := make([]string, 0, 2*len(above))
+
+	for _, dir := range above {
+		dirs = append(dirs, dir, filepath.Join(dir, "app"))
+	}
+
+	return dirs
+}
+
+// wheelsViewName is how a Wheels function names the view at path below
+// views/, `users/_row`, from a file of the controller own: a partial without
+// its underscore, one of the controller's own by its name alone, and any other
+// from the views folder. It is "" where the function shows no such view.
+func wheelsViewName(path, function, own string) string {
+	folder, name := "", path
+	if before, after, found := strings.CutLast(path, "/"); found {
+		folder, name = before, after
+	}
+
+	partial := strings.HasPrefix(name, "_")
+	if function != "" && partial != strings.HasSuffix(function, "partial") {
+		return ""
+	}
+
+	name = strings.TrimPrefix(name, "_")
+
+	switch {
+	case own != "" && strings.EqualFold(folder, own):
+		return name
+	case own != "" && len(folder) > len(own) && folder[len(own)] == '/' && strings.EqualFold(folder[:len(own)], own):
+		return folder[len(own)+1:] + "/" + name
+	case folder == "":
+		return "/" + name
+	default:
+		return "/" + folder + "/" + name
+	}
+}
+
+func (s *Server) enumerateControllerCandidates(r *routepkg.Resolver, file string, namesOnly bool) []routepkg.Candidate {
+	cfg, roots := &r.Config, s.applicationDirs(r, file)
 	if len(roots) == 0 || s.index == nil {
 		return nil
 	}
 
-	type ruleSpec struct {
-		prefix   string
-		segCount int
-	}
-
-	var specs []ruleSpec
+	var specs []controllerSpec
 
 	for _, rule := range cfg.Controllers {
 		if p, n, ok := routepkg.ControllerRulePrefix(rule); ok {
-			specs = append(specs, ruleSpec{prefix: strings.ToLower(p), segCount: n})
+			specs = append(specs, controllerSpec{prefix: strings.ToLower(p), segCount: n})
 		}
 	}
 
@@ -649,21 +758,14 @@ func (s *Server) enumerateControllerCandidates(cfg *routepkg.Config, namesOnly b
 			}
 		}
 
-		dotPath := relativeComponentDotPath(p, roots)
-		if dotPath == "" {
-			continue
-		}
-
-		lowerDot := strings.ToLower(dotPath)
-
-		for _, sp := range specs {
-			if !strings.HasPrefix(lowerDot, sp.prefix) {
+		for _, root := range roots {
+			rest, dotPath := controllerNamed(p, root, specs)
+			if rest == "" {
 				continue
 			}
 
-			rest := dotPath[len(sp.prefix):]
-			if strings.Count(rest, ".")+1 != sp.segCount {
-				continue
+			if cfg.ControllerActions && strings.EqualFold(rest, "Controller") {
+				break // what a Wheels application's controllers extend
 			}
 
 			if namesOnly {
@@ -673,15 +775,42 @@ func (s *Server) enumerateControllerCandidates(cfg *routepkg.Config, namesOnly b
 					Detail: dotPath,
 					Path:   p,
 				})
-
-				continue
+			} else {
+				out = append(out, s.actionCandidates(u, p, rest, dotPath)...)
 			}
 
-			out = append(out, s.actionCandidates(u, p, rest, dotPath)...)
+			break
 		}
 	}
 
 	return out
+}
+
+// controllerSpec is where a rule looks for controllers, `controllers.`, and how
+// many folders and a name are below it.
+type controllerSpec struct {
+	prefix   string
+	segCount int
+}
+
+// controllerNamed is what a route calls the component at path, `admin.orders`,
+// where one of specs finds it below root, and its dotted path from there.
+func controllerNamed(path, root string, specs []controllerSpec) (name, dotPath string) {
+	dotPath = relativeComponentDotPath(path, []string{root})
+
+	for _, sp := range specs {
+		if lex.HasPrefixFold(dotPath, sp.prefix) && strings.Count(dotPath[len(sp.prefix):], ".")+1 == sp.segCount {
+			return dotPath[len(sp.prefix):], dotPath
+		}
+	}
+
+	return "", ""
+}
+
+// offeredAction reports whether a route may run fn: a private method is the
+// controller's own, and the framework calls some others itself.
+func offeredAction(fn *parser.FunctionDef) bool {
+	return !fn.Private && !fn.Generated && !routeLifecycleMethods[strings.ToLower(fn.Name)]
 }
 
 // actionCandidates offers each action of the controller u, at path, written
@@ -691,7 +820,7 @@ func (s *Server) actionCandidates(u uri.URI, path, route, component string) []ro
 	out := make([]routepkg.Candidate, 0, len(fns))
 
 	for _, fn := range fns {
-		if routeLifecycleMethods[strings.ToLower(fn.Name)] {
+		if !offeredAction(fn) {
 			continue
 		}
 
@@ -707,38 +836,33 @@ func (s *Server) actionCandidates(u uri.URI, path, route, component string) []ro
 	return out
 }
 
-func (s *Server) enumerateActionsForController(cfg *routepkg.Config, ctrlName string) []routepkg.Candidate {
+func (s *Server) enumerateActionsForController(r *routepkg.Resolver, file, ctrlName string) []routepkg.Candidate {
 	if ctrlName == "" {
 		return nil
 	}
 
-	roots := s.searchRoots()
-
-	base := ""
-	if len(roots) > 0 {
-		base = roots[0]
-	}
+	roots := s.applicationDirs(r, file)
 
 	var out []routepkg.Candidate
 
 	seen := map[string]bool{}
 
-	for _, rule := range cfg.Controllers {
+	for _, rule := range r.Config.Controllers {
 		prefix, _, ok := routepkg.ControllerRulePrefix(rule)
 		if !ok {
 			continue
 		}
 
-		comp := prefix + ctrlName
+		comp := prefix + strings.ReplaceAll(strings.Trim(ctrlName, "/"), "/", ".")
 
-		cfcPath := s.getResolver().ComponentPath(comp, base)
+		cfcPath := controllerFile(r, comp, roots)
 		if cfcPath == "" {
 			continue
 		}
 
 		for _, fn := range s.getResolver().EnsureIndexed(cfcPath) {
 			lower := strings.ToLower(fn.Name)
-			if routeLifecycleMethods[lower] || seen[lower] {
+			if !offeredAction(fn) || seen[lower] {
 				continue
 			}
 
@@ -757,8 +881,8 @@ func (s *Server) enumerateActionsForController(cfg *routepkg.Config, ctrlName st
 	return out
 }
 
-func (s *Server) enumerateViewCandidates(cfg *routepkg.Config, dotSep bool) []routepkg.Candidate {
-	roots := s.searchRoots()
+func (s *Server) enumerateViewCandidates(r *routepkg.Resolver, file, function string, dotSep bool) []routepkg.Candidate {
+	cfg, roots := &r.Config, s.applicationDirs(r, file)
 	if len(roots) == 0 {
 		return nil
 	}
@@ -835,7 +959,13 @@ func (s *Server) enumerateViewCandidates(cfg *routepkg.Config, dotSep bool) []ro
 				noExt := relSlash[:len(relSlash)-len(sp.ext)]
 
 				val := noExt
-				if dotSep {
+
+				switch {
+				case cfg.ControllerActions:
+					if val = wheelsViewName(noExt, function, routepkg.Section(file)); val == "" {
+						return nil
+					}
+				case dotSep:
 					val = strings.ReplaceAll(noExt, "/", ".")
 				}
 

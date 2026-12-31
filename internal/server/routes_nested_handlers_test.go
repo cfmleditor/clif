@@ -67,7 +67,7 @@ func TestAnEventReachesAHandlerInAnyFolder(t *testing.T) {
 	}
 
 	var offered []string
-	for _, c := range s.enumerateControllerCandidates(&s.Routes, false) {
+	for _, c := range s.enumerateControllerCandidates(s.routeResolver(), "", false) {
 		offered = append(offered, c.Value)
 	}
 

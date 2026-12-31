@@ -334,7 +334,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		// a list of member functions.
 		return nil, false
 	case strCtx.route.mode != routeCompNone:
-		items = s.routeCompletionItems(params.Position, content, strCtx.route)
+		items = s.routeCompletionItems(params.Position, content, &strCtx.route)
 	case strCtx.setting.mode != settingCompNone:
 		items = s.settingCompletionItems(cfpath.FromURI(string(params.TextDocument.URI)), params.Position, content, strCtx.setting)
 	case cc.comparing:

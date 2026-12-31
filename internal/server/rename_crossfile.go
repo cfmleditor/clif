@@ -60,7 +60,14 @@ func (s *Server) calledTargetAt(docURI uri.URI, content string, pos protocol.Pos
 	line := int(pos.Line)
 	char := byteCol(content, line, pos.Character)
 
-	def := s.calledFuncAt(docURI, content, line, char)
+	def, at, end := s.routedFuncAt(cfpath.FromURI(string(docURI)), content, line, char)
+	if def == nil {
+		if def = s.calledFuncAt(docURI, content, line, char); def != nil {
+			at = wordStart(content, line, char)
+			end = at + len(def.Name)
+		}
+	}
+
 	if def == nil || !def.URI.IsFile() {
 		return nil, false
 	}
@@ -70,9 +77,6 @@ func (s *Server) calledTargetAt(docURI uri.URI, content string, pos protocol.Pos
 		return nil, false
 	}
 
-	at := wordStart(content, line, char)
-
-	end := at + len(def.Name)
 	if end > len(content) || !strings.EqualFold(content[at:end], def.Name) {
 		return nil, false
 	}
@@ -414,7 +418,15 @@ func (s *Server) renameComponentMethod(t *crossFileRenameTarget, newName string)
 		return nil, err
 	}
 
-	return s.multiDocumentEdit(editsByURI), nil
+	moved, err := s.renameRoutes(t, newName, familyFiles, editsByURI)
+	if err != nil {
+		return nil, err
+	}
+
+	edit := s.multiDocumentEdit(editsByURI)
+	edit.DocumentChanges = append(edit.DocumentChanges, moved...)
+
+	return edit, nil
 }
 
 func (s *Server) renameComponentProperty(docURI uri.URI, t *crossFileRenameTarget, newName string) (*protocol.WorkspaceEdit, error) {

@@ -29,6 +29,8 @@ type wheelsScope struct {
 	// unknown is a block whose name or controller is no literal: what it
 	// draws cannot be told.
 	unknown bool
+
+	opened int // where the call that opened it is
 }
 
 // isResource reports whether the scope was opened by resource() or resources().
@@ -100,12 +102,37 @@ func (m *wheelsMapper) scan(content string, from, to, line int) {
 		}
 
 		m.args, m.line = args, line
-		depth := len(m.stack)
-		m.call(strings.ToLower(content[start:end]))
+		depth, drawn, name := len(m.stack), len(m.routes), strings.ToLower(content[start:end])
+		around := *m.top()
+		m.call(name)
+
+		if name == "end" {
+			m.closed(around.opened, closeAt+1)
+		}
+
+		opened := len(m.stack) > depth
+		if opened {
+			m.top().opened = i
+		}
+
+		for k := range m.routes[drawn:] {
+			r := &m.routes[drawn+k]
+			r.Start, r.End = i, closeAt+1
+			r.scopeName, r.scopePath, r.scopePkg = around.name, around.path, around.pkg
+
+			if name == "resource" || name == "resources" {
+				r.resources = name
+
+				if !opened || m.arg("callback", -1) != "" {
+					r.blockEnd = closeAt + 1
+				}
+			} else {
+				r.ActionAt = actionAt(content, open, r.Action)
+			}
+		}
 
 		// The blocks a callback draws in are closed for it.
 		if m.arg("callback", -1) != "" {
-			opened := len(m.stack) > depth
 			m.scan(content, open+1, closeAt, line)
 
 			if opened && len(m.stack) > depth {
@@ -115,6 +142,38 @@ func (m *wheelsMapper) scan(content string, from, to, line int) {
 
 		i, line = closeAt+1, endLine
 	}
+}
+
+// closed notes that the block opened at start ends at end.
+func (m *wheelsMapper) closed(start, end int) {
+	for i := range m.routes {
+		if r := &m.routes[i]; r.Start == start && r.blockEnd == 0 {
+			r.blockEnd = end
+		}
+	}
+}
+
+// actionAt is where the call whose arguments open at open names action,
+// `to = "users##show"` or `action = "show"`, or 0.
+func actionAt(content string, open int, action string) int {
+	spans, _, _ := stringsInCall(content, open)
+	for i := range spans {
+		span := &spans[i]
+		if span.start == span.end || span.nested {
+			continue
+		}
+
+		at := span.end - len(action)
+		if at < span.start || !strings.EqualFold(content[at:span.end], action) {
+			continue
+		}
+
+		if at > span.start && content[at-1] == '#' && (span.arg == "to" || span.arg == "") || at == span.start && span.arg == "action" {
+			return at
+		}
+	}
+
+	return 0
 }
 
 // top is the innermost block.

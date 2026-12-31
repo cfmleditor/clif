@@ -153,6 +153,7 @@ type pathCaches struct {
 	implicitCache       map[string]string                     // path → ImplicitExtends(path)
 	helpers             *helperSet                            // application helper templates, per set of config files
 	wb                  *wireboxWorkspace                     // what ModuleConfig.cfc and config/WireBox.cfc say about ids, per set of files
+	fw1Defaults         map[string]string                     // an FW/1 application's default subsystem, by its folder
 	fw1Scopes           map[string]fw1Scope                   // nearest application's source-defined injection scope
 	fw1Parses           map[string]*fw1ParseEntry             // readFW1Scope's parses, by file (fw1Parse), on the owner
 	startupCache        map[string][]startupAssign            // app root → its startup templates' shared-scope assignments

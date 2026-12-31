@@ -79,6 +79,12 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 		return locs, nil
 	}
 
+	if def, _, _ := s.routedFuncAt(cfpath.FromURI(string(docURI)), content, line, char); def != nil {
+		release()
+
+		return s.findFunctionReferences(ctx, def.Name, docURI, defLocation(def), params.Context.IncludeDeclaration), nil
+	}
+
 	word := parser.WordAtPosition(content, line, char)
 	if word == "" {
 		return nil, nil
@@ -802,6 +808,7 @@ func (s *Server) findFunctionReferences(ctx context.Context, word string, docURI
 	// found on is a wrapped call rather than a wrong entry: keep it, pointing
 	// at the line.
 	locs := s.entryLocations(entries, word, false)
+	locs = append(locs, s.routeReferences(word, sourceFile, s.relatedSources(sourceFile, word), ctx.Done())...)
 
 	if includeDecl && decl != nil {
 		d := *decl
@@ -1022,6 +1029,15 @@ func (f *entryFile) lineText(line uint32) string {
 	text, _ := f.table.Line(f.text, int(line))
 
 	return text
+}
+
+// lineOf is the line of a byte offset.
+func (f *entryFile) lineOf(at int) uint32 {
+	if f.table == nil {
+		f.table = parser.NewLineTable(f.text)
+	}
+
+	return conv.Uint32(f.table.LineOf(at))
 }
 
 // spanRange is the range of name where the parse placed a call, at byte offset
