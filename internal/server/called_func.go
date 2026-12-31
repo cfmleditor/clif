@@ -324,6 +324,14 @@ func (d *docCalls) receiverBefore(dot int) resolve.Receiver {
 	return found
 }
 
+// inComment reports whether byte at of the text is in a comment.
+func (d *docCalls) inComment(at int) bool {
+	pr := d.s.parseResultOf(d.docURI)
+	line, _ := parser.PositionAt(d.content, at)
+
+	return pr != nil && pr.InComment(d.content, line, at-strings.LastIndexByte(d.content[:at], '\n')-1)
+}
+
 // receiverAt is receiverBefore from the calls of the text as it is.
 func (d *docCalls) receiverAt(dot int) resolve.Receiver {
 	end := len(strings.TrimRight(d.content[:dot], " \t\r\n"))
@@ -331,8 +339,14 @@ func (d *docCalls) receiverAt(dot int) resolve.Receiver {
 		return resolve.Receiver{}
 	}
 
-	found := d.around(end - 1)
 	line := d.lineTable().LineOf(dot)
+
+	// The word that ends a comment is not what the chain goes on from.
+	if last := d.lineTable().LineOf(end - 1); last < line && d.inComment(end-1) {
+		return resolve.Receiver{}
+	}
+
+	found := d.around(end - 1)
 
 	call := parser.CallSite{
 		FuncName: resolve.AnyMethod, Resolved: true, HasSpan: true,
