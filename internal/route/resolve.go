@@ -1,6 +1,7 @@
 package route
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,6 +36,10 @@ type Lookups struct {
 	// first segments, `cbadmin.menus.edit`, and the event after them. Nil
 	// where there are none.
 	EntryPoint func(segs []string, near string) (dirs []string, event string)
+
+	// NamedRoutes is the routes the file at path, an application's
+	// config/routes.cfm, declares. Nil where they are not read.
+	NamedRoutes func(path string) []DeclarativeRoute
 }
 
 // Resolver applies a Config to routes.
@@ -70,6 +75,10 @@ func (r *Resolver) ResolveFrom(file string, ref *Ref) []Target {
 // the controller is not known.
 func (r *Resolver) Named(file string, ref *Ref) *Ref {
 	if !r.Config.PerApplication || !r.Config.ControllerActions && !r.Config.Subsystems {
+		return ref
+	}
+
+	if ref.NamedRoute {
 		return ref
 	}
 
@@ -137,6 +146,10 @@ func section(file string) string {
 
 // resolveNamed is ResolveFrom for a ref whose Value is the whole route.
 func (r *Resolver) resolveNamed(file string, ref *Ref) []Target {
+	if ref.NamedRoute {
+		return r.byName(file, ref)
+	}
+
 	if dirs, event := r.Module(file, ref.Value); len(dirs) > 0 {
 		return r.inModule(dirs, event, ref)
 	}
@@ -168,6 +181,81 @@ func (r *Resolver) resolveNamed(file string, ref *Ref) []Target {
 	}
 
 	return app.inDirs(app.EntryPoint(file, ref))
+}
+
+// NamedRoutes is the routes of the application file is in, those its
+// config/routes.cfm declares, and the folder that is in. The nearest one above
+// the file is the application's.
+func (r *Resolver) NamedRoutes(file string) (routes []DeclarativeRoute, dir string) {
+	if !r.Config.ControllerActions || r.Lookups.NamedRoutes == nil || r.Lookups.FindFile == nil {
+		return nil, ""
+	}
+
+	dirs, root := r.applications(file)
+	for _, dir := range dirs {
+		if path := r.in(dir, root).Lookups.FindFile(routesFile); path != "" {
+			return r.Lookups.NamedRoutes(path), dir
+		}
+	}
+
+	if path := r.Lookups.FindFile(routesFile); path != "" {
+		return r.Lookups.NamedRoutes(path), ""
+	}
+
+	return nil, ""
+}
+
+const routesFile = "config/routes.cfm"
+
+// byName is the targets of a route called by its name. The verb says which of
+// the routes that share it: `user` shows, updates and deletes one. Of those
+// that share the verb too, the first is Wheels' choice where their URLs are
+// alike, and what the call is given decides where they are not: each of them
+// is a target.
+func (r *Resolver) byName(file string, ref *Ref) []Target {
+	routes, dir := r.NamedRoutes(file)
+	alike := make([]*DeclarativeRoute, 0, 4)
+
+	for i := range routes {
+		if strings.EqualFold(routes[i].Name, ref.Value) {
+			alike = append(alike, &routes[i])
+		}
+	}
+
+	if ofVerb := slices.DeleteFunc(slices.Clone(alike), func(dr *DeclarativeRoute) bool { return dr.Method != ref.Verb }); len(ofVerb) > 0 {
+		alike = ofVerb
+	}
+
+	// The controllers are beside config/, or since Wheels 3 in app/.
+	root := r.rootOf(file)
+	apps := []*Resolver{r.in(filepath.Join(cmp.Or(dir, root), "app"), root), r}
+
+	if dir != "" {
+		apps[1] = r.in(dir, root)
+	}
+
+	var out []Target
+
+	seen := map[string]bool{}
+
+	for _, dr := range alike {
+		url, action := dr.Method+" "+dr.Pattern, strings.ReplaceAll(dr.Handler, ".", "/")+"/"+dr.Action
+		if seen[url] || seen[strings.ToLower(action)] {
+			continue
+		}
+
+		seen[url], seen[strings.ToLower(action)] = true, true
+
+		for _, app := range apps {
+			if ts := app.Resolve(action); len(ts) > 0 {
+				out = append(out, ts...)
+
+				break
+			}
+		}
+	}
+
+	return out
 }
 
 // ViewRulesOf is the rules for the views a function shows: a partial's file
@@ -251,6 +339,10 @@ func (r *Resolver) Module(file, value string) (dirs []string, event string) {
 // target: nothing about it says that it is one.
 func (r *Resolver) Follows(file string, ref *Ref) bool {
 	ref = r.Named(file, ref)
+
+	if ref.NamedRoute {
+		return len(r.byName(file, ref)) > 0
+	}
 
 	if Plausible(ref.Value) {
 		return true

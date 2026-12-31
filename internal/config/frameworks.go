@@ -331,7 +331,7 @@ var frameworkPresets = map[string]frameworkPreset{
 		// model and view (resolve.wheelsGlobals).
 		helperDirs: []string{"controllers", "models", "views", "layouts"},
 		routes: route.Config{
-			Functions: []string{"renderView", "renderPartial", "includePartial", "redirectTo", "urlFor", "linkTo", "buttonTo", "startFormTag"},
+			Functions: []string{"renderView", "renderPartial", "includePartial", "redirectTo", "urlFor", "linkTo", "buttonTo", "startFormTag", "paginationLinks"},
 			// controller = "admin.orders" is controllers/admin/Orders.cfc.
 			Controllers: []route.ControllerRule{
 				{Component: "controllers.${1}", Method: "${2}"},

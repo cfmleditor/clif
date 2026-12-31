@@ -31,6 +31,7 @@ const (
 )
 
 type routeCompCtx struct {
+	file       string // the document the string is in
 	mode       routeCompMode
 	prefix     string
 	controller string // populated for Wheels controller="users", action="|"
@@ -105,6 +106,7 @@ func (s *Server) completionStringContexts(
 
 	if out.comp.kind == componentPathNone && s.Features.Routes && s.Routes.Enabled() {
 		out.route = routeCompletionContext(content, int(params.Position.Line), cc.char, cc, &s.Routes)
+		out.route.file = cfpath.FromURI(string(params.TextDocument.URI))
 	}
 
 	if out.comp.kind == componentPathNone && out.route.mode == routeCompNone {
@@ -195,6 +197,10 @@ func classifyRouteCallArg(lowerFn, lowerArg string, argIdx int, siblingCtrl stri
 	case "":
 		if argIdx != 0 {
 			return routeCompNone
+		}
+
+		if lowerFn == "urlfor" {
+			return routeCompNamed // Wheels' first argument is a route's name
 		}
 
 		if routepkg.NamesView(lowerFn) {
@@ -572,11 +578,11 @@ func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx routeCompCtx)
 			add(c)
 		}
 
-		for _, c := range s.enumerateNamedRouteCandidates() {
+		for _, c := range s.enumerateNamedRouteCandidates(r, rctx.file) {
 			add(c)
 		}
 	case routeCompNamed:
-		for _, c := range s.enumerateNamedRouteCandidates() {
+		for _, c := range s.enumerateNamedRouteCandidates(r, rctx.file) {
 			add(c)
 		}
 	case routeCompControllerName:
@@ -596,7 +602,7 @@ func (s *Server) collectRouteCandidates(r *routepkg.Resolver, rctx routeCompCtx)
 			add(c)
 		}
 
-		for _, c := range s.enumerateNamedRouteCandidates() {
+		for _, c := range s.enumerateNamedRouteCandidates(r, rctx.file) {
 			add(c)
 		}
 	case routeCompNone:
@@ -848,8 +854,11 @@ func (s *Server) enumerateViewCandidates(cfg *routepkg.Config, dotSep bool) []ro
 	return out
 }
 
-func (s *Server) enumerateNamedRouteCandidates() []routepkg.Candidate {
+func (s *Server) enumerateNamedRouteCandidates(r *routepkg.Resolver, file string) []routepkg.Candidate {
 	routes := s.workspaceDeclarativeRoutes()
+
+	named, _ := r.NamedRoutes(file)
+	routes = append(routes, named...)
 
 	var out []routepkg.Candidate
 

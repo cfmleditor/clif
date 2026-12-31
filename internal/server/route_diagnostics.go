@@ -213,19 +213,17 @@ func (s *Server) diagnoseRouteRef(
 	}
 
 	written := ref
-	if ref = r.Named(file, ref); written.Route == "" && ref.Value != written.Value || strings.HasPrefix(written.Route, ".") {
-		// Of the controller the file belongs to: a base controller's action is
-		// its subclass's, and a shared view's whoever shows it.
-		if !strings.Contains(written.Value, ":") && !strings.HasPrefix(written.Value, "/") {
-			return protocol.Diagnostic{}, false
-		}
-	}
+	ref = r.Named(file, ref)
+
+	// Of the controller that runs the file, which is not named.
+	relative := strings.HasPrefix(written.Route, ".") ||
+		written.Route == "" && ref.Value != written.Value && !strings.Contains(written.Value, ":") && !strings.HasPrefix(written.Value, "/")
 
 	if routepkg.MatchesAlias(&r.Config, ref.Value) || namedRoutes[strings.ToLower(ref.Value)] {
 		return protocol.Diagnostic{}, false
 	}
 
-	if len(r.ResolveFrom(file, written)) > 0 {
+	if len(r.ResolveFrom(file, written)) > 0 || relative && !s.missesInEveryController(r, file, written, roots) {
 		return protocol.Diagnostic{}, false
 	}
 
@@ -256,7 +254,7 @@ func (s *Server) diagnoseRouteRef(
 		msg, fix, ok = s.missingRouteDetail(r, ref, roots)
 	}
 
-	if !ok || written.Route != "" && !namesTheMissing(written, fix) {
+	if !ok || written.Route != "" && !relative && !namesTheMissing(written, fix) {
 		return protocol.Diagnostic{}, false
 	}
 

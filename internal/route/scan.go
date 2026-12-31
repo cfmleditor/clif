@@ -46,6 +46,12 @@ type Ref struct {
 	// either string in redirectTo( controller = "users", action = "show" ).
 	// One that starts with a dot is of the controller the file belongs to.
 	Route string
+
+	// NamedRoute marks a Value that is a route's name, linkTo( route =
+	// "users" ), and Verb is the HTTP method it is for, in upper case: "" where
+	// that is an expression.
+	NamedRoute bool
+	Verb       string
 }
 
 // ComputedModule is the Ref.Module of a call whose module is an expression.
@@ -474,7 +480,7 @@ func scanFunctionArgs(content string, names []string, cfg *Config) []Ref {
 				if route = pair; route == "" {
 					continue
 				}
-			} else if cfg.PerApplication && !mayNameRoute(cfg, span) {
+			} else if cfg.PerApplication && !mayNameRoute(cfg, name, span, i) {
 				continue
 			}
 
@@ -493,11 +499,17 @@ func scanFunctionArgs(content string, names []string, cfg *Config) []Ref {
 				continue
 			}
 
-			out = append(out, Ref{
+			ref := Ref{
 				Source: SourceFunctionArg, Name: name, Value: value,
 				Start: conv.Uint32(span.start), End: conv.Uint32(span.start + len(value)),
 				Module: module, Route: route,
-			})
+			}
+
+			if cfg.ControllerActions && route == "" && !NamesView(name) {
+				ref.NamedRoute, ref.Verb = true, verbOf(name, spans)
+			}
+
+			out = append(out, ref)
 		}
 
 		i = next - 1
@@ -605,12 +617,34 @@ func matchCallArgs(content string, i int, names []string) (string, []argString, 
 // mayNameRoute reports whether a string given to a preset's function can be a
 // route. Wheels' functions take any argument, a flash message or a parameter
 // of the URL, so only those that name a template or a route can there.
-func mayNameRoute(cfg *Config, span *argString) bool {
+func mayNameRoute(cfg *Config, function string, span *argString, at int) bool {
 	if span.nested || slices.Contains(notRoutes, span.arg) {
 		return false
 	}
 
-	return !cfg.ControllerActions || slices.Contains([]string{"", "template", "partial", "view", "route", "to", "event", "action"}, span.arg)
+	switch {
+	case !cfg.ControllerActions:
+		return true
+	case NamesView(function):
+		return span.arg == "" || span.arg == "template" || span.arg == "partial"
+	default:
+		return span.arg == "route" || span.arg == "" && at == 0 && function == "urlfor"
+	}
+}
+
+// verbOf is the HTTP method a call's route is for: what it says, else a form's
+// or a button's POST and a link's GET.
+func verbOf(function string, spans []argString) string {
+	switch verb := argValue(spans, "method"); {
+	case verb == ComputedModule:
+		return ""
+	case verb != "":
+		return strings.ToUpper(verb)
+	case function == "buttonto" || function == "startformtag":
+		return "POST"
+	default:
+		return "GET"
+	}
 }
 
 // argValue is the value of the argument name among a call's: "" where it is
@@ -684,7 +718,7 @@ func argNameAt(content string, open, i int) string {
 }
 
 // valuedArgs are the arguments that say something of the call's others.
-var valuedArgs = []string{"module", "controller", "action"}
+var valuedArgs = []string{"module", "controller", "action", "method"}
 
 // literalAt is the argument's value that starts at i, or ComputedModule.
 func literalAt(content string, i int) string {

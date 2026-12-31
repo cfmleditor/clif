@@ -307,7 +307,12 @@ func routeResolver(fsys vfs.FS, resolver *resolve.Resolver, cfg *daemon.Config) 
 			},
 			ModuleDirs: resolver.ModuleDirs,
 			EntryPoint: resolver.EntryPointDirs,
-			HasMethod:  func(cfcPath, method string) bool { return resolver.HandlerAction(cfcPath, method) != nil },
+			NamedRoutes: route.NamedRoutesReader(func(path string) (string, bool) {
+				data, err := fsys.ReadFile(path)
+
+				return string(data), err == nil
+			}),
+			HasMethod: func(cfcPath, method string) bool { return resolver.HandlerAction(cfcPath, method) != nil },
 			DirExists: func(rel string) bool {
 				mu.Lock()
 				defer mu.Unlock()
