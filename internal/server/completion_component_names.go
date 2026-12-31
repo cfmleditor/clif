@@ -72,6 +72,8 @@ func componentNameContext(content string, line, char int, cc *completionContext)
 	case inString != quoted:
 	case wordAtEnd(value) == "new" && !strings.HasSuffix(value[:len(value)-len("new")], "."):
 		ctx.kind = componentPathCFC
+	case script && !quoted && importAt(value):
+		ctx.kind = componentPathCFC
 	case quoted:
 		if strings.HasSuffix(value, ",") && openCallAt(value) == "isinstanceof" {
 			ctx.kind = componentPathCFC
@@ -81,6 +83,12 @@ func componentNameContext(content string, line, char int, cc *completionContext)
 	}
 
 	return ctx
+}
+
+// importAt reports whether text ends with the `import` a statement starts with.
+func importAt(text string) bool {
+	return wordAtEnd(text) == "import" &&
+		strings.TrimSpace(text[strings.LastIndexAny(text, "\n>")+1:len(text)-len("import")]) == ""
 }
 
 // wordAtEnd is the word text ends with, in lower case.

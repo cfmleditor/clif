@@ -346,6 +346,8 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 
 		items = s.expressionItems(params, content, char)
 		useSnippetDefault = true
+	case len(strCtx.methods) > 0:
+		return strCtx.methods, false
 	case strCtx.comp.kind != componentPathNone:
 		if strCtx.comp.kind != componentPathOther {
 			items = s.componentPathItems(cfpath.FromURI(string(params.TextDocument.URI)), params.Position, content, strCtx.comp)
@@ -376,7 +378,7 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 			t1 := time.Now()
 			members := CompletionMemberFunctions && (!cc.inScriptRegion || cc.inScriptCode)
 
-			if methods := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), cc.dot, members); len(methods) > 0 {
+			if methods := s.codeDotMethods(params, cc, content, members); len(methods) > 0 {
 				items = append(items, methods...)
 
 				s.log.Debug("completion: dotMethods", cflog.Duration("dur", time.Since(t1)))
@@ -1329,17 +1331,38 @@ func (s *Server) inExpressionArgument(params *protocol.CompletionParams, content
 func (s *Server) scriptStringItems(params *protocol.CompletionParams, cc *completionContext, content string) []protocol.CompletionItem {
 	items := s.expressionItems(params, content, cc.char)
 
-	pr := s.parseResultOf(params.TextDocument.URI)
-	if pr.InStringHash(content, int(params.Position.Line), cc.char) || s.inExpressionArgument(params, content) {
-		return items
-	}
-
-	if tag, ok := parser.ScriptTagAttrAt(pr.RegionsOf(content), cursorOffset(content, int(params.Position.Line), cc.char)); ok &&
-		strings.EqualFold(tag.Value, "condition") && isLoopTag("cf"+strings.TrimPrefix(strings.ToLower(tag.Tag), "cf")) {
+	if s.stringRuns(params, cc, content) {
 		return items
 	}
 
 	return slices.DeleteFunc(slices.Clone(items), func(item protocol.CompletionItem) bool {
 		return item.Kind != protocol.CompletionItemKindVariable && item.Kind != protocol.CompletionItemKindKeyword
 	})
+}
+
+// codeDotMethods is dotCompletionMethods at the cursor, without the methods in
+// a string of script that is text, which calls none of them.
+func (s *Server) codeDotMethods(params *protocol.CompletionParams, cc *completionContext, content string, members bool) []protocol.CompletionItem {
+	items := s.dotCompletionMethods(content, params.TextDocument.URI, int(params.Position.Line), cc.dot, members)
+	if !cc.inScriptRegion || cc.inScriptCode || s.stringRuns(params, cc, content) {
+		return items
+	}
+
+	return slices.DeleteFunc(slices.Clone(items), func(item protocol.CompletionItem) bool {
+		return item.Kind == protocol.CompletionItemKindMethod
+	})
+}
+
+// stringRuns reports whether the string of script the cursor is in is code
+// there: in a `#…#` of it, in what evaluate() is given, or as a loop's
+// condition.
+func (s *Server) stringRuns(params *protocol.CompletionParams, cc *completionContext, content string) bool {
+	pr := s.parseResultOf(params.TextDocument.URI)
+	if pr.InStringHash(content, int(params.Position.Line), cc.char) || s.inExpressionArgument(params, content) {
+		return true
+	}
+
+	tag, ok := parser.ScriptTagAttrAt(pr.RegionsOf(content), cursorOffset(content, int(params.Position.Line), cc.char))
+
+	return ok && strings.EqualFold(tag.Value, "condition") && isLoopTag("cf"+strings.TrimPrefix(strings.ToLower(tag.Tag), "cf"))
 }

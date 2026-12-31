@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- Completion where a component is named (`extends`, `new`, `createObject`, a type) offers the components of the
+  configured `frameworks` when their source is not in the workspace: `extends="coldbox.system.` offered nothing.
+- Completion offers a component's methods where a string names one (`<cfinvoke method="">`, `invoke( svc, "" )`,
+  `svc[ "" ]()`), the Java classes clif knows in `createObject( "java", "" )`, and components after `import`.
+- Completion after a dot in a plain script string no longer offers methods, which the string would not call.
 - Completion after a `.` that starts a line offers the methods of what the chain above it holds, where that is a name
   (`variables.controller`, then `.getRequestService()`) or has a comment after it; it offered the functions any value has.
 - Completion after `new` offers components in code without semicolons where an earlier comment has an apostrophe.
