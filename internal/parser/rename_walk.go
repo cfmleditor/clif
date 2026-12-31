@@ -227,6 +227,7 @@ func (w *renameWalk) walk(text string, base int, hash bool) {
 			}
 		case TokString:
 			w.checkString(text, t, base)
+			w.renameInSQL(text, toks, i, base)
 		case TokIdent:
 			w.word(toks, i, &st, base)
 		case TokEquals:

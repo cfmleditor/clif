@@ -129,7 +129,7 @@ func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) 
 
 	code := codeOf(sp, body, sp.Body)
 
-	if a.queriesQueries = queriesQueries(body); a.queriesQueries {
+	if a.queriesQueries = parser.QueriesQueries(body); a.queriesQueries {
 		useQueriedInTags(body, code.tags, a)
 
 		for _, r := range code.regions {

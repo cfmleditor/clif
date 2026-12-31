@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- The "Suppress" quick fix on a line of SQL in a script `query { }` block, or on the line that opens one,
+  puts its comment above the statement; it wrote `// cflint ignore:` into the SQL sent to the database.
+- Renaming a local variable renames it as a table in a query of queries' SQL too, and refuses when
+  it cannot tell whether a query's SQL reads the variable; the query failed when it ran.
+- Find references, rename and the reference counts see a function handed on by name to a key of the same
+  name (`controller.save = save`), without a `;` after it, as one side of a `? :`, or in a file
+  that has its name in a string; a rename left those naming a function that no longer existed.
 - **The formatter leaves a `;` on the block it ends.** `function init() { … };` and `if ( a ) { … };` had it moved to a line of its own.
 - **The formatter keeps the blank lines in a `switch`**, between its cases and between the statements of one. They were removed.
 - **With `queryFormat`, a query keeps what it says.** Table, column and property names were put in lower case, which breaks a database with case-sensitive names and every HQL query (`new Map( FontId as FontId )`). Spaces went into `'it''s'`, `N'x'`, `seq_#id#`, `->>` and `||`, and before the parenthesis of `now()` or `left( a, 2 )`, which MySQL refuses; the space before a `<cfif>` on the same line was lost, joining `b = c <cfif x>or …` into one word. `left()` and `right()` are no longer laid out as joins.

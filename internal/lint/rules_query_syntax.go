@@ -84,7 +84,7 @@ func analyzeQuerySyntax(fc *FileContext) *querySyntaxAnalysis {
 	hasScript := parser.IndexFold(src, "queryExecute") >= 0 || parser.IndexFold(src, "setSQL") >= 0
 
 	for _, q := range fc.scriptQueries() {
-		scanSQLBody(src[q.Start:q.End], q.Start, nil, true, queriesQueries(q.Head), a)
+		scanSQLBody(src[q.Start:q.End], q.Start, nil, true, parser.QueriesQueries(q.Head), a)
 	}
 
 	if !hasTag && !hasScript {
