@@ -600,6 +600,9 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   again beside the call (`route.Redraw`), which reads the edited file back and gives up unless every
   URL, verb and name is as it was. The order is not checked there: `users/new` has to come before
   `users/[key]`. `TestRedrawKeepsEveryRouteButTheAction`.
+  A moved controller or view file (`willRenameFiles`) goes through `routeMoves`: `route.MoveTarget` for a
+  route written out, `route.MoveHandler`, read back the same way, for one a route file draws. What names
+  the view only because an action does is left alone.
   `TestRenamingAnActionRenamesItsRoutes`, `TestAColdBoxEventIsAUseOfItsAction`.
 
   **`generateCodeMap` reuses the server's index instead of building one** — it is

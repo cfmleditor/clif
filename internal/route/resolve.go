@@ -412,6 +412,10 @@ func (r *Resolver) Follows(file string, ref *Ref) bool {
 		return len(r.byName(file, ref)) > 0
 	}
 
+	if ref.Unsure {
+		return len(r.resolveNamed(file, ref)) > 0
+	}
+
 	if Plausible(ref.Value) {
 		return true
 	}

@@ -502,6 +502,9 @@ func (s *Server) cmdFindRefs(ctx context.Context, args []protocol.LSPAny) (any, 
 	}
 
 	entries := refs.Trace(s.FS, s.searchRootsFor(sourceFile), &findOpts)
+	if sourceFile != "" {
+		entries = append(entries, s.routeEntries(funcName, sourceFile, findOpts.AlsoSources, ctx.Done())...)
+	}
 
 	// Cancelled: what was found so far is not the answer, and no report of it
 	// is written.

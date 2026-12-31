@@ -22,13 +22,21 @@
   had. In an editor that renames no files, a message says which view to rename by hand. Where a string that may be a
   route to the action cannot be followed, or a route cannot be drawn again as it was, the rename is refused with the
   reason and place.
+- Renaming or moving a controller's file, in Wheels, ColdBox or FW/1, changes the routes that lead to it, those of
+  `config/routes.cfm` and `Router.cfc` included, which keep their URLs: `resources( "users" )` is given
+  `controller="members"`. Renaming a view, or a folder of them, changes where it is named by its path. Only component
+  names and includes were changed, and each link to the controller broke. A message names the folder of views to rename
+  too, and what may be a route and could not be followed.
+- The routes to a controller's action count in the "N usages" above it, and are listed among its callers, by "Find all
+  references" and by `clif refs`, on the command line and over MCP. An action seemed to have no use at all.
 - A route sent by a form, `<input type="hidden" name="event" value="main.save">`, or given it by a script,
-  `form.event.value = 'main.save'`, is followed as one in a URL is.
+  `form.event.value = 'main.save'`, is followed as one in a URL is. So is one a script sends, `{ event : "main.save" }`
+  or `"event=main.save&id=1"`, where it leads to an action.
 - A route chained after another in a ColdBox `Router.cfc`, `route( … ).to( … ).route( … )`, is read as its own, and one
   with an action for each verb, `toAction( { GET : "index", POST : "save" } )`, as a route for each.
 - With the `fw1` preset, an action that names no subsystem is looked for in the application's default one,
-  `variables.framework.defaultSubsystem`, and with `mura` too, `?muraAction=cArch.edit` is followed: of 688 routes in
-  Masa's source 646 are, up from 128 found.
+  `variables.framework.defaultSubsystem`, and with `mura` too, `?muraAction=cArch.edit` is followed: of 699 routes in
+  Masa's source 657 are, up from 128 found.
 - With the `coldbox` preset, the event a test runs, `execute( event = "main.index" )`, is followed.
 - `to = "users##new"` in a Wheels application's `config/routes.cfm` leads to that controller's action, not to every
   method named `new`, and `resources( "users" )` to the controller.

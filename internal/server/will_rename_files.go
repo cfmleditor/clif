@@ -33,6 +33,7 @@ type fileRenamePlan struct {
 //   - Component names, as parser.ComponentNames finds them
 //   - Template paths: <cfinclude template="...">, script include "...", cfmodule
 //   - Custom tag calls: <cf_layout>, <ui:layout>, cf_layout()
+//   - Framework routes to a controller, and the views named by their path
 func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.RenameFilesParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
@@ -56,6 +57,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	renames := newComponentRenames(plans, roots)
 	res := s.getResolver()
 	tags := newTagRenames(plans)
+	routes := s.newRouteMoves(plans)
 
 	processFile := func(filePath, content string) {
 		filePath = filepath.Clean(filePath)
@@ -71,6 +73,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, renames)
 		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, []string{root, res.FindApplicationRoot(filepath.Dir(filePath))}, moves, res.IncludePath)...)
 		editsByURI[fileURI] = append(editsByURI[fileURI], tags.edits(filePath, content, res)...)
+		editsByURI[fileURI] = append(editsByURI[fileURI], routes.edits(filePath, content)...)
 	}
 
 	// Scan open documents first (unsaved buffer contents win over disk).
@@ -105,6 +108,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	}
 
 	tags.unresolved(editsByURI)
+	routes.report()
 
 	return s.buildFileRenameWorkspaceEdit(editsByURI), nil
 }

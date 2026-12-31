@@ -6,9 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/graph"
+	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
-
 	"github.com/cfmleditor/clif/internal/refs"
 	"github.com/cfmleditor/clif/internal/vfs"
 )
@@ -71,6 +72,8 @@ func cmdRefs(args []string) {
 	// directories were typed.
 	entries, scanned := refs.FindTarget(fsys, absolutePaths(dirs), target, resolver, resolverFor)
 
+	entries = append(entries, routeReferences(fsys, absolutePaths(dirs), target)...)
+
 	typed := typedNames(files)
 
 	for i := range entries {
@@ -97,6 +100,65 @@ func cmdRefs(args []string) {
 	}
 
 	failUnread("searched", unread, len(files))
+}
+
+// routeReferences is the framework routes under paths to any controller's action
+// called target: a controller's functions are called by no code, and a search
+// that finds no call of one reads as if nothing used it.
+func routeReferences(fsys vfs.FS, paths []string, target string) []refs.Entry {
+	if strings.Contains(target, ".") {
+		return nil
+	}
+
+	root, err := absoluteGraphRoot(paths)
+	if err != nil {
+		return nil
+	}
+
+	configs, _, files := routeScanSetup(fsys, root, paths, true)
+
+	var out []refs.Entry
+
+	for _, file := range files {
+		routes := configs.For(file).Routes
+		if routes == nil || !routes.Config.Enabled() {
+			continue
+		}
+
+		text, err := vfs.ReadString(fsys, file)
+		if err != nil {
+			continue
+		}
+
+		text, isText := cfpath.AsTextString(text)
+		if !isText {
+			continue
+		}
+
+		uses := routes.UsesOf(file, text, target)
+		if len(uses) == 0 {
+			continue
+		}
+
+		parsed := parser.Parse(cfpath.ToURI(file), text)
+		lines := parser.NewLineTable(text)
+
+		for i := range uses {
+			use := &uses[i]
+
+			line := lines.LineOf(use.Start)
+			if start, _ := lines.Start(line); parsed.InComment(text, line, use.Start-start) {
+				continue
+			}
+
+			out = append(out, refs.Entry{
+				File: file, Function: parsed.FuncScopeAt(line).Name, Call: use.Text, Component: use.Component,
+				Line: conv.Uint32(line), Resolved: true,
+			})
+		}
+	}
+
+	return out
 }
 
 // noCFMLFound says that a run over the paths given had nothing to look at.

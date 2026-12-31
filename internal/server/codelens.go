@@ -212,6 +212,28 @@ func (s *Server) usageCounts(ctx context.Context, docURI uri.URI, names []string
 		}
 	}
 
+	known := func(file string) bool {
+		_, known := kept.byFile[file]
+
+		return known && !open[file]
+	}
+
+	for file, counts := range s.routeCounts(names, sourceFile, also, known, ctx.Done()) {
+		for name, n := range counts {
+			totals[name] += n
+
+			if open[file] {
+				continue
+			}
+
+			if byFile[file] == nil {
+				byFile[file] = map[string]int{}
+			}
+
+			byFile[file][name] += n
+		}
+	}
+
 	// A cancelled search has read only some of the files.
 	if ctx.Err() != nil {
 		return totals
