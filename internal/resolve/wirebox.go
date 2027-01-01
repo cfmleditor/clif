@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/cfmleditor/clif/internal/abspath"
+	"github.com/cfmleditor/clif/internal/confine"
+	"github.com/cfmleditor/clif/internal/fileuri"
 	"github.com/cfmleditor/clif/internal/frameworkapi"
 	"github.com/cfmleditor/clif/internal/parser"
 	"github.com/cfmleditor/clif/internal/vfs"
@@ -32,6 +34,7 @@ import (
 type wireboxWorkspace struct {
 	key         [][]string
 	namespaces  map[string][]string // lowercased namespace -> module directories
+	written     map[string]string   // lowercased namespace -> as it is written
 	manualRoots map[string]string   // evidence only, never used by wireboxID
 	modelRoots  map[string][]string // eligible auto-mapped roots in those modules
 	cfmappings  map[string]string   // lowercased cfmapping -> module directory
@@ -43,6 +46,7 @@ type wireboxWorkspace struct {
 // idTarget is a `map( id ).to( path )`: path is a dot-path, read from dir.
 type idTarget struct {
 	path, dir string
+	id        string // as it is written
 }
 
 // wirebox reads every ModuleConfig.cfc and config/WireBox.cfc the index
@@ -76,6 +80,7 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 	wb := &wireboxWorkspace{
 		key:         key,
 		namespaces:  map[string][]string{},
+		written:     map[string]string{},
 		manualRoots: map[string]string{},
 		modelRoots:  map[string][]string{},
 		cfmappings:  map[string]string{},
@@ -115,6 +120,8 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 		if entry := strings.ToLower(strings.Trim(strings.TrimSpace(diString(properties["entrypoint"])), "/")); entry != "" && !strings.Contains(entry, ":") {
 			wb.entryPoints[entry] = append(wb.entryPoints[entry], dir)
 		}
+
+		wb.written[strings.ToLower(ns)] = ns
 
 		wb.namespaces[strings.ToLower(ns)] = append(wb.namespaces[strings.ToLower(ns)], dir)
 		if root := moduleModelRoot(src, dir); root != "" {
@@ -177,7 +184,7 @@ func (wb *wireboxWorkspace) addMaps(pr *parser.ParseResult, dir string) {
 	for _, m := range binderMaps(pr) {
 		id := strings.ToLower(m[0])
 		if _, ok := wb.ids[id]; !ok {
-			wb.ids[id] = idTarget{path: m[1], dir: dir}
+			wb.ids[id] = idTarget{path: m[1], dir: dir, id: m[0]}
 		}
 	}
 }
@@ -287,6 +294,47 @@ func (r *Resolver) MappedID(id string) bool {
 	_, mapped := wb.ids[strings.ToLower(id)]
 
 	return mapped
+}
+
+// WireBoxIDs is each id WireBox has for a component of the workspace, as it is
+// written, and the component: those a binder maps, the models of each module,
+// `UserService@users`, and the application's own by their file's name.
+func (r *Resolver) WireBoxIDs() map[string]string {
+	wb := r.wirebox()
+	if wb == nil {
+		return nil
+	}
+
+	out := make(map[string]string, len(wb.ids))
+
+	var moduleDirs []string
+
+	for _, dirs := range wb.namespaces {
+		moduleDirs = append(moduleDirs, dirs...)
+	}
+
+	for _, u := range r.Index.ComponentFiles() {
+		file := fileuri.Path(u)
+		base := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+
+		// Each module that holds it, a module in another being in both.
+		for ns, roots := range wb.modelRoots {
+			if confine.Within(file, roots) {
+				out[base+"@"+wb.written[ns]] = file
+			}
+		}
+
+		dir := strings.ToLower(filepath.ToSlash(filepath.Dir(file))) + "/"
+		if (strings.Contains(dir, "/models/") || strings.Contains(dir, "/model/")) && !confine.Within(file, moduleDirs) {
+			out[base] = file
+		}
+	}
+
+	for _, t := range wb.ids {
+		out[t.id] = r.idTargetPath(t, wb, map[string]bool{})
+	}
+
+	return out
 }
 
 // idTargetPath is the file a `map( id ).to( path )` names.

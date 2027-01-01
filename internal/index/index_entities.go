@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -161,6 +162,24 @@ func (idx *Index) dropEntitiesLocked(key string) {
 	}
 
 	delete(idx.entityNames, key)
+}
+
+// EntityNames is every ORM entity name, lowercased.
+func (idx *Index) EntityNames() []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	names := slices.AppendSeq(make([]string, 0, len(idx.entities)+len(idx.defaultEntities)), maps.Keys(idx.entities))
+
+	for name := range idx.defaultEntities {
+		if _, declared := idx.entities[name]; !declared {
+			names = append(names, name)
+		}
+	}
+
+	slices.Sort(names)
+
+	return names
 }
 
 // EntityCandidates are the files an ORM entity name may name: those whose

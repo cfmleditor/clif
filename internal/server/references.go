@@ -79,6 +79,19 @@ func (s *Server) handleReferences(ctx context.Context, rawParams []byte) (any, e
 		return locs, nil
 	}
 
+	// A property DI/1 injects is a variable, whose uses these are not.
+	if n, file := s.injectedAt(content, line, char, docURI); file != "" && n.Kind != parser.NameProperty {
+		release()
+
+		return s.componentFileReferences(ctx, componentBase(file), file), nil
+	}
+
+	if layout := s.layoutAt(content, line, char, docURI); layout != "" {
+		release()
+
+		return s.layoutReferences(ctx, layout), nil
+	}
+
 	if def, _, _ := s.routedFuncAt(cfpath.FromURI(string(docURI)), content, line, char); def != nil {
 		release()
 
@@ -829,9 +842,12 @@ func (s *Server) findFunctionReferences(ctx context.Context, word string, docURI
 // componentReferences finds the places the component that component names in a
 // file in dir is referred to.
 func (s *Server) componentReferences(ctx context.Context, component, dir string) []protocol.Location {
-	releaseReadLoop(ctx)
+	return s.componentFileReferences(ctx, component, s.getResolver().ComponentPath(component, dir))
+}
 
-	file := s.getResolver().ComponentPath(component, dir)
+// componentFileReferences is componentReferences of the component in file.
+func (s *Server) componentFileReferences(ctx context.Context, component, file string) []protocol.Location {
+	releaseReadLoop(ctx)
 
 	entries := refs.Find(s.refsFS(), s.searchRootsFor(file), &refs.Options{
 		Component:     component,
@@ -856,7 +872,7 @@ func (s *Server) componentReferences(ctx context.Context, component, dir string)
 	// one of these shapes, which keeps resolver-established references (the
 	// majority, in a resolver-configured project) out of the bin while still
 	// never highlighting a whole line the reader has to search by eye.
-	return s.entryLocations(entries, name, true)
+	return s.withNames(ctx, s.entryLocations(entries, name, true), name, file)
 }
 
 // declarationOf locates the function the cursor is on, in the same order of
