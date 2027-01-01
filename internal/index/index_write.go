@@ -37,14 +37,20 @@ func (idx *Index) IndexParsed(fileURI uri.URI, content string, pr *parser.ParseR
 // and CountFunctions do see it, for the rules that weigh every declaration of a
 // name and wait until everything has been read (resolve's deferred counts).
 func (idx *Index) IndexOnDemand(fileURI uri.URI, content string, pr *parser.ParseResult) {
-	idx.indexParse(fileURI, content, pr, true)
+	idx.indexParse(fileURI, content, pr, true, false)
+}
+
+// IndexOnDemandIfAbsent is IndexOnDemand that leaves fileURI untouched if it is
+// already indexed (for example by an open editor buffer or a concurrent scan).
+func (idx *Index) IndexOnDemandIfAbsent(fileURI uri.URI, content string, pr *parser.ParseResult) {
+	idx.indexParse(fileURI, content, pr, true, true)
 }
 
 func (idx *Index) indexParseResult(fileURI uri.URI, content string, pr *parser.ParseResult) {
-	idx.indexParse(fileURI, content, pr, false)
+	idx.indexParse(fileURI, content, pr, false, false)
 }
 
-func (idx *Index) indexParse(fileURI uri.URI, content string, pr *parser.ParseResult, onDemand bool) {
+func (idx *Index) indexParse(fileURI uri.URI, content string, pr *parser.ParseResult, onDemand, ifAbsent bool) {
 	// The includes the parse's walk recorded, when it parsed this text.
 	var includes []string
 	if pr.Content == content {
@@ -53,7 +59,7 @@ func (idx *Index) indexParse(fileURI uri.URI, content string, pr *parser.ParseRe
 		includes = parser.ExtractIncludes(content)
 	}
 
-	idx.indexWhole(fileURI, ParsedFile{PR: pr, Disk: true, DelegatesKnown: true, onDemand: onDemand}, includes)
+	idx.indexWhole(fileURI, ParsedFile{PR: pr, Disk: true, DelegatesKnown: true, onDemand: onDemand, ifAbsent: ifAbsent}, includes)
 }
 
 func (idx *Index) storeFileFunctionsLocked(fk string, funcs []parser.FunctionDef) {
@@ -112,6 +118,9 @@ type ParsedFile struct {
 
 	// onDemand is a file IndexOnDemand indexes.
 	onDemand bool
+
+	// ifAbsent skips indexing when the file is already present in the index.
+	ifAbsent bool
 }
 
 // IndexParsedFile indexes a file from a parse the caller made: its functions
@@ -165,6 +174,12 @@ func (idx *Index) indexWhole(fileURI uri.URI, f ParsedFile, includes []string) {
 
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+
+	if f.ifAbsent {
+		if _, exists := idx.fileURIs[fk]; exists {
+			return
+		}
+	}
 
 	mark := idx.shapeBegin(fk)
 

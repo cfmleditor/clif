@@ -939,8 +939,9 @@ func isSwitchLabel(body string, colon int) bool {
 		start--
 	}
 
-	// A statement needs no `;`: the label can be the last line alone.
-	if at := start + strings.LastIndexByte(body[start:colon], '\n') + 1; !labelText(body[start:colon]) && labelText(body[at:colon]) {
+	// A statement needs no `;`: the label can be the last line alone (even when
+	// an earlier semicolon-less `case` precedes it with a ternary expression).
+	if at := start + strings.LastIndexByte(body[start:colon], '\n') + 1; at > start && labelText(body[at:colon]) {
 		start = at
 	}
 

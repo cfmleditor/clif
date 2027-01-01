@@ -560,7 +560,13 @@ func (b *byName) code(text string, base int) {
 			b.value(t, prev, text, base)
 		case t.Kind == parser.TokRBracket && next.Kind == parser.TokLParen && win[1].Kind == parser.TokLBracket:
 			if name, ok := literal(prev); ok {
-				b.add(useByName, name, receiverBefore(text, win[1].Offset), false, base+prev.Offset+1)
+				if recv := receiverBefore(text, win[1].Offset); recv != "" {
+					b.add(useByName, name, recv, false, base+prev.Offset+1)
+				} else if strings.HasSuffix(text[:win[1].Offset], "::") {
+					if comp := receiverBefore(text, win[1].Offset-2); comp != "" {
+						b.add(useByName, name, comp, true, base+prev.Offset+1)
+					}
+				}
 			}
 		}
 

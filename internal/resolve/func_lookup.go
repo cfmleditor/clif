@@ -127,8 +127,10 @@ func (r *Resolver) indexParsed(cfcPath string, cfcURI uri.URI) bool {
 	}
 
 	// Indexed as a batch run indexes it (IndexForBatch), so a component's entry
-	// does not depend on whether a scan or a lookup reached it first.
-	r.Index.IndexOnDemand(cfcURI, text, r.ParseFile(cfcPath, text, IndexSpec()))
+	// does not depend on whether a scan or a lookup reached it first. Use
+	// IndexOnDemandIfAbsent so a concurrent editor buffer or workspace scan
+	// that indexed the file while we parsed it from disk is not clobbered.
+	r.Index.IndexOnDemandIfAbsent(cfcURI, text, r.ParseFile(cfcPath, text, IndexSpec()))
 
 	return true
 }

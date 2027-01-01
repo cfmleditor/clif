@@ -158,11 +158,13 @@ func bindUnixSocket(ctx context.Context, sockPath string) (net.Listener, error) 
 	if err == nil {
 		defer func() { _ = lockFile.Close() }()
 
-		locked := false
+		locked, unsupported := false, false
 
 		for range 20 {
 			ok, lockErr := flock.TryLock(lockFile)
 			if errors.Is(lockErr, flock.ErrUnsupported) {
+				unsupported = true
+
 				break
 			}
 
@@ -187,6 +189,10 @@ func bindUnixSocket(ctx context.Context, sockPath string) (net.Listener, error) 
 				_ = c.Close()
 
 				return nil, fmt.Errorf("daemon already listening on %s", sockPath)
+			}
+
+			if !unsupported {
+				return nil, fmt.Errorf("another daemon holds bind lock %s", lockPath)
 			}
 		}
 	}

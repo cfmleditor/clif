@@ -913,7 +913,7 @@ func (f *Formatter) formatQueryParenthesized(n *sitter.Node, first *bool) {
 	}
 
 	switch {
-	case trimSpace(strings.Trim(f.text(n), "()")) == "":
+	case isEmptyQueryParen(f.text(n)):
 		f.write("()")
 	case hasTag:
 		// Complex parenthesized node with tags - emit with indentation
@@ -924,6 +924,16 @@ func (f *Formatter) formatQueryParenthesized(n *sitter.Node, first *bool) {
 	default:
 		f.writeParenExpanded(n)
 	}
+}
+
+// isEmptyQueryParen reports whether text is a single pair of parentheses
+// containing only whitespace, without collapsing nested parens such as `(())`.
+func isEmptyQueryParen(text string) bool {
+	if len(text) < 2 || text[0] != '(' || text[len(text)-1] != ')' {
+		return false
+	}
+
+	return trimSpace(text[1:len(text)-1]) == ""
 }
 
 // writeParenIfFits writes a parenthesized node on one line if it fits there,
@@ -1189,7 +1199,11 @@ func (f *Formatter) formatQueryNodeInline(n *sitter.Node) {
 
 		f.write(f.text(n))
 	case "query_open_paren", "query_close_paren":
-		f.write(" " + f.text(n))
+		if !f.joinsQueryToken(n) {
+			f.write(" ")
+		}
+
+		f.write(f.text(n))
 	case "cf_selfclose_tag":
 		f.writeQuerySelfCloseTag(n)
 	case "parenthesized_query_node":

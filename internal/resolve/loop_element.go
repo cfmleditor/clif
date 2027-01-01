@@ -277,9 +277,10 @@ func loopBodyEnd(tokens []parser.Token, at int) int {
 		case parser.TokLBrace:
 			end = producerGroupEnd(tokens, i, parser.TokLBrace, parser.TokRBrace)
 
-			// The block of an if or a loop ends the statement, unless an else
-			// goes on with it; a struct's does not.
-			if end >= 0 && i > at && tokens[i-1].Kind == parser.TokRParen && (end+1 >= len(tokens) || !strings.EqualFold(tokens[end+1].Value, "else")) {
+			// The block of an if, else, or a loop ends the statement, unless an
+			// else goes on with it; a struct's does not.
+			if end >= 0 && i > at && (tokens[i-1].Kind == parser.TokRParen || isWord(tokens[i-1], "else")) &&
+				(end+1 >= len(tokens) || !strings.EqualFold(tokens[end+1].Value, "else")) {
 				return end
 			}
 		default:
@@ -292,7 +293,7 @@ func loopBodyEnd(tokens []parser.Token, at int) int {
 		i = end
 	}
 
-	return -1
+	return len(tokens) - 1
 }
 
 // scriptLoops are the `for ( [var] name in collection ) { … }` loops in

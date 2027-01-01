@@ -195,7 +195,7 @@ var cfcLifecycle = map[string]bool{
 // to what a file's graph holds (the parse, the resolver, addRefs, addCalls):
 // a cached FileGraph is keyed on the source and its environment, so without
 // it a --db cache serves the edges the previous build drew.
-const builderVersion = 3
+const builderVersion = 4
 
 // Build makes a whole-project map.
 //
@@ -571,9 +571,13 @@ func (res *FileGraph) settle(opts *Options) {
 		if v, _ := p.class.Settle(p.resolver); v == resolve.Builtin {
 			res.Stats.Builtin++
 
-			if !opts.IncludeBuiltins {
-				continue
+			if opts.IncludeBuiltins {
+				to := ExternalID(p.label)
+				res.Provisional = append(res.Provisional, Node{ID: to, Kind: KindExternal, Name: p.label})
+				res.addCallEdge(p.from, to, true)
 			}
+
+			continue
 		}
 
 		res.Stats.Unresolved++
@@ -962,9 +966,16 @@ func (res *FileGraph) addCalls(opts *Options, cfg *FileConfig, pr *parser.ParseR
 		if class.Verdict == resolve.Builtin || (class.Verdict == resolve.Accepted && !target.Kind.Definite() && resolve.IsBuiltinCall(call)) {
 			res.Stats.Builtin++
 
-			if !opts.IncludeBuiltins {
-				continue
+			if opts.IncludeBuiltins {
+				label := externalLabel(target.Component, call)
+				to := ExternalID(label)
+				res.Provisional = append(res.Provisional, Node{
+					ID: to, Kind: KindExternal, Name: label,
+				})
+				res.addCallEdge(from, to, true)
 			}
+
+			continue
 		}
 
 		switch {

@@ -162,6 +162,27 @@ func tablesNamed(sql, name string) (ranges [][2]int, alias bool) {
 			i++
 
 			continue
+		case c == '\'' && quote == '\'' && i+1 < len(sql) && sql[i+1] == '\'':
+			// A SQL string literal written with CFML-escaped quotes (`''...''`);
+			// inside it an escaped SQL quote is `''''`.
+			i += 2
+
+			for i < len(sql) {
+				if sql[i] == '\'' && i+1 < len(sql) && sql[i+1] == '\'' {
+					i += 2
+					if i+1 < len(sql) && sql[i] == '\'' && sql[i+1] == '\'' {
+						i += 2
+
+						continue
+					}
+
+					break
+				}
+
+				i++
+			}
+
+			continue
 		case !lex.IsWord(c):
 			if c == ',' || c == '(' {
 				afterTable = false

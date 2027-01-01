@@ -161,6 +161,53 @@ func (pr *ParseResult) FuncDeclares(funcStart, funcEnd int, name string) bool {
 	return ok
 }
 
+// FuncDeclaresLocal reports whether the function on [funcStart, funcEnd]
+// declares name as a local variable and not as an argument: a defaulted
+// parameter (`struct bag = {}`, `array rows = []`) may still be supplied by
+// the caller and is not a fresh local owned solely by the function.
+func (pr *ParseResult) FuncDeclaresLocal(funcStart, funcEnd int, name string) bool {
+	if pr.FuncHasArgument(funcStart, funcEnd, name) {
+		return false
+	}
+
+	return pr.FuncDeclares(funcStart, funcEnd, name)
+}
+
+// FuncHasArgument reports whether the function on [funcStart, funcEnd]
+// declares name as a parameter or in the arguments scope.
+func (pr *ParseResult) FuncHasArgument(funcStart, funcEnd int, name string) bool {
+	for i := range pr.Funcs {
+		fd := &pr.Funcs[i]
+		if int(fd.Line) < funcStart || int(fd.Line) > funcEnd {
+			continue
+		}
+
+		for j := range fd.Arguments {
+			if strings.EqualFold(fd.Arguments[j].Name, name) {
+				return true
+			}
+		}
+	}
+
+	if !pr.FuncDeclares(funcStart, funcEnd, name) {
+		return false
+	}
+
+	b := &pr.bodies
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	pr.readBody(FuncScope{Start: funcStart, End: funcEnd}, false)
+
+	for _, v := range b.varsOn(funcStart, funcEnd) {
+		if v.Scope == ScopeArguments && strings.EqualFold(v.Name, name) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // Memo is build()'s answer for key, computed once per version of this parse.
 // It is for a caller that derives something from the parse alone, asked
 // again for every call site in it: the answer lives and dies with the parse,

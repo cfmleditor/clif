@@ -968,16 +968,34 @@ func (r *Resolver) callIsTo(call *parser.CallSite, hpr *parser.ParseResult, path
 	// (`$.getBean( "userManager" ).update( … )`) or on `new X()`, whose
 	// variable is untyped or empty.
 	if comp := call.Component; comp != "" && !strings.HasPrefix(comp, "$") {
+		if len(call.Chain) > 0 {
+			if chained := r.chainFromComponent(comp, call.Chain, dir); chained != "" {
+				return r.componentCallIs(chained, call.FuncName, fd, dir), true
+			}
+
+			return false, false
+		}
+
 		return r.componentCallIs(comp, call.FuncName, fd, dir), true
 	}
 
-	// A call chained on a bare call is made on what that call returns:
-	// Slatwall's controllers write `getOrderService().addOrderItem( … )`.
-	// Read as a call of the caller's own function, it was never fd's.
-	if call.Variable == "" && len(call.Chain) > 0 && !call.OnThis() {
-		if comp := r.typeCallExpr(chainText(call.Chain), call.Line, call.Caller, hpr, dir, lookupCtx{depth: ctx.depth + 1, callers: ctx.callers}, false); comp != "" {
+	// A call chained on a bare or this/variables call is made on what that
+	// chain returns: e.g. `getOrderService().addOrderItem( … )` or
+	// `this.getOrderService().addOrderItem( … )`. Read as a call of the
+	// caller's own function, it was never fd's.
+	if len(call.Chain) > 0 && (call.Variable == "" || strings.EqualFold(call.Variable, "this") || strings.EqualFold(call.Variable, "variables") || call.OnThis()) {
+		var comp string
+		if call.OnThis() || strings.EqualFold(call.Variable, "this") || strings.EqualFold(call.Variable, "variables") {
+			comp = r.chainFromComponent(path, call.Chain, dir)
+		} else {
+			comp = r.typeCallExpr(chainText(call.Chain), call.Line, call.Caller, hpr, dir, lookupCtx{depth: ctx.depth + 1, callers: ctx.callers}, false)
+		}
+
+		if comp != "" {
 			return r.componentCallIs(comp, call.FuncName, fd, dir), true
 		}
+
+		return false, false
 	}
 
 	if call.Variable == "" || strings.EqualFold(call.Variable, "this") || strings.EqualFold(call.Variable, "variables") || call.OnThis() {
@@ -986,6 +1004,14 @@ func (r *Resolver) callIsTo(call *parser.CallSite, hpr *parser.ParseResult, path
 
 	// super.f() is a call of an ancestor's f: fd's, when fd is in one.
 	if strings.EqualFold(call.Variable, "super") {
+		if len(call.Chain) > 0 {
+			if comp := r.typeCallExpr("super."+chainText(call.Chain), call.Line, call.Caller, hpr, dir, lookupCtx{depth: ctx.depth + 1, callers: ctx.callers}, false); comp != "" {
+				return r.componentCallIs(comp, call.FuncName, fd, dir), true
+			}
+
+			return false, false
+		}
+
 		return r.descendsFrom(path, file), true
 	}
 
@@ -1005,7 +1031,55 @@ func (r *Resolver) callIsTo(call *parser.CallSite, hpr *parser.ParseResult, path
 		return false, r.cannotHold(call, hpr, fd)
 	}
 
+	if len(call.Chain) > 0 {
+		if chained := r.chainFromComponent(comp, call.Chain, dir); chained != "" {
+			return r.componentCallIs(chained, call.FuncName, fd, dir), true
+		}
+
+		return false, false
+	}
+
 	return r.componentCallIs(comp, call.FuncName, fd, dir), true
+}
+
+// chainFromComponent follows call.Chain starting from comp via FuncLookup.
+func (r *Resolver) chainFromComponent(comp string, chain []string, baseDir string) string {
+	lookup := r.FuncLookup(baseDir)
+
+	for _, hop := range chain {
+		if comp == "" || strings.HasPrefix(comp, "$") && !strings.HasPrefix(comp, "$builtin.") && !strings.HasPrefix(comp, familyPrefix) {
+			return ""
+		}
+
+		if !strings.Contains(comp, "|") {
+			comp = lookup(comp, hop)
+
+			continue
+		}
+
+		var joined []string
+
+		for alt := range strings.SplitSeq(comp, "|") {
+			next := lookup(alt, hop)
+			if next == "" {
+				return ""
+			}
+
+			for part := range strings.SplitSeq(next, "|") {
+				if !lex.ContainsFold(joined, part) {
+					joined = append(joined, part)
+				}
+			}
+		}
+
+		comp = strings.Join(joined, "|")
+	}
+
+	if strings.HasPrefix(comp, "$") {
+		return ""
+	}
+
+	return comp
 }
 
 // chainText is a call's Chain written out as the calls it records:

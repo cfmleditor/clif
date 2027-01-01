@@ -70,17 +70,37 @@ func (s *Server) injectedFile(n *parser.InjectedName, file string) string {
 // injectedAt is the component the cursor names to a framework, `inject=
 // "UserService"`, and its file, or "" where it names none there is.
 func (s *Server) injectedAt(content string, line, char int, docURI uri.URI) (n parser.InjectedName, path string) {
-	if !parser.MayInject(parser.LineTextAt(content, line)) {
+	at := parser.PositionToOffset(content, line, char)
+
+	winStart := max(0, at-maxNameLookback)
+	if winStart > 0 {
+		if nl := strings.LastIndexByte(content[:winStart], '\n'); nl >= 0 {
+			winStart = nl + 1
+		}
+	}
+
+	winEnd := min(len(content), at+maxNameLookback)
+	if winEnd < len(content) {
+		if nl := strings.IndexByte(content[winEnd:], '\n'); nl >= 0 {
+			winEnd += nl + 1
+		} else {
+			winEnd = len(content)
+		}
+	}
+
+	window := content[winStart:winEnd]
+	if !parser.MayInject(window) {
 		return n, ""
 	}
 
-	at := parser.PositionToOffset(content, line, char)
+	relAt := at - winStart
 
-	for _, n := range parser.InjectedNames(content) {
-		if n.Implied || at < n.Start || at > n.Start+len(n.Name) {
+	for _, n := range parser.InjectedNames(window) {
+		if n.Implied || relAt < n.Start || relAt > n.Start+len(n.Name) {
 			continue
 		}
 
+		n.Start += winStart
 		if path := s.injectedFile(&n, cfpath.FromURI(string(docURI))); path != "" {
 			return n, path
 		}
@@ -158,7 +178,7 @@ func (m *idMoves) edits(file, content string) []protocol.TextEdit {
 			continue
 		}
 
-		for _, e := range m.renamed(n, plan) {
+		for _, e := range m.renamed(n, plan, content) {
 			edits = append(edits, protocol.TextEdit{Range: offsetRange(content, lines, e.Start, e.End), NewText: e.Text})
 		}
 	}
@@ -183,7 +203,7 @@ func (m *idMoves) plan(n *parser.InjectedName, file string) *fileRenamePlan {
 }
 
 // renamed are the edits for n to name the component where plan puts it.
-func (m *idMoves) renamed(n *parser.InjectedName, plan *fileRenamePlan) []routepkg.Edit {
+func (m *idMoves) renamed(n *parser.InjectedName, plan *fileRenamePlan, content string) []routepkg.Edit {
 	name, start := n.Name, n.Start
 	if n.Kind == parser.NamePath && lex.HasPrefixFold(name, moduleMapping) {
 		name, start = name[len(moduleMapping):], start+len(moduleMapping)
@@ -200,6 +220,13 @@ func (m *idMoves) renamed(n *parser.InjectedName, plan *fileRenamePlan) []routep
 		// The association keeps its name, which its methods have.
 		to := baseMoved(resolve.AssociatedModel(name), plan)
 		if to == "" {
+			return nil
+		}
+
+		// Multi-positional calls like `hasMany("posts", "authorId")` cannot
+		// accept a named `, modelName="..."` argument without mixing positional
+		// and named arguments.
+		if !n.Alone && isPositionalAssociation(content, start) {
 			return nil
 		}
 
@@ -240,6 +267,18 @@ func (m *idMoves) renamed(n *parser.InjectedName, plan *fileRenamePlan) []routep
 // folder either is in.
 func baseMoved(id string, plan *fileRenamePlan) string {
 	return routepkg.MovedName(id, plan.oldPath, filepath.Join(filepath.Dir(plan.oldPath), filepath.Base(plan.newPath)))
+}
+
+// isPositionalAssociation reports whether the quoted association name starting
+// at start (inside its opening quote) is the first positional argument rather
+// than a named argument (`name="..."`).
+func isPositionalAssociation(content string, start int) bool {
+	i := start - 2 // before the opening quote
+	for i >= 0 && (content[i] == ' ' || content[i] == '\t' || content[i] == '\r' || content[i] == '\n') {
+		i--
+	}
+
+	return i >= 0 && content[i] == '('
 }
 
 // beanID is the name DI/1 has for plan's file once it moves, id being the one

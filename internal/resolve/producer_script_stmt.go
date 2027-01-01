@@ -24,6 +24,8 @@ func producerStatementBreak(prev, next parser.Token) bool {
 	switch prev.Kind {
 	case parser.TokString, parser.TokNumber, parser.TokRParen, parser.TokRBracket:
 		return true
+	case parser.TokRBrace:
+		return !isAnyWord(next, "else", "catch", "finally", "while")
 	case parser.TokIdent:
 		// A word that wants what follows it does not end an expression:
 		// `return` with its value on the next line, `var`, `new`, an operator.

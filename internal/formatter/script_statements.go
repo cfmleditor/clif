@@ -597,7 +597,13 @@ func (f *Formatter) scriptStatement(n *sitter.Node) *sitter.Node {
 		return n
 	}
 
+	outerEnd, outerAfter := f.stmtEnd, f.afterBlock
+	f.stmtEnd, f.afterBlock = body.EndByte(), nil
+
 	f.scriptTagWithBody(n.StartByte(), body)
+
+	after := f.afterBlock
+	f.stmtEnd, f.afterBlock = outerEnd, outerAfter
 
 	end := body
 	if semi := body.NextSibling(); semi != nil && f.text(semi) == ";" {
@@ -607,6 +613,10 @@ func (f *Formatter) scriptStatement(n *sitter.Node) *sitter.Node {
 	}
 
 	f.scriptWrite("\n")
+
+	for _, c := range after {
+		f.formatScriptNode(c)
+	}
 
 	return end
 }

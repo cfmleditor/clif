@@ -423,6 +423,12 @@ var frameworkPresets = map[string]frameworkPreset{
 				Prefix:           "getValue",
 				DynamicIfMissing: true,
 			},
+			{
+				Matcher:          &parser.LiteralCall{Func: "getValue", Form: parser.IDLiteral, Literal: "contentRenderer"},
+				Resolve:          "mura.content.contentRenderer",
+				Prefix:           "getValue",
+				DynamicIfMissing: true,
+			},
 		}, returnResolver("mura.MuraScope", "getMuraScope")...),
 		// A display object's template runs inside the content renderer:
 		// contentRenderer.cfc includes it by the path

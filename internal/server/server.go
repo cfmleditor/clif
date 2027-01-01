@@ -300,8 +300,6 @@ func (s *Server) Close() {
 	clear(s.reparsePending)
 	clear(s.writtenSums)
 	s.linter = nil
-	s.routeScanKey = ""
-	s.routeScanRefs = nil
 	s.lastResolveKey = ""
 	s.lastResolveDef = nil
 	s.lastCalled = calledParse{}

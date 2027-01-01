@@ -325,6 +325,7 @@ func (r *Resolver) returnsLocalOf(fd *parser.FunctionDef) string {
 // A value set by a statement or a <cfset> ends the same way.
 func returnExpr(tokens []parser.Token, from, end int) []parser.Token {
 	depth := 0
+	inTag := inCFTagExpr(tokens, from)
 
 	for at := from; at < end; at++ {
 		if depth == 0 && at > from && startsStatement(tokens, at) {
@@ -334,8 +335,14 @@ func returnExpr(tokens []parser.Token, from, end int) []parser.Token {
 		}
 
 		switch tokens[at].Kind {
-		case parser.TokLT, parser.TokGT, parser.TokSemicolon:
-			end = at
+		case parser.TokSemicolon:
+			if depth == 0 {
+				end = at
+			}
+		case parser.TokLT, parser.TokGT:
+			if depth == 0 && inTag {
+				end = at
+			}
 		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
 			depth++
 		case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
@@ -348,11 +355,35 @@ func returnExpr(tokens []parser.Token, from, end int) []parser.Token {
 		}
 	}
 
-	if end > from && tokens[end-1].Kind == parser.TokSlash {
+	if inTag && end > from && tokens[end-1].Kind == parser.TokSlash {
 		end--
 	}
 
 	return tokens[from:end]
+}
+
+// inCFTagExpr reports whether tokens[from:] is the expression inside a
+// <cfreturn ...> or <cfset ...> tag rather than CFScript.
+func inCFTagExpr(tokens []parser.Token, from int) bool {
+	if from <= 0 {
+		return false
+	}
+
+	if isWord(tokens[from-1], "cfreturn") {
+		return true
+	}
+
+	for i := from - 1; i >= 0; i-- {
+		switch tokens[i].Kind {
+		case parser.TokSemicolon, parser.TokLBrace, parser.TokRBrace, parser.TokGT:
+			return false
+		case parser.TokLT:
+			return i+1 < len(tokens) && (isWord(tokens[i+1], "cfset") || isWord(tokens[i+1], "cfreturn"))
+		default:
+		}
+	}
+
+	return false
 }
 
 // localNameOf is a plain or variables-prefixed identifier: an expression the

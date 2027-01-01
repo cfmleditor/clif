@@ -314,11 +314,6 @@ func (pc *paramCollector) flush(commaAfter bool) {
 		return
 	}
 
-	if !commaAfter {
-		pc.current = append(pc.current, pc.trailing...)
-		pc.trailing = nil
-	}
-
 	pc.parts = append(pc.parts, paramPart{
 		text:       strings.Join(pc.current, " "),
 		isComment:  pc.allComments,
@@ -331,6 +326,7 @@ func (pc *paramCollector) flush(commaAfter bool) {
 
 	pc.current = nil
 	pc.trailing = nil
+	pc.trails = false
 	pc.allComments = true
 	pc.hasName = false
 }

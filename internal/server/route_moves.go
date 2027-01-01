@@ -87,7 +87,15 @@ func (m *routeMoves) movedTarget(targets []routepkg.Target) (t *routepkg.Target,
 
 // edits are the changes to the routes in a file.
 func (m *routeMoves) edits(file, content string) []protocol.TextEdit {
-	if m == nil || !m.mayName(content) {
+	if m == nil {
+		return nil
+	}
+
+	// Route declaration files can target a plural controller from a singular
+	// `.resource("user")` or default `.root()` without spelling the controller's
+	// file name, so never skip them via the basename prefilter.
+	base := filepath.Base(file)
+	if !strings.EqualFold(base, "routes.cfm") && !strings.EqualFold(base, "Router.cfc") && !m.mayName(content) {
 		return nil
 	}
 
@@ -175,8 +183,11 @@ func (m *routeMoves) unfollowed(file, content string, followed [][2]int) {
 				parsed = snapshotParse(cfpath.ToURI(file), content)
 			}
 
-			line := parser.NewLineTable(content).LineOf(at)
-			if col := at - parser.PositionToOffset(content, line, 0); !parsed.InScriptCode(content, line, col) && !parsed.InComment(content, line, col) {
+			lines := parsed.LineTable()
+			line := lines.LineOf(at)
+
+			lineStart, _ := lines.Start(line)
+			if col := at - lineStart; !parsed.InScriptCode(content, line, col) && !parsed.InComment(content, line, col) {
 				m.maybe = append(m.maybe, fmt.Sprintf("%s/%s:%d", filepath.Base(filepath.Dir(file)), filepath.Base(file), line+1))
 			}
 		}

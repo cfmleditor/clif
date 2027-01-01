@@ -260,7 +260,7 @@ func fw1DefaultSubsystem(text string) string {
 
 		value := a.Scanner.NextSkipComments()
 		if written := strings.Trim(value.Value, `"'`); value.Kind == parser.TokString && name == "" && !strings.ContainsAny(written, "#./ ") {
-			name = written
+			name = strings.Clone(written)
 		}
 
 		return true

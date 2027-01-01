@@ -19,15 +19,39 @@ func MovedBlocks(src []byte, tree *sitter.Tree) []LineSpan {
 		return nil
 	}
 
-	var out []LineSpan
+	root := tree.RootNode()
+	if root == nil {
+		return nil
+	}
+
+	var (
+		out      []LineSpan
+		lastByte uint
+		lastLine int
+	)
+
+	lineAt := func(offset uint) int {
+		if offset >= lastByte {
+			lastLine += bytes.Count(src[lastByte:offset], []byte{'\n'})
+			lastByte = offset
+
+			return lastLine
+		}
+
+		return bytes.Count(src[:offset], []byte{'\n'})
+	}
 
 	add := func(from, to uint) {
+		if from > to || to > uint(len(src)) {
+			return
+		}
+
 		text := src[from:to]
 		from += uint(len(text) - len(bytes.TrimLeft(text, asciiSpace)))
 		text = bytes.Trim(text, asciiSpace)
 
 		if n := bytes.Count(text, []byte{'\n'}); n > 0 {
-			first := bytes.Count(src[:from], []byte{'\n'})
+			first := lineAt(from)
 			out = append(out, LineSpan{First: first, Last: first + n})
 		}
 	}
@@ -35,6 +59,10 @@ func MovedBlocks(src []byte, tree *sitter.Tree) []LineSpan {
 	var walk func(n *sitter.Node)
 
 	walk = func(n *sitter.Node) {
+		if n == nil {
+			return
+		}
+
 		switch n.Kind() {
 		case "style_element", "script_element":
 			// A CFML tag in the body is a node of its own, so the body is all
@@ -42,7 +70,12 @@ func MovedBlocks(src []byte, tree *sitter.Tree) []LineSpan {
 			from, to := n.StartByte(), n.EndByte()
 
 			for i := range n.ChildCount() {
-				switch c := n.Child(i); c.Kind() {
+				c := n.Child(i)
+				if c == nil {
+					continue
+				}
+
+				switch c.Kind() {
 				case "start_tag", "self_closing_tag":
 					from = c.EndByte()
 				case "end_tag":
@@ -60,13 +93,11 @@ func MovedBlocks(src []byte, tree *sitter.Tree) []LineSpan {
 		}
 
 		for i := range n.ChildCount() {
-			if c := n.Child(i); c != nil {
-				walk(c)
-			}
+			walk(n.Child(i))
 		}
 	}
 
-	walk(tree.RootNode())
+	walk(root)
 
 	return out
 }

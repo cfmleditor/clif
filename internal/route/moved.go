@@ -178,7 +178,7 @@ func handlerEdits(content string, dr *DeclarativeRoute, moved string) [][]Edit {
 	}
 
 	args, _ := argsOf(content, dr.Start, dr.End)
-	if dr.resources == "" || len(args) == 0 {
+	if dr.resources == "" || len(args) == 0 || len(args) > 1 && slices.ContainsFunc(args, func(a drawnArg) bool { return a.name == "" }) {
 		return ways
 	}
 

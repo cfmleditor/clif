@@ -179,15 +179,24 @@ func (s *Server) routeDiagnosticsFor(file, content string) []protocol.Diagnostic
 
 	cols := newColMapper(content)
 
-	var diags []protocol.Diagnostic
+	var (
+		diags  []protocol.Diagnostic
+		pr     *parser.ParseResult
+		owners = &routeOwnerCache{shown: map[string]bool{}, refs: map[string][]routepkg.Ref{}}
+	)
 
 	refs := s.scanDocumentRoutes(content, r)
 	for i := range refs {
 		ref := &refs[i]
-		if diag, ok := s.diagnoseRouteRef(r, file, ref, roots, namedRoutes, cols); ok {
-			// An example in a doc comment goes nowhere. Parsed only for a
-			// warning, and once: the parse is the document's.
-			if pr := s.documentParse(cfpath.ToURI(file), content); pr != nil && pr.InComment(content, int(ref.Line), int(ref.Col)) {
+		if diag, ok := s.diagnoseRouteRef(r, file, ref, roots, namedRoutes, cols, owners); ok {
+			// An example in a doc comment goes nowhere. Use a local snapshot
+			// parse so the timer goroutine never races with didChange mutating
+			// the live s.parseResults entry.
+			if pr == nil {
+				pr = snapshotParse(cfpath.ToURI(file), content)
+			}
+
+			if pr.InComment(content, int(ref.Line), int(ref.Col)) {
 				continue
 			}
 
@@ -205,6 +214,7 @@ func (s *Server) diagnoseRouteRef(
 	roots []string,
 	namedRoutes map[string]bool,
 	cols *colMapper,
+	owners *routeOwnerCache,
 ) (protocol.Diagnostic, bool) {
 	// Skip loose JS object keys, non-plausible strings, interpolated expressions,
 	// events of modules that are not here, aliases, and named routes.
@@ -223,7 +233,7 @@ func (s *Server) diagnoseRouteRef(
 		return protocol.Diagnostic{}, false
 	}
 
-	if len(r.ResolveFrom(file, written)) > 0 || relative && !s.missesInEveryController(r, file, written, roots) {
+	if len(r.ResolveFrom(file, written)) > 0 || relative && !s.missesInEveryController(r, file, written, roots, owners) {
 		return protocol.Diagnostic{}, false
 	}
 

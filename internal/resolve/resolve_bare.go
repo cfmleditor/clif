@@ -361,6 +361,7 @@ func (r *Resolver) resolveChainFrom(def *parser.FunctionDef, first, expression s
 			tr.addf("this.%s() is answered by Slatwall's BaseService onMissingMethod, which returns %q", first, e)
 
 			rest := *call
+			rest.Own = parser.OwnNone
 			rest.Chain = call.Chain[1:]
 			rest.Component = e
 

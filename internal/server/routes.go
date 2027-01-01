@@ -135,6 +135,8 @@ func (s *Server) routeResolver() *routepkg.Resolver {
 func (s *Server) invalidateRoutes() {
 	s.routeMu.Lock()
 	s.cachedRoutes = nil
+	s.routeScanKey = ""
+	s.routeScanRefs = nil
 	s.routeMu.Unlock()
 	s.invalidateFrameworkSettings()
 }

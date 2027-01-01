@@ -122,6 +122,12 @@ func (r *Resolver) layoutDirs(file, module string) []string {
 // the file's extension.
 func layoutStrings(content string, add func(start, end int, module string, setting bool)) {
 	for i := 0; i < len(content); {
+		if next := parser.SkipOpaque(content, i); next > i {
+			i = next
+
+			continue
+		}
+
 		if !lex.IsWordStart(content[i]) {
 			i++
 
