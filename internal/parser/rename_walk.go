@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -288,6 +289,12 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 		w.fail("the function calls " + t.Value + "(), which reads variables by name")
 
 		return
+	case "iif":
+		if prev.Kind != TokDot && next.Kind == TokLParen && evaluatesName(toks, i+1, w.name) {
+			w.fail("the function names '" + w.name + "' in a string iif() evaluates, where no rename can follow it")
+
+			return
+		}
 	case "include", "cfinclude":
 		// `include "a.cfm";` and `cfinclude( template = ... )` run a template in
 		// this function's scope, which reads its variables by name.
@@ -386,6 +393,19 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 	if strings.EqualFold(t.Value, w.name) {
 		w.occurrence(toks, i, st, base)
 	}
+}
+
+// evaluatesName reports whether a string in the parentheses that open at
+// toks[open], which iif() evaluates, has name as one of its words.
+func evaluatesName(toks []Token, open int, name string) bool {
+	end := matching(toks, open, TokLParen, TokRParen)
+	if name == "" || end < 0 {
+		return false
+	}
+
+	return slices.ContainsFunc(toks[open:end], func(t Token) bool {
+		return t.Kind == TokString && hasWordFold(stringContent(t.Value), name)
+	})
 }
 
 // destructures reports whether the name toks[i] is one of `{ x, y } = value`,

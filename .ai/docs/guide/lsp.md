@@ -31,14 +31,14 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   answer the compiled-in CFML docs, so an editor can offer a documentation browser without carrying
   a copy of them (`internal/server/docs_command.go`). A name match ranks above a description match.
 - **Rename** (`internal/server/rename.go`, `parser.PlanLocalRename`; `features.rename`, default on): a
-  local variable of a script function, in its document. The plan is every place the function
+  local variable of a function, in its document. The plan is every place the function
   writes the variable, found by walking the body's tokens with a bracket stack, so a struct key
   (`{ x = 1 }`), a named argument (`f( x = 1 )`) and another object's member (`o.x`) are not the
   variable, while `local.x` and a `#x#` in a string are. Closures are scopes of their own, searched
   innermost first (`closuresAround`), so a variable a callback declares is renamed in the callback.
   It **refuses**, with a reason, where it cannot show it has every use: the name as a string
   (`structKeyExists( local, "x" )`, `"local.x"`), `evaluate()`, a nested function or arrow function
-  that takes or declares the name, a `catch` that binds it, CF tags in the body, an argument (a
+  that takes or declares the name, a `catch` that binds it, CF tags in a script body, an argument (a
   caller passes it by name), or a new name that is reserved (`parser.ClassifyVariableName`, with `default` among the words that stay reserved because they are labels), a statement
   word (`lock`, `param`, … fine where an expression stands, refused when `LocalRename.StatementStart`
   says the variable is written as a statement's first word: after a `;`, a block's braces, the `)`
@@ -52,7 +52,11 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   plan's ranges, a struct key or `o.x` spelled like the variable, is refused too. Measured over 54,000 `var`
   declarations in real code: 44,000 planned with no range that is not the name, and applying one
   rename per function to four corpora left every file parsing as before. The refusals are mostly
-  `var` in tag functions (7,700), names in strings (1,700) and closures that shadow.
+  names in strings (1,700) and closures that shadow.
+  In a `<cffunction>` (`rename_tags.go`) the same walk reads each piece of code the tags hold, found by
+  the tag walk of find-references (`varRefFinder`), so both refuse alike; tags add custom tags,
+  `cfinclude`, `cfthread` and an attribute that spells the name. Of 8,364 `var`s in tag functions 6,064
+  are planned, each with the places find-references has.
   A rename is only as safe as its refusals: a name built at run time (`"pre_" & name`,
   `structKeyExists( variables, k )`) cannot be seen, so the refusals cover the ways a function reads
   its variables by name that can be recognised (`evaluate`, a string that spells the name, `include`,
