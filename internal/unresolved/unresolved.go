@@ -602,7 +602,9 @@ func missingNamedMethods(resolver *resolve.Resolver, file, baseDir string, pr *p
 		call := &calls[i]
 
 		c := resolver.ClassifyCall(call, pr, baseDir, resolve.ClassifyOptions{GlobalDefs: opt.GlobalDefs})
-		missing := c.Reason == "no qualifier, not in file" || strings.HasPrefix(c.Reason, "method '") && strings.Contains(c.Reason, "' not found in ")
+		missing := c.Reason == "no qualifier, not in file" ||
+			c.Reason == "not found in extends chain" ||
+			strings.HasPrefix(c.Reason, "method '") && strings.Contains(c.Reason, "' not found in ")
 
 		if c.Verdict != resolve.Unresolved || !missing {
 			continue

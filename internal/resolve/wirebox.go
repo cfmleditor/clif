@@ -101,7 +101,7 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 
 		ns := filepath.Base(dir)
 		if value := diString(properties["modelnamespace"]); propertiesKnown && value != "" {
-			ns = strings.TrimSpace(value)
+			ns = strings.Clone(strings.TrimSpace(value))
 		}
 
 		// An event names a module by its folder or by one of its aliases.
@@ -111,24 +111,25 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 		}
 
 		for _, name := range names {
-			if name = strings.ToLower(strings.TrimSpace(name)); name != "" && !slices.Contains(wb.modules[name], dir) {
+			if name = strings.Clone(strings.ToLower(strings.TrimSpace(name))); name != "" && !slices.Contains(wb.modules[name], dir) {
 				wb.modules[name] = append(wb.modules[name], dir)
 			}
 		}
 
 		// `shop:home.index` is the event it starts at, and no path.
-		if entry := strings.ToLower(strings.Trim(strings.TrimSpace(diString(properties["entrypoint"])), "/")); entry != "" && !strings.Contains(entry, ":") {
+		if entry := strings.Clone(strings.ToLower(strings.Trim(strings.TrimSpace(diString(properties["entrypoint"])), "/"))); entry != "" && !strings.Contains(entry, ":") {
 			wb.entryPoints[entry] = append(wb.entryPoints[entry], dir)
 		}
 
-		wb.written[strings.ToLower(ns)] = ns
+		nsKey := strings.Clone(strings.ToLower(ns))
+		wb.written[nsKey] = ns
 
-		wb.namespaces[strings.ToLower(ns)] = append(wb.namespaces[strings.ToLower(ns)], dir)
+		wb.namespaces[nsKey] = append(wb.namespaces[nsKey], dir)
 		if root := moduleModelRoot(src, dir); root != "" {
-			wb.modelRoots[strings.ToLower(ns)] = append(wb.modelRoots[strings.ToLower(ns)], root)
+			wb.modelRoots[nsKey] = append(wb.modelRoots[nsKey], strings.Clone(root))
 		} else if propertiesKnown && diString(properties["modelnamespace"]) != "" {
 			if root := readModuleModelRoot(src, dir, false); root != "" {
-				wb.manualRoots[dir] = root
+				wb.manualRoots[dir] = strings.Clone(root)
 			}
 		}
 
@@ -146,7 +147,7 @@ func (r *Resolver) wirebox() *wireboxWorkspace {
 			}
 
 			if mapping != "" {
-				wb.cfmappings[strings.ToLower(strings.Trim(strings.TrimSpace(mapping), "/"))] = dir
+				wb.cfmappings[strings.Clone(strings.ToLower(strings.Trim(strings.TrimSpace(mapping), "/")))] = dir
 			}
 		}
 
@@ -182,9 +183,9 @@ func (r *Resolver) binderParse(file, src string) *parser.ParseResult {
 // addMaps records every `map( id ).to( path )` the parse pr recorded.
 func (wb *wireboxWorkspace) addMaps(pr *parser.ParseResult, dir string) {
 	for _, m := range binderMaps(pr) {
-		id := strings.ToLower(m[0])
+		id := strings.Clone(strings.ToLower(m[0]))
 		if _, ok := wb.ids[id]; !ok {
-			wb.ids[id] = idTarget{path: m[1], dir: dir, id: m[0]}
+			wb.ids[id] = idTarget{path: strings.Clone(m[1]), dir: dir, id: strings.Clone(m[0])}
 		}
 	}
 }
@@ -306,6 +307,17 @@ func (r *Resolver) WireBoxIDs() map[string]string {
 	}
 
 	out := make(map[string]string, len(wb.ids))
+	byLower := make(map[string]string, len(wb.ids))
+
+	set := func(id, target string) {
+		lower := strings.ToLower(id)
+		if prev, exists := byLower[lower]; exists && prev != id {
+			delete(out, prev)
+		}
+
+		byLower[lower] = id
+		out[id] = target
+	}
 
 	var moduleDirs []string
 
@@ -320,18 +332,18 @@ func (r *Resolver) WireBoxIDs() map[string]string {
 		// Each module that holds it, a module in another being in both.
 		for ns, roots := range wb.modelRoots {
 			if confine.Within(file, roots) {
-				out[base+"@"+wb.written[ns]] = file
+				set(base+"@"+wb.written[ns], file)
 			}
 		}
 
 		dir := strings.ToLower(filepath.ToSlash(filepath.Dir(file))) + "/"
 		if (strings.Contains(dir, "/models/") || strings.Contains(dir, "/model/")) && !confine.Within(file, moduleDirs) {
-			out[base] = file
+			set(base, file)
 		}
 	}
 
 	for _, t := range wb.ids {
-		out[t.id] = r.idTargetPath(t, wb, map[string]bool{})
+		set(t.id, r.idTargetPath(t, wb, map[string]bool{}))
 	}
 
 	return out

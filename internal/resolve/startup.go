@@ -133,11 +133,12 @@ func (r *Resolver) componentFromConstruction(name, baseDir string) string {
 // ok reports there is an answer; the caller supplies its own "not found"
 // reason otherwise.
 func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSite, pr *parser.ParseResult, baseDir string, tr *callTrace) (string, bool) {
-	if r.builtinCallShadowed(first, call.Line, call.Caller, pr) {
+	if call.Own == parser.OwnNone && r.builtinCallShadowed(first, call.Line, call.Caller, pr) {
 		if made := r.localFactory(pr, first, call.Line, call.Caller, baseDir, 0); made != "" {
 			tr.addf("%q is a function this one holds in a variable, which returns %q", first, made)
 
 			rest := *call
+			rest.Own = parser.OwnNone
 			rest.Chain = call.Chain[1:]
 			rest.Component = made
 
@@ -160,8 +161,13 @@ func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSi
 		}
 	}
 
+	if call.Own != parser.OwnNone {
+		return "", false
+	}
+
 	if ret := r.BuiltinReturnLookup(first); ret != "" {
 		rest := *call
+		rest.Own = parser.OwnNone
 		rest.Chain = call.Chain[1:]
 		rest.Component = ret
 
@@ -170,6 +176,7 @@ func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSi
 
 	if ret := r.boxLangReturn(pr, call, first); ret != "" {
 		rest := *call
+		rest.Own = parser.OwnNone
 		rest.Chain = call.Chain[1:]
 		rest.Component = ret
 
@@ -201,6 +208,7 @@ func (r *Resolver) unboundChainHop(first, expression string, call *parser.CallSi
 			tr.addf("%q returns %q: its initial value or what its callback returns", first, ret)
 
 			rest := *call
+			rest.Own = parser.OwnNone
 			rest.Chain = call.Chain[1:]
 			rest.Component = ret
 
@@ -240,6 +248,7 @@ func (r *Resolver) resolveCreatedChain(first, expression string, call *parser.Ca
 	tr.addf("constructed %q — the chain continues on the component", displayComponent(comp))
 
 	rest := *call
+	rest.Own = parser.OwnNone
 	rest.Chain = call.Chain[1:]
 	rest.Component = comp
 

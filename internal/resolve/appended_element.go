@@ -31,7 +31,7 @@ func (r *Resolver) appendedElement(name, rhs string, header int, caller string, 
 	}
 
 	scope, ok := enclosingScope(pr, conv.Uint32(header))
-	if !ok || !pr.FuncDeclares(scope.Start, scope.End, name) {
+	if !ok || !pr.FuncDeclaresLocal(scope.Start, scope.End, name) {
 		return ""
 	}
 

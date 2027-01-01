@@ -281,7 +281,7 @@ func scriptExitGuard(before, after string) bool {
 		}
 
 		var ok bool
-		if end, ok = exitStatementEnd(sc); !ok {
+		if end, ok = exitStatementEnd(sc, first); !ok {
 			return false
 		}
 	}
@@ -329,8 +329,8 @@ func blockExits(sc *parser.Scanner) (int, bool) {
 
 // exitStatementEnd is where the statement the scanner is in ends, past its
 // semicolon, outside any brackets.
-func exitStatementEnd(sc *parser.Scanner) (int, bool) {
-	depth, prev := 0, parser.Token{}
+func exitStatementEnd(sc *parser.Scanner, first parser.Token) (int, bool) {
+	depth, prev := 0, first
 
 	for {
 		tok := sc.NextSkipComments()
@@ -346,6 +346,10 @@ func exitStatementEnd(sc *parser.Scanner) (int, bool) {
 		case parser.TokLParen, parser.TokLBrace, parser.TokLBracket:
 			depth++
 		case parser.TokRParen, parser.TokRBrace, parser.TokRBracket:
+			if depth == 0 {
+				return tok.Offset, true
+			}
+
 			depth--
 		case parser.TokSemicolon:
 			if depth <= 0 {

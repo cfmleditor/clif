@@ -60,7 +60,7 @@ func (r *Resolver) builtCollectionElement(fd *parser.FunctionDef) string {
 	}
 
 	built, ok := builtArrayLocal(tokens)
-	if !ok {
+	if !ok || pr.FuncHasArgument(scope.Start, scope.End, built) {
 		return ""
 	}
 
@@ -103,7 +103,7 @@ func (r *Resolver) builtCollectionElement(fd *parser.FunctionDef) string {
 // gives, by the rules that type its elements inside fd (appendedElement).
 func (r *Resolver) returnedArrayElement(fd *parser.FunctionDef, tokens []parser.Token, scope parser.FuncScope, pr *parser.ParseResult) string {
 	name := onlyReturnedLocal(tokens)
-	if name == "" || !pr.FuncDeclares(scope.Start, scope.End, name) {
+	if name == "" || !pr.FuncDeclaresLocal(scope.Start, scope.End, name) {
 		return ""
 	}
 
@@ -131,7 +131,7 @@ func onlyReturnedLocal(tokens []parser.Token) string {
 		switch expr := returnExpr(tokens, i+1, len(tokens)); {
 		case len(expr) == 1 && expr[0].Kind == parser.TokIdent:
 			name = expr[0].Value
-		case len(expr) == 3 && isWord(expr[0], "local") && expr[2].Kind == parser.TokIdent:
+		case len(expr) == 3 && isWord(expr[0], "local") && expr[1].Kind == parser.TokDot && expr[2].Kind == parser.TokIdent:
 			name = expr[2].Value
 		}
 

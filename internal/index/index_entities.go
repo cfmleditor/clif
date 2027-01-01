@@ -1,7 +1,6 @@
 package index
 
 import (
-	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -135,8 +134,9 @@ func (idx *Index) setFileEntityLocked(fileURI uri.URI, persistent bool, entityNa
 
 // addEntityLocked records that fileURI declares entity name; idx.mu is held.
 func (idx *Index) addEntityLocked(name string, fileURI uri.URI) {
-	// Clone so a lowercase entityname sliced from pr.Content does not pin the
-	// entire .cfc source buffer on the heap.
+	// Clone so a substring sliced from pr.Content does not pin the entire .cfc
+	// source buffer on the heap.
+	written := strings.Clone(name)
 	name = strings.Clone(strings.ToLower(name))
 	key := uriKey(fileURI)
 
@@ -147,6 +147,8 @@ func (idx *Index) addEntityLocked(name string, fileURI uri.URI) {
 	if !slices.Contains(idx.entityNames[key], name) {
 		idx.entityNames[key] = append(idx.entityNames[key], name)
 	}
+
+	idx.entityWritten[key] = written
 }
 
 // dropEntitiesLocked forgets the entity names the file keyed key declared;
@@ -162,17 +164,35 @@ func (idx *Index) dropEntitiesLocked(key string) {
 	}
 
 	delete(idx.entityNames, key)
+	delete(idx.entityWritten, key)
 }
 
-// EntityNames is every ORM entity name, lowercased.
+// EntityWrittenName returns the original-cased entityname declared by fileURI,
+// or "" when the file declares no explicit entityname.
+func (idx *Index) EntityWrittenName(fileURI uri.URI) string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	return idx.entityWritten[uriKey(fileURI)]
+}
+
+// EntityNames is every scanned ORM entity name, lowercased.
 func (idx *Index) EntityNames() []string {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
-	names := slices.AppendSeq(make([]string, 0, len(idx.entities)+len(idx.defaultEntities)), maps.Keys(idx.entities))
+	names := make([]string, 0, len(idx.entities)+len(idx.defaultEntities))
+	seen := make(map[string]struct{}, len(idx.entities)+len(idx.defaultEntities))
 
-	for name := range idx.defaultEntities {
-		if _, declared := idx.entities[name]; !declared {
+	for name, uris := range idx.entities {
+		if len(idx.scannedLocked(uris)) > 0 {
+			names = append(names, name)
+			seen[name] = struct{}{}
+		}
+	}
+
+	for name, uris := range idx.defaultEntities {
+		if _, added := seen[name]; !added && len(idx.scannedLocked(uris)) > 0 {
 			names = append(names, name)
 		}
 	}

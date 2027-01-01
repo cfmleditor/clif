@@ -26,7 +26,7 @@ func (r *Resolver) structHeld(name, key string, line uint32, caller string, pr *
 	}
 
 	scope, ok := enclosingScope(pr, line)
-	if !ok || !pr.FuncDeclares(scope.Start, scope.End, name) {
+	if !ok || !pr.FuncDeclaresLocal(scope.Start, scope.End, name) {
 		return ""
 	}
 

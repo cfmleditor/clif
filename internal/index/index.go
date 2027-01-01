@@ -40,8 +40,9 @@ type Index struct {
 	// declare Author three times), and which file indexed last is not an
 	// answer. entityNames is each file's names, so a re-index or a removal
 	// drops exactly its own.
-	entities    map[string][]uri.URI // lowercase entity name -> the files declaring it
-	entityNames map[string][]string  // lowercase URI -> the lowercase entity names it holds
+	entities      map[string][]uri.URI // lowercase entity name -> the files declaring it
+	entityNames   map[string][]string  // lowercase URI -> the lowercase entity names it holds
+	entityWritten map[string]string    // lowercase URI -> original-cased declared entityname
 	// entityRead is every component whose entity the index has read from a parse,
 	// persistent or not, so RefreshEntity can follow a file the index took in
 	// even after an edit left it no entity for a while.
@@ -136,6 +137,7 @@ func New() *Index {
 		beans:           make(map[string]string),
 		entities:        make(map[string][]uri.URI),
 		entityNames:     make(map[string][]string),
+		entityWritten:   make(map[string]string),
 		entityRead:      make(map[string]struct{}),
 		defaultEntities: make(map[string][]uri.URI),
 		includes:        make(map[string]fileIncludes),

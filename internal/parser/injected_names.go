@@ -90,7 +90,13 @@ func injectedTokens(names []InjectedName, src string, base int) []InjectedName {
 		t := &tokens[i]
 		rest := tokens[i+1:]
 
-		if t.Kind == TokSemicolon {
+		switch t.Kind {
+		case TokSemicolon, TokLBrace, TokRBrace, TokLParen, TokRParen:
+			property = ""
+		default:
+		}
+
+		if property != "" && i > 0 && LineEndsStatement(tokens[i-1], *t) {
 			property = ""
 		}
 
@@ -100,6 +106,14 @@ func injectedTokens(names []InjectedName, src string, base int) []InjectedName {
 
 		switch strings.ToLower(t.Value) {
 		case "property", "cfproperty":
+			if i > 0 && (tokens[i-1].Kind == TokDot || tokens[i-1].Kind == TokEquals || tokens[i-1].Kind == TokColon) {
+				continue
+			}
+
+			if len(rest) > 0 && (rest[0].Kind == TokColon || rest[0].Kind == TokEquals || rest[0].Kind == TokLParen) {
+				continue
+			}
+
 			property = ""
 			if name := attributeValue(rest, "name"); name != nil {
 				property = stringText(name)
