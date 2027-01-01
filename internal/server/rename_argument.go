@@ -10,7 +10,7 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
-	"github.com/cfmleditor/clif/internal/conv"
+	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/lex"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -117,6 +117,8 @@ func (s *Server) argumentTargetAt(docURI uri.URI, pos protocol.Position) *argume
 		if _, _, on := t.plan.RangeAt(at); !on {
 			return nil
 		}
+	} else if !parser.IsArgumentCursor(content, spans, fn, at, word) {
+		return nil
 	}
 
 	return t
@@ -143,6 +145,22 @@ var frameworkArguments = map[string]bool{
 	"event": true, "rc": true, "prc": true, "$": true, "m": true, "mura": true, "testresults": true, "testbox": true,
 }
 
+func (s *Server) calledArgumentBlocker(plan *parser.LocalRename, path, name string) error {
+	if plan == nil || !plan.Called {
+		return nil
+	}
+
+	if docs.IsBuiltinFunction(name) {
+		return fmt.Errorf("cannot rename '%s': '%s' is also called, and it matches a built-in function", name, name)
+	}
+
+	if s.getResolver().LookupFuncWithExtends(path, name) != nil {
+		return fmt.Errorf("cannot rename '%s': '%s' is also called, and the component or an inherited component has a function of that name", name, name)
+	}
+
+	return nil
+}
+
 // argumentRenameBlocker is why t cannot be renamed, as far as its own method
 // and its name say, without a search for its callers.
 func (s *Server) argumentRenameBlocker(t *argumentTarget) error {
@@ -157,6 +175,10 @@ func (s *Server) argumentRenameBlocker(t *argumentTarget) error {
 		return cannot(t.method + "() is remote, and a request passes its arguments by name")
 	case strings.EqualFold(t.method, "onMissingMethod"):
 		return cannot("the CFML engine calls " + t.method + "()")
+	}
+
+	if err := s.calledArgumentBlocker(t.plan, t.filePath, t.name); err != nil {
+		return err
 	}
 
 	for _, name := range t.takes {
@@ -225,8 +247,9 @@ func (s *Server) renameDeclaredArgument(t *argumentTarget, path, newName string,
 
 		where := fmt.Sprintf("%s() of %s", fn.Name, filepath.Base(path))
 
-		if !parser.TakesArgument(file.text, fn, t.name) {
-			if parser.TakesArgument(file.text, fn, newName) {
+		takes := parser.ArgumentNames(file.text, fn)
+		if !slices.Contains(takes, strings.ToLower(t.name)) {
+			if slices.Contains(takes, strings.ToLower(newName)) {
 				return fmt.Errorf("cannot rename '%s': %s already takes '%s'", t.name, where, newName)
 			}
 
@@ -237,7 +260,23 @@ func (s *Server) renameDeclaredArgument(t *argumentTarget, path, newName string,
 			return fmt.Errorf("cannot rename '%s': %s is remote, and a request passes its arguments by name", t.name, where)
 		}
 
+		for _, argName := range takes {
+			if frameworkArguments[argName] {
+				return fmt.Errorf("cannot rename '%s': a framework that calls %s passes its arguments by name", t.name, where)
+			}
+		}
+
+		if strings.EqualFold(fn.Name, "init") || strings.EqualFold(fn.Name, "set"+t.name) {
+			if lookup := s.getResolver().SetterLookup(path); lookup != nil && lookup(t.name) != "" {
+				return fmt.Errorf("cannot rename '%s': the bean factory passes the bean '%s' by that name in %s", t.name, t.name, where)
+			}
+		}
+
 		plan, err := parser.PlanArgumentRename(file.text, spans, fn, t.name)
+		if err == nil {
+			err = s.calledArgumentBlocker(plan, path, t.name)
+		}
+
 		if err == nil {
 			err = checkNewName(plan, newName)
 		}
@@ -282,11 +321,12 @@ func (s *Server) renamePassedArgument(t *argumentTarget, family []string, newNam
 	})
 
 	if strings.EqualFold(t.method, "init") {
-		if err := s.constructorNamed(t); err != nil {
+		constructed, err := s.constructorUses(t, family)
+		if err != nil {
 			return err
 		}
 
-		entries = append(entries, s.constructions(family)...)
+		entries = append(entries, constructed...)
 	}
 
 	files := map[string]*entryFile{}
@@ -308,22 +348,33 @@ func (s *Server) renamePassedArgument(t *argumentTarget, family []string, newNam
 	return nil
 }
 
-// constructions are the places that run the constructor of one of family, the
-// components that have it, with `new`. They are found in one pass: a base
-// component's family may be most of the project.
-func (s *Server) constructions(family []string) []refs.Entry {
+// constructorUses scans the workspace once to reject bean-factory initArg
+// bindings naming t.name and collect `new` constructions of any component in
+// family.
+func (s *Server) constructorUses(t *argumentTarget, family []string) ([]refs.Entry, error) {
 	var found []refs.Entry
 
 	res := s.getResolver()
-	member := make(map[string]bool, len(family))
+	member := make(map[string]bool, len(family)+1)
+	searchFor := make([]string, 0, len(family)+1)
+	searchFor = append(searchFor, t.filePath)
 
 	for _, path := range family {
 		member[strings.ToLower(filepath.Clean(path))] = true
+		searchFor = append(searchFor, path)
 	}
 
-	for _, file := range cfpath.CollectCFML(s.refsFS(), s.searchRootsFor(family...)) {
+	for _, file := range cfpath.CollectCFML(s.refsFS(), s.searchRootsFor(searchFor...)) {
 		ef := s.entryFile(file)
-		if ef == nil || lex.IndexFold(ef.text, "new") < 0 {
+		if ef == nil {
+			continue
+		}
+
+		if at, hit := findInitArgNamed(ef.text, t.name); hit {
+			return nil, fmt.Errorf("cannot rename '%s': a bean factory may be given it by name at %s:%d", t.name, filepath.Base(file), ef.lineOf(at)+1)
+		}
+
+		if lex.IndexFold(ef.text, "new") < 0 {
 			continue
 		}
 
@@ -338,12 +389,12 @@ func (s *Server) constructions(family []string) []refs.Entry {
 			}
 
 			found = append(found, refs.Entry{
-				File: file, Component: n.Name, Line: conv.Uint32(strings.Count(ef.text[:at], "\n")), Resolved: true, Start: at, HasStart: true,
+				File: file, Component: n.Name, Line: ef.lineOf(at), Resolved: true, Start: at, HasStart: true,
 			})
 		}
 	}
 
-	return found
+	return found, nil
 }
 
 // constructs reports whether before, the text up to the last word of a
@@ -360,35 +411,103 @@ func constructs(before string) bool {
 		(len(word) == len("new") || !lex.IsIdent(word[len(word)-len("new")-1]))
 }
 
-// constructorNamed refuses an argument of a constructor that a bean factory is
-// given by name: getInstance( initArguments = { x : 1 } ), .initArg( name="x" ).
-func (s *Server) constructorNamed(t *argumentTarget) error {
-	for _, path := range cfpath.CollectCFML(s.refsFS(), s.searchRootsFor(t.filePath)) {
-		file := s.entryFile(path)
-		if file == nil {
-			continue
-		}
+// findInitArgNamed reports whether text passes name to a bean factory via
+// `initArguments = { ... }` or `.initArg( ... )`, bounded to that call or
+// expression and ignoring comments.
+func findInitArgNamed(text, name string) (int, bool) {
+	if lex.IndexFold(text, "initArg") < 0 {
+		return -1, false
+	}
 
-		for from := 0; ; {
-			at := lex.IndexFoldFrom(file.text, "initArg", from)
-			if at < 0 {
-				break
+	for _, reg := range parser.ClassifyRegions(text) {
+		switch reg.Kind {
+		case parser.RegionScript:
+			if at, ok := scanInitArg(reg.Text, reg.Offset, name); ok {
+				return at, true
 			}
+		case parser.RegionTag:
+			for _, tag := range parser.CFTags(reg.Text) {
+				if tag.Close || lex.IndexFold(tag.Text(), "initArg") < 0 {
+					continue
+				}
 
-			from = at + len("initArg")
-
-			line := file.text[at:]
-			if end := strings.IndexByte(line, ';'); end >= 0 {
-				line = line[:end]
+				if at, ok := scanInitArg(tag.Text(), reg.Offset+tag.Start, name); ok {
+					return at, true
+				}
 			}
-
-			if hasName(line, t.name) {
-				return fmt.Errorf("cannot rename '%s': a bean factory may be given it by name at %s:%d", t.name, filepath.Base(path), strings.Count(file.text[:at], "\n")+1)
-			}
+		case parser.RegionSkip:
 		}
 	}
 
-	return nil
+	return -1, false
+}
+
+func scanInitArg(src string, base int, name string) (int, bool) {
+	sc := parser.NewScriptScanner(src)
+	tok := sc.NextSkipComments()
+
+	for tok.Kind != parser.TokEOF {
+		if tok.Kind != parser.TokIdent || !lex.HasPrefixFold(tok.Value, "initArg") {
+			tok = sc.NextSkipComments()
+
+			continue
+		}
+
+		start := base + tok.Offset
+		prev := tok
+		depth := 0
+		seenValue := false
+		tok = sc.NextSkipComments()
+
+		for tok.Kind != parser.TokEOF {
+			if depth == 0 {
+				if tok.Kind == parser.TokSemicolon || tok.Kind == parser.TokComma ||
+					tok.Kind == parser.TokRParen || tok.Kind == parser.TokRBrace ||
+					tok.Kind == parser.TokRBracket || tok.Kind == parser.TokGT {
+					break
+				}
+
+				if seenValue && parser.LineEndsStatement(prev, tok) {
+					break
+				}
+			}
+
+			switch tok.Kind {
+			case parser.TokLParen, parser.TokLBrace, parser.TokLBracket:
+				depth++
+				seenValue = true
+			case parser.TokRParen, parser.TokRBrace, parser.TokRBracket:
+				depth--
+				if depth == 0 && seenValue {
+					tok = sc.NextSkipComments()
+
+					goto nextInitArg
+				}
+			case parser.TokIdent:
+				if strings.EqualFold(tok.Value, name) {
+					return start, true
+				}
+
+				seenValue = true
+			case parser.TokString:
+				if hasName(tok.Value, name) {
+					return start, true
+				}
+
+				seenValue = true
+			case parser.TokNumber:
+				seenValue = true
+			default:
+			}
+
+			prev = tok
+			tok = sc.NextSkipComments()
+		}
+
+	nextInitArg:
+	}
+
+	return -1, false
 }
 
 // hasName reports whether name is a word of text.

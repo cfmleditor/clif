@@ -30,6 +30,11 @@ type LocalRename struct {
 	// statement somewhere, `count = count + 1;`, where a statement word
 	// (`lock`, `param`, `thread`) would be read as that statement.
 	StatementStart bool
+	// Called is set when the variable or argument is invoked as a bare call,
+	// `name(...)`. Callers with built-in or workspace method knowledge can use
+	// this to refuse renaming an argument whose call may resolve to a BIF or an
+	// inherited/mixin method.
+	Called bool
 }
 
 // RangeAt is the range of the variable's name at the byte offset at, the end
@@ -195,7 +200,7 @@ func PlanLocalRename(content string, spans []FunctionSpan, at int) (*LocalRename
 	var refused undeclaredError
 
 	for _, sc := range scopes {
-		if plan, handled, err := planCatchScope(content, spans, &ownerSpan, sc, at); handled {
+		if plan, handled, err := planCatchScope(content, spans, &ownerSpan, sc, at, nil); handled {
 			return plan, err
 		}
 
@@ -264,7 +269,7 @@ type catchBinding struct {
 // planCatchScope plans a rename when the cursor is on a catch clause's bound
 // variable or a use of it inside that catch block, provided the enclosing scope
 // does not also declare the same variable.
-func planCatchScope(content string, spans []FunctionSpan, owner *FunctionSpan, sc renameScope, at int) (*LocalRename, bool, error) {
+func planCatchScope(content string, spans []FunctionSpan, owner *FunctionSpan, sc renameScope, at int, outerDeclares func(cb catchBinding, name string) bool) (*LocalRename, bool, error) {
 	if at < sc.body || at > sc.bodyEnd {
 		return nil, false, nil
 	}
@@ -286,6 +291,10 @@ func planCatchScope(content string, spans []FunctionSpan, owner *FunctionSpan, s
 	}
 
 	if scopeDeclaresOutsideCatch(content[sc.body:sc.bodyEnd], sc.body, cb, name) {
+		return nil, false, nil
+	}
+
+	if outerDeclares != nil && outerDeclares(cb, name) {
 		return nil, false, nil
 	}
 

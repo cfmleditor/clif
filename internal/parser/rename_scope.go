@@ -31,6 +31,10 @@ func (e undeclaredError) Is(target error) bool { return target == errUndeclared 
 func planScope(content string, spans []FunctionSpan, sc renameScope, at int) (*LocalRename, error) {
 	if sc.iterated {
 		if name := wordAt(content, at); name != "" && slices.Contains(paramNames(sc.params), strings.ToLower(name)) {
+			if !isScopeArgumentCursor(content, spans, sc, at, name) {
+				return nil, NotAVariable("the cursor is on a name spelled like the argument, not on the argument")
+			}
+
 			return planClosureArgument(content, spans, &sc, name)
 		}
 	}
@@ -55,6 +59,10 @@ func planScope(content string, spans []FunctionSpan, sc renameScope, at int) (*L
 	}
 
 	if slices.Contains(paramNames(sc.params), strings.ToLower(name)) {
+		if !isScopeArgumentCursor(content, spans, sc, at, name) {
+			return nil, NotAVariable("the cursor is on a name spelled like the argument, not on the argument")
+		}
+
 		return nil, refuse("'" + name + "' is an argument, which callers pass by name")
 	}
 
@@ -275,10 +283,11 @@ func wordAt(content string, at int) string {
 	return content[start:end]
 }
 
-// param is one parameter of a list: its name, and where its default
-// expression stands in the list's text, or -1.
+// param is one parameter of a list: its name, its declared type (if any), and
+// where its default expression stands in the list's text, or -1.
 type param struct {
 	name             string
+	typ              string
 	nameAt           int // where the name stands in the list's text
 	defStart, defEnd int
 }
@@ -313,6 +322,7 @@ func parseParams(text string) []param {
 		inDef  bool
 		inAttr bool // after the name: `default="y" hint="…"`
 		words  int  // of the parameter so far, `required` left out
+		dotted bool // saw a dot in the parameter's type prefix
 	)
 
 	flush := func(end int) {
@@ -324,7 +334,7 @@ func parseParams(text string) []param {
 			out = append(out, cur)
 		}
 
-		cur, inDef, inAttr, words = param{defStart: -1, defEnd: -1}, false, false, 0
+		cur, inDef, inAttr, words, dotted = param{defStart: -1, defEnd: -1}, false, false, 0, false
 	}
 
 	for i, t := range toks {
@@ -337,12 +347,24 @@ func parseParams(text string) []param {
 			if depth == 0 {
 				flush(t.Offset)
 			}
+		case TokDot:
+			if depth == 0 && !inDef && !inAttr {
+				dotted = true
+			}
 		case TokEquals:
 			if depth == 0 && !inDef && !inAttr && !equalsPair(toks, i) && i+1 < len(toks) {
 				inDef, cur.defStart = true, toks[i+1].Offset
 			}
 		case TokIdent:
-			if depth != 0 || inDef || inAttr {
+			if depth != 0 || inDef {
+				break
+			}
+
+			if inAttr {
+				if typ, ok := paramTypeAttr(toks, i); ok {
+					cur.typ = typ
+				}
+
 				break
 			}
 
@@ -353,10 +375,20 @@ func parseParams(text string) []param {
 				(words > 1 || !paramTypes[strings.ToLower(cur.name)] && paramAttributes[strings.ToLower(t.Value)]) {
 				inAttr = true
 
+				if typ, ok := paramTypeAttr(toks, i); ok {
+					cur.typ = typ
+				}
+
 				break
 			}
 
 			if !strings.EqualFold(t.Value, "required") {
+				if words == 1 && !dotted {
+					cur.typ = cur.name
+				} else if dotted {
+					cur.typ = ""
+				}
+
 				words++
 			}
 
@@ -368,6 +400,14 @@ func parseParams(text string) []param {
 	flush(len(text))
 
 	return out
+}
+
+func paramTypeAttr(toks []Token, i int) (string, bool) {
+	if strings.EqualFold(toks[i].Value, "type") && i+2 < len(toks) && toks[i+1].Kind == TokEquals && toks[i+2].Kind == TokString {
+		return stringContent(toks[i+2].Value), true
+	}
+
+	return "", false
 }
 
 // paramNames are the lowercased argument names of a parameter list.

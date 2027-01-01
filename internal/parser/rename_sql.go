@@ -44,6 +44,14 @@ func (w *renameWalk) renameInSQL(text string, toks []Token, i, base int) {
 		return
 	}
 
+	if !w.argument && toks[i].Value != "" && hasQualifiedSQL(toks[i].Value, "local", w.name, toks[i].Value[0]) {
+		if use := usedBySQL(text, toks, i); use == sqlRenames || use == sqlRefuses {
+			w.fail("the function runs a query of queries, whose SQL may read '" + w.name + "' in a way no rename can follow")
+
+			return
+		}
+	}
+
 	ranges, alias := tablesNamed(toks[i].Value, w.name)
 	if len(ranges) == 0 {
 		return
@@ -132,6 +140,151 @@ func argumentCount(toks []Token) int {
 	return count
 }
 
+// skipSQLNonCode advances past comments, CF tags, hash expressions, and SQL
+// string literals at sql[i]. It returns the new index and true if it skipped.
+func skipSQLNonCode(sql string, i int, quote byte) (int, bool) {
+	c := sql[i]
+
+	switch {
+	case c == '#':
+		if end := hashEnd(sql, i); end > i {
+			return end + 1, true
+		}
+
+		return i + 1, true
+	case c == '\'' && quote != '\'':
+		// A value of the SQL's own.
+		if end := strings.IndexByte(sql[i+1:], '\''); end >= 0 {
+			return i + end + 2, true
+		}
+
+		return len(sql), true
+	case c == '\'' && quote == '\'' && i+1 < len(sql) && sql[i+1] == '\'':
+		// A SQL string literal written with CFML-escaped quotes (`''...''`);
+		// inside it an escaped SQL quote is `''''`.
+		i += 2
+
+		for i < len(sql) {
+			if sql[i] == '\'' && i+1 < len(sql) && sql[i+1] == '\'' {
+				i += 2
+				if i+1 < len(sql) && sql[i] == '\'' && sql[i+1] == '\'' {
+					i += 2
+
+					continue
+				}
+
+				break
+			}
+
+			i++
+		}
+
+		return i, true
+	case c == '<' && strings.HasPrefix(sql[i:], "<!---"):
+		if end := strings.Index(sql[i+5:], "--->"); end >= 0 {
+			return i + 5 + end + 4, true
+		}
+
+		return len(sql), true
+	case c == '<' && (lex.HasPrefixFold(sql[i+1:], "cf") || lex.HasPrefixFold(sql[i+1:], "/cf")):
+		if end := tagEndIndex(sql[i:]); end >= 0 {
+			return i + end + 1, true
+		}
+
+		return i + 1, true
+	case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
+		if end := strings.Index(sql[i+2:], "*/"); end >= 0 {
+			return i + 2 + end + 2, true
+		}
+
+		return len(sql), true
+	case c == '-' && i+1 < len(sql) && sql[i+1] == '-':
+		if end := strings.IndexByte(sql[i+2:], '\n'); end >= 0 {
+			return i + 2 + end + 1, true
+		}
+
+		return len(sql), true
+	default:
+		return i, false
+	}
+}
+
+// hasQualifiedSQL reports whether sql references scope.name as a table in a
+// FROM/JOIN clause (e.g. `FROM local.rows` or `FROM arguments.rows`), skipping
+// SQL/CFML comments, string literals, hash expressions, and CF tags.
+// When quote != 0, sql starts with its opening quote character.
+func hasQualifiedSQL(sql, scope, name string, quote byte) bool {
+	if lex.IndexFold(sql, name) < 0 || lex.IndexFold(sql, scope) < 0 {
+		return false
+	}
+
+	var (
+		tables, afterTable bool
+		i                  int
+	)
+
+	if quote != 0 {
+		i = 1
+	}
+
+	for i < len(sql) {
+		if next, skipped := skipSQLNonCode(sql, i, quote); skipped {
+			i = next
+
+			continue
+		}
+
+		c := sql[i]
+		if !lex.IsWord(c) {
+			if c == ',' || c == '(' {
+				afterTable = false
+			}
+
+			i++
+
+			continue
+		}
+
+		start := i
+		for i < len(sql) && lex.IsWord(sql[i]) {
+			i++
+		}
+
+		word := sql[start:i]
+
+		switch strings.ToLower(word) {
+		case "from", "join":
+			tables, afterTable = true, false
+
+			continue
+		case "select", "where", "on", "group", "order", "having", "union":
+			tables = false
+
+			continue
+		}
+
+		if tables && !afterTable && (start == 0 || sql[start-1] != '.') && strings.EqualFold(word, scope) && i < len(sql) && sql[i] == '.' {
+			j := i + 1
+			for j < len(sql) && lex.IsWord(sql[j]) {
+				j++
+			}
+
+			if strings.EqualFold(sql[i+1:j], name) {
+				return true
+			}
+
+			i = j
+			afterTable = true
+
+			continue
+		}
+
+		afterTable = tables
+	}
+
+	return false
+}
+
 // tablesNamed is where sql, a string with its quotes, reads from the table
 // name: after a FROM or a JOIN, and as `name.column`. alias is set when it also
 // calls something by that name, a column or a table's alias.
@@ -142,48 +295,14 @@ func tablesNamed(sql, name string) (ranges [][2]int, alias bool) {
 	)
 
 	for i := 1; i < len(sql); {
+		if next, skipped := skipSQLNonCode(sql, i, quote); skipped {
+			i = next
+
+			continue
+		}
+
 		c := sql[i]
-
-		switch {
-		case c == '#':
-			if end := hashEnd(sql, i); end > i {
-				i = end
-			}
-
-			i++
-
-			continue
-		case c == '\'' && quote != '\'':
-			// A value of the SQL's own.
-			if end := strings.IndexByte(sql[i+1:], '\''); end >= 0 {
-				i += end + 1
-			}
-
-			i++
-
-			continue
-		case c == '\'' && quote == '\'' && i+1 < len(sql) && sql[i+1] == '\'':
-			// A SQL string literal written with CFML-escaped quotes (`''...''`);
-			// inside it an escaped SQL quote is `''''`.
-			i += 2
-
-			for i < len(sql) {
-				if sql[i] == '\'' && i+1 < len(sql) && sql[i+1] == '\'' {
-					i += 2
-					if i+1 < len(sql) && sql[i] == '\'' && sql[i+1] == '\'' {
-						i += 2
-
-						continue
-					}
-
-					break
-				}
-
-				i++
-			}
-
-			continue
-		case !lex.IsWord(c):
+		if !lex.IsWord(c) {
 			if c == ',' || c == '(' {
 				afterTable = false
 			}

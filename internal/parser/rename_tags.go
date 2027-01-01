@@ -61,8 +61,15 @@ func (t *tagWalk) binding(tag, val string, base int) {
 		return
 	}
 
-	if tag == "cfcatch" && t.name != "" && strings.EqualFold(strings.TrimSpace(val), t.name) {
-		t.fail("'" + t.name + "' is also what a catch binds")
+	if tag == "cfcatch" {
+		trimmed := strings.TrimSpace(val)
+		if trimmed != "" {
+			t.take(trimmed, takenCatch)
+
+			if t.name != "" && strings.EqualFold(trimmed, t.name) {
+				t.fail("'" + t.name + "' is also what a catch binds")
+			}
+		}
 
 		return
 	}
@@ -118,10 +125,18 @@ func (t *tagWalk) query(tag, sql string, base int) {
 		return
 	}
 
-	if t.argument && QueriesQueries(tag) && lex.IndexFold(sql, "arguments."+t.name) >= 0 {
-		t.fail("the function runs a query of queries, whose SQL may read '" + t.name + "' in a way no rename can follow")
+	isQoQ := QueriesQueries(tag) || lex.IndexFold(tag, "attributecollection") >= 0
+	if isQoQ {
+		scope := "local"
+		if t.argument {
+			scope = "arguments"
+		}
 
-		return
+		if hasQualifiedSQL(sql, scope, t.name, 0) {
+			t.fail("the function runs a query of queries, whose SQL may read '" + t.name + "' in a way no rename can follow")
+
+			return
+		}
 	}
 
 	ranges, alias := tablesNamed(`"`+sql, t.name)
@@ -178,7 +193,7 @@ func planTagFunction(content string, spans []FunctionSpan, owner *FunctionSpan, 
 	})
 
 	switch {
-	case w.err != nil && (declared || w.taken[strings.ToLower(name)] == takenArgument):
+	case w.err != nil && (declared || w.taken[strings.ToLower(name)] == takenArgument && IsArgumentCursor(content, spans, owner, at, name)):
 		return nil, w.err
 	case !declared:
 		return nil, NotAVariable("'" + name + "' is not declared in this function with var or local")
@@ -203,7 +218,14 @@ func planInPiece(content string, spans []FunctionSpan, owner *FunctionSpan, piec
 	scopes := append(closuresAround(content, &piece, at), renameScope{body: piece.Body, bodyEnd: piece.BodyEnd, paramsAt: -1, paramsEnd: -1})
 
 	for _, sc := range scopes {
-		if plan, handled, err := planCatchScope(content, spans, owner, sc, at); handled {
+		var outerDeclares func(cb catchBinding, name string) bool
+		if sc.body == piece.Body && sc.bodyEnd == piece.BodyEnd {
+			outerDeclares = func(cb catchBinding, name string) bool {
+				return tagFunctionDeclaresOutsideCatch(content, owner, pieces, cb, name)
+			}
+		}
+
+		if plan, handled, err := planCatchScope(content, spans, owner, sc, at, outerDeclares); handled {
 			return plan, true, err
 		}
 
@@ -226,4 +248,49 @@ func planInPiece(content string, spans []FunctionSpan, owner *FunctionSpan, piec
 	}
 
 	return nil, false, nil
+}
+
+// tagFunctionDeclaresOutsideCatch reports whether owner (a <cffunction>)
+// declares name as an argument, local variable, or tag-bound local outside cb.
+func tagFunctionDeclaresOutsideCatch(content string, owner *FunctionSpan, pieces [][2]int, cb catchBinding, name string) bool {
+	if TakesArgument(content, owner, name) {
+		return true
+	}
+
+	for _, p := range pieces {
+		if p[0] >= cb.nameStart && p[1] <= cb.bodyEnd {
+			continue
+		}
+
+		if scopeDeclaresOutsideCatch(content[p[0]:p[1]], p[0], cb, name) {
+			return true
+		}
+	}
+
+	if owner.Body < 0 {
+		return false
+	}
+
+	localTarget := "local." + strings.ToLower(name)
+
+	for _, tag := range CFTags(content[owner.Body:owner.BodyEnd]) {
+		if tag.Close {
+			continue
+		}
+
+		tagStart := owner.Body + tag.Start
+		tagEnd := owner.Body + tag.End
+
+		if tagStart >= cb.nameStart && tagEnd <= cb.bodyEnd {
+			continue
+		}
+
+		for _, attr := range []string{"name", "result", "variable", "item", "index", "returnvariable"} {
+			if val, ok := tag.Attr(attr); ok && strings.EqualFold(strings.TrimSpace(val), localTarget) {
+				return true
+			}
+		}
+	}
+
+	return false
 }

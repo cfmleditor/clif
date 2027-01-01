@@ -236,10 +236,9 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 					if end = matching(toks, i+2, TokLBrace, TokRBrace); end < 0 {
 						end = len(toks)
 					}
-
-					st.arrows = append(st.arrows, [2]int{from, end})
 				}
 
+				st.arrows = append(st.arrows, [2]int{from, end})
 				closureBodies = append(closureBodies, [2]int{from, end})
 
 				if arrowShadowsName(toks, i, end, f.name) {
