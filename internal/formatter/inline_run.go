@@ -39,7 +39,7 @@ func (f *Formatter) runEnd(nodes []*sitter.Node, i int) int {
 		case next == end && f.isInlineNode(last) && f.isInlineNode(n):
 		case !f.touches(nodes[next-1], n):
 			return end
-		case silent(n):
+		case f.silent(n):
 			// Part of the run only when more of it follows.
 			next++
 
@@ -80,9 +80,13 @@ func (f *Formatter) joins(a, b *sitter.Node) bool {
 	return !strings.HasPrefix(a.Kind(), "cf_") || !strings.HasPrefix(b.Kind(), "cf_")
 }
 
-// silent reports whether n puts nothing in the page.
-func silent(n *sitter.Node) bool {
-	return n.Kind() == "cf_set_tag" || isCommentKind(n.Kind())
+// silent reports whether n puts nothing in the page and stays on one line.
+func (f *Formatter) silent(n *sitter.Node) bool {
+	if n.Kind() != "cf_set_tag" && !isCommentKind(n.Kind()) {
+		return false
+	}
+
+	return !strings.Contains(trimSpace(f.text(n)), "\n")
 }
 
 // joinsText reports whether n, markup on one line, is shown as part of the line
