@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/parser"
@@ -109,6 +110,14 @@ func (idx *Index) SetBeans(beans map[string]string) {
 	idx.mu.Lock()
 	idx.beans = beans
 	idx.mu.Unlock()
+}
+
+// Beans is the component of each bean, by its lowercased name.
+func (idx *Index) Beans() map[string]string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	return maps.Clone(idx.beans)
 }
 
 // LookupBean returns the component dot-path for a bean name (case-insensitive).

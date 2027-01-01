@@ -333,6 +333,8 @@ func (s *Server) completionItemsFor(params *protocol.CompletionParams, cc *compl
 		// Every "." that ended a sentence of a comment or a page's text opened
 		// a list of member functions.
 		return nil, false
+	case len(strCtx.named) > 0:
+		return strCtx.named, false
 	case strCtx.route.mode != routeCompNone:
 		items = s.routeCompletionItems(params.Position, content, &strCtx.route)
 	case strCtx.setting.mode != settingCompNone:

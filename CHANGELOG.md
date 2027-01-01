@@ -34,6 +34,10 @@
   that lead to it, which keep their own names; an ORM entity's in `entityNew( "User" )`, `entityLoad()` and
   `entityLoadByPK()`, unless it declares its `entityname`; and a DI/1 bean's in `getBean( "userService" )`. What it does
   not change it names: properties DI/1 injects by their names, HQL, and the table and keys Wheels works out.
+- Completion offers those names where one is typed: `inject=""` and `getInstance( "" )`, each module's `UserService@api`
+  included, `model( "" )`, `hasMany( "" )`, `entityNew( "" )`, `getBean( "" )`, and the layouts in `setLayout( "" )` and
+  `layout=""`. It offered scopes, `VARIABLES` and the rest, which none of them can be.
+- Find all references works from each of those names, and finding a component's references includes them.
 - Go to definition works on each of those names, and on a property DI/1 injects.
 - Go to definition on an injection goes to the component, not to the property it is on, and on the name of a layout to
   the layout.

@@ -70,6 +70,7 @@ var routeLifecycleMethods = map[string]bool{
 
 type stringCompContexts struct {
 	methods []protocol.CompletionItem // a method the string names
+	named   []protocol.CompletionItem // a component or a layout a framework finds by its name
 	comp    componentPathCtx
 	tmpl    templatePathCtx
 	route   routeCompCtx
@@ -94,6 +95,10 @@ func (s *Server) completionStringContexts(
 	}
 
 	if out.comp.kind == componentPathNone && !cc.inHashExpr {
+		if out.named = s.namedItems(content, params.TextDocument.URI, params.Position, cc.char); len(out.named) > 0 {
+			return out
+		}
+
 		if out.methods = s.namedMethodItems(content, params.TextDocument.URI, int(params.Position.Line), cc.char); len(out.methods) > 0 {
 			return out
 		}
