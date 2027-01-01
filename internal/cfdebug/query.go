@@ -62,8 +62,6 @@ func (s *Session) queryMember(th jdwp.ThreadID, q jdwp.Value, segs []segment) (j
 		return jdwp.Value{}, 0, fmt.Errorf("a query is read by column, then row: q.column[%d]", seg.index)
 	}
 
-	cols := s.queryColumns(th, q.Obj)
-
 	switch strings.ToLower(seg.name) {
 	case "recordcount":
 		n, err := s.queryLen(th, q.Obj)
@@ -73,7 +71,11 @@ func (s *Session) queryMember(th jdwp.ThreadID, q jdwp.Value, segs []segment) (j
 		n, err := s.queryRow(th, q.Obj)
 
 		return jdwp.IntValue(conv.Int32(n)), 1, err
-	case "columnlist":
+	}
+
+	cols := s.queryColumns(th, q.Obj)
+
+	if strings.EqualFold(seg.name, "columnlist") {
 		v, err := s.newString(th, strings.Join(cols, ","))
 
 		return v, 1, err
@@ -219,34 +221,36 @@ func (s *Session) queryChildren(th jdwp.ThreadID, obj jdwp.ObjectID, limit int) 
 		return nil, nil
 	}
 
+	n := s.size(th, l.Obj)
+	if n <= 0 {
+		return nil, nil
+	}
+
 	cols := s.queryColumns(th, obj)
+	count := min(n, limit)
+	out := make([]Variable, 0, count)
 
-	rows, err := s.invoke(th, l.Obj, "toArray", "()[Ljava/lang/Object;")
-	if err != nil {
-		return nil, err
-	}
+	for i := range count {
+		row, err := s.invoke(th, l.Obj, "get", "(I)", jdwp.IntValue(conv.Int32(i)))
+		if err != nil {
+			return nil, err
+		}
 
-	rowObjs, err := s.arrayChildren(th, rows.Obj, limit)
-	if err != nil {
-		return nil, err
-	}
+		v := Variable{Name: fmt.Sprintf("[%d]", i+1), Type: "struct", Len: len(cols)}
 
-	out := make([]Variable, 0, len(rowObjs))
+		if !row.IsNull() && row.IsObject() {
+			if data, ok := s.objectField(row.Obj, "rowData"); ok {
+				cells, _ := s.arrayChildren(th, data.Obj, len(cols))
 
-	for i := range rowObjs {
-		v := Variable{Name: rowObjs[i].Name, Type: "struct", Len: len(cols)}
-
-		if data, ok := s.objectField(rowObjs[i].val.Obj, "rowData"); ok {
-			cells, _ := s.arrayChildren(th, data.Obj, len(cols))
-
-			parts := make([]string, 0, len(cols))
-			for j, c := range cols {
-				if j < len(cells) {
-					parts = append(parts, c+"="+cells[j].Value)
+				parts := make([]string, 0, len(cols))
+				for j, c := range cols {
+					if j < len(cells) {
+						parts = append(parts, c+"="+cells[j].Value)
+					}
 				}
-			}
 
-			v.Value = "{" + strings.Join(parts, ", ") + "}"
+				v.Value = "{" + strings.Join(parts, ", ") + "}"
+			}
 		}
 
 		out = append(out, v)

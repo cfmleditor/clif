@@ -648,9 +648,14 @@ func (s *Server) explore(a *toolArgs) (any, error) {
 	}
 
 	var matched []store.Symbol
-	if sym, err := s.Store.Node(query); err == nil {
-		matched = []store.Symbol{sym}
-	} else {
+
+	if id, nerr := s.Store.NodeID(query); nerr == nil {
+		if sym, err := s.Store.Node(id); err == nil {
+			matched = []store.Symbol{sym}
+		}
+	}
+
+	if len(matched) == 0 {
 		found, serr := s.Store.SearchSymbols(&store.SearchOptions{
 			Query:     query,
 			SortByFan: true,
@@ -687,7 +692,12 @@ func (s *Server) explore(a *toolArgs) (any, error) {
 		}
 
 		if includeSource && s.ReadSnippet != nil && sym.File != "" {
-			if snippet, rerr := s.ReadSnippet(sym.File, int(sym.Line), 80); rerr == nil && snippet != "" {
+			line := 0
+			if sym.Kind == string(codemap.KindFunction) {
+				line = int(sym.Line) + 1
+			}
+
+			if snippet, rerr := s.ReadSnippet(sym.File, line, 80); rerr == nil && snippet != "" {
 				entry["source"] = snippet
 			}
 		}
@@ -817,7 +827,7 @@ func (s *Server) lookupDocs(a *toolArgs) (any, error) {
 		return nil, errMissing("name or query")
 	}
 
-	limit := a.Limit
+	limit := min(a.Limit, maxTaskLimit)
 	if limit <= 0 {
 		limit = 25
 	}
@@ -858,7 +868,7 @@ func (s *Server) checkFormat(a *toolArgs) (any, error) {
 		return nil, errMissing("paths")
 	}
 
-	limit := a.Limit
+	limit := min(a.Limit, maxTaskLimit)
 	if limit <= 0 {
 		limit = 50
 	}

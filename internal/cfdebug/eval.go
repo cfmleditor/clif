@@ -838,9 +838,13 @@ func (ev *evaluator) container(e *expr) (jdwp.Value, segment, error) {
 	}
 
 	// `q.tags[2]` is a cell of a query, not an element of the current row's.
+	// A non-row-index member like `q.meta.k` addresses a key inside the
+	// current row's struct value and may be set or watched normally.
 	if n := len(e.parts); n > 2 {
-		if q, err := ev.path(&expr{kind: exPath, parts: e.parts[:n-2]}); err == nil && ev.s.holdsQuery(q) {
-			return jdwp.Value{}, segment{}, errors.New("a query's cells can be read, not set or watched")
+		if _, indexed := rowIndex(seg); indexed {
+			if q, err := ev.path(&expr{kind: exPath, parts: e.parts[:n-2]}); err == nil && ev.s.holdsQuery(q) {
+				return jdwp.Value{}, segment{}, errors.New("a query's cells can be read, not set or watched")
+			}
 		}
 	}
 
