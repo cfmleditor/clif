@@ -328,6 +328,10 @@ func (c *Conn) cmdContext(ctx context.Context, set, cmd byte, name string, e *en
 		delete(c.pending, id)
 		c.mu.Unlock()
 
+		// A failed write may have sent a partial packet, leaving the framed
+		// JDWP stream desynchronized; tear down the connection.
+		_ = c.Close()
+
 		return nil, err
 	}
 

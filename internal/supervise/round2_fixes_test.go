@@ -14,7 +14,7 @@ func TestFromEditorDoesNotDuplicateInitializeBeforeReplayReadsIt(t *testing.T) {
 		restarting:    true,
 		initRead:      false,
 		editorPending: map[jsonrpc2.ID]string{},
-		serverPending: map[jsonrpc2.ID]int{},
+		serverPending: map[jsonrpc2.ID]pendingServerCall{},
 		configuring:   map[jsonrpc2.ID]bool{},
 		registering:   map[jsonrpc2.ID][]string{},
 		registered:    map[string]bool{},

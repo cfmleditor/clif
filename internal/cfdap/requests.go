@@ -540,6 +540,7 @@ func (s *Server) scopes(r *request) (any, error) {
 func (s *Server) variables(d debugger, r *request) (any, error) {
 	var a struct {
 		Ref   int `json:"variablesReference"`
+		Start int `json:"start"`
 		Count int `json:"count"`
 	}
 
@@ -547,9 +548,22 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 		return nil, err
 	}
 
+	if a.Start < 0 {
+		a.Start = 0
+	}
+
+	if a.Count < 0 {
+		a.Count = 0
+	}
+
 	h, err := s.lookup(a.Ref)
 	if err != nil {
 		return nil, err
+	}
+
+	want := a.Count
+	if want > 0 {
+		want += a.Start
 	}
 
 	var (
@@ -566,7 +580,7 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 		}
 
 		if v.Ref != 0 {
-			kids, err = d.Children(h.thread, v.Ref, a.Count)
+			kids, err = d.Children(h.thread, v.Ref, want)
 			if err != nil {
 				return nil, err
 			}
@@ -574,7 +588,7 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 			total = v.Len
 		}
 	case hObject:
-		kids, err = d.Children(h.thread, h.ref, a.Count)
+		kids, err = d.Children(h.thread, h.ref, want)
 		if err != nil {
 			return nil, err
 		}
@@ -584,13 +598,24 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 		return nil, errors.New("not a variable container")
 	}
 
-	out := make([]map[string]any, 0, len(kids))
-	for i := range kids {
-		out = append(out, s.variable(h, &kids[i]))
+	paged := kids
+	if a.Start >= len(paged) {
+		paged = nil
+	} else if a.Start > 0 {
+		paged = paged[a.Start:]
+	}
+
+	if a.Count > 0 && len(paged) > a.Count {
+		paged = paged[:a.Count]
+	}
+
+	out := make([]map[string]any, 0, len(paged))
+	for i := range paged {
+		out = append(out, s.variable(h, &paged[i]))
 	}
 
 	// A big container is read in part: say so, rather than look complete.
-	if a.Count == 0 && total > len(kids) {
+	if a.Start == 0 && a.Count == 0 && total > len(kids) {
 		out = append(out, map[string]any{
 			"name": "…", "value": fmt.Sprintf("%d more not shown", total-len(kids)), "variablesReference": 0,
 			"presentationHint": map[string]any{"attributes": []string{"readOnly"}},
@@ -650,8 +675,13 @@ func (s *Server) variable(parent *handle, v *cfdebug.Variable) map[string]any {
 	}
 
 	if v.Len >= 0 && v.Ref != 0 {
-		m["indexedVariables"] = 0
-		m["namedVariables"] = v.Len
+		if strings.EqualFold(v.Type, "array") {
+			m["indexedVariables"] = v.Len
+			m["namedVariables"] = 0
+		} else {
+			m["indexedVariables"] = 0
+			m["namedVariables"] = v.Len
+		}
 	}
 
 	return m
@@ -778,9 +808,18 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 		return map[string]any{"allThreadsContinued": true}, nil
 	}
 
+	s.mu.Lock()
+	suspendAll := s.suspendAll
+	s.mu.Unlock()
+
 	// What the thread's ids stood for goes before it runs: it can stop again,
 	// and be asked about, before this returns.
-	undo := s.forget(t)
+	var undo func()
+	if r.Command == "continue" && suspendAll {
+		undo = s.forgetAllUndo()
+	} else {
+		undo = s.forget(t)
+	}
 
 	var (
 		body any
@@ -789,7 +828,7 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 
 	switch r.Command {
 	case "continue":
-		body, err = map[string]any{"allThreadsContinued": false}, d.Continue(t)
+		body, err = map[string]any{"allThreadsContinued": suspendAll}, d.Continue(t)
 	case "next":
 		err = d.Step(t, cfdebug.StepOver)
 	case "stepIn":
@@ -809,15 +848,48 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 	return body, nil
 }
 
+// forgetAllUndo clears all handles and returns a function that restores them
+// if the resume fails.
+func (s *Server) forgetAllUndo() func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	oldHandles := s.handles
+	oldFrames := s.frameHandles
+	s.handles = map[int]*handle{}
+	s.frameHandles = map[frameKey]int{}
+
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		for id, h := range oldHandles {
+			if _, exists := s.handles[id]; !exists {
+				s.handles[id] = h
+			}
+		}
+
+		for k, id := range oldFrames {
+			if _, exists := s.frameHandles[k]; !exists {
+				s.frameHandles[k] = id
+			}
+		}
+	}
+}
+
 // onEvent turns a session event into a DAP event.
 func (s *Server) onEvent(e cfdebug.Event) {
 	switch e.Kind {
 	case cfdebug.EventStopped:
 		st := e.Stop
-		s.forget(st.Thread)
+		if st.AllThreads {
+			s.forgetAll()
+		} else {
+			s.forget(st.Thread)
+		}
 
 		body := map[string]any{
-			"threadId": st.Thread, "allThreadsStopped": false,
+			"threadId": st.Thread, "allThreadsStopped": st.AllThreads,
 			"description": "Paused in " + st.ThreadName,
 		}
 

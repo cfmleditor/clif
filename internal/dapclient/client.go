@@ -342,6 +342,7 @@ func readBoundedHeaderLine(br *bufio.Reader) (string, error) {
 
 func readMessage(br *bufio.Reader) ([]byte, error) {
 	n := -1
+	seenLength := false
 
 	for count := 0; ; count++ {
 		if count >= maxDAPHeaders {
@@ -358,12 +359,18 @@ func readMessage(br *bufio.Reader) ([]byte, error) {
 		}
 
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, "Content-Length") {
-			if n >= 0 {
+			if seenLength {
 				return nil, errors.New("duplicate Content-Length")
 			}
 
+			seenLength = true
+
 			if n, err = strconv.Atoi(strings.TrimSpace(v)); err != nil {
 				return nil, err
+			}
+
+			if n < 0 {
+				return nil, errors.New("bad Content-Length")
 			}
 		}
 	}

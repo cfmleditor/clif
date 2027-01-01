@@ -112,6 +112,8 @@ type Stop struct {
 	// Frame is the frame to show first: 0, or the nearest CFML frame when
 	// the thread stopped in Java code (an exception thrown in the runtime).
 	Frame int
+	// AllThreads is set when the JVM suspended all threads for this stop.
+	AllThreads bool
 }
 
 var (
@@ -137,6 +139,9 @@ type Session struct {
 	pausing  map[jdwp.ThreadID]pauseState
 	pauseGen uint64
 	pinned   map[jdwp.ThreadID]map[jdwp.ObjectID]struct{}
+	// pinCount tracks total active pins across all threads and watches so
+	// EnableCollection is called only when the last pin on an object drops.
+	pinCount map[jdwp.ObjectID]int
 	// watches are the data breakpoints; watchReqs maps each JDWP request one
 	// installed to it, and watchOut holds the threads stepping out of a
 	// mutation of a watched container. See watch.go.

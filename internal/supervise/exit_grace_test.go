@@ -145,7 +145,7 @@ func TestSupervisorRestartQueueBounded(t *testing.T) {
 		opts:          Options{Editor: editorStream},
 		docs:          make(map[string]*document),
 		editorPending: make(map[jsonrpc2.ID]string),
-		serverPending: make(map[jsonrpc2.ID]int),
+		serverPending: make(map[jsonrpc2.ID]pendingServerCall),
 		restarting:    true,
 	}
 
@@ -205,7 +205,7 @@ func TestAFullRestartQueueKeepsWhatChangesTheSession(t *testing.T) {
 	sup := &supervisor{
 		docs:          map[string]*document{},
 		editorPending: map[jsonrpc2.ID]string{},
-		serverPending: map[jsonrpc2.ID]int{},
+		serverPending: map[jsonrpc2.ID]pendingServerCall{},
 		restarting:    true,
 		snapshot:      true,
 		queue:         make([]jsonrpc2.Message, maxRestartQueue),

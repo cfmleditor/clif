@@ -45,6 +45,7 @@ type watch struct {
 	lastObj jdwp.ObjectID
 	hitSrc  string
 	reqs    []int32
+	varReqs []int32
 	// varObj is the key's coldfusion.runtime.Variable, once it exists and the
 	// container has one to give (a scope).
 	varObj jdwp.ObjectID
@@ -246,7 +247,7 @@ func (s *Session) installWatch(w *watch) error {
 
 	s.holdWatch(w.parent)
 
-	if s.watchEntries(w, w.parent, isMutator) == 0 {
+	if s.watchEntries(w, w.parent, isMutator, false) == 0 {
 		s.dropWatch(w.parent)
 
 		return errors.New("found no method of " + className(s.classSig(ci)) + " to watch")
@@ -256,15 +257,15 @@ func (s *Session) installWatch(w *watch) error {
 }
 
 // holdWatch pins obj for a watch. JDWP's pin is not counted, so the session
-// counts: two watches on one scope pin it once and the last to go releases it,
-// and a thread's own pin (releasePins) never lets go of a watched object.
+// counts via pinCount across watches and per-thread pins: EnableCollection runs
+// only when the last pin on obj drops.
 func (s *Session) holdWatch(obj jdwp.ObjectID) {
 	if s.watchPins == nil {
 		s.watchPins = map[jdwp.ObjectID]int{}
 	}
 
-	if s.watchPins[obj] == 0 {
-		_ = s.conn.DisableCollection(obj)
+	if err := s.acquirePin(obj); err != nil {
+		return
 	}
 
 	s.watchPins[obj]++
@@ -276,16 +277,30 @@ func (s *Session) dropWatch(obj jdwp.ObjectID) {
 	}
 
 	s.watchPins[obj]--
-
 	if s.watchPins[obj] == 0 {
 		delete(s.watchPins, obj)
-		_ = s.conn.EnableCollection(obj)
+	}
+
+	s.releasePin(obj)
+}
+
+func (s *Session) clearWatchVar(w *watch) {
+	for _, req := range w.varReqs {
+		_ = s.conn.ClearEventRequest(jdwp.EventBreakpoint, req)
+		delete(s.watchReqs, req)
+	}
+
+	w.varReqs = nil
+
+	if w.varObj != 0 {
+		s.dropWatch(w.varObj)
+		w.varObj = 0
 	}
 }
 
 // watchEntries puts an entry breakpoint, limited to obj, on each method of
 // obj's class and its superclasses that pick accepts, and returns how many.
-func (s *Session) watchEntries(w *watch, obj jdwp.ObjectID, pick func(string) bool) int {
+func (s *Session) watchEntries(w *watch, obj jdwp.ObjectID, pick func(string) bool, isVar bool) int {
 	rt, err := s.conn.ObjectType(obj)
 	if err != nil {
 		return 0
@@ -316,7 +331,12 @@ func (s *Session) watchEntries(w *watch, obj jdwp.ObjectID, pick func(string) bo
 				continue
 			}
 
-			w.reqs = append(w.reqs, req)
+			if isVar {
+				w.varReqs = append(w.varReqs, req)
+			} else {
+				w.reqs = append(w.reqs, req)
+			}
+
 			s.watchReqs[req] = w
 			added++
 		}
@@ -326,11 +346,11 @@ func (s *Session) watchEntries(w *watch, obj jdwp.ObjectID, pick func(string) bo
 }
 
 // watchVariable finds the coldfusion.runtime.Variable a scope keeps the key
-// in, if it has one yet, and watches its setters. It is tried when the watch
-// is set and after every write to the container, since the wrapper does not
-// exist until the key is first bound. The caller holds mu.
+// in, if it has one yet, and watches its setters. If the key was removed and
+// later recreated under a new Variable wrapper, the stale wrapper's requests
+// and pin are cleared and the new wrapper is attached. The caller holds mu.
 func (s *Session) watchVariable(th jdwp.ThreadID, w *watch) {
-	if w.varObj != 0 || w.seg.isIndex {
+	if w.seg.isIndex {
 		return
 	}
 
@@ -350,12 +370,19 @@ func (s *Session) watchVariable(th jdwp.ThreadID, w *watch) {
 
 	v, err := s.invoke(th, w.parent, "findVariable", "(Ljava/lang/String;)", key)
 	if err != nil || v.IsNull() {
+		s.clearWatchVar(w)
+
 		return
 	}
 
+	if v.Obj == w.varObj {
+		return
+	}
+
+	s.clearWatchVar(w)
 	s.holdWatch(v.Obj)
 
-	if s.watchEntries(w, v.Obj, isVariableSetter) == 0 {
+	if s.watchEntries(w, v.Obj, isVariableSetter, true) == 0 {
 		s.dropWatch(v.Obj)
 
 		return
@@ -406,11 +433,8 @@ func (s *Session) DeleteWatch(id int) int {
 			delete(s.watchReqs, req)
 		}
 
+		s.clearWatchVar(w)
 		s.dropWatch(w.parent)
-
-		if w.varObj != 0 {
-			s.dropWatch(w.varObj)
-		}
 
 		n++
 	}
@@ -540,9 +564,13 @@ func (s *Session) watchChanged(th jdwp.ThreadID) (*watch, string) {
 	)
 
 	for _, w := range s.watches {
-		s.watchVariable(th, w)
-
 		cur, obj, has := s.readWatched(th, w)
+		if !has {
+			s.clearWatchVar(w)
+		} else {
+			s.watchVariable(th, w)
+		}
+
 		if has == w.has && cur == w.last && obj == w.lastObj {
 			continue
 		}

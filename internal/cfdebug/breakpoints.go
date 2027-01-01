@@ -240,21 +240,6 @@ func (s *Session) resolveLocs(bp *breakpoint, ci *classInfo, locs []jdwp.Locatio
 		return
 	}
 
-	// Code on the line itself turns up after the breakpoint was moved (a
-	// cfthread body or a function compiles when first run): take the moved
-	// locations back, or the request would stop on a line nobody asked for.
-	if actual == bp.line && len(locs) > 0 && len(bp.moved) > 0 {
-		for loc := range bp.moved {
-			if req, ok := bp.locs[loc]; ok {
-				_ = s.conn.ClearEventRequest(jdwp.EventBreakpoint, req)
-				delete(s.reqToBP, req)
-				delete(bp.locs, loc)
-			}
-		}
-
-		bp.moved, retracted = nil, true
-	}
-
 	for _, loc := range locs {
 		if _, ok := bp.locs[loc]; ok {
 			continue
@@ -280,6 +265,21 @@ func (s *Session) resolveLocs(bp *breakpoint, ci *classInfo, locs []jdwp.Locatio
 
 	if added == 0 {
 		return
+	}
+
+	// Code on the line itself turned up after the breakpoint was moved (a
+	// cfthread body or a function compiles when first run): now that at least
+	// one exact-line request is installed, take the moved locations back.
+	if actual == bp.line && len(bp.moved) > 0 {
+		for loc := range bp.moved {
+			if req, ok := bp.locs[loc]; ok {
+				_ = s.conn.ClearEventRequest(jdwp.EventBreakpoint, req)
+				delete(s.reqToBP, req)
+				delete(bp.locs, loc)
+			}
+		}
+
+		bp.moved, retracted = nil, true
 	}
 
 	if actual != bp.line {
