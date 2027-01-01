@@ -33,6 +33,7 @@ type DepEdge struct {
 	ToFile string `json:"toFile,omitempty"`
 
 	sourceFile string // the file From is in: FromFile's, or one it depends on
+	targetFile string // canonical file To is in, matching sourceFile's form
 }
 
 // DepResult holds the full dependency graph.
@@ -99,11 +100,15 @@ func cmdDeps(args []string) {
 				e.ToFile = "" // clif's bundled copy: no file to open
 			}
 
+			rawToFile := e.ToFile
 			if name, ok := typed[e.ToFile]; ok {
 				e.ToFile = name
 			}
 
-			edges = append(edges, DepEdge{FromFile: f, From: e.From, To: e.To, Dashed: e.Dashed, ToFile: e.ToFile, sourceFile: e.FromFile})
+			edges = append(edges, DepEdge{
+				FromFile: f, From: e.From, To: e.To, Dashed: e.Dashed, ToFile: e.ToFile,
+				sourceFile: e.FromFile, targetFile: rawToFile,
+			})
 		}
 	}
 
@@ -114,7 +119,7 @@ func cmdDeps(args []string) {
 
 		for i := range edges {
 			e := &edges[i]
-			g.Edges = append(g.Edges, graph.Edge{From: e.From, To: e.To, Dashed: e.Dashed, FromFile: e.sourceFile, ToFile: e.ToFile})
+			g.Edges = append(g.Edges, graph.Edge{From: e.From, To: e.To, Dashed: e.Dashed, FromFile: e.sourceFile, ToFile: e.targetFile})
 		}
 
 		fmt.Println(g.Mermaid())

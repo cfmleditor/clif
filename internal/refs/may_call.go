@@ -66,7 +66,7 @@ func mayUse(content, name string) (call, other bool) {
 func mayStandAsValue(before string) bool {
 	trimmed := trimSpaceRight(before)
 
-	return trimmed != "" && strings.IndexByte(".(,=:[?", trimmed[len(trimmed)-1]) >= 0 || endsInWord(trimmed, "return")
+	return trimmed != "" && strings.IndexByte(".(,=:[?", trimmed[len(trimmed)-1]) >= 0 || endsInWord(trimmed, "return") || endsInWord(trimmed, "cfreturn")
 }
 
 // isMethodAttr reports whether before ends in `method=`: <cfinvoke method=save>

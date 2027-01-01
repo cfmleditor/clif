@@ -95,8 +95,7 @@ func Build(opts *Options) Result {
 	var edges []graph.Edge
 
 	seen := make(map[string]bool)
-	seen[opts.DocURI+"::"+opts.FuncName] = true
-	seen[filePath+"::"+opts.FuncName] = true
+	seen[depSeenKey(filePath, opts.FuncName)] = true
 
 	if len(opts.Calls) > 0 || len(opts.Parts) > 0 {
 		edges = buildFromCalls(opts, startLabel, baseDir, maxDepth, seen)
@@ -105,6 +104,10 @@ func Build(opts *Options) Result {
 	}
 
 	return Result{Graph: graph.Graph{Direction: "LR", Edges: edges}}
+}
+
+func depSeenKey(path, funcName string) string {
+	return strings.ToLower(filepath.Clean(path)) + "::" + strings.ToLower(funcName)
 }
 
 // buildFromCalls traces function-level dependencies using CallSite data.
@@ -166,7 +169,7 @@ func buildFromCalls(opts *Options, startLabel, baseDir string, maxDepth int, see
 					continue
 				}
 
-				targetKey := resolved + "::" + callee.function
+				targetKey := depSeenKey(resolved, callee.function)
 				if seen[targetKey] {
 					continue
 				}
@@ -376,6 +379,7 @@ func buildFromRefs(opts *Options, startLabel, baseDir string, maxDepth int, seen
 				edges = append(edges, graph.Edge{
 					From:     current.label,
 					To:       target,
+					Dashed:   resolved == "",
 					FromFile: current.file,
 					ToFile:   resolved,
 				})
@@ -384,17 +388,21 @@ func buildFromRefs(opts *Options, startLabel, baseDir string, maxDepth int, seen
 					continue
 				}
 
-				targetURI := string(fileuri.To(resolved))
-				if seen[targetURI] {
+				targetKey := depSeenKey(resolved, "")
+				if seen[targetKey] {
 					continue
 				}
 
-				seen[targetURI] = true
+				seen[targetKey] = true
+
+				if opts.Index == nil {
+					continue
+				}
 
 				next = append(next, node{
 					label:   target,
 					file:    resolved,
-					refs:    derefRefs(opts.Index.RefsForFile(uri.URI(targetURI))),
+					refs:    derefRefs(opts.Index.RefsForFile(fileuri.To(resolved))),
 					baseDir: filepath.Dir(resolved),
 				})
 			}

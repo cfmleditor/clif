@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -107,9 +109,13 @@ func cmdRoutes(args []string) {
 			quiet = true
 		case "--limit":
 			n := value()
-			if _, err := fmt.Sscanf(n, "%d", &limit); err != nil {
+
+			v, err := strconv.Atoi(n)
+			if err != nil || v < 0 {
 				fatalf("bad --limit %q\n", n)
 			}
+
+			limit = v
 		case "-h", "--help":
 			fmt.Fprint(os.Stderr, routesUsage)
 
@@ -144,15 +150,30 @@ func cmdRoutes(args []string) {
 		res.scanned = 0
 	}
 
+	if err := writeRoutesOutput(outPath, format, matchQuery, onlyUnresolved, limit, &res); err != nil {
+		fatalf("%v\n", err)
+	}
+
+	if outPath != "" && !quiet {
+		fmt.Fprintf(os.Stderr, "Wrote %s (%d unresolved of %d routes, %d declarative)\n",
+			outPath, len(res.unresolved), res.scanned, len(res.declarative))
+	}
+}
+
+func writeRoutesOutput(outPath, format, matchQuery string, onlyUnresolved bool, limit int, res *routeScanResult) (retErr error) {
 	out := os.Stdout
 
 	if outPath != "" {
 		file, err := os.Create(outPath)
 		if err != nil {
-			fatalf("creating %s: %v\n", outPath, err)
+			return fmt.Errorf("creating %s: %w", outPath, err)
 		}
 
-		defer func() { _ = file.Close() }()
+		defer func() {
+			if cerr := file.Close(); cerr != nil && retErr == nil {
+				retErr = fmt.Errorf("closing %s: %w", outPath, cerr)
+			}
+		}()
 
 		out = file
 	}
@@ -163,25 +184,33 @@ func cmdRoutes(args []string) {
 
 	switch format {
 	case "json":
+		resolved := res.resolved
+		declarative := res.declarative
+
+		if onlyUnresolved {
+			resolved = []routeFinding{}
+			declarative = slices.DeleteFunc(slices.Clone(declarative), func(d declarativeRouteFinding) bool { return d.Resolved })
+		}
+
 		payload := map[string]any{
 			"scanned":    res.scanned,
-			"resolved":   res.resolved,
+			"resolved":   resolved,
 			"unresolved": res.unresolved,
 		}
 		if matchQuery != "" {
 			payload["match"] = matchQuery
-			if res.declarative == nil {
+			if declarative == nil {
 				payload["declarative"] = []declarativeRouteFinding{}
 			} else {
-				payload["declarative"] = res.declarative
+				payload["declarative"] = declarative
 			}
-		} else if len(res.declarative) > 0 {
-			payload["declarative"] = res.declarative
+		} else if len(declarative) > 0 {
+			payload["declarative"] = declarative
 		}
 
 		err = writeJSON(w, payload)
 	case "md", "markdown":
-		err = writeRouteMarkdown(w, res.resolved, res.unresolved, res.declarative, res.scanned, limit)
+		err = writeRouteMarkdown(w, res.resolved, res.unresolved, res.declarative, res.scanned, onlyUnresolved, limit)
 	case "text":
 		if matchQuery != "" && len(res.declarative) == 0 {
 			_, err = fmt.Fprintf(w, "No declarative routes matched %q\n", matchQuery)
@@ -191,17 +220,14 @@ func cmdRoutes(args []string) {
 	}
 
 	if err != nil {
-		fatalf("%v\n", err)
+		return err
 	}
 
 	if err := w.Flush(); err != nil {
-		fatalf("writing output: %v\n", err)
+		return fmt.Errorf("writing output: %w", err)
 	}
 
-	if outPath != "" && !quiet {
-		fmt.Fprintf(os.Stderr, "Wrote %s (%d unresolved of %d routes, %d declarative)\n",
-			outPath, len(res.unresolved), res.scanned, len(res.declarative))
-	}
+	return nil
 }
 
 // scanRoutes walks the workspace once, resolving every convention and
@@ -293,12 +319,11 @@ func scanFileRoutes(fsys vfs.FS, root string, scanRoots []string, file string, c
 		return nil, nil, nil
 	}
 
-	rel, _ := filepath.Rel(root, file)
-	rel = filepath.ToSlash(rel)
+	rel := relSlash(root, file)
 	text := string(data)
 
 	if hasConvention {
-		resolved, unresolved = scanConventionRoutes(root, rel, text, cfg.Routes)
+		resolved, unresolved = scanConventionRoutes(root, file, rel, text, cfg.Routes)
 	}
 
 	if isCFC {
@@ -308,7 +333,7 @@ func scanFileRoutes(fsys vfs.FS, root string, scanRoots []string, file string, c
 
 			declarative = make([]declarativeRouteFinding, 0, len(declared))
 			for i := range declared {
-				declarative = append(declarative, resolveDeclarativeRoute(root, base, scanRoots, rel, &declared[i], cfg))
+				declarative = append(declarative, resolveDeclarativeRoute(root, base, scanRoots, file, rel, &declared[i], cfg))
 			}
 		}
 	}
@@ -316,11 +341,19 @@ func scanFileRoutes(fsys vfs.FS, root string, scanRoots []string, file string, c
 	return resolved, unresolved, declarative
 }
 
-func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (resolved, unresolved []routeFinding) {
+func relSlash(root, path string) string {
+	if r, err := filepath.Rel(root, path); err == nil {
+		return filepath.ToSlash(r)
+	}
+
+	return filepath.ToSlash(path)
+}
+
+func scanConventionRoutes(root, file, rel, text string, resolver *route.Resolver) (resolved, unresolved []routeFinding) {
 	refs := route.Scan(text, &resolver.Config)
 	for i := range refs {
 		ref := &refs[i]
-		if !resolver.Follows(filepath.Join(root, filepath.FromSlash(rel)), ref) {
+		if !resolver.Follows(file, ref) {
 			continue
 		}
 
@@ -329,7 +362,7 @@ func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (res
 			File: rel, Line: ref.Line + 1,
 		}
 
-		ts := resolver.ResolveFrom(filepath.Join(root, filepath.FromSlash(rel)), ref)
+		ts := resolver.ResolveFrom(file, ref)
 
 		for i := range ts {
 			t := &ts[i]
@@ -337,8 +370,7 @@ func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (res
 			if t.Kind == route.KindController {
 				finding.Targets = append(finding.Targets, t.Component+"."+t.Method+"()")
 			} else {
-				tr, _ := filepath.Rel(root, t.Path)
-				finding.Targets = append(finding.Targets, filepath.ToSlash(tr))
+				finding.Targets = append(finding.Targets, relSlash(root, t.Path))
 			}
 		}
 
@@ -352,7 +384,7 @@ func scanConventionRoutes(root, rel, text string, resolver *route.Resolver) (res
 	return resolved, unresolved
 }
 
-func resolveDeclarativeRoute(root, base string, scanRoots []string, rel string, dr *route.DeclarativeRoute, cfg codemap.FileConfig) declarativeRouteFinding {
+func resolveDeclarativeRoute(root, base string, scanRoots []string, file, rel string, dr *route.DeclarativeRoute, cfg codemap.FileConfig) declarativeRouteFinding {
 	f := declarativeRouteFinding{
 		Framework: dr.Framework,
 		Method:    dr.Method,
@@ -378,13 +410,12 @@ func resolveDeclarativeRoute(root, base string, scanRoots []string, rel string, 
 		return f
 	}
 
-	targetPath := cfg.Resolver.RouteHandler(filepath.Join(root, filepath.FromSlash(rel)), dr.Handler, base)
+	targetPath := cfg.Resolver.RouteHandler(file, dr.Handler, base)
 	if owner := routerWorkspaceDir(targetPath, scanRoots, ""); targetPath == "" || owner != "" && owner != base {
 		return f
 	}
 
-	tr, _ := filepath.Rel(root, targetPath)
-	tr = filepath.ToSlash(tr)
+	tr := relSlash(root, targetPath)
 
 	if dr.Action == "" {
 		f.Target = tr

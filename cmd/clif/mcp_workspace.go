@@ -117,22 +117,59 @@ func projectConfigs(folders []string, files map[string]fileStamp) map[string]fil
 	out := make(map[string]fileStamp)
 	seen := make(map[string]bool)
 
-	for _, folder := range folders {
-		seen[filepath.Dir(filepath.Clean(folder))] = true
+	cleanFolders := make([]string, len(folders))
+	for i, folder := range folders {
+		cleanFolders[i] = filepath.Clean(folder)
+	}
+
+	underAny := func(dir string) bool {
+		for _, root := range cleanFolders {
+			if dir == root {
+				return true
+			}
+
+			if _, ok := cfpath.Under(dir, root); ok {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	for _, root := range cleanFolders {
+		parent := filepath.Dir(root)
+		if parent != root && !underAny(parent) {
+			seen[parent] = true
+		}
 	}
 
 	for f := range files {
-		for dir := filepath.Dir(f); !seen[dir]; dir = filepath.Dir(dir) {
+		for dir := filepath.Dir(f); !seen[dir]; {
 			seen[dir] = true
 
-			config.TrustedCandidates(dir, func(path string) (os.FileInfo, error) {
+			stats := make(map[string]fileStamp)
+
+			trusted := config.TrustedCandidates(dir, func(path string) (os.FileInfo, error) {
 				info, err := os.Stat(path)
 				if err == nil {
-					out[path] = stampOf(info)
+					stats[path] = stampOf(info)
 				}
 
 				return info, err
 			}, func(string, string) {})
+
+			for _, path := range trusted {
+				if st, ok := stats[path]; ok {
+					out[path] = st
+				}
+			}
+
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+
+			dir = parent
 		}
 	}
 

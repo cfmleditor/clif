@@ -252,36 +252,27 @@ func MarkupHashes(text string, yield func(from, to int) bool) {
 // isVariable reports whether the file gives name a value anywhere: a word of
 // that name passed on is then the variable, not the function.
 func (b *byName) isVariable(name string) bool {
-	name = strings.ToLower(name)
-
-	is, known := b.vars[name]
-	if known {
-		return is
-	}
-
-	all := b.m.pr.AllVars()
-	is = slices.ContainsFunc(all, func(v parser.VarDef) bool { return strings.EqualFold(v.Name, name) }) || isAssignedInRegions(b.regions, name)
-
 	if b.vars == nil {
-		b.vars = map[string]bool{}
+		b.vars = make(map[string]bool)
+		for _, v := range b.m.pr.AllVars() {
+			b.vars[strings.ToLower(v.Name)] = true
+		}
+
+		collectAssignedInRegions(b.regions, b.vars)
 	}
 
-	b.vars[name] = is
-
-	return is
+	return b.vars[strings.ToLower(name)]
 }
 
-// isAssignedInRegions reports whether any script block or CF tag in regions
-// gives name a value as the parse's variables do not show: `variables.name =`,
-// a loop's `name in`, a CF tag attribute that names it (`item="local.name"`),
-// or a closure's parameter. Comments and HTML tags are ignored.
-func isAssignedInRegions(regions []parser.Region, name string) bool {
+// collectAssignedInRegions records every variable name given a value in
+// regions that the parse's variables do not show: `variables.name =`, a loop's
+// `name in`, a CF tag attribute that names it (`item="local.name"`), or a
+// closure's parameter. Comments and HTML tags are ignored.
+func collectAssignedInRegions(regions []parser.Region, out map[string]bool) {
 	for _, r := range regions {
 		switch r.Kind {
 		case parser.RegionScript:
-			if isAssignedInScript(r.Text, name) {
-				return true
-			}
+			collectAssignedInScript(r.Text, out)
 		case parser.RegionTag:
 			for _, tag := range parser.CFTags(r.Text) {
 				if tag.Close || tag.Name == "cffunction" {
@@ -290,54 +281,45 @@ func isAssignedInRegions(regions []parser.Region, name string) bool {
 
 				switch tag.Name {
 				case "cfset", "cfif", "cfelseif":
-					if isAssignedInScript(tag.Text(), name) {
-						return true
-					}
+					collectAssignedInScript(tag.Text(), out)
 				default:
-					if isAssignedInTagAttrs(&tag, name) {
-						return true
-					}
+					collectAssignedInTagAttrs(&tag, out)
 				}
 			}
 		case parser.RegionSkip:
 		}
 	}
-
-	return false
 }
 
-// isAssignedInTagAttrs reports whether any non-method attribute on a CF tag
-// names name (directly or under a dotted prefix like `local.name`).
-func isAssignedInTagAttrs(tag *parser.CFTag, name string) bool {
+func recordAssignedAttrVal(val string, out map[string]bool) {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return
+	}
+
+	out[strings.ToLower(val)] = true
+
+	if dot := strings.LastIndexByte(val, '.'); dot >= 0 && dot+1 < len(val) {
+		out[strings.ToLower(val[dot+1:])] = true
+	}
+}
+
+// collectAssignedInTagAttrs records any non-method attribute on a CF tag that
+// names a variable (directly or under a dotted prefix like `local.name`).
+func collectAssignedInTagAttrs(tag *parser.CFTag, out map[string]bool) {
 	for k, v := range tag.Attrs() {
 		if strings.EqualFold(k, "method") && tag.Name == "cfinvoke" {
 			continue
 		}
 
-		val := strings.TrimSpace(v)
-		if val == "" {
-			continue
-		}
-
-		if strings.EqualFold(val, name) {
-			return true
-		}
-
-		if dot := strings.LastIndexByte(val, '.'); dot >= 0 && strings.EqualFold(val[dot+1:], name) {
-			return true
-		}
+		recordAssignedAttrVal(v, out)
 	}
-
-	return false
 }
 
-// isAssignedInScript scans script tokens (skipping comments) for assignments,
-// loop variables, script-tag output attributes, or closure parameters naming name.
-func isAssignedInScript(text, name string) bool {
-	if lex.IndexFold(text, name) < 0 {
-		return false
-	}
-
+// collectAssignedInScript scans script tokens once (skipping comments) and
+// records all assignments, loop variables, script-tag output attributes, and
+// closure parameters.
+func collectAssignedInScript(text string, out map[string]bool) {
 	sc := parser.NewSourceScanner(text)
 
 	var toks []parser.Token
@@ -349,23 +331,27 @@ func isAssignedInScript(text, name string) bool {
 	for i, t := range toks {
 		switch t.Kind {
 		case parser.TokIdent:
-			if !strings.EqualFold(t.Value, name) || isKeyOfAnother(toks, i) {
+			if isKeyOfAnother(toks, i) {
 				continue
 			}
 
 			if i+1 < len(toks) {
 				next := toks[i+1]
 				if next.Kind == parser.TokEquals && (next.Offset+1 >= len(text) || text[next.Offset+1] != '=') {
-					return true
+					out[strings.ToLower(t.Value)] = true
+
+					continue
 				}
 
 				if next.Kind == parser.TokIdent && strings.EqualFold(next.Value, "in") {
-					return true
+					out[strings.ToLower(t.Value)] = true
+
+					continue
 				}
 			}
 
 			if isParameter(text, t.Offset) {
-				return true
+				out[strings.ToLower(t.Value)] = true
 			}
 		case parser.TokString:
 			if len(t.Value) < 2 || i < 2 || toks[i-1].Kind != parser.TokEquals || toks[i-2].Kind != parser.TokIdent {
@@ -376,19 +362,10 @@ func isAssignedInScript(text, name string) bool {
 				continue
 			}
 
-			val := strings.TrimSpace(t.Value[1 : len(t.Value)-1])
-			if strings.EqualFold(val, name) {
-				return true
-			}
-
-			if dot := strings.LastIndexByte(val, '.'); dot >= 0 && strings.EqualFold(val[dot+1:], name) {
-				return true
-			}
+			recordAssignedAttrVal(t.Value[1:len(t.Value)-1], out)
 		default:
 		}
 	}
-
-	return false
 }
 
 // isKeyOfAnother reports whether toks[i] is a key of something other than a

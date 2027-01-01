@@ -117,7 +117,7 @@ func prefixOf(r string) string {
 
 // writeRouteMarkdown writes a report meant to be worked through, committed beside
 // the config, or pasted into a ticket for whoever knows the framework.
-func writeRouteMarkdown(w io.Writer, resolved, unresolved []routeFinding, declarative []declarativeRouteFinding, scanned int, limit int) error {
+func writeRouteMarkdown(w io.Writer, resolved, unresolved []routeFinding, declarative []declarativeRouteFinding, scanned int, onlyUnresolved bool, limit int) error {
 	var b strings.Builder
 
 	b.WriteString("# Unresolved framework routes\n\n")
@@ -166,24 +166,40 @@ func writeRouteMarkdown(w io.Writer, resolved, unresolved []routeFinding, declar
 		writeGroup(&b, &groups[i], limit)
 	}
 
-	writeDeclarativeMarkdown(&b, declarative)
+	writeDeclarativeMarkdown(&b, declarative, onlyUnresolved)
 
 	_, err := io.WriteString(w, b.String())
 
 	return err
 }
 
-func writeDeclarativeMarkdown(b *strings.Builder, declarative []declarativeRouteFinding) {
+func writeDeclarativeMarkdown(b *strings.Builder, declarative []declarativeRouteFinding, onlyUnresolved bool) {
 	if len(declarative) == 0 {
 		return
+	}
+
+	var rows []declarativeRouteFinding
+
+	if onlyUnresolved {
+		for i := range declarative {
+			if !declarative[i].Resolved {
+				rows = append(rows, declarative[i])
+			}
+		}
+
+		if len(rows) == 0 {
+			return
+		}
+	} else {
+		rows = declarative
 	}
 
 	b.WriteString("## Declarative routes\n\n")
 	b.WriteString("| framework | method | pattern | target | status | declared |\n")
 	b.WriteString("|---|---|---|---|---|---|\n")
 
-	for i := range declarative {
-		d := &declarative[i]
+	for i := range rows {
+		d := &rows[i]
 
 		status := "resolved"
 		if !d.Resolved {

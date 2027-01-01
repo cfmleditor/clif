@@ -74,7 +74,7 @@ func lintProjects(used *daemon.Config, scanRoots, files []string) ([]lintProject
 	}
 
 	for _, r := range scanRoots {
-		if i := of[nearestConfig(nearest, dirOf(r))]; !slices.Contains(projects[i].roots, r) {
+		if i, ok := of[nearestConfig(nearest, dirOf(r))]; ok && !slices.Contains(projects[i].roots, r) {
 			projects[i].roots = append(projects[i].roots, r)
 		}
 	}

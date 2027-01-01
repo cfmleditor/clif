@@ -459,12 +459,16 @@ func writeUnresolved(results []unresolved.Call, cfg *daemon.Config, args []strin
 		if len(rest) > 0 {
 			fmt.Fprintf(os.Stderr, "%d entries under no report's directory left out\n", len(rest))
 		}
+	case fl.json:
+		if results == nil {
+			results = []unresolved.Call{}
+		}
+
+		writeJSONOrExit(results)
 	case len(results) == 0:
 		fmt.Fprintf(os.Stderr, "No unresolved calls found.\n")
 
 		return false
-	case fl.json:
-		writeJSONOrExit(results)
 	case fl.knownIssues:
 		baseDir, _ := filepath.Abs(searchDir)
 		if cfg != nil {

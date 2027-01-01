@@ -170,13 +170,21 @@ const noCFMLFound = "no CFML files found under %s\n"
 func collectReadable(fsys vfs.FS, paths []string) (files []string, unread int) {
 	files, err := cfpath.CollectWithErrors(fsys, paths, cfpath.IsCFMLFile)
 	if err != nil {
-		unread++
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range joined.Unwrap() {
+				unread++
 
-		fmt.Fprintf(os.Stderr, "  skip %v\n", err)
+				fmt.Fprintf(os.Stderr, "  skip %v\n", e)
+			}
+		} else {
+			unread++
+
+			fmt.Fprintf(os.Stderr, "  skip %v\n", err)
+		}
 	}
 
 	for _, f := range files {
-		if _, err := vfs.ReadRegular(f); err != nil {
+		if err := vfs.CheckRegular(f); err != nil {
 			unread++
 
 			fmt.Fprintf(os.Stderr, "  skip %s: %v\n", f, err)

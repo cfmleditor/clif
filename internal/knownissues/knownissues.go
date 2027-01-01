@@ -311,7 +311,7 @@ type Row struct {
 
 // Write writes rows under header, each header line as a # comment, sorted by
 // path, line and column. A row's severity and code become its [tag].
-func Write(w io.Writer, header []string, rows []Row) {
+func Write(w io.Writer, header []string, rows []Row) error {
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if a.Path != b.Path {
@@ -334,7 +334,9 @@ func Write(w io.Writer, header []string, rows []Row) {
 	})
 
 	for _, h := range header {
-		_, _ = fmt.Fprintf(w, "# %s\n", h)
+		if _, err := fmt.Fprintf(w, "# %s\n", h); err != nil {
+			return err
+		}
 	}
 
 	for i := range rows {
@@ -357,8 +359,12 @@ func Write(w io.Writer, header []string, rows []Row) {
 		// A message is one line in this format.
 		msg := strings.Join(strings.Fields(r.Message), " ")
 
-		_, _ = fmt.Fprintf(w, "%s:%s: %s%s\n", EntryPath(r.Path), pos, tag, msg)
+		if _, err := fmt.Fprintf(w, "%s:%s: %s%s\n", EntryPath(r.Path), pos, tag, msg); err != nil {
+			return err
+		}
 	}
+
+	return nil
 }
 
 // DeepestTarget is the one of targets, generated report files, whose

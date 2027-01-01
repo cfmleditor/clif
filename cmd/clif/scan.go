@@ -68,6 +68,8 @@ func cmdScan(args []string) {
 
 	var files []string
 
+	var walkErrs int
+
 	for _, arg := range paths {
 		info, err := os.Stat(arg)
 		if err != nil {
@@ -76,13 +78,32 @@ func cmdScan(args []string) {
 		}
 
 		if info.IsDir() {
-			files = append(files, cfpath.CollectCFML(vfs.OS{}, []string{arg})...)
+			collected, werr := cfpath.CollectWithErrors(vfs.OS{}, []string{arg}, cfpath.IsCFMLFile)
+			if werr != nil {
+				if joined, ok := werr.(interface{ Unwrap() []error }); ok {
+					for _, e := range joined.Unwrap() {
+						walkErrs++
+
+						fmt.Fprintf(os.Stderr, "  skip %v\n", e)
+					}
+				} else {
+					walkErrs++
+
+					fmt.Fprintf(os.Stderr, "  skip %v\n", werr)
+				}
+			}
+
+			files = append(files, collected...)
 		} else {
 			files = append(files, arg)
 		}
 	}
 
 	if len(files) == 0 {
+		if walkErrs > 0 {
+			fatalf("no CFML files found (%d walk errors)\n", walkErrs)
+		}
+
 		fmt.Fprintf(os.Stderr, "no CFML files found\n")
 		os.Exit(1)
 	}
@@ -92,15 +113,33 @@ func cmdScan(args []string) {
 	errs, unread := scanFiles(files, os.Stderr)
 	scanned := len(files) - unread
 
+	if err := writeScanOutput(outPath, format, errs, scanned); err != nil {
+		fatalf("%v\n", err)
+	}
+
+	if outPath != "" {
+		fmt.Fprintf(os.Stderr, "Wrote %s (%d parse errors in %d files)\n", outPath, len(errs), scanned)
+	}
+
+	if unread+walkErrs > 0 {
+		fatalf("not everything was scanned: %d of %d files/directories could not be read\n", unread+walkErrs, len(files)+walkErrs)
+	}
+}
+
+func writeScanOutput(outPath, format string, errs []scanError, scanned int) (retErr error) {
 	out := os.Stdout
 
 	if outPath != "" {
 		file, err := os.Create(outPath)
 		if err != nil {
-			fatalf("creating %s: %v\n", outPath, err)
+			return fmt.Errorf("creating %s: %w", outPath, err)
 		}
 
-		defer func() { _ = file.Close() }()
+		defer func() {
+			if cerr := file.Close(); cerr != nil && retErr == nil {
+				retErr = fmt.Errorf("closing %s: %w", outPath, cerr)
+			}
+		}()
 
 		out = file
 	}
@@ -119,20 +158,14 @@ func cmdScan(args []string) {
 	}
 
 	if err != nil {
-		fatalf("%v\n", err)
+		return err
 	}
 
 	if err := w.Flush(); err != nil {
-		fatalf("writing output: %v\n", err)
+		return fmt.Errorf("writing output: %w", err)
 	}
 
-	if outPath != "" {
-		fmt.Fprintf(os.Stderr, "Wrote %s (%d parse errors in %d files)\n", outPath, len(errs), scanned)
-	}
-
-	if unread > 0 {
-		fatalf("not everything was scanned: %d of %d files could not be read\n", unread, len(files))
-	}
+	return nil
 }
 
 // scanFiles reads and parses files in parallel across a bounded worker pool,
@@ -512,13 +545,25 @@ func scanInjections(out []scanError, file string, tree *sitter.Tree, text *scanT
 		content := text.src[inj.Node.StartByte():inj.Node.EndByte()]
 
 		injTree := language.Parse(grammar, content, nil)
-		if injTree != nil {
-			if injTree.RootNode().HasError() {
-				out = collectErrorNodes(out, file, inj.Language, injTree.RootNode(), text, inj.Node.StartByte())
-			}
+		if injTree == nil {
+			line, col, source := text.place(int(inj.Node.StartByte()))
+			out = append(out, scanError{
+				file:    file,
+				lang:    inj.Language,
+				line:    line,
+				col:     col,
+				message: "failed to parse " + inj.Language + " injection",
+				source:  source,
+			})
 
-			injTree.Close()
+			continue
 		}
+
+		if injTree.RootNode().HasError() {
+			out = collectErrorNodes(out, file, inj.Language, injTree.RootNode(), text, inj.Node.StartByte())
+		}
+
+		injTree.Close()
 	}
 
 	return out

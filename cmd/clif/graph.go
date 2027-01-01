@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -179,14 +180,24 @@ func parseGraphFlags(args []string) (graphFlags, error) {
 
 			v, err = next(a)
 			if err == nil {
-				_, err = fmt.Sscanf(v, "%d", &f.workers)
+				var n int
+				if n, err = strconv.Atoi(v); err != nil || n < 1 {
+					err = fmt.Errorf("bad --workers %q (must be >= 1)", v)
+				} else {
+					f.workers = n
+				}
 			}
 		case "--limit":
 			var v string
 
 			v, err = next(a)
 			if err == nil {
-				_, err = fmt.Sscanf(v, "%d", &f.limit)
+				var n int
+				if n, err = strconv.Atoi(v); err != nil || n < 0 {
+					err = fmt.Errorf("bad --limit %q (must be >= 0)", v)
+				} else {
+					f.limit = n
+				}
 			}
 		case "--live":
 			f.live = true

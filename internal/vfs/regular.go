@@ -46,6 +46,32 @@ func TrimBOM(data []byte) []byte {
 	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 }
 
+// CheckRegular verifies that path can be opened for reading, is a regular file,
+// and does not exceed MaxFileSize, without reading the file's contents.
+func CheckRegular(path string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|openFlags, 0) //nolint:gosec // callers choose the path
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+
+	if !info.Mode().IsRegular() {
+		return &os.PathError{Op: "read", Path: path, Err: ErrNotRegular}
+	}
+
+	if info.Size() > MaxFileSize {
+		return &os.PathError{Op: "read", Path: path, Err: fmt.Errorf("%w: %d bytes, the limit is %d", ErrTooLarge, info.Size(), MaxFileSize)}
+	}
+
+	return nil
+}
+
 // ReadRegularRaw is ReadRegular with the file's bytes as they are.
 func ReadRegularRaw(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|openFlags, 0) //nolint:gosec // the read every file goes through; callers choose the path
