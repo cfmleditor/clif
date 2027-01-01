@@ -348,6 +348,12 @@ func equalsPair(toks []Token, i int) bool {
 func mentionedNames(content string, spans []FunctionSpan, owner *FunctionSpan, skip ...[2]int) map[string]string {
 	w := &renameWalk{mentionOnly: true, taken: map[string]string{}, nested: append(nestedRanges(spans, owner.Body, owner.BodyEnd), skip...)}
 
+	if owner.Kind == FunctionTag {
+		walkTagFunction(content, owner, w)
+
+		return w.taken
+	}
+
 	w.params(owner.ParamsText(content), owner.Params)
 	w.walk(content[owner.Body:owner.BodyEnd], owner.Body, false)
 

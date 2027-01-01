@@ -121,9 +121,9 @@ func TestPlanLocalRenameRefuses(t *testing.T) {
 		{"a closure that takes the name", "component {\n function f( l ) {\n  var ¦x = 1;\n  l.each( function( x ) { return x; } );\n }\n}", "own argument"},
 		{"an arrow function that takes the name", "component {\n function f( l ) {\n  var ¦x = 1;\n  return l.map( ( x ) => x * 2 );\n }\n}", "arrow"},
 		{"a catch that binds it", "component {\n function f() {\n  var ¦e = 1;\n  try { g(); } catch ( any e ) { h( e ); }\n }\n}", "catch"},
-		{"a tag function", "<cfcomponent>\n<cffunction name=\"f\">\n<cfset var ¦x = 1>\n</cffunction>\n</cfcomponent>", "script function"},
 		{"CF tags in the body", "component {\n function f() {\n  var ¦x = 1;\n  ```<cfoutput>#x#</cfoutput>```\n }\n}", "CF tags"},
-		{"outside any function", "component {\n ¦x = 1;\n}", "script function"},
+		{"a name iif() evaluates", "component {\n function f( a ) {\n  var ¦x = 1;\n  return iif( a, \"x + 1\", 2 );\n }\n}", "iif()"},
+		{"outside any function", "component {\n ¦x = 1;\n}", "not in a function's body"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := renameLocal(t, c.src)

@@ -70,6 +70,8 @@ type varRefFinder struct {
 	shadowSpans []FunctionSpan
 	outputSpans [][2]int
 	occs        []VarOccurrence
+	// rename reads the code instead, for a rename of a variable.
+	rename *tagWalk
 	// called is set when the variable holds a function, so that a call of its
 	// name is a use of it.
 	called bool
@@ -180,6 +182,12 @@ func (f *varRefFinder) inOutput(off int) bool {
 }
 
 func (f *varRefFinder) walkScript(text string, base int, expr bool) {
+	if f.rename != nil {
+		f.rename.code(text, base, expr)
+
+		return
+	}
+
 	toks := scriptTokens(text)
 	st := bracketState{types: map[int]bool{}, expr: expr}
 
@@ -244,6 +252,10 @@ func (f *varRefFinder) walkScript(text string, base int, expr bool) {
 			}
 		case TokString:
 			f.walkString(text, t, base, shadowedClosures, i)
+
+			if lex.IndexFold(t.Value, f.name) >= 0 && !inTokenSpans(shadowedClosures, i) && usedBySQL(text, toks, i) == sqlRenames {
+				f.queryTables(t.Value, base+t.Offset)
+			}
 		case TokIdent:
 			f.walkScriptWord(toks, i, &st, base, &shadowedClosures, &closureBodies)
 		default:
@@ -729,6 +741,10 @@ func (f *varRefFinder) walkTagRegion(text string, base int) {
 
 		endRel := ends.at(tagStart)
 		if endRel < 0 {
+			if f.rename != nil {
+				f.rename.fail("the function holds a tag that does not end")
+			}
+
 			pos = tagStart + 1
 
 			continue
@@ -748,9 +764,39 @@ func (f *varRefFinder) walkTagRegion(text string, base int) {
 			}
 		}
 
-		f.walkTag(text[tagStart:tagEnd], base+tagStart)
+		tag := text[tagStart:tagEnd]
+		f.walkTag(tag, base+tagStart)
+
+		if strings.EqualFold(extractIdent(tag[1:]), "cfquery") {
+			if shut := lex.IndexFold(text[tagEnd:], "</cfquery"); shut >= 0 {
+				f.walkQuery(tag, text[tagEnd:tagEnd+shut], base+tagEnd)
+			}
+		}
 
 		pos = tagEnd
+	}
+}
+
+// walkQuery reads the SQL of a <cfquery>, whose tag is given.
+func (f *varRefFinder) walkQuery(tag, sql string, base int) {
+	switch {
+	case f.rename != nil:
+		f.rename.query(tag, sql, base)
+	case lex.IndexFold(sql, f.name) >= 0 && QueriesQueries(tag):
+		f.queryTables(`"`+sql, base-1)
+	}
+}
+
+// queryTables finds the variable in the SQL of a query of queries, which reads
+// its tables from variables: `select * from rows`. sql begins with a quote.
+func (f *varRefFinder) queryTables(sql string, base int) {
+	if !f.acceptsBare() || f.isShadowedBare(base) || f.inNested(base) {
+		return
+	}
+
+	ranges, _ := tablesNamed(sql, f.name)
+	for _, r := range ranges {
+		f.occs = append(f.occs, VarOccurrence{Start: base + r[0], End: base + r[1]})
 	}
 }
 
@@ -853,6 +899,11 @@ func (f *varRefFinder) walkTag(tag string, base int) {
 	}
 
 	lower := strings.ToLower(name)
+
+	if f.rename != nil {
+		f.rename.tag(tagWord(tag), tag)
+	}
+
 	if !strings.HasPrefix(lower, "cf") {
 		if f.inOutput(base) {
 			f.walkOutputText(tag, base)
@@ -897,7 +948,21 @@ func (f *varRefFinder) walkTagAttrs(tagLower, tag string, base int) {
 		valStart := base + a.valStart
 		valText := tag[a.valStart:a.valEnd]
 
-		if isVarBindingAttr(tagLower, attrName, f.scope) {
+		binds := isVarBindingAttr(tagLower, attrName, f.scope)
+
+		switch {
+		case f.rename == nil:
+		case strings.ContainsRune(valText, '#'):
+			// Read below, as code.
+		case binds || attrName == "query":
+			f.rename.binding(tagLower, valText, valStart)
+
+			continue
+		case attrName != "condition":
+			f.rename.attribute(tagLower, attrName, valText)
+		}
+
+		if binds && f.rename == nil {
 			f.matchAttrBinding(valText, valStart, false, false)
 		}
 
@@ -914,6 +979,16 @@ func (f *varRefFinder) walkTagAttrs(tagLower, tag string, base int) {
 			}
 		}
 	}
+}
+
+// tagWord is the name of tag, its library's prefix included, in lowercase.
+func tagWord(tag string) string {
+	end := 1
+	for end < len(tag) && (lex.IsWord(tag[end]) || tag[end] == ':' || tag[end] == '-') {
+		end++
+	}
+
+	return strings.ToLower(tag[1:end])
 }
 
 // isVarBindingAttr reports whether an attribute names a variable, one the tag

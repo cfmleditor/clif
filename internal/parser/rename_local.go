@@ -8,7 +8,7 @@ import (
 	"github.com/cfmleditor/clif/internal/lex"
 )
 
-// LocalRename is what renaming a local variable of a script function changes:
+// LocalRename is what renaming a local variable of a function changes:
 // every place the function writes the variable, and the names it already
 // uses, which a new name must not collide with.
 type LocalRename struct {
@@ -155,7 +155,7 @@ func (e noVariableError) Is(target error) bool {
 // NotAVariable is a refusal that matches ErrNoVariable and ErrNotRenameable.
 func NotAVariable(why string) error { return noVariableError{why} }
 
-// PlanLocalRename finds the local variable of a script function under the byte
+// PlanLocalRename finds the local variable of a function under the byte
 // offset at in content, given the spans of the file's functions
 // (ParseResult.FunctionSpans). The variable is one the function declares,
 // `var x` or `local.x = …`; an argument is not renamed, since its name is how a
@@ -178,8 +178,12 @@ func PlanLocalRename(content string, spans []FunctionSpan, at int) (*LocalRename
 			paramsAt: owner.Params, paramsEnd: owner.ParamsEnd,
 		})
 	} else {
+		if tag := innermostTagSpan(spans, at); tag != nil {
+			return planTagFunction(content, spans, tag, at)
+		}
+
 		if !isScriptPage(content) {
-			return nil, NotAVariable("the cursor is not in a script function's body")
+			return nil, NotAVariable("the cursor is not in a function's body")
 		}
 
 		ownerSpan = FunctionSpan{Start: 0, End: len(content), Params: -1, ParamsEnd: -1, Body: 0, BodyEnd: len(content)}
