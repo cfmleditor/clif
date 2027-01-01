@@ -27,6 +27,11 @@
   `controller="members"`. Renaming a view, or a folder of them, changes where it is named by its path. Only component
   names and includes were changed, and each link to the controller broke. A message names the folder of views to rename
   too, and what may be a route and could not be followed.
+- Renaming a component's file changes where WireBox is asked for it by name: `inject="UserService"`, `UserService@api`
+  included, `getInstance( "UserService" )`, `@users.inject UserService`, and the path a binder maps. An id a binder maps
+  itself stays. Each such injection failed at run time. Renaming a ColdBox or FW/1 layout changes where it is named.
+- Go to definition on an injection goes to the component, not to the property it is on, and on the name of a layout to
+  the layout.
 - The routes to a controller's action count in the "N usages" above it, and are listed among its callers, by "Find all
   references" and by `clif refs`, on the command line and over MCP. An action seemed to have no use at all.
 - A route sent by a form, `<input type="hidden" name="event" value="main.save">`, or given it by a script,

@@ -276,6 +276,19 @@ func (r *Resolver) wireboxID(component, baseDir string, visiting map[string]bool
 	return "", true
 }
 
+// MappedID reports whether a binder maps id to a path of its own: the id stays
+// when the component it is mapped to is renamed.
+func (r *Resolver) MappedID(id string) bool {
+	wb := r.wirebox()
+	if wb == nil {
+		return false
+	}
+
+	_, mapped := wb.ids[strings.ToLower(id)]
+
+	return mapped
+}
+
 // idTargetPath is the file a `map( id ).to( path )` names.
 func (r *Resolver) idTargetPath(t idTarget, wb *wireboxWorkspace, visiting map[string]bool) string {
 	path := t.path

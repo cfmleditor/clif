@@ -33,7 +33,8 @@ type fileRenamePlan struct {
 //   - Component names, as parser.ComponentNames finds them
 //   - Template paths: <cfinclude template="...">, script include "...", cfmodule
 //   - Custom tag calls: <cf_layout>, <ui:layout>, cf_layout()
-//   - Framework routes to a controller, and the views named by their path
+//   - WireBox ids and binder paths, as parser.InjectedNames finds them
+//   - Framework routes to a controller, and the views and layouts named by their path
 func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.RenameFilesParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
@@ -73,6 +74,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, renames)
 		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, []string{root, res.FindApplicationRoot(filepath.Dir(filePath))}, moves, res.IncludePath)...)
 		editsByURI[fileURI] = append(editsByURI[fileURI], tags.edits(filePath, content, res)...)
+		editsByURI[fileURI] = append(editsByURI[fileURI], s.injectedRenameEdits(filePath, content, renames)...)
 		editsByURI[fileURI] = append(editsByURI[fileURI], routes.edits(filePath, content)...)
 	}
 

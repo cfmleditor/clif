@@ -10,6 +10,7 @@ import (
 	"github.com/cfmleditor/clif/internal/conv"
 	"github.com/cfmleditor/clif/internal/docs"
 	"github.com/cfmleditor/clif/internal/fileuri"
+	"github.com/cfmleditor/clif/internal/lex"
 	cflog "github.com/cfmleditor/clif/internal/log"
 	"github.com/cfmleditor/clif/internal/parser"
 	cfpath "github.com/cfmleditor/clif/internal/path"
@@ -221,6 +222,16 @@ func (s *Server) routeStage(file, content string, line, char int, dt *defTimer) 
 	}
 
 	dt.mark("routeResolve")
+
+	if r != nil && lex.IndexFold(parser.LineTextAt(content, line), "layout") >= 0 {
+		at := parser.PositionToOffset(content, line, char)
+
+		for _, l := range r.Layouts(file, content) {
+			if at >= l.Start && at <= l.End {
+				return protocol.Location{URI: cfpath.ToURI(l.Path)}, true
+			}
+		}
+	}
 
 	return nil, false
 }
