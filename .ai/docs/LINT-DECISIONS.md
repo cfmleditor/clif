@@ -871,3 +871,17 @@ name used without its scope where the file shows which scope it has.
 **Decision:** an unscoped name that `configure()` sets to a struct or an array is not reported, in `ModuleConfig.cfc`, `ColdBox.cfc`, `WireBox.cfc`, `CacheBox.cfc` and `LogBox.cfc`, nor what the file's other functions then change in it. ColdBox reads the settings out of the component's variables scope, and its documentation writes them this way; a `var` would lose them. Any name counts, as modules read their own from there. A name set to anything else (`total = 1`) is still reported.
 
 **Test:** `TestColdBoxSettingsNeedNoVar`.
+
+## evaluate(), isDefined() and iif(): lint prevents them, nothing works around them
+
+**Rules:** `AVOID_USING_EVALUATE`, `AVOID_USING_ISDEFINED`, `AVOID_USING_IIF`.
+
+**Decision:**
+- These functions read a string as code, so what they use cannot be known from the source. The answer is to report the call, not to make every other feature cope with it. All three rules are on by default, as `WARNING`.
+- `AVOID_USING_IIF` is clif's own rule. `AVOID_USING_EVALUATE` covers `precisionEvaluate()`. `de()` is used only with the others and has no rule.
+- Rename neither changes a name in such a string nor refuses because of one (`isEvaluated`, `internal/parser/rename_walk.go`). It used to refuse for a whole function that called `evaluate()`. The cost: a rename can leave `isDefined( "x" )` or `iif( a, "x", "y" )` with the old name, where lint already reports the line.
+- A name in any other string (`structKeyExists( local, "x" )`) still refuses.
+
+**Left as they are:** what already reads these strings keeps doing so (`UNUSED_LOCAL_VARIABLE`, the taint rules). Do not extend it, and add no such handling elsewhere.
+
+**Tests:** `TestFunctionsThatEvaluateAStringAreFlagged`, `TestPlanArgumentRename`, `TestRenameInATagFunction`.

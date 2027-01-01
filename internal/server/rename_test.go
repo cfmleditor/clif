@@ -96,7 +96,9 @@ func TestRenameAVariableEditsEveryUse(t *testing.T) {
 func TestRenameRefusesWhatItCannotMakeSafe(t *testing.T) {
 	s, docURI := renameServer(t, renameSource)
 
-	// An argument: its callers name it.
+	// An argument: its callers name it, in other files.
+	s.Features.RenameCrossFile = false
+
 	if _, err := prepareRename(t, s, docURI, 1, 14); err == nil || !strings.Contains(err.Error(), "argument") {
 		t.Errorf("an argument: %v", err)
 	}

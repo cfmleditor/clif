@@ -12,6 +12,9 @@ type renameScope struct {
 	params              string
 	paramsAt, paramsEnd int
 	body, bodyEnd       int
+	// iterated is set for a closure that only an iterator calls, `items.each(
+	// function( item ) { … } )`, whose arguments no caller names.
+	iterated bool
 }
 
 // errUndeclared is planScope's answer for a scope that does not declare the
@@ -26,6 +29,12 @@ func (e undeclaredError) Error() string        { return e.why.Error() }
 func (e undeclaredError) Is(target error) bool { return target == errUndeclared }
 
 func planScope(content string, spans []FunctionSpan, sc renameScope, at int) (*LocalRename, error) {
+	if sc.iterated {
+		if name := wordAt(content, at); name != "" && slices.Contains(paramNames(sc.params), strings.ToLower(name)) {
+			return planClosureArgument(content, spans, &sc, name)
+		}
+	}
+
 	if at >= sc.paramsAt && at <= sc.paramsEnd && sc.paramsAt >= 0 {
 		return nil, refuse("an argument is renamed by its callers too, and a variable is renamed in a function's body")
 	}
@@ -86,6 +95,10 @@ func closuresAround(content string, owner *FunctionSpan, at int) []renameScope {
 
 	// Innermost first: the smallest holds the others' left over.
 	slices.SortFunc(found, func(a, b renameScope) int { return (a.bodyEnd - a.paramsAt) - (b.bodyEnd - b.paramsAt) })
+
+	for i := range found {
+		found[i].iterated = givenToAnIterator(content, owner.Body, &found[i])
+	}
 
 	return found
 }

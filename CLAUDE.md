@@ -390,6 +390,13 @@ enforces and a mistake someone already made.
 
 Research, plans and audits stay in `.ai/docs/` (see [`ROADMAP.md`](.ai/docs/ROADMAP.md) for the current backlog index); finished ones move to `.ai/docs/archive/`.
 
+## Code in strings: lint it, do not work around it
+
+`evaluate()`, `precisionEvaluate()`, `isDefined()`, `iif()` and `de()` read a string as code. Lint
+reports their use (`AVOID_USING_EVALUATE`, `_ISDEFINED`, `_IIF`); nothing else needs to cater for
+them. Do not add code that follows a name into such a string, and do not make a feature refuse or
+hold back because a function calls one. Why: LINT-DECISIONS.md, "evaluate(), isDefined() and iif()".
+
 ## Configuration (`.clif.json`)
 
 The authoritative schema is `config.JSON` in `internal/config/config.go`; README.md documents

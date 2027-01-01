@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"slices"
 	"strings"
 )
 
@@ -41,7 +40,10 @@ type renameWalk struct {
 	// nothing, so it refuses nothing: it reads a function around the one being
 	// renamed.
 	mentionOnly bool
-	err         error
+	// argument is set when the name is an argument, written `arguments.x` with
+	// its scope and declared in the parameters.
+	argument bool
+	err      error
 }
 
 // fail refuses the rename for why, unless the walk only collects names.
@@ -227,7 +229,11 @@ func (w *renameWalk) walk(text string, base int, hash bool) {
 				f.inDefault = false
 			}
 		case TokString:
-			w.checkString(text, t, base)
+			if w.argument && w.argumentString(text, toks, i, base, &st) {
+				continue
+			}
+
+			w.checkString(text, toks, i, base)
 			w.renameInSQL(text, toks, i, base)
 		case TokIdent:
 			w.word(toks, i, &st, base)
@@ -285,16 +291,6 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 		if prev.Kind != TokDot {
 			st.pendFunc = true
 		}
-	case "evaluate", "precisionevaluate":
-		w.fail("the function calls " + t.Value + "(), which reads variables by name")
-
-		return
-	case "iif":
-		if prev.Kind != TokDot && next.Kind == TokLParen && evaluatesName(toks, i+1, w.name) {
-			w.fail("the function names '" + w.name + "' in a string iif() evaluates, where no rename can follow it")
-
-			return
-		}
 	case "include", "cfinclude":
 		// `include "a.cfm";` and `cfinclude( template = ... )` run a template in
 		// this function's scope, which reads its variables by name.
@@ -320,6 +316,8 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 
 			return
 		}
+	case "arguments":
+		w.argumentScope(toks, i, st)
 	case "var":
 		w.declaration(toks, i, st)
 	case "for":
@@ -370,6 +368,10 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 		return
 	}
 
+	if w.argument && strings.EqualFold(t.Value, w.name) && w.argumentMember(toks, i, st, base) {
+		return
+	}
+
 	switch classifyWord(toks, i, st) {
 	case wordOther:
 		return
@@ -395,17 +397,36 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 	}
 }
 
-// evaluatesName reports whether a string in the parentheses that open at
-// toks[open], which iif() evaluates, has name as one of its words.
-func evaluatesName(toks []Token, open int, name string) bool {
-	end := matching(toks, open, TokLParen, TokRParen)
-	if name == "" || end < 0 {
-		return false
+// evaluatesStrings are the functions that read a string as code. Lint flags
+// their use (AVOID_USING_EVALUATE, _ISDEFINED and _IIF), and a rename neither
+// follows a name in such a string nor refuses for it.
+var evaluatesStrings = map[string]bool{
+	"evaluate": true, "precisionevaluate": true, "isdefined": true, "iif": true, "de": true,
+}
+
+// isEvaluated reports whether the string toks[i] is in the arguments of one of
+// evaluatesStrings, and not of a call among them.
+func isEvaluated(toks []Token, i int) bool {
+	depth := 0
+
+	for j := i - 1; j > 0; j-- {
+		switch toks[j].Kind {
+		case TokRParen, TokRBracket, TokRBrace:
+			depth++
+		case TokLParen, TokLBracket, TokLBrace:
+			depth--
+			if depth < 0 {
+				return toks[j].Kind == TokLParen && evaluatesStrings[strings.ToLower(toks[j-1].Value)] && (j < 2 || toks[j-2].Kind != TokDot)
+			}
+		case TokSemicolon:
+			if depth == 0 {
+				return false
+			}
+		default:
+		}
 	}
 
-	return slices.ContainsFunc(toks[open:end], func(t Token) bool {
-		return t.Kind == TokString && hasWordFold(stringContent(t.Value), name)
-	})
+	return false
 }
 
 // destructures reports whether the name toks[i] is one of `{ x, y } = value`,

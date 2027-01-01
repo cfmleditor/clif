@@ -37,7 +37,7 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   variable, while `local.x` and a `#x#` in a string are. Closures are scopes of their own, searched
   innermost first (`closuresAround`), so a variable a callback declares is renamed in the callback.
   It **refuses**, with a reason, where it cannot show it has every use: the name as a string
-  (`structKeyExists( local, "x" )`, `"local.x"`), `evaluate()`, a nested function or arrow function
+  (`structKeyExists( local, "x" )`, `"local.x"`), a nested function or arrow function
   that takes or declares the name, a `catch` that binds it, CF tags in a script body, an argument (a
   caller passes it by name), or a new name that is reserved (`parser.ClassifyVariableName`, with `default` among the words that stay reserved because they are labels), a statement
   word (`lock`, `param`, … fine where an expression stands, refused when `LocalRename.StatementStart`
@@ -59,9 +59,17 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   are planned, each with the places find-references has.
   A rename is only as safe as its refusals: a name built at run time (`"pre_" & name`,
   `structKeyExists( variables, k )`) cannot be seen, so the refusals cover the ways a function reads
-  its variables by name that can be recognised (`evaluate`, a string that spells the name, `include`,
+  its variables by name that can be recognised (a string that spells the name, `include`,
   the whole `local` scope; `arguments` holds no local variable), and `prepareRename` answers null where the cursor is on no
   variable at all, the reason only where a variable cannot be renamed.
+  Code in a string given to `evaluate`, `isDefined` or `iif` is not catered for, by decision: lint
+  reports those calls (LINT-DECISIONS.md), and a rename neither follows nor refuses for them.
+  **Arguments** (`parser.PlanArgumentRename`, `internal/server/rename_argument.go`; needs
+  `features.renameCrossFile`): the same walk with `renameWalk.argument` set, over the parameters, the body
+  and the doc comment of the method and of each override (`methodHierarchyFiles`), then the labels of each
+  call `refs.Find` gives (`parser.CallArguments`), and of `new X( … )` for a constructor. A call that could not be
+  resolved matters only when it passes the name, or an `argumentCollection`. The argument of a closure given to an iterator (`iterators`) is
+  a local rename: nothing calls it by name.
   Function rename and cross-file rename are not here: the references engine cannot see dynamic
   calls, so a rename over it could leave a caller behind without saying so.
 - **Cross-file rename** (`internal/server/rename_crossfile.go`; `features.renameCrossFile`, default on,

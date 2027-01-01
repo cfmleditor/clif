@@ -89,6 +89,16 @@ func (s *Server) handlePrepareRename(_ context.Context, rawParams []byte) (any, 
 	defer s.lockDoc(params.TextDocument.URI)()
 
 	req, err := s.renameAt(params.TextDocument.URI, params.Position)
+	if err != nil && s.Features.Rename && s.Features.RenameCrossFile {
+		if t := s.argumentTargetAt(params.TextDocument.URI, params.Position); t != nil {
+			if err := s.argumentRenameBlocker(t); err != nil {
+				return nil, err
+			}
+
+			return protocol.PrepareRenamePlaceholder{Range: t.at, Placeholder: t.name}, nil
+		}
+	}
+
 	if errors.Is(err, parser.ErrNoVariable) {
 		if s.Features.RenameCrossFile {
 			if ph, ok := s.prepareCrossFileRename(params.TextDocument.URI, params.Position); ok {
@@ -130,6 +140,12 @@ func (s *Server) handleRename(_ context.Context, rawParams []byte) (any, error) 
 	defer s.lockDoc(docURI)()
 
 	req, err := s.renameAt(docURI, params.Position)
+	if err != nil && s.Features.Rename && s.Features.RenameCrossFile {
+		if t := s.argumentTargetAt(docURI, params.Position); t != nil {
+			return s.renameArgument(t, params.NewName)
+		}
+	}
+
 	if errors.Is(err, parser.ErrNoVariable) && s.Features.RenameCrossFile {
 		if edit, cerr := s.performCrossFileRename(docURI, params.Position, params.NewName); !errors.Is(cerr, parser.ErrNoVariable) {
 			return edit, cerr

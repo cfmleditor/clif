@@ -27,6 +27,10 @@ func walkTagFunction(content string, fn *FunctionSpan, w *renameWalk) [][2]int {
 	t := &tagWalk{renameWalk: w, imported: cfimportPrefixes(content)}
 	f := &varRefFinder{content: content, name: w.name, scope: ScopeLocal, outputSpans: OutputSpans(content), rename: t}
 
+	if w.argument {
+		f.scope = ScopeArguments // so that a <cfargument>'s name is one it binds
+	}
+
 	body := *fn
 	body.Start, body.End = fn.Body, fn.BodyEnd
 
@@ -46,6 +50,15 @@ func (t *tagWalk) binding(tag, val string, base int) {
 	head, name, dotted := strings.Cut(strings.TrimSpace(val), ".")
 	if dotted && strings.EqualFold(head, "local") && strings.EqualFold(name, t.name) {
 		t.declared = true
+	}
+
+	if tag == "cfargument" {
+		if strings.EqualFold(strings.TrimSpace(val), t.name) {
+			at := base + strings.Index(val, strings.TrimSpace(val))
+			t.ranges = append(t.ranges, [2]int{at, at + len(t.name)})
+		}
+
+		return
 	}
 
 	if tag == "cfcatch" && t.name != "" && strings.EqualFold(strings.TrimSpace(val), t.name) {
@@ -73,7 +86,7 @@ func (t *tagWalk) tag(name, tag string) {
 		if arg := getAttr(tag, "name"); arg != "" {
 			t.take(arg, takenArgument)
 
-			if strings.EqualFold(arg, t.name) {
+			if strings.EqualFold(arg, t.name) && !t.argument {
 				t.fail("'" + t.name + "' is an argument, which callers pass by name")
 			}
 		}
@@ -102,6 +115,12 @@ func (t *tagWalk) attribute(tag, attr, val string) {
 // queries reads its variables by name.
 func (t *tagWalk) query(tag, sql string, base int) {
 	if t.name == "" || t.mentionOnly || lex.IndexFold(sql, t.name) < 0 {
+		return
+	}
+
+	if t.argument && QueriesQueries(tag) && lex.IndexFold(sql, "arguments."+t.name) >= 0 {
+		t.fail("the function runs a query of queries, whose SQL may read '" + t.name + "' in a way no rename can follow")
+
 		return
 	}
 
