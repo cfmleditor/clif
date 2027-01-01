@@ -161,7 +161,7 @@ func wheelsAssociations(src string, parse func() *parser.ParseResult) map[string
 		assoc := a.name
 		singular := route.Singularize(assoc)
 
-		model := ucFirstWord(singular)
+		model := AssociatedModel(assoc)
 		if a.model != "" {
 			model = a.model
 		}
@@ -187,6 +187,10 @@ func wheelsAssociations(src string, parse func() *parser.ParseResult) map[string
 
 	return definitions
 }
+
+// AssociatedModel is the name of the model an association called name leads to
+// where it names none.
+func AssociatedModel(name string) string { return ucFirstWord(route.Singularize(name)) }
 
 type associationMethod struct {
 	name         string

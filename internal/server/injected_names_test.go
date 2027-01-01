@@ -85,3 +85,79 @@ func TestDefinitionOfAnInjectionAndALayout(t *testing.T) {
 		}
 	}
 }
+
+// said is what the rename told the user.
+func said(a *routedApp) *messageConn {
+	conn := &messageConn{}
+	a.conn = conn
+
+	return conn
+}
+
+func TestRenamingAWheelsModelChangesWhereItIsNamed(t *testing.T) {
+	a := newRoutedApp(t, "wheels", map[string]string{
+		"config/routes.cfm":         `<cfscript>mapper().end();</cfscript>`,
+		"app/models/User.cfc":       `component extends="Model" { function config() { hasMany( "tweets" ); hasMany( name="replies", modelName="Tweet" ); } }`,
+		"app/models/Tweet.cfc":      `component extends="Model" { function config() { belongsTo( name="user" ); } }`,
+		"app/controllers/Users.cfc": `component extends="Controller" { function index() { model( "Tweet" ).findAll(); model( name="tweet" ).new(); data.model( "#x#" ); } }`,
+	})
+	conn := said(a)
+
+	wantFiles(t, a.moveFile(t, "app/models/Tweet.cfc", "app/models/Post.cfc"), map[string]string{
+		"app/models/User.cfc":       `component extends="Model" { function config() { hasMany( name="tweets", modelName="Post" ); hasMany( name="replies", modelName="Post" ); } }`,
+		"app/controllers/Users.cfc": `component extends="Controller" { function index() { model( "Post" ).findAll(); model( name="post" ).new(); data.model( "#x#" ); } }`,
+	})
+
+	if len(conn.messages) != 1 || !strings.Contains(conn.messages[0], "the table and the foreign keys of Post") {
+		t.Errorf("said %q", conn.messages)
+	}
+}
+
+func TestRenamingAnEntityChangesWhereItIsNamed(t *testing.T) {
+	a := newRoutedApp(t, "", map[string]string{
+		"model/User.cfc": `component persistent="true" { property name="id" fieldtype="id"; }`,
+		"model/Post.cfc": `component persistent="true" entityname="Article" { property name="id" fieldtype="id"; }`,
+		"x.cfc": `component { function a() {
+	entityNew( "User" ); entityLoad( "User", { id : 1 } ); entityLoadByPK( "User", 1 ); entityNew( "Article" );
+	ormExecuteQuery( "from User where id = 1" ); ormExecuteQuery( "from Article" ); ormExecuteQuery(
+} }`,
+	})
+	conn := said(a)
+
+	wantFiles(t, a.moveFile(t, "model/User.cfc", "model/Member.cfc"), map[string]string{
+		"x.cfc": strings.Replace(strings.ReplaceAll(a.files["x.cfc"], `"User"`, `"Member"`), `"from Member`, `"from User`, 1),
+	})
+
+	if len(conn.messages) != 1 || !strings.Contains(conn.messages[0], "HQL that may name it was not changed, at ") || !strings.HasSuffix(conn.messages[0], "/x.cfc:3.") {
+		t.Errorf("said %q", conn.messages)
+	}
+
+	// An entity that says its name keeps it.
+	wantFiles(t, a.moveFile(t, "model/Post.cfc", "model/Story.cfc"), map[string]string{})
+}
+
+func TestRenamingABeanChangesWhereItIsAskedFor(t *testing.T) {
+	a := newRoutedApp(t, "fw1", map[string]string{
+		"Application.cfc":            `component extends="framework.one" { variables.framework = { diLocations = "model,controllers" }; }`,
+		"model/services/user.cfc":    `component accessors=true { property userDao; }`,
+		"model/services/userDao.cfc": `component { function all() {} }`,
+		"controllers/main.cfc": `component accessors=true {
+	property userService;
+	function index( rc ) { getBeanFactory().getBean( "userDao" ).all(); getBeanFactory().getBean( "userService" ); getBean( "other" ); }
+}`,
+	})
+	conn := said(a)
+
+	wantFiles(t, a.moveFile(t, "model/services/userDao.cfc", "model/services/memberDao.cfc"), map[string]string{
+		"controllers/main.cfc": strings.Replace(a.files["controllers/main.cfc"], `"userDao"`, `"memberDao"`, 1),
+	})
+	wantFiles(t, a.moveFile(t, "model/services/user.cfc", "model/services/member.cfc"), map[string]string{
+		"controllers/main.cfc": strings.Replace(a.files["controllers/main.cfc"], `"userService"`, `"memberService"`, 1),
+	})
+
+	// The property's name is its variable's, and is not changed.
+	want := []string{"at services/user.cfc:1.", "at controllers/main.cfc:2."}
+	if len(conn.messages) != 2 || !strings.HasSuffix(conn.messages[0], want[0]) || !strings.HasSuffix(conn.messages[1], want[1]) {
+		t.Errorf("said %q, want %q", conn.messages, want)
+	}
+}

@@ -33,7 +33,8 @@ type fileRenamePlan struct {
 //   - Component names, as parser.ComponentNames finds them
 //   - Template paths: <cfinclude template="...">, script include "...", cfmodule
 //   - Custom tag calls: <cf_layout>, <ui:layout>, cf_layout()
-//   - WireBox ids and binder paths, as parser.InjectedNames finds them
+//   - WireBox ids and binder paths, DI/1 beans, Wheels models and ORM entities,
+//     as parser.InjectedNames finds them
 //   - Framework routes to a controller, and the views and layouts named by their path
 func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.RenameFilesParams
@@ -59,6 +60,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 	res := s.getResolver()
 	tags := newTagRenames(plans)
 	routes := s.newRouteMoves(plans)
+	ids := &idMoves{srv: s, renames: renames}
 
 	processFile := func(filePath, content string) {
 		filePath = filepath.Clean(filePath)
@@ -74,7 +76,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 		editsByURI[fileURI] = s.componentRenameEdits(filePath, content, renames)
 		editsByURI[fileURI] = append(editsByURI[fileURI], findIncludePathEdits(content, filePath, []string{root, res.FindApplicationRoot(filepath.Dir(filePath))}, moves, res.IncludePath)...)
 		editsByURI[fileURI] = append(editsByURI[fileURI], tags.edits(filePath, content, res)...)
-		editsByURI[fileURI] = append(editsByURI[fileURI], s.injectedRenameEdits(filePath, content, renames)...)
+		editsByURI[fileURI] = append(editsByURI[fileURI], ids.edits(filePath, content)...)
 		editsByURI[fileURI] = append(editsByURI[fileURI], routes.edits(filePath, content)...)
 	}
 
@@ -111,6 +113,7 @@ func (s *Server) handleWillRenameFiles(_ context.Context, rawParams []byte) (any
 
 	tags.unresolved(editsByURI)
 	routes.report()
+	ids.report()
 
 	return s.buildFileRenameWorkspaceEdit(editsByURI), nil
 }

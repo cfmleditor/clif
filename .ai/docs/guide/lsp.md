@@ -604,6 +604,8 @@ Declared in `Server.capabilities()` (`internal/server/server.go`):
   route written out, `route.MoveHandler`, read back the same way, for one a route file draws. What names
   the view only because an action does is left alone. WireBox ids (`parser.InjectedNames`,
   `injectedRenameEdits`) are a file's name whatever its folder, unless a binder maps them (`Resolver.MappedID`).
+  The same code (`idMoves`) changes DI/1 bean names, Wheels model names and ORM entity names. An association keeps its
+  name and is given a `modelName`; a property DI/1 injects and HQL are reported, not changed.
   `TestRenamingAnActionRenamesItsRoutes`, `TestAColdBoxEventIsAUseOfItsAction`.
 
   **`generateCodeMap` reuses the server's index instead of building one** — it is

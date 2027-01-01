@@ -30,6 +30,11 @@
 - Renaming a component's file changes where WireBox is asked for it by name: `inject="UserService"`, `UserService@api`
   included, `getInstance( "UserService" )`, `@users.inject UserService`, and the path a binder maps. An id a binder maps
   itself stays. Each such injection failed at run time. Renaming a ColdBox or FW/1 layout changes where it is named.
+- Renaming a component's file also changes a Wheels model's name in `model( "User" )`, `modelName=` and the associations
+  that lead to it, which keep their own names; an ORM entity's in `entityNew( "User" )`, `entityLoad()` and
+  `entityLoadByPK()`, unless it declares its `entityname`; and a DI/1 bean's in `getBean( "userService" )`. What it does
+  not change it names: properties DI/1 injects by their names, HQL, and the table and keys Wheels works out.
+- Go to definition works on each of those names, and on a property DI/1 injects.
 - Go to definition on an injection goes to the component, not to the property it is on, and on the name of a layout to
   the layout.
 - The routes to a controller's action count in the "N usages" above it, and are listed among its callers, by "Find all
