@@ -1051,7 +1051,28 @@ func (r *Resolver) chainFromComponent(comp string, chain []string, baseDir strin
 			return ""
 		}
 
-		comp = lookup(comp, hop)
+		if !strings.Contains(comp, "|") {
+			comp = lookup(comp, hop)
+
+			continue
+		}
+
+		var joined []string
+
+		for alt := range strings.SplitSeq(comp, "|") {
+			next := lookup(alt, hop)
+			if next == "" {
+				return ""
+			}
+
+			for part := range strings.SplitSeq(next, "|") {
+				if !lex.ContainsFold(joined, part) {
+					joined = append(joined, part)
+				}
+			}
+		}
+
+		comp = strings.Join(joined, "|")
 	}
 
 	if strings.HasPrefix(comp, "$") {
