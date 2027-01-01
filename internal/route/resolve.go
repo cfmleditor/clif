@@ -507,27 +507,36 @@ func (r *Resolver) in(dir, root string) *Resolver {
 	rel, _ := filepath.Rel(root, dir)
 	rel = filepath.ToSlash(rel) + "/"
 
+	lookups := Lookups{HasMethod: r.Lookups.HasMethod}
+
+	if r.Lookups.ComponentPath != nil {
+		lookups.ComponentPath = func(component, _ string) string {
+			file := r.Lookups.ComponentPath(component, dir)
+
+			// A component is looked for above dir too: from controllers/,
+			// controllers.main is found, but it is not in that folder's own
+			// controllers folder.
+			name, err := filepath.Rel(dir, strings.TrimSuffix(file, filepath.Ext(file)))
+			if file == "" || err != nil || !strings.EqualFold(strings.ReplaceAll(filepath.ToSlash(name), "/", "."), component) {
+				return ""
+			}
+
+			return file
+		}
+	}
+
+	if r.Lookups.DirExists != nil {
+		lookups.DirExists = func(name string) bool { return r.Lookups.DirExists(rel + name) }
+	}
+
+	if r.Lookups.FindFile != nil {
+		lookups.FindFile = func(name string) string { return inside(r.Lookups.FindFile(rel+name), dir) }
+	}
+
 	return &Resolver{
-		Config: r.Config,
-		prefix: strings.ReplaceAll(rel, "/", "."),
-		Lookups: Lookups{
-			ComponentPath: func(component, _ string) string {
-				file := r.Lookups.ComponentPath(component, dir)
-
-				// A component is looked for above dir too: from controllers/,
-				// controllers.main is found, but it is not in that folder's own
-				// controllers folder.
-				name, err := filepath.Rel(dir, strings.TrimSuffix(file, filepath.Ext(file)))
-				if file == "" || err != nil || !strings.EqualFold(strings.ReplaceAll(filepath.ToSlash(name), "/", "."), component) {
-					return ""
-				}
-
-				return file
-			},
-			HasMethod: r.Lookups.HasMethod,
-			DirExists: func(name string) bool { return r.Lookups.DirExists(rel + name) },
-			FindFile:  func(name string) string { return inside(r.Lookups.FindFile(rel+name), dir) },
-		},
+		Config:  r.Config,
+		prefix:  strings.ReplaceAll(rel, "/", "."),
+		Lookups: lookups,
 	}
 }
 

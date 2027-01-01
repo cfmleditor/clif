@@ -332,7 +332,7 @@ func scanColdBoxCallAt(filePath string, vars *routerVars, i, line int) (found []
 		return found, endIdx, endLine
 
 	case "get", "post", "put", "patch", "delete", "options", "head":
-		return scanColdBoxVerbCall(filePath, vars, name, args, callLine, closeIdx, newLine)
+		return scanColdBoxVerbCall(filePath, vars, name, args, tokStart, j, callLine, closeIdx, newLine)
 
 	case "resources", "apiresources":
 		found = scanColdBoxResourcesCall(filePath, vars, args, callLine, name == "apiresources")
@@ -346,7 +346,7 @@ func scanColdBoxCallAt(filePath string, vars *routerVars, i, line int) (found []
 	return nil, i, line
 }
 
-func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []string, callLine, closeIdx, newLine int) (found []DeclarativeRoute, nextIdx, nextLine int) {
+func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []string, tokStart, openIdx, callLine, closeIdx, newLine int) (found []DeclarativeRoute, nextIdx, nextLine int) {
 	if len(args) >= 2 {
 		pattern := firstStringArg(args[:1], "pattern")
 
@@ -358,6 +358,12 @@ func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []
 			}
 
 			h, a := splitHandlerAction(target, "")
+			actAt := 0
+
+			if a != "" {
+				actAt = coldBoxTargetActionAt(vars.content, openIdx, target, a)
+			}
+
 			found = append(found, DeclarativeRoute{
 				Framework: "coldbox",
 				Method:    strings.ToUpper(name),
@@ -365,8 +371,11 @@ func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []
 				Name:      chain.routeName,
 				Handler:   h,
 				Action:    a,
+				ActionAt:  actAt,
 				File:      filePath,
 				Line:      callLine,
+				Start:     tokStart,
+				End:       endIdx,
 			})
 
 			return found, endIdx, endLine
@@ -388,6 +397,8 @@ func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []
 					Name:      chain.routeName,
 					File:      filePath,
 					Line:      callLine,
+					Start:     tokStart,
+					End:       endIdx,
 				})...)
 			}
 
@@ -396,6 +407,45 @@ func scanColdBoxVerbCall(filePath string, vars *routerVars, name string, args []
 	}
 
 	return nil, closeIdx + 1, newLine
+}
+
+// coldBoxTargetActionAt locates the action suffix inside a 2-arg ColdBox verb
+// call target string literal (e.g. get("/posts", "posts.index")).
+func coldBoxTargetActionAt(content string, openIdx int, target, action string) int {
+	spans, _, _ := stringsInCall(content, openIdx)
+	for i := range spans {
+		span := &spans[i]
+		if span.nested || span.end-span.start != len(target) {
+			continue
+		}
+
+		if (span.arg == "" && i >= 1 || span.arg == "target") && strings.EqualFold(content[span.start:span.end], target) {
+			at := span.end - len(action)
+			if at > span.start && content[at-1] == '.' && strings.EqualFold(content[at:span.end], action) {
+				return at
+			}
+		}
+	}
+
+	return 0
+}
+
+// coldBoxActionArgAt locates the quoted action literal inside toAction(...) or
+// withAction(...), skipping parameter names and comments.
+func coldBoxActionArgAt(content string, openIdx int, action string) int {
+	spans, _, _ := stringsInCall(content, openIdx)
+	for i := range spans {
+		span := &spans[i]
+		if span.nested || span.end-span.start != len(action) {
+			continue
+		}
+
+		if (span.arg == "" || span.arg == "action") && strings.EqualFold(content[span.start:span.end], action) {
+			return span.start
+		}
+	}
+
+	return 0
 }
 
 // chainsRoute reports whether the call at i, after a dot, draws a route on the
@@ -555,7 +605,7 @@ func readColdBoxChain(content string, start, startLine int) (chain coldBoxChain,
 
 			if v := firstStringArg(args, "action"); v != "" {
 				chain.action = v
-				chain.actionAt = k + strings.Index(content[k:closeIdx], v)
+				chain.actionAt = coldBoxActionArgAt(content, k, v)
 			}
 		case "withhandler":
 			if v := firstStringArg(args, "handler"); v != "" {

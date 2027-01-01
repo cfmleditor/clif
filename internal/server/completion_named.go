@@ -28,19 +28,37 @@ const maxNameLookback = 2048
 func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Position, char int) []protocol.CompletionItem {
 	at := parser.PositionToOffset(content, int(pos.Line), char)
 
-	quote := strings.LastIndexAny(content[:at], "\"'\n")
-	if quote < 0 || content[quote] == '\n' {
+	quote := openQuoteOnLine(content, at)
+	if quote < 0 {
 		return nil
 	}
 
-	before := content[max(0, at-maxNameLookback):at]
+	winStart := max(0, at-maxNameLookback)
+	if winStart > 0 {
+		if nl := strings.LastIndexByte(content[:winStart], '\n'); nl >= 0 {
+			winStart = nl + 1
+		}
+	}
+
+	winEnd := min(len(content), at+maxNameLookback)
+	if winEnd < len(content) {
+		if nl := strings.IndexByte(content[winEnd:], '\n'); nl >= 0 {
+			winEnd += nl + 1
+		} else {
+			winEnd = len(content)
+		}
+	}
+
+	before := content[winStart:at]
 
 	layout := lex.IndexFold(before, "layout") >= 0 || lex.IndexFold(before, "view") >= 0
 	if !parser.MayInject(before) && !layout {
 		return nil
 	}
 
-	text := content[:at] + unnamed + content[at:]
+	relAt := at - winStart
+	window := content[winStart:winEnd]
+	text := window[:relAt] + unnamed + window[relAt:]
 
 	line := content[at:]
 	if end := strings.IndexByte(line, '\n'); end >= 0 {
@@ -49,14 +67,14 @@ func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Positio
 
 	if strings.IndexByte(line, content[quote]) < 0 {
 		// Not closed yet, so neither is the call.
-		text = content[:at] + unnamed + content[quote:quote+1] + " )" + content[at:]
+		text = window[:relAt] + unnamed + content[quote:quote+1] + " )" + window[relAt:]
 	}
 
 	file := cfpath.FromURI(string(docURI))
 
 	if layout {
 		if r := s.routeResolver(); r != nil {
-			if names := r.LayoutNames(file, text, at); names != nil {
+			if names := r.LayoutNames(file, text, relAt); names != nil {
 				return s.nameItems(names, content[quote+1:at], pos)
 			}
 		}
@@ -64,12 +82,50 @@ func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Positio
 
 	names := parser.InjectedNames(text)
 	for i := range names {
-		if n := &names[i]; !n.Implied && n.Start <= at && at <= n.Start+len(n.Name) {
-			return s.nameItems(s.namesOf(n, file, text), content[n.Start:at], pos)
+		if n := &names[i]; !n.Implied && n.Start <= relAt && relAt <= n.Start+len(n.Name) {
+			return s.nameItems(s.namesOf(n, file, text), text[n.Start:relAt], pos)
 		}
 	}
 
 	return nil
+}
+
+// openQuoteOnLine returns the byte offset of the unclosed string quote active
+// at byte offset at on its line, or -1 if at is not inside a quoted string on
+// that line.
+func openQuoteOnLine(content string, at int) int {
+	lineStart := 0
+	if nl := strings.LastIndexByte(content[:at], '\n'); nl >= 0 {
+		lineStart = nl + 1
+	}
+
+	quote := byte(0)
+	quoteAt := -1
+
+	for i := lineStart; i < at; i++ {
+		c := content[i]
+		if quote == 0 {
+			if c == '"' || c == '\'' {
+				quote = c
+				quoteAt = i
+			}
+
+			continue
+		}
+
+		if c == quote {
+			if i+1 < at && content[i+1] == quote {
+				i++
+
+				continue
+			}
+
+			quote = 0
+			quoteAt = -1
+		}
+	}
+
+	return quoteAt
 }
 
 // nameItems are the items of names, each with its file, that match typed, what
@@ -132,7 +188,7 @@ func (s *Server) namesOf(n *parser.InjectedName, file, text string) map[string]s
 			path := cfpath.FromURI(string(u))
 
 			name := componentBase(path)
-			if !inFolder(path, "models") || strings.EqualFold(name, "Model") || !cfpath.SamePath(res.ComponentPath(name, dir), path) {
+			if name == "" || !inFolder(path, "models") || strings.EqualFold(name, "Model") || !cfpath.SamePath(res.ComponentPath(name, dir), path) {
 				continue
 			}
 
@@ -208,17 +264,8 @@ func (s *Server) entityAsWritten(name, path string, declared bool) string {
 		return componentBase(path)
 	}
 
-	text, err := vfs.ReadString(s.refsFS(), path)
-	if err != nil {
-		return name
-	}
-
-	if at := lex.IndexFold(text, "entityname"); at >= 0 {
-		if n := lex.IndexFold(text[at+len("entityname"):], name); n >= 0 {
-			at += len("entityname") + n
-
-			return text[at : at+len(name)]
-		}
+	if written := s.index.EntityWrittenName(cfpath.ToURI(path)); written != "" {
+		return written
 	}
 
 	return name

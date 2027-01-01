@@ -430,7 +430,9 @@ func (u *actionUses) unfollowed(files, controllers []string) string {
 				}
 
 				line := ef.lineOf(at)
-				if col := at - parser.PositionToOffset(ef.text, int(line), 0); parsed.InScriptCode(ef.text, int(line), col) || parsed.InComment(ef.text, int(line), col) {
+
+				lineStart, _ := ef.table.Start(int(line))
+				if col := at - lineStart; parsed.InScriptCode(ef.text, int(line), col) || parsed.InComment(ef.text, int(line), col) {
 					continue
 				}
 
@@ -585,22 +587,23 @@ func (s *Server) routedFuncAt(file, content string, line, char int) (def *parser
 
 	cursor := parser.PositionToOffset(content, line, char)
 
-	var targets []routepkg.Target
+	var (
+		targets  []routepkg.Target
+		ref      routepkg.Ref
+		hasRef   bool
+		drawnHit *routepkg.DeclarativeRoute
+	)
 
-	if ref, ok := s.routeAtPosition(content, line, char); ok && r.Follows(file, &ref) {
+	if rf, ok := s.routeAtPosition(content, line, char); ok && r.Follows(file, &rf) {
+		ref = rf
+		hasRef = true
 		targets = r.ResolveFrom(file, &ref)
-		if len(targets) > 0 {
-			if at, spelled := ref.ActionStart(targets[0].Method); spelled {
-				from = cursor - char + int(ref.Col) + at
-				to = cursor - char + int(ref.Col) + len(ref.Value)
-			}
-		}
 	} else if dr := drawnAt(r.DrawnRoutes(file), content, cursor); dr != nil {
+		drawnHit = dr
 		targets = r.Drawn(file, dr)
-		if dr.ActionAt > 0 {
-			from, to = dr.ActionAt, dr.ActionAt+len(dr.Action)
-		}
 	}
+
+	var ctrl *routepkg.Target
 
 	for i := range targets {
 		t := &targets[i]
@@ -612,11 +615,21 @@ func (s *Server) routedFuncAt(file, content string, line, char int) (def *parser
 			return nil, 0, 0 // several, and which one is not known
 		}
 
+		ctrl = t
 		def = s.getResolver().HandlerAction(t.Path, t.Method)
 	}
 
-	if def != nil && frameworkapi.IsStubURI(string(def.URI)) {
+	if def == nil || frameworkapi.IsStubURI(string(def.URI)) {
 		return nil, 0, 0
+	}
+
+	if hasRef && !ref.NamedRoute && ctrl != nil {
+		if at, spelled := ref.ActionStart(ctrl.Method); spelled {
+			from = cursor - char + int(ref.Col) + at
+			to = cursor - char + int(ref.Col) + len(ref.Value)
+		}
+	} else if drawnHit != nil && drawnHit.ActionAt > 0 {
+		from, to = drawnHit.ActionAt, drawnHit.ActionAt+len(drawnHit.Action)
 	}
 
 	return def, from, to
