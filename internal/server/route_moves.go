@@ -254,18 +254,8 @@ func (m *routeMoves) report() {
 		say = append(say, "The routes drawn to the old name could not be changed at "+strings.Join(m.left, ", ")+".")
 	}
 
-	slices.Sort(m.maybe)
-	m.maybe = slices.Compact(m.maybe)
-
-	if n := len(m.maybe); n > 0 {
-		const most = 5
-
-		places := strings.Join(m.maybe[:min(n, most)], ", ")
-		if n > most {
-			places += fmt.Sprintf(" and %d more", n-most)
-		}
-
-		say = append(say, "What may be routes to the old name could not be followed, and is as it was, at "+places+".")
+	if len(m.maybe) > 0 {
+		say = append(say, "What may be routes to the old name could not be followed, and is as it was, at "+somePlaces(m.maybe)+".")
 	}
 
 	for i := range m.moved {

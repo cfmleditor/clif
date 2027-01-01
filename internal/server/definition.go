@@ -257,6 +257,10 @@ func (s *Server) cursorContextStage(content, word string, line, char int, docURI
 	// Check if cursor is on a component dot-path (new, createObject, extends, etc.)
 	dt.mark("resolverArg")
 
+	if path := s.injectedFileAt(content, line, char, docURI); path != "" {
+		return protocol.Location{URI: cfpath.ToURI(path)}, "injected", true
+	}
+
 	if comp := s.componentPathAt(content, line, char, docURI); comp != "" {
 		if loc := s.resolveComponentFileDef(comp, docURI); loc != nil {
 			s.log.Debug("definition: component path resolved", cflog.String("path", comp), cflog.String("target", string(loc.URI)))

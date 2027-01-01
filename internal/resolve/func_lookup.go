@@ -4,6 +4,7 @@ package resolve
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cfmleditor/clif/internal/index"
@@ -641,6 +642,20 @@ func (r *Resolver) declaredExtendsOf(cfcPath string, cfcURI uri.URI) (string, bo
 	r.Index.SetExtends(cfcURI, ext)
 
 	return ext, true
+}
+
+// Entity is the file an ORM entity name names from baseDir, as nearestEntity
+// has it, and whether that file declares the name as its entityname, rather
+// than being called after it.
+func (r *Resolver) Entity(name, baseDir string) (path string, declared bool) {
+	path = r.nearestEntity(name, baseDir)
+	if path == "" {
+		return "", false
+	}
+
+	named, _ := r.Index.EntityChoices(name)
+
+	return path, slices.ContainsFunc(named, func(u uri.URI) bool { return cfpath.SamePath(cfpath.FromURI(string(u)), path) })
 }
 
 // nearestEntity is the file an ORM entity name names from baseDir. A file in
