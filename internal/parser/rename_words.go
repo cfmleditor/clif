@@ -109,6 +109,10 @@ func (w *renameWalk) declaration(toks []Token, i int, st *bracketState) {
 			return
 		}
 
+		if w.argument {
+			w.fail("the function also has a local variable '" + w.name + "'")
+		}
+
 		w.declared = true
 	}
 }
@@ -207,7 +211,9 @@ func (w *renameWalk) arrowParams(toks []Token, i int) {
 
 // checkString reads a string: one that is the variable's name is a use the
 // rename cannot follow, and a `#...#` in one is code, as is a loop's condition.
-func (w *renameWalk) checkString(text string, t Token, base int) {
+func (w *renameWalk) checkString(text string, toks []Token, i, base int) {
+	t := toks[i]
+
 	if len(t.Value) < 2 {
 		return
 	}
@@ -222,7 +228,7 @@ func (w *renameWalk) checkString(text string, t Token, base int) {
 
 	lower := strings.ToLower(strings.TrimSpace(inner))
 
-	if w.name != "" && namesInPath(lower, strings.ToLower(w.name)) {
+	if w.name != "" && namesInPath(lower, strings.ToLower(w.name)) && !isEvaluated(toks, i) {
 		w.fail("the function names '" + w.name + "' in a string, where no rename can follow it")
 
 		return
@@ -367,8 +373,17 @@ func (w *renameWalk) params(text string, base int) {
 	// what is outside, so it is read for names and renames nothing.
 	defaults := &renameWalk{mentionOnly: true, taken: w.taken, nested: w.nested}
 
+	// An argument's default may read the ones before it.
+	if w.argument {
+		defaults = w
+	}
+
 	for _, p := range parseParams(text) {
 		w.take(p.name, takenArgument)
+
+		if w.argument && strings.EqualFold(p.name, w.name) {
+			w.ranges = append(w.ranges, [2]int{base + p.nameAt, base + p.nameAt + len(p.name)})
+		}
 
 		if p.defStart >= 0 && p.defEnd > p.defStart {
 			defaults.walk(text[p.defStart:p.defEnd], base+p.defStart, true)
@@ -539,7 +554,7 @@ func (w *renameWalk) nestedRead(toks []Token, i int) {
 	if t.Kind == TokString && w.name != "" && len(t.Value) >= 2 {
 		inner := stringContent(t.Value)
 
-		mentioned := namesInPath(strings.ToLower(strings.TrimSpace(inner)), strings.ToLower(w.name))
+		mentioned := namesInPath(strings.ToLower(strings.TrimSpace(inner)), strings.ToLower(w.name)) && !isEvaluated(toks, i)
 		for _, seg := range hashSegments(inner) {
 			mentioned = mentioned || hasWordFold(inner[seg[0]:seg[1]], w.name)
 		}

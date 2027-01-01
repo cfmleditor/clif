@@ -4,12 +4,17 @@
 
 ### Fixed
 
+- An argument can be renamed, from its declaration, a use, or a call that names it: in the method, its doc comment, its
+  overrides, and every call that passes it by name. It refuses where a name could be missed, such as a call with an
+  `argumentCollection`. The argument of a closure given to `each()`, `map()` and the like is renamed too.
+- Rename no longer refuses because a function calls `evaluate()`, `isDefined()` or `iif()`, and does not change names in
+  the strings given to them. Lint reports these calls instead: `AVOID_USING_IIF` is new, and `AVOID_USING_EVALUATE`
+  covers `precisionEvaluate()`.
 - A local variable of a `<cffunction>` can be renamed. It was refused, a `<cfscript>` block's too, as only script
   functions were read. The rename changes the variable in tags, `#...#`, a `<cfquery>`'s or `<cfloop>`'s attributes and
-  the SQL of a query of queries, and is refused where a use could be missed: its name in a string, `evaluate()`,
-  `iif()`, `<cfinclude>`, `<cfthread>`, a custom tag. About seven in ten can be renamed in the code bases tried.
+  the SQL of a query of queries, and is refused where a use could be missed: its name in a string,
+  `<cfinclude>`, `<cfthread>`, a custom tag. About seven in ten can be renamed in the code bases tried.
 - Find references and highlighting find a query variable in the SQL of a query of queries that reads it.
-- A rename in script is refused when `iif()` evaluates a string that holds the variable's name.
 - With the `wheels` preset, a call that names its controller and action is followed, `redirectTo( controller = "users",
   action = "show" )`, and one that leaves out the controller goes to the file's own: `redirectTo( action = "index" )`,
   `renderView( action = "edit" )`, `includePartial( "form" )`. So are `buttonTo()`, `startFormTag()`, a controller in a

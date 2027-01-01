@@ -24,6 +24,7 @@ var bannedCallRules = []bannedCallRule{
 	{"AVOID_USING_ISDEBUGMODE", "isDebugMode", "WARNING"},
 	{"AVOID_USING_CREATEOBJECT", "createObject", "INFO"},
 	{"AVOID_USING_EVALUATE", "evaluate", "WARNING"},
+	{"AVOID_USING_IIF", "iif", "WARNING"},
 	{"AVOID_USING_ISDEFINED", "isDefined", "WARNING"},
 	{"AVOID_USING_ISDATE", "isDate", "WARNING"},
 	{"AVOID_USING_ARRAYNEW", "arrayNew", "INFO"},
@@ -39,7 +40,12 @@ func registerScriptRules(reg *Registry) {
 			Check: func(fc *FileContext) []report.Issue {
 				msg := fmt.Sprintf("Avoid using %s().", s.fnName)
 
-				return findScriptCalls(fc, s.fnName, msg)
+				out := findScriptCalls(fc, s.fnName, msg)
+				if s.fnName == "evaluate" {
+					out = append(out, findScriptCalls(fc, "precisionEvaluate", "Avoid using precisionEvaluate().")...)
+				}
+
+				return out
 			},
 		})
 	}

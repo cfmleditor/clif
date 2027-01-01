@@ -555,12 +555,26 @@ func TestRenameOverStdio(t *testing.T) {
 		t.Errorf("renaming back:\n%s\nwant:\n%s", got, text)
 	}
 
+	// An argument is renamed too.
+	edit = workspaceEdit{}
+
+	c.result("textDocument/rename", map[string]any{
+		"textDocument": textDoc(doc), "position": posOf(t, renamed, "( ¦items )"), "newName": "list",
+	}, &edit)
+
+	edits, _ = edit.editsFor(t, doc)
+
+	want = header + strings.ReplaceAll(strings.ReplaceAll(src, "count", "sum"), "items", "list")
+	if got := apply(t, renamed, edits); got != want {
+		t.Errorf("after the argument's rename:\n%s\nwant:\n%s", got, want)
+	}
+
 	// What cannot be renamed is refused, as an error the editor shows...
 	for _, c2 := range []struct{ at, name, why string }{
 		{"\t\t\t¦sum += i", "items", "argument"},
 		{"\t\t\t¦sum += i", "return", "reserved"},
 		{"\t\t\t¦sum += i", "two words", "not a valid"},
-		{"( ¦items )", "list", "argument"},
+		{"( ¦items )", "sum", "already has"},
 	} {
 		res := c.call("textDocument/rename", map[string]any{
 			"textDocument": textDoc(doc), "position": posOf(t, renamed, c2.at), "newName": c2.name,

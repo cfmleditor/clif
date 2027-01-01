@@ -226,3 +226,17 @@ func BenchmarkNativeLintWithFindings(b *testing.B) {
 		}
 	}
 }
+
+// What reads a string as code is flagged, in each of its spellings.
+func TestFunctionsThatEvaluateAStringAreFlagged(t *testing.T) {
+	for call, code := range map[string]string{
+		`evaluate( "x" )`:                "AVOID_USING_EVALUATE",
+		`precisionEvaluate( "1 + 1" )`:   "AVOID_USING_EVALUATE",
+		`iif( a, de( "x" ), de( "y" ) )`: "AVOID_USING_IIF",
+		`isDefined( "x" )`:               "AVOID_USING_ISDEFINED",
+	} {
+		if got := runNativeRule(t, "a.cfm", code, "<cfset b = "+call+">"); len(got) != 1 {
+			t.Errorf("%s: %d findings, want 1", call, len(got))
+		}
+	}
+}
