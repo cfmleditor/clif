@@ -486,7 +486,7 @@ func collectAllFunctionArgs(fc *FileContext) []namedArg {
 		sp := &spans[i]
 		if sp.Params >= 0 {
 			if pText := sp.ParamsText(src); pText != "" {
-				a := &unusedFuncAnalysis{localSeen: map[string]bool{}, used: map[string]bool{}, paramNames: map[string]bool{}}
+				a := &unusedFuncAnalysis{localSeen: newScopedNames(nil), used: newScopedNames(nil), paramNames: map[string]bool{}}
 				collectUnusedScriptParams(pText, sp.Params, a)
 
 				for _, p := range a.params {

@@ -35,11 +35,13 @@ type unusedFuncAnalysis struct {
 	// queriesQueries is set in a function that runs a query of queries.
 	queriesQueries bool
 
-	funcName    string
-	params      []localDecl
-	locals      []localDecl
-	localSeen   map[string]bool
-	used        map[string]bool
+	funcName  string
+	params    []localDecl
+	locals    []localDecl
+	localSeen scopedNames
+	used      scopedNames
+	// at is where what is being read stands in the file.
+	at          int
 	usesAllArgs bool
 	// usesAllLocals is set where the local scope is read as a whole:
 	// `return local`, `foo(argumentCollection=local)`, `local[key]`.
@@ -59,7 +61,7 @@ func checkUnusedLocalVariable(fc *FileContext) []report.Issue {
 
 		for _, d := range a.locals {
 			low := strings.ToLower(d.name)
-			if low == "local" || a.used[low] {
+			if low == "local" || a.used.usedIn(low, d.offset) {
 				continue
 			}
 
@@ -80,7 +82,7 @@ func checkUnusedMethodArgument(fc *FileContext) []report.Issue {
 
 		for _, p := range a.params {
 			low := strings.ToLower(p.name)
-			if a.used[low] {
+			if a.used.anywhere(low) {
 				continue
 			}
 
@@ -91,12 +93,12 @@ func checkUnusedMethodArgument(fc *FileContext) []report.Issue {
 	return out
 }
 
-func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) *unusedFuncAnalysis {
+func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan, closures *closureTree) *unusedFuncAnalysis {
 	a := &unusedFuncAnalysis{
 		tokens:     tokens,
 		funcName:   sp.Name,
-		localSeen:  map[string]bool{},
-		used:       map[string]bool{},
+		localSeen:  newScopedNames(closures),
+		used:       newScopedNames(closures),
 		paramNames: map[string]bool{},
 	}
 
@@ -130,12 +132,13 @@ func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) 
 	code := codeOf(sp, body, sp.Body)
 
 	if a.queriesQueries = parser.QueriesQueries(body); a.queriesQueries {
-		useQueriedInTags(body, code.tags, a)
+		useQueriedInTags(body, code.tags, sp.Body, a)
 
 		for _, r := range code.regions {
 			if r.Kind == parser.RegionScript {
 				from := r.Offset - sp.Body
 				for _, q := range parser.ScriptQueries(body[from : from+len(r.Text)]) {
+					a.at = r.Offset + q.Start
 					useQueried(body[from+q.Start:from+q.End], a)
 				}
 			}
@@ -150,7 +153,8 @@ func analyzeFuncUnused(tokens *tokenCache, src string, sp *parser.FunctionSpan) 
 		if r.Kind == parser.RegionScript {
 			scanScriptForUnused(r.Text, r.Offset, a)
 		} else {
-			forEachMarkupPart(r.Text, func(part string, _ int) {
+			forEachMarkupPart(r.Text, func(part string, off int) {
+				a.at = r.Offset + off
 				scanHashInterpolationsForUnused(part, a)
 			})
 		}
@@ -268,12 +272,17 @@ func collectUnusedScriptParams(paramsText string, baseOffset int, a *unusedFuncA
 
 func (a *unusedFuncAnalysis) addLocal(name string, offset int) {
 	low := strings.ToLower(name)
-	if low == "" || low == "local" || strings.Contains(low, "#") || a.localSeen[low] {
+	if low == "" || low == "local" || strings.Contains(low, "#") || a.localSeen.declaredAt(low, offset) {
 		return // a name with #...# in it is only known when it runs
 	}
 
-	a.localSeen[low] = true
+	a.localSeen.declare(low, offset)
 	a.locals = append(a.locals, localDecl{name: name, offset: offset})
+}
+
+// use records a read of low, a lowercased name, where the scan stands.
+func (a *unusedFuncAnalysis) use(low string) {
+	a.used.use(low, a.at)
 }
 
 func scanTagsForUnused(body string, baseOffset int, a *unusedFuncAnalysis) {
@@ -283,6 +292,8 @@ func scanTagsForUnused(body string, baseOffset int, a *unusedFuncAnalysis) {
 		if tag.Close {
 			continue
 		}
+
+		a.at = baseOffset + tag.Start
 
 		attrs := scriptTagOutputAttrs[strings.ToLower(tag.Name)]
 		for attr := range attrs {
@@ -310,30 +321,31 @@ func recordUnusedOutputVar(val string, offset int, a *unusedFuncAnalysis) {
 		if strings.EqualFold(prefix, "local") && after != "" {
 			if root, _, hasDot := strings.Cut(after, "."); hasDot {
 				if root != "" {
-					a.used[strings.ToLower(root)] = true
+					a.use(strings.ToLower(root))
 				}
 			} else {
 				a.addLocal(after, offset)
 			}
 		} else if prefix != "" {
-			a.used[strings.ToLower(prefix)] = true
+			a.use(strings.ToLower(prefix))
 		}
 
 		return
 	}
 
-	a.used[strings.ToLower(trimmed)] = true
+	a.use(strings.ToLower(trimmed))
 }
 
 // useQueriedInTags is useQueried for the SQL of each <cfquery> in tags, body
 // with what holds no tag blanked.
-func useQueriedInTags(body, tags string, a *unusedFuncAnalysis) {
+func useQueriedInTags(body, tags string, baseOffset int, a *unusedFuncAnalysis) {
 	from := -1
 
 	for _, tag := range parser.CFTags(tags, "cfquery") {
 		if !tag.Close {
 			from = tag.End
 		} else if from >= 0 {
+			a.at = baseOffset + from
 			useQueried(body[from:tag.Start], a)
 
 			from = -1
@@ -365,7 +377,7 @@ func useQueried(sql string, a *unusedFuncAnalysis) {
 			tables = false
 		default:
 			if tables {
-				a.used[low] = true
+				a.use(low)
 			}
 		}
 	}
@@ -388,6 +400,7 @@ func scanScriptForUnused(text string, baseOffset int, a *unusedFuncAnalysis) {
 func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnalysis) {
 	for i := 0; i < len(toks); i++ {
 		tok := toks[i]
+		a.at = baseOffset + tok.Offset
 
 		// Scan `#...#` interpolations inside string literals.
 		if tok.Kind == parser.TokString {
@@ -441,7 +454,7 @@ func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnaly
 			if isDirectAssignLHS(toks, i+2) {
 				a.addLocal(nameTok.Value, baseOffset+nameTok.Offset)
 			} else {
-				a.used[nameLow] = true
+				a.use(nameLow)
 			}
 
 			i += 2
@@ -454,7 +467,7 @@ func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnaly
 		// 3. `arguments.name` or bare `arguments`
 		if low == "arguments" && prevKind != parser.TokDot {
 			if i+2 < len(toks) && toks[i+1].Kind == parser.TokDot && toks[i+2].Kind == parser.TokIdent {
-				a.used[strings.ToLower(toks[i+2].Value)] = true
+				a.use(strings.ToLower(toks[i+2].Value))
 				i += 2
 			} else {
 				a.usesAllArgs = true
@@ -484,7 +497,7 @@ func scanTokensForUnused(toks []parser.Token, baseOffset int, a *unusedFuncAnaly
 			continue
 		}
 
-		a.used[low] = true
+		a.use(low)
 	}
 }
 
@@ -648,7 +661,7 @@ func scanHashInterpolationsForUnused(text string, a *unusedFuncAnalysis) {
 					a.usesAllLocals = true
 				}
 
-				a.used[low] = true
+				a.use(low)
 			}
 
 			prev2 = prev
@@ -662,7 +675,7 @@ func consumeHashArgumentsUse(argTok parser.Token, sc *parser.Scanner, a *unusedF
 	if next.Kind == parser.TokDot {
 		member := sc.NextSkipComments()
 		if member.Kind == parser.TokIdent {
-			a.used[strings.ToLower(member.Value)] = true
+			a.use(strings.ToLower(member.Value))
 		}
 
 		return next, member

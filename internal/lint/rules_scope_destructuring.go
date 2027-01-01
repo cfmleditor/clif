@@ -23,10 +23,7 @@ func neighborTokens(toks []parser.Token, i int) (prev2, prev, next parser.Token)
 }
 
 func addDestructuredVar(a *funcScopeAnalysis, name string, offset int) {
-	low := strings.ToLower(name)
-	if _, exists := a.vars[low]; !exists {
-		a.vars[low] = offset
-	}
+	a.addVar(strings.ToLower(name), offset)
 }
 
 // tryDestructuringScopeVar checks whether cur is a `var` starting a struct or
@@ -75,7 +72,7 @@ func destructuringWrite(text string, toks []parser.Token, i, baseOffset int, a *
 		}
 
 		if low := strings.ToLower(toks[j].Value); low == "local" && j+2 < end && toks[j+1].Kind == parser.TokDot && toks[j+2].Kind == parser.TokIdent {
-			a.localAssign[strings.ToLower(toks[j+2].Value)] = true
+			a.addLocalAssign(strings.ToLower(toks[j+2].Value), baseOffset+toks[j+2].Offset)
 		} else if !reservedName(low) {
 			a.bareWrites = append(a.bareWrites, identUse{name: toks[j].Value, offset: baseOffset + toks[j].Offset})
 		}

@@ -91,6 +91,69 @@ func TestAWriteInACallbackIsAWrite(t *testing.T) {
 	}
 }
 
+// A callback's variables are its own: another callback of the function, or the
+// function itself, does not see them, and a callback inside it does.
+func TestACallbacksVariablesAreItsOwn(t *testing.T) {
+	src := `component {
+	function f( items ) {
+		var outer = 0;
+		it( "a", function() {
+			var target = 1;
+			var [ first ] = list();
+			local.held = 1;
+			h( target, first, held );
+			items.each( () => { target = 2; } );
+		} );
+		it( "b", () => {
+			target = 2;
+			first = 2;
+			held = 2;
+			outer = 2;
+			h( outer );
+		} );
+		it( "c", function() {
+			var target = 3;
+			var used = 1;
+			h( "#used#" );
+		} );
+		it( "d", function() { var used = 1; } );
+		it( "e", function() { var deep = 1; items.each( function( i ) { h( deep ); } ); } );
+	}
+}`
+
+	if got := variablesOf(t, "MISSING_VAR", src); got != "target first held" {
+		t.Errorf("MISSING_VAR: %s", got)
+	}
+
+	if got := variablesOf(t, "UNUSED_LOCAL_VARIABLE", src); got != "target used" {
+		t.Errorf("UNUSED_LOCAL_VARIABLE: %s", got)
+	}
+}
+
+// Every offset is in the closure a walk over all of them says it is in.
+func TestClosureTreeFindsTheInnermost(t *testing.T) {
+	bodies := [][2]int{{12, 15}, {17, 19}, {10, 20}, {30, 35}, {5, 40}, {50, 60}}
+	tree := newClosureTree(bodies)
+
+	for at := range 65 {
+		want := [2]int{-1, 65}
+		for _, b := range bodies {
+			if b[0] < at && at < b[1] && b[1]-b[0] < want[1]-want[0] {
+				want = b
+			}
+		}
+
+		got := [2]int{-1, 65}
+		if i := tree.at(at); i >= 0 {
+			got = tree.bodies[i]
+		}
+
+		if got != want {
+			t.Errorf("at %d: %v, want %v", at, got, want)
+		}
+	}
+}
+
 // A param in a function sets a variable, unless it names an argument.
 func TestAParamInAFunctionIsAWrite(t *testing.T) {
 	for src, want := range map[string]string{

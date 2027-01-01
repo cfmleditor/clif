@@ -292,6 +292,12 @@ func (p *scriptParser) scanClosureBody(line int, params []string, recordParams b
 	return last, closing
 }
 
+// ClosureBodies is the span of each complete closure's body, from its `{` to
+// its `}`, in the order the closures end. It is not to be changed.
+func (pr *ParseResult) ClosureBodies() [][2]int {
+	return pr.closureBodies
+}
+
 // OutsideDeclaringClosure reports whether a complete closure in this
 // parse contains the declaration byte but excludes the use byte.
 // An enclosing callback's locals stay visible to its nested callbacks.

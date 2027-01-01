@@ -872,6 +872,20 @@ name used without its scope where the file shows which scope it has.
 
 **Test:** `TestColdBoxSettingsNeedNoVar`.
 
+## Scope rules: a callback's variables are its own
+
+**Decision:** a `var` or `local.x` in a closure declares the name for that closure and the ones inside it, not for the
+function's other closures. The rules asked whether the name was declared anywhere in the function, so `target = 1` in
+one `it()` passed because another `it()` had `var target`, though it writes the component's variables scope.
+`scopedNames` (`internal/lint/closure_tree.go`) holds each name with its closure.
+
+**Effect:** over six open-source projects, 79 findings more, nearly all in specs, and none fewer: 66
+`UNUSED_LOCAL_VARIABLE`, 12 `MISSING_VAR` and one `IMPLICIT_SCOPE`.
+
+**Limit:** a closure's parameters, and a `catch`'s variable, still count for the whole function.
+
+**Test:** `TestACallbacksVariablesAreItsOwn`.
+
 ## evaluate(), isDefined() and iif(): lint prevents them, nothing works around them
 
 **Rules:** `AVOID_USING_EVALUATE`, `AVOID_USING_ISDEFINED`, `AVOID_USING_IIF`.

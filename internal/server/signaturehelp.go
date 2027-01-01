@@ -125,6 +125,11 @@ func (s *Server) handleSignatureHelp(_ context.Context, rawParams []byte) (any, 
 func constructed(content string, call *parser.SignatureCall) (component string, ok bool) {
 	start, component := call.NameStart, call.Name
 
+	// `new User().save( … )` calls save on what it constructs.
+	if strings.ContainsAny(call.Qualifier, "([") {
+		return "", false
+	}
+
 	if call.Qualifier != "" {
 		component = call.Qualifier + "." + call.Name
 		start -= len(call.Qualifier) + 1

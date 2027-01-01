@@ -343,8 +343,7 @@ func blockEnd(toks []parser.Token, i int) int {
 // The order is the one the engine looks a name up in.
 func (f *unscopedFinder) use(u identUse, a *funcScopeAnalysis, write bool) {
 	low := strings.ToLower(u.name)
-	_, declared := a.vars[low]
-	local := declared || a.localAssign[low]
+	local := a.locals.declaredAt(low, u.offset)
 
 	switch {
 	case a.catchVars[low], f.loops.over(u.offset, low): // `rs.id` is the column written out
