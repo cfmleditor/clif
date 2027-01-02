@@ -14,19 +14,21 @@ import (
 // the names its includers set: the includer, its includer, and one more.
 const maxIncluderDepth = 3
 
-// recordCallerWrites records, as writes at the call, each name a custom tag
+// callerWrites returns, as writes at each call, every name a custom tag
 // the template calls sets in its caller (`<cfset caller.document = doc>` in
 // the tag's template). The tag runs at the call, so a read after it is
 // established. Needs the workspace resolver to find the tag's template.
-func recordCallerWrites(fc *FileContext, a *funcScopeAnalysis) {
+func callerWrites(fc *FileContext) []identUse {
 	if fc.Resolver == nil || fc.Resolver.FS == nil {
-		return
+		return nil
 	}
 
 	src := fc.Text()
 	if !strings.Contains(src, ":") && parser.IndexFold(src, "cf_") < 0 && parser.IndexFold(src, "cfmodule") < 0 {
-		return
+		return nil
 	}
+
+	var out []identUse
 
 	names := map[string][]string{}
 
@@ -53,9 +55,11 @@ func recordCallerWrites(fc *FileContext, a *funcScopeAnalysis) {
 		}
 
 		for _, n := range set {
-			a.bareWrites = append(a.bareWrites, identUse{name: n, offset: call.Start})
+			out = append(out, identUse{name: n, offset: call.Start})
 		}
 	}
+
+	return out
 }
 
 // callerWritesIn returns the names a custom tag's template sets in its
@@ -131,23 +135,27 @@ func callerWritesIn(path, text string) []string {
 	return out
 }
 
-// recordIncludedWrites records, as writes at the include, each name a
+// fileIncludedWrites returns, as writes at each include, every name a
 // template this one includes sets: `<cfinclude template="inc.cfm">` runs
 // inc.cfm here, so what it assigns is established after the include. The
 // included template's own includes and custom tags count too, two levels
 // down. Needs the workspace resolver to find the template.
-func recordIncludedWrites(fc *FileContext, a *funcScopeAnalysis) {
+func fileIncludedWrites(fc *FileContext) []identUse {
 	if fc.Resolver == nil || fc.Resolver.FS == nil || parser.IndexFold(fc.Text(), "include") < 0 {
-		return
+		return nil
 	}
+
+	var out []identUse
 
 	visited := map[string]bool{strings.ToLower(filepath.Clean(fc.Path)): true}
 
 	for _, site := range fc.ParseResult().IncludeSites() {
 		for _, n := range includedWrites(fc, site.Path, fc.Path, visited, 2) {
-			a.bareWrites = append(a.bareWrites, identUse{name: n, offset: site.Offset})
+			out = append(out, identUse{name: n, offset: site.Offset})
 		}
 	}
+
+	return out
 }
 
 // includedWrites returns the names the template raw (as an include in from
@@ -174,10 +182,14 @@ func includedWrites(fc *FileContext, raw, from string, visited map[string]bool, 
 	defer ifc.Close()
 
 	a := analyzeCFMScope(ifc)
-	recordCallerWrites(ifc, a)
+	extra := callerWrites(ifc)
 
-	out := make([]string, 0, len(a.bareWrites))
+	out := make([]string, 0, len(a.bareWrites)+len(extra))
 	for _, w := range a.bareWrites {
+		out = append(out, w.name)
+	}
+
+	for _, w := range extra {
 		out = append(out, w.name)
 	}
 
@@ -250,11 +262,15 @@ func templateWrites(res *resolve.Resolver, path string, content []byte) []string
 	return templateNames(res, "includer", path, content, func() []string {
 		ifc := &FileContext{Path: path, Content: normalizeLineBreaks(content), Resolver: res}
 		a := analyzeCFMScope(ifc)
-		recordCallerWrites(ifc, a)
+		extra := callerWrites(ifc)
 		ifc.Close()
 
-		names := make([]string, 0, len(a.bareWrites))
+		names := make([]string, 0, len(a.bareWrites)+len(extra))
 		for _, w := range a.bareWrites {
+			names = append(names, strings.ToLower(w.name))
+		}
+
+		for _, w := range extra {
 			names = append(names, strings.ToLower(w.name))
 		}
 

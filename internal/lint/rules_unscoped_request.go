@@ -53,8 +53,7 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 
 	src := fc.Text()
 	a := analyzeCFMScope(fc)
-	recordCallerWrites(fc, a)
-	recordIncludedWrites(fc, a)
+	allWrites := slices.Concat(a.bareWrites, callerWrites(fc), fileIncludedWrites(fc))
 
 	params := unscopedParams(fc)
 	received := requestEvidence(fc, src)
@@ -72,7 +71,7 @@ func checkUnscopedRequestVariable(fc *FileContext) []report.Issue {
 
 	writes := map[string][]int{}
 
-	for _, w := range a.bareWrites {
+	for _, w := range allWrites {
 		if paramAt[w.offset] {
 			continue
 		}

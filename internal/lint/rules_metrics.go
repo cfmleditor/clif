@@ -195,13 +195,31 @@ func computeFunctionComplexity(code bodyCode) int {
 				break
 			}
 
-			if tok.Kind == parser.TokIdent && prev.Kind != parser.TokDot {
-				switch strings.ToLower(tok.Value) {
-				case "if", "elseif", "case", "for", "while", "catch", "and", "or":
-					complexity++
+			switch tok.Kind {
+			case parser.TokIdent:
+				if prev.Kind != parser.TokDot {
+					switch strings.ToLower(tok.Value) {
+					case "if", "elseif", "case", "for", "while", "catch", "and", "or":
+						complexity++
+					}
 				}
-			} else if tok.Kind == parser.TokOther && (tok.Value == "?" || tok.Value == "&&" || tok.Value == "||") {
+			case parser.TokQuestion:
 				complexity++
+			case parser.TokAmpersand:
+				if prev.Kind == parser.TokAmpersand && tok.Offset == prev.Offset+1 {
+					complexity++
+					prev = parser.Token{}
+
+					continue
+				}
+			case parser.TokPipe:
+				if prev.Kind == parser.TokPipe && tok.Offset == prev.Offset+1 {
+					complexity++
+					prev = parser.Token{}
+
+					continue
+				}
+			default:
 			}
 
 			prev = tok
@@ -472,12 +490,10 @@ func scanUnquotedStructKeys(fc *FileContext, text string, baseOffset int, expres
 
 func isStructLiteralPredecessor(prev parser.Token) bool {
 	switch prev.Kind {
-	case parser.TokEquals, parser.TokColon, parser.TokLParen, parser.TokComma, parser.TokLBracket:
+	case parser.TokEquals, parser.TokColon, parser.TokLParen, parser.TokComma, parser.TokLBracket, parser.TokQuestion:
 		return true
 	case parser.TokIdent:
 		return strings.EqualFold(prev.Value, "return")
-	case parser.TokOther:
-		return prev.Value == "?"
 	default:
 		return false
 	}

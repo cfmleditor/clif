@@ -267,29 +267,73 @@ func negatedGuard(before string) bool {
 	return strings.HasSuffix(l, " not") || strings.HasSuffix(l, "(not")
 }
 
+// afterOpeningTagEnd returns the slice of after past the closing '>' of the
+// opening <cfif ...> tag (ignoring '>' inside quoted strings), or false if
+// after ends before that '>' (the call is inside the <cfif> condition itself).
+func afterOpeningTagEnd(after string) (string, bool) {
+	var quote byte
+
+	for i := 0; i < len(after); i++ {
+		c := after[i]
+		if quote != 0 {
+			if c == quote {
+				if i+1 < len(after) && after[i+1] == quote {
+					i++
+
+					continue
+				}
+
+				quote = 0
+			}
+
+			continue
+		}
+
+		if c == '"' || c == '\'' {
+			quote = c
+
+			continue
+		}
+
+		if c == '>' {
+			return after[i+1:], true
+		}
+	}
+
+	return "", false
+}
+
 // controls reports whether the code the guard opens is still open at the end
 // of after, the text from the guard to the call.
 func controls(before, after string) bool {
 	if isTagGuard(before) {
+		body, closed := afterOpeningTagEnd(after)
+		if !closed {
+			// The call is still inside the <cfif ...> condition itself (e.g. `<cfif isObject(x) and x.foo()>`).
+			return true
+		}
+
 		depth := 1
 
-		for l := strings.ToLower(after); ; {
-			o, c := strings.Index(l, "<cfif"), strings.Index(l, "</cfif")
-			switch {
-			case c < 0 && o < 0:
-				return depth > 0
-			case c < 0 || (o >= 0 && o < c):
-				depth++
-				l = l[o+5:]
-			default:
-				depth--
-				if depth == 0 {
+		for _, tag := range parser.CFTags(body, "cfif", "cfelse", "cfelseif") {
+			switch tag.Name {
+			case "cfif":
+				if tag.Close {
+					depth--
+					if depth == 0 {
+						return false
+					}
+				} else {
+					depth++
+				}
+			case "cfelse", "cfelseif":
+				if !tag.Close && depth == 1 {
 					return false
 				}
-
-				l = l[c+6:]
 			}
 		}
+
+		return depth > 0
 	}
 
 	// The braces and semicolons are the script scanner's: one in a string or

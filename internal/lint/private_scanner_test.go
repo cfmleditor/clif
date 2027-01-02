@@ -24,6 +24,7 @@ var readsSource = map[string]string{
 	"scanCFMLScriptTokens":       "Finds where to stop; the parser then reads what opens there.",
 	"scanQueryBodyHashes":        "Finds where to stop; the parser then reads what opens there.",
 	"scanHashXSS":                "Finds where to stop; the parser then reads what opens there.",
+	"scanPoundExprs":             "Finds where to stop; the parser then reads what opens there.",
 	"scanTagHashesForScope":      "Finds where to stop; the parser then reads what opens there.",
 	"collectCustomTagReturnVars": "Finds where to stop; the parser then reads what opens there.",
 	"scanMarkupTagsInChunk":      "Finds where to stop; the parser then reads what opens there.",
