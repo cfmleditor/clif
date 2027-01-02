@@ -7,6 +7,9 @@
 - Lint keeps a callback's variables to that callback. `target = 1` in one `it()` is reported by `MISSING_VAR` when only
   another `it()` declares `var target`, and a `var` that only another callback's variable of the same name is used for
   is reported by `UNUSED_LOCAL_VARIABLE`. `IMPLICIT_SCOPE` and `UNSCOPED_LOCAL` follow the same rule.
+- `clif lint` on one file or folder reads the whole project for the templates that include it and the components that
+  extend it, as the editor and a run on the whole project do. Without `workspacePaths` it read only that folder, and
+  reported variables an including template sets, and private methods a subclass calls.
 - The preferred fix for `MISSING_VAR` is `variables.`, not `var`, when another function or callback reads the variable
   without setting it: what `beforeEach()` sets for `it()`. A `var` there silenced the warning and broke the code.
 - Lint keeps a callback's parameters to that callback too. `item = 1` after `items.each( function( item ) { … } )` is

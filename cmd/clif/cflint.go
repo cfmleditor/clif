@@ -716,29 +716,3 @@ func cflintTargets(fl *cflintFlags, knownIssues []config.KnownIssues, configDir 
 		return []string{filepath.Join(configDir, "stdout")}
 	}
 }
-
-// lintIncludeRoots returns the directories to scan for `<cfinclude>` edges so
-// IMPLICIT_SCOPE sees variables set by templates that include a linted partial,
-// even when `clif lint` is invoked on a single file or `--staged`.
-func lintIncludeRoots(wsFolders, scanRoots []string) []string {
-	if len(wsFolders) > 0 {
-		return wsFolders
-	}
-
-	seen := make(map[string]bool, len(scanRoots))
-	out := make([]string, 0, len(scanRoots))
-
-	for _, r := range scanRoots {
-		dir := r
-		if info, err := os.Stat(r); err == nil && !info.IsDir() {
-			dir = filepath.Dir(r)
-		}
-
-		if !seen[dir] {
-			seen[dir] = true
-			out = append(out, dir)
-		}
-	}
-
-	return out
-}
