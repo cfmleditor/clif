@@ -3,7 +3,6 @@ package path
 
 import (
 	"errors"
-	"maps"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -112,7 +111,7 @@ func LoadAppMappingsWithInitial(appDir string, initial map[string]string) map[st
 			app = applicationSources(file, initial, probeRead)
 		}
 
-		maps.Copy(m, app.Mappings)
+		mergeMappingsFold(m, app.Mappings)
 		tags = app.CustomTagPaths
 
 		break
@@ -670,6 +669,20 @@ func matchGlobSuffix(suffix, path string) bool {
 	return true
 }
 
+// mergeMappingsFold copies src into dst, replacing any existing entry whose
+// key matches case-insensitively.
+func mergeMappingsFold(dst, src map[string]string) {
+	for k, v := range src {
+		for existing := range dst {
+			if strings.EqualFold(existing, k) && existing != k {
+				delete(dst, existing)
+			}
+		}
+
+		dst[k] = v
+	}
+}
+
 // ExpandGlob expands a glob pattern, supporting ** for recursive matching.
 func ExpandGlob(pattern string) []string {
 	if !strings.Contains(pattern, "**") {
@@ -688,8 +701,8 @@ func ExpandGlob(pattern string) []string {
 	var out []string
 
 	_ = DefaultFS.Walk(base, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+		if err != nil || info == nil {
+			return nil //nolint:nilerr // skip unreadable entries rather than aborting the walk
 		}
 
 		if info.IsDir() {
@@ -702,7 +715,12 @@ func ExpandGlob(pattern string) []string {
 			return nil
 		}
 
-		if matchGlobSuffix(suffix, filepath.ToSlash(path)) {
+		rel, relErr := filepath.Rel(base, path)
+		if relErr != nil {
+			return nil //nolint:nilerr // skip entries that cannot be made relative to base
+		}
+
+		if matchGlobSuffix(suffix, filepath.ToSlash(rel)) {
 			out = append(out, path)
 		}
 
@@ -976,13 +994,25 @@ func MatchesGlob(filePath string, globs []string) bool {
 
 	for _, g := range globs {
 		g = filepath.ToSlash(g)
+		if g == "" {
+			continue
+		}
 
 		if !strings.Contains(g, "**") {
 			if matched, _ := pathpkg.Match(g, filePath); matched {
 				return true
 			}
 
-			if strings.HasPrefix(filePath, g+"/") || filePath == g {
+			trimmed := strings.TrimSuffix(g, "/")
+			if trimmed == "" {
+				if strings.HasPrefix(filePath, "/") {
+					return true
+				}
+
+				continue
+			}
+
+			if strings.HasPrefix(filePath, trimmed+"/") || filePath == trimmed {
 				return true
 			}
 
@@ -990,18 +1020,44 @@ func MatchesGlob(filePath string, globs []string) bool {
 		}
 
 		before, after, _ := strings.Cut(g, "**")
-		base := pathpkg.Clean(before)
 		suffix := strings.TrimPrefix(after, "/")
 
-		if !strings.HasPrefix(filePath, base+"/") && filePath != base {
-			continue
+		var rel string
+
+		switch before {
+		case "", "./":
+			rel = strings.TrimPrefix(filePath, "./")
+		case "/":
+			if !strings.HasPrefix(filePath, "/") {
+				continue
+			}
+
+			rel = strings.TrimPrefix(filePath, "/")
+		default:
+			base := pathpkg.Clean(before)
+			switch {
+			case base == ".":
+				rel = strings.TrimPrefix(filePath, "./")
+			case base == "/":
+				if !strings.HasPrefix(filePath, "/") {
+					continue
+				}
+
+				rel = strings.TrimPrefix(filePath, "/")
+			case filePath == base:
+				rel = ""
+			case strings.HasPrefix(filePath, base+"/"):
+				rel = filePath[len(base)+1:]
+			default:
+				continue
+			}
 		}
 
 		if suffix == "" {
 			return true
 		}
 
-		if matchGlobSuffix(suffix, filePath) {
+		if rel != "" && matchGlobSuffix(suffix, rel) {
 			return true
 		}
 	}

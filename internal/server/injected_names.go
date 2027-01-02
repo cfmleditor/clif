@@ -81,7 +81,7 @@ func (s *Server) injectedAt(content string, line, char int, docURI uri.URI) (n p
 
 	winStart := max(reg.Offset, at-maxNameLookback)
 	if winStart > reg.Offset {
-		if nl := strings.LastIndexByte(content[reg.Offset:winStart], '\n'); nl >= 0 {
+		if nl := strings.LastIndexByte(reg.Text[:winStart-reg.Offset], '\n'); nl >= 0 {
 			winStart = reg.Offset + nl + 1
 		} else {
 			winStart = reg.Offset
@@ -90,14 +90,14 @@ func (s *Server) injectedAt(content string, line, char int, docURI uri.URI) (n p
 
 	winEnd := min(regEnd, at+maxNameLookback)
 	if winEnd < regEnd {
-		if nl := strings.IndexByte(content[winEnd:regEnd], '\n'); nl >= 0 {
+		if nl := strings.IndexByte(reg.Text[winEnd-reg.Offset:], '\n'); nl >= 0 {
 			winEnd += nl + 1
 		} else {
 			winEnd = regEnd
 		}
 	}
 
-	window := content[winStart:winEnd]
+	window := reg.Text[winStart-reg.Offset : winEnd-reg.Offset]
 	if !parser.MayInject(window) {
 		return n, ""
 	}

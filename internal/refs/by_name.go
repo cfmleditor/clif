@@ -179,7 +179,8 @@ type byName struct {
 	kinds   []useKind
 
 	// vars is whether the file gives each name a value, by the name lowercased.
-	vars map[string]bool
+	vars    map[string]bool
+	scanned bool
 }
 
 // markupHashes reads the #expr# interpolations in markup outside CF tags (such
@@ -257,11 +258,20 @@ func (b *byName) isVariable(name string) bool {
 		for _, v := range b.m.pr.AllVars() {
 			b.vars[strings.ToLower(v.Name)] = true
 		}
+	}
+
+	lower := strings.ToLower(name)
+	if b.vars[lower] {
+		return true
+	}
+
+	if !b.scanned {
+		b.scanned = true
 
 		collectAssignedInRegions(b.regions, b.vars)
 	}
 
-	return b.vars[strings.ToLower(name)]
+	return b.vars[lower]
 }
 
 // collectAssignedInRegions records every variable name given a value in
@@ -328,8 +338,30 @@ func collectAssignedInScript(text string, out map[string]bool) {
 		toks = append(toks, t)
 	}
 
+	type parenFrame struct {
+		open   int
+		isFunc bool
+	}
+
+	var parens []parenFrame
+
 	for i, t := range toks {
 		switch t.Kind {
+		case parser.TokLParen:
+			parens = append(parens, parenFrame{open: i, isFunc: isFunctionParamOpen(toks, i)})
+		case parser.TokRParen:
+			if len(parens) == 0 {
+				continue
+			}
+
+			top := parens[len(parens)-1]
+			parens = parens[:len(parens)-1]
+
+			isArrow := i+2 < len(toks) && toks[i+1].Kind == parser.TokEquals &&
+				toks[i+2].Kind == parser.TokGT && toks[i+2].Offset == toks[i+1].Offset+1
+			if top.isFunc || isArrow {
+				recordParamNames(toks[top.open+1:i], out)
+			}
 		case parser.TokIdent:
 			if isKeyOfAnother(toks, i) {
 				continue
@@ -349,10 +381,6 @@ func collectAssignedInScript(text string, out map[string]bool) {
 					continue
 				}
 			}
-
-			if isParameter(text, t.Offset) {
-				out[strings.ToLower(t.Value)] = true
-			}
 		case parser.TokString:
 			if len(t.Value) < 2 || i < 2 || toks[i-1].Kind != parser.TokEquals || toks[i-2].Kind != parser.TokIdent {
 				continue
@@ -366,6 +394,77 @@ func collectAssignedInScript(text string, out map[string]bool) {
 		default:
 		}
 	}
+}
+
+// isFunctionParamOpen reports whether the `(` at toks[open] opens a function
+// declaration or expression parameter list (`function(...)` or `function name(...)`).
+func isFunctionParamOpen(toks []parser.Token, open int) bool {
+	j := open - 1
+	if j < 0 || toks[j].Kind != parser.TokIdent {
+		return false
+	}
+
+	if strings.EqualFold(toks[j].Value, "function") {
+		return true
+	}
+
+	j--
+	for j >= 1 && toks[j].Kind == parser.TokDot && toks[j-1].Kind == parser.TokIdent {
+		j -= 2
+	}
+
+	return j >= 0 && toks[j].Kind == parser.TokIdent && strings.EqualFold(toks[j].Value, "function")
+}
+
+// recordParamNames extracts declared parameter names from the tokens between
+// `(` and `)` of a function or arrow parameter list.
+func recordParamNames(params []parser.Token, out map[string]bool) {
+	depth := 0
+	inDefault := false
+	lastIdent := ""
+
+	flush := func() {
+		if lastIdent != "" {
+			out[strings.ToLower(lastIdent)] = true
+			lastIdent = ""
+		}
+	}
+
+	for _, t := range params {
+		if depth > 0 {
+			switch t.Kind {
+			case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
+				depth++
+			case parser.TokRParen, parser.TokRBracket, parser.TokRBrace:
+				depth--
+			default:
+			}
+
+			continue
+		}
+
+		switch t.Kind {
+		case parser.TokLParen, parser.TokLBracket, parser.TokLBrace:
+			depth++
+		case parser.TokComma:
+			flush()
+
+			inDefault = false
+		case parser.TokEquals:
+			flush()
+
+			inDefault = true
+		case parser.TokSemicolon:
+			return
+		case parser.TokIdent:
+			if !inDefault {
+				lastIdent = t.Value
+			}
+		default:
+		}
+	}
+
+	flush()
 }
 
 // isKeyOfAnother reports whether toks[i] is a key of something other than a
@@ -398,28 +497,6 @@ func beginsStatement(toks []parser.Token, i int) bool {
 		return false
 	}
 }
-
-// isParameter reports whether the word at start is in the parameter list of a
-// function or a closure: the `(` before it follows `function` or a function's
-// name, or its `)` is followed by `=>`.
-func isParameter(content string, start int) bool {
-	open := strings.LastIndexAny(content[max(start-maxParameters, 0):start], "();{}")
-	if open < 0 || content[max(start-maxParameters, 0)+open] != '(' {
-		return false
-	}
-
-	before := trimSpaceRight(content[:max(start-maxParameters, 0)+open])
-	if endsInWord(before, "function") || endsInWord(trimSpaceRight(before[:dottedStart(before)]), "function") {
-		return true
-	}
-
-	shut := strings.IndexAny(content[start:], "();{}")
-
-	return shut >= 0 && content[start+shut] == ')' && strings.HasPrefix(content[lex.SkipSpace(content, start+shut+1):], "=>")
-}
-
-// maxParameters bounds how far back isParameter looks for the list's `(`.
-const maxParameters = 2048
 
 // useKind is how a use that is no call names the function.
 type useKind uint8

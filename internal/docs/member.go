@@ -1,6 +1,7 @@
 package docs
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -278,9 +279,16 @@ func buildMemberFuncs() {
 
 // AllMemberFunctions returns member functions for all types (used when type is unknown).
 func AllMemberFunctions() []MemberFunction {
-	var out []MemberFunction
-	for _, mfs := range memberFuncs {
-		out = append(out, mfs...)
+	keys := slices.Sorted(maps.Keys(memberFuncs))
+
+	total := 0
+	for _, k := range keys {
+		total += len(memberFuncs[k])
+	}
+
+	out := make([]MemberFunction, 0, total)
+	for _, k := range keys {
+		out = append(out, memberFuncs[k]...)
 	}
 
 	return out

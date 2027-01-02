@@ -557,21 +557,50 @@ func MaterializeStub(p, cacheRoot string) (string, bool) {
 
 	// Only this user's: the stand-in directory is refused if others can open
 	// it, and this may be what creates it again.
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", false
 	}
 
-	// Existing read-only copy from an older clif build must be writable before replacement.
-	_ = os.Chmod(dst, 0o600)
-
-	if err := os.WriteFile(dst, []byte(text), 0o400); err != nil {
+	tmp, err := os.CreateTemp(dir, filepath.Base(dst)+".*.tmp")
+	if err != nil {
 		return "", false
 	}
 
-	// WriteFile only applies the requested mode when creating a new file.
-	if err := os.Chmod(dst, 0o400); err != nil {
+	tmpPath := tmp.Name()
+	cleanup := true
+
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.WriteString(text); err != nil {
+		_ = tmp.Close()
+
 		return "", false
 	}
+
+	if err := tmp.Chmod(0o400); err != nil {
+		_ = tmp.Close()
+
+		return "", false
+	}
+
+	if err := tmp.Close(); err != nil {
+		return "", false
+	}
+
+	if err := os.Rename(tmpPath, dst); err != nil {
+		// On Windows, replacing a read-only destination requires making it writable first.
+		_ = os.Chmod(dst, 0o600)
+		if err := os.Rename(tmpPath, dst); err != nil {
+			return "", false
+		}
+	}
+
+	cleanup = false
 
 	return dst, true
 }

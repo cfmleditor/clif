@@ -64,7 +64,7 @@ func AssumedMuraPlugin(dir string, read func(string) ([]byte, error)) (MuraPlugi
 				continue
 			}
 
-			if _, dup := p.Mappings[name]; !dup {
+			if _, dup := lookupFold(p.Mappings, name); !dup {
 				p.Mappings[name] = target
 			}
 		}

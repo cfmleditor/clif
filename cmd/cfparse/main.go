@@ -38,11 +38,17 @@ func main() {
 		}
 
 		if err := pprof.StartCPUProfile(f); err != nil {
+			_ = f.Close()
+
 			fmt.Fprintf(os.Stderr, "error starting profile: %v\n", err)
 			os.Exit(1)
 		}
 
-		defer pprof.StopCPUProfile()
+		defer func() {
+			pprof.StopCPUProfile()
+
+			_ = f.Close()
+		}()
 	}
 
 	stats := runBenchmark(files, os.Stdout, os.Stderr)
