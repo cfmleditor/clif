@@ -886,6 +886,15 @@ one `it()` passed because another `it()` had `var target`, though it writes the 
 
 **Test:** `TestACallbacksVariablesAreItsOwn`.
 
+## FUNCTION_TOO_COMPLEX: operators count however they are spelled
+
+Each `if`, `elseif`, `case`, `for`, `while` and `catch` adds one, and so does each choice inside an expression: `and`,
+`or`, `&&`, `||`, a ternary's `?` and the elvis `?:`. `a && b` is the branch `a and b` is, and code bases that write the
+symbols were measured as simpler than those that write the words. `?.` adds nothing: it is a way to read a member.
+
+It moves many functions over the limit of 10 (in Wheels, 267 findings became 405). The limit stays at CFLint's; a project
+that finds it strict sets `SimpleComplexityChecker.maximum`.
+
 ## evaluate(), isDefined() and iif(): lint prevents them, nothing works around them
 
 **Rules:** `AVOID_USING_EVALUATE`, `AVOID_USING_ISDEFINED`, `AVOID_USING_IIF`.

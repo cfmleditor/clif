@@ -114,7 +114,9 @@ func openQuoteOnLine(content string, at int) int {
 	for i := lineStart; i < at; i++ {
 		c := content[i]
 		if quote == 0 {
-			if c == '"' || c == '\'' {
+			// An apostrophe in text, `don't`, opens nothing: no string begins
+			// right after a word.
+			if c == '"' || c == '\'' && (i == lineStart || !lex.IsIdent(content[i-1])) {
 				quote = c
 				quoteAt = i
 			}

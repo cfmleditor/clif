@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -200,7 +201,10 @@ func startEditingSession(t *testing.T) *editingSession {
 		s.write(name, files[name])
 	}
 
-	s.client = startWorkflow(t, s.root, false)
+	// As startWorkflow does, and hearing when an export has finished.
+	s.client = startWorkflowWithCapabilities(t, s.root, map[string]any{"workspace": map[string]any{
+		"didChangeWatchedFiles": map[string]bool{"dynamicRegistration": false},
+	}}, protocol.MethodWindowShowMessage)
 	s.open(editedComponent)
 	s.open(editedPage)
 	s.waitUntilQuiet()
@@ -298,9 +302,17 @@ func (s *editingSession) round(n int) {
 	var ignored any
 
 	s.client.call(protocol.MethodWorkspaceExecuteCommand, map[string]any{"command": "clif.exportLint"}, &ignored)
+	s.client.waitForEvent(protocol.MethodWindowShowMessage, lintExported)
 
 	s.client.notify(protocol.MethodTextDocumentDidClose, protocol.DidCloseTextDocumentParams{TextDocument: s.document(editedPage)})
 	s.open(editedPage)
+}
+
+// lintExported reports whether params, a message shown, says a lint export is
+// done. Waiting for a quiet server alone is not enough: on a busy machine an
+// export can stand still for longer than that, and the next one is refused.
+func lintExported(params []byte) bool {
+	return bytes.Contains(params, []byte("The lint report: "))
 }
 
 // waitUntilQuiet waits for the debounced and background work a round set off.
