@@ -216,3 +216,26 @@ func TestLintStagedThroughASymlinkShowsTheFinding(t *testing.T) {
 		}
 	}
 }
+
+// A file linted alone, or with its own folder, gets what linting the whole
+// project gives it: what the template including it sets is set in it, and a
+// private method a subclass calls is used, wherever in the project they are.
+func TestLintOfOneFileReadsTheWholeProject(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, ".clif.json"), `{"linting": {"includes": ["IMPLICIT_SCOPE", "UNUSED_PRIVATE_METHOD"]}}`)
+	writeTestFile(t, filepath.Join(dir, "web", "page.cfm"), `<cfset total = 1><cfinclude template="/parts/row.cfm">`)
+	writeTestFile(t, filepath.Join(dir, "parts", "row.cfm"), `<cfoutput>#total# #other#</cfoutput>`)
+	writeTestFile(t, filepath.Join(dir, "parts", "Base.cfc"), `component { private function used() {} private function unused() {} }`)
+	writeTestFile(t, filepath.Join(dir, "web", "Sub.cfc"), `component extends="parts.Base" { function go() { used(); } }`)
+
+	whole := lintedLines(t, dir, ".")
+	if len(whole) != 2 {
+		t.Fatalf("the whole project: %v, want the two findings in parts", whole)
+	}
+
+	for _, args := range [][]string{{"parts"}, {"parts/row.cfm", "parts/Base.cfc"}} {
+		if got := lintedLines(t, dir, args...); !slices.Equal(got, whole) {
+			t.Errorf("lint %v: %v, want %v", args, got, whole)
+		}
+	}
+}

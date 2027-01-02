@@ -224,7 +224,6 @@ func (r *lintRun) runner(p *lintProject) (*lint.NativeRunner, error) {
 	var (
 		overrides  lint.ConfigOverrides
 		resolved   *config.Resolved
-		wsFolders  []string
 		configPath string
 		engineName string
 		severity   string
@@ -233,7 +232,6 @@ func (r *lintRun) runner(p *lintProject) (*lint.NativeRunner, error) {
 	if p.cfg != nil {
 		resolved = p.cfg.Resolved()
 		overrides = lint.ConfigOverridesFromResolved(resolved)
-		wsFolders = p.cfg.WorkspaceFolders()
 		configPath = p.cfg.Path
 		engineName = p.cfg.LintEngine()
 		severity = p.cfg.LintMinSeverity()
@@ -262,7 +260,11 @@ func (r *lintRun) runner(p *lintProject) (*lint.NativeRunner, error) {
 		runner.SetAudit(r.rules, r.noSuppress)
 	}
 
-	runner.SetResolver(lint.WorkspaceResolver(resolved, cliWorkspaceFolders(vfs.OS{}, p.cfg, p.roots), lintIncludeRoots(wsFolders, p.roots)))
+	// The same folders for components and for includes: a template linted on its
+	// own reads variables that the one including it, elsewhere in the project,
+	// sets.
+	folders := cliWorkspaceFolders(vfs.OS{}, p.cfg, p.roots)
+	runner.SetResolver(lint.WorkspaceResolver(resolved, folders, folders))
 	runner.SetUnresolvedChecker(r.unresolved)
 
 	return runner, nil

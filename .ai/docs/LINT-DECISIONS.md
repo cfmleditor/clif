@@ -163,10 +163,12 @@ all 43 go.
 
 **Needs the workspace.** The editor's resolver has the include graph from
 indexing; `clif lint` and `clif check` now record every CFML file's include
-list under the scan roots before linting (`indexIncludes`). With the
+list under the project before linting (`indexIncludes`). With the
 templates the rule then reads, a lint of 6,800 files went from about 5.5s to
-about 6.7s. Without a resolver (a single file linted alone) the rule reports
-as before.
+about 6.7s. The project is the config's `workspacePaths`, or else what was
+linted and the folder of the `.clif.json` above it (`cliWorkspaceFolders`), so
+a file linted alone gets what a run on the whole project gives it. With no
+config above it only its own folder is read.
 
 **Test:** `TestImplicitScopeSeesWorkspaceWrites`.
 
