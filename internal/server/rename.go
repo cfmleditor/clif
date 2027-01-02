@@ -74,9 +74,9 @@ func (s *Server) renameAt(docURI uri.URI, pos protocol.Position) (*renameRequest
 	return &renameRequest{plan: plan, content: content, at: at, pos: rangePositioner(content, lines)}, nil
 }
 
-// handlePrepareRename answers textDocument/prepareRename: the variable under
+// prepareRename is the answer to textDocument/prepareRename: the variable under
 // the cursor and its name, or why it cannot be renamed.
-func (s *Server) handlePrepareRename(_ context.Context, rawParams []byte) (any, error) {
+func (s *Server) prepareRename(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.PrepareRenameParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil, err
@@ -123,9 +123,9 @@ func (s *Server) handlePrepareRename(_ context.Context, rawParams []byte) (any, 
 	}, nil
 }
 
-// handleRename answers textDocument/rename for a local variable: an edit for
+// rename is the answer to textDocument/rename for a local variable: an edit for
 // each place the function writes it, in this document alone.
-func (s *Server) handleRename(_ context.Context, rawParams []byte) (any, error) {
+func (s *Server) rename(_ context.Context, rawParams []byte) (any, error) {
 	var params protocol.RenameParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
 		return nil, err
