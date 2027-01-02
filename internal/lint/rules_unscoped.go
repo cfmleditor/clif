@@ -346,7 +346,7 @@ func (f *unscopedFinder) use(u identUse, a *funcScopeAnalysis, write bool) {
 	local := a.locals.declaredAt(low, u.offset)
 
 	switch {
-	case a.catchVars[low], f.loops.over(u.offset, low): // `rs.id` is the column written out
+	case a.boundAt(low, u.offset), f.loops.over(u.offset, low): // `rs.id` is the column written out
 	case local && a.params[low]: // either: ARG_VAR_CONFLICT's
 	case local:
 		if !write {
