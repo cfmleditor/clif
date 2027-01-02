@@ -33,8 +33,10 @@ const (
 	kindScalar
 )
 
-// maxShown caps the entries a single expansion reads.
-const maxShown = 500
+// MaxShown caps the entries a single container expansion reads.
+const MaxShown = 500
+
+const maxShown = MaxShown
 
 var scalarTypes = []string{
 	"Ljava/lang/Number;", "Ljava/lang/Boolean;", "Ljava/lang/Character;",
