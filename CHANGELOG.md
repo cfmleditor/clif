@@ -7,6 +7,8 @@
 - Lint keeps a callback's variables to that callback. `target = 1` in one `it()` is reported by `MISSING_VAR` when only
   another `it()` declares `var target`, and a `var` that only another callback's variable of the same name is used for
   is reported by `UNUSED_LOCAL_VARIABLE`. `IMPLICIT_SCOPE` and `UNSCOPED_LOCAL` follow the same rule.
+- The preferred fix for `MISSING_VAR` is `variables.`, not `var`, when another function or callback reads the variable
+  without setting it: what `beforeEach()` sets for `it()`. A `var` there silenced the warning and broke the code.
 - Lint keeps a callback's parameters to that callback too. `item = 1` after `items.each( function( item ) { … } )` is
   reported by `MISSING_VAR`, and a callback's own `key` is no longer reported by `ARG_VAR_MIXED` as the argument `key` of
   the function around it.

@@ -264,7 +264,7 @@ func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Di
 	// for the specs, or a controller for its view: a variable the function
 	// itself never reads is there for something else to read.
 	if pr := s.parseResultOf(docURI); pr != nil && (strings.EqualFold(pr.FuncScopeAt(int(d.Range.Start.Line)).Name, "configure") ||
-		onlyWrittenInFunction(pr, int(d.Range.Start.Line), insertByte)) {
+		s.readOutside(docURI, pr, int(d.Range.Start.Line), insertByte)) {
 		out = []protocol.CodeAction{out[2], out[0], out[1]}
 	}
 
@@ -274,10 +274,11 @@ func (s *Server) fixMissingVar(docURI uri.URI, lines *lineLookup, d *protocol.Di
 	return out
 }
 
-// onlyWrittenInFunction reports whether the variable assigned at byte col of
-// line is never read in the function around it. A loop's variable is not such
-// a one, read or not.
-func onlyWrittenInFunction(pr *parser.ParseResult, line, col int) bool {
+// readOutside reports whether the variable assigned at byte col of line is for
+// code outside the function or callback around it: never read in the function,
+// where a loop's variable is not such a one, read or not; or read elsewhere by
+// code that does not set it.
+func (s *Server) readOutside(docURI uri.URI, pr *parser.ParseResult, line, col int) bool {
 	lines := pr.LineTable()
 
 	lineStart, ok := lines.Start(line)
@@ -298,11 +299,18 @@ func onlyWrittenInFunction(pr *parser.ParseResult, line, col int) bool {
 		end++
 	}
 
-	uses := parser.FindVariableOccurrences(pr.Content, pr.Content[at:end], parser.ScopeLocal, fn, spans, nil, true)
+	name := pr.Content[at:end]
+	uses := parser.FindVariableOccurrences(pr.Content, name, parser.ScopeLocal, fn, spans, nil, true)
 
-	return len(uses) > 0 && !slices.ContainsFunc(uses, func(u parser.VarOccurrence) bool {
+	if len(uses) > 0 && !slices.ContainsFunc(uses, func(u parser.VarOccurrence) bool {
 		return !parser.AssignedAt(pr.Content, u.End)
-	})
+	}) {
+		return true
+	}
+
+	shadows := functionsShadowingVar(s.documentVars(docURI, pr.Content), pr.Content, spans, lines, name)
+
+	return parser.ReadElsewhere(pr.Content, parser.VarOccurrence{Start: at, End: end}, fn, spans, shadows)
 }
 
 // namesVariable reports whether text begins with the variable d is about, going

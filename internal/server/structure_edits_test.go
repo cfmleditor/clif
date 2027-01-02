@@ -164,3 +164,27 @@ func TestMissingVarReadElsewhereStaysInVariables(t *testing.T) {
 		}
 	}
 }
+
+// A variable set in one callback, or function, and read in another that does
+// not set it, has to stay in the component's scope for it to be read there.
+func TestMissingVarReadByAnotherCallbackStaysInVariables(t *testing.T) {
+	s := newTestServer()
+	docURI := uri.File("/Spec.cfc")
+	openDoc(t, s, docURI, "component {\n\tfunction run() {\n\t\tbeforeEach( () => {\n\t\t\tsut = 1;\n\t\t\tsut.init();\n\t\t} );\n"+
+		"\t\tit( \"a\", () => {\n\t\t\tres = sut.go();\n\t\t\texpect( res );\n\t\t} );\n\t}\n}")
+
+	text, _ := s.getDocument(docURI)
+
+	for line, want := range map[uint32]string{3: "variables.", 7: "var "} {
+		name := map[uint32]string{3: "sut", 7: "res"}[line]
+		at := protocol.Position{Line: line, Character: 3}
+		acts := s.quickFixActions(docURI, text, []protocol.Diagnostic{{
+			Code: protocol.String("MISSING_VAR"), Message: protocol.String("Variable " + name + " is not declared with a var statement."),
+			Range: protocol.Range{Start: at, End: at},
+		}})
+
+		if len(acts) != 3 || acts[0].IsPreferred == nil || acts[0].Edit.Changes[docURI][0].NewText != want {
+			t.Errorf("%s: fixes %+v, want %q first", name, acts, want)
+		}
+	}
+}
