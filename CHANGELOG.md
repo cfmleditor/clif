@@ -7,6 +7,8 @@
 - Lint keeps a callback's variables to that callback. `target = 1` in one `it()` is reported by `MISSING_VAR` when only
   another `it()` declares `var target`, and a `var` that only another callback's variable of the same name is used for
   is reported by `UNUSED_LOCAL_VARIABLE`. `IMPLICIT_SCOPE` and `UNSCOPED_LOCAL` follow the same rule.
+- Rename refuses a name that is part of a longer one with an accented letter, or any other letter outside a to z, in it.
+  Renaming `ve` also rewrote the end of `naïve`.
 - `clif lint` on one file or folder reads the whole project for the templates that include it and the components that
   extend it, as the editor and a run on the whole project do. Without `workspacePaths` it read only that folder, and
   reported variables an including template sets, and private methods a subclass calls.

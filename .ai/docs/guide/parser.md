@@ -22,6 +22,9 @@ the *formatter*, not the parser.
   functions' ends as they were; `noteOutlineEdit` (`outline.go`) flags one that could have changed
   them, and the server reparses when typing pauses, unless a brace is still open. Parse entry points recover from panics and
   fall back to a shallow re-parse rather than crashing the daemon.
+- **A name is a to z, digits, `_` and `$`** (`lex.IsIdent`, a test of one byte). Adobe ColdFusion takes any letter; no
+  name in the eight code bases checked has one, so `naïve` is read as `na` and `ve`, and lint, highlights and
+  definitions are wrong on it. Rename alone guards against it (`internal/server/rename_letters.go`), since it writes.
 - `edit_parser.go` holds cursor-context helpers (`FindCallContext`) used by signature help and
   completion.
 - **The scanner's API is `NextSkipComments`/`PeekSkipComments`, `Save`/`Restore` and
