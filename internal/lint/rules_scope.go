@@ -100,6 +100,7 @@ type funcScopeAnalysis struct {
 	locals          scopedNames // vars and localAssign, by the callback declaring each
 	argAssign       map[string]bool
 	catchVars       map[string]bool
+	closureParams   closureParams // each callback's own parameters
 	bareWrites      []identUse
 	bareReads       []identUse // all unscoped reads (used by ARG_VAR_MIXED)
 	implicitReads   []identUse // single-identifier reads without `.member` (used by IMPLICIT_SCOPE)
@@ -597,7 +598,7 @@ func scanScriptBodyScopeDepth(text string, baseOffset int, a *funcScopeAnalysis,
 				tagStmtName = "" // the block's last statement needs no `;`
 			}
 		case parser.TokLParen:
-			parens = append(parens, classifyScriptLParen(toks, i, prev2, prev, arrowLParens[i], a))
+			parens = append(parens, classifyScriptLParen(toks, i, baseOffset, prev2, prev, arrowLParens[i], a))
 		case parser.TokRParen:
 			if len(parens) > 0 {
 				top := parens[len(parens)-1]
@@ -661,7 +662,7 @@ func handleScriptIdentToken(toks []parser.Token, idx, baseOffset int, prev2, pre
 
 	// Single-parameter arrow closure `item => ...`.
 	if next.Kind == parser.TokEquals && tokAt(toks, idx+2).Kind == parser.TokGT && tokAt(toks, idx+2).Offset == next.Offset+1 {
-		a.catchVars[strings.ToLower(cur.Value)] = true
+		a.addClosureParams(toks, idx, idx, baseOffset, map[string]bool{strings.ToLower(cur.Value): true})
 
 		return true
 	}
@@ -743,12 +744,12 @@ func classifyScriptLBrace(toks []parser.Token, idx int, pendingClosureBrace bool
 	return braceBlock
 }
 
-func classifyScriptLParen(toks []parser.Token, lpIdx int, prev2, prev parser.Token, isArrow bool, a *funcScopeAnalysis) parenFrame {
+func classifyScriptLParen(toks []parser.Token, lpIdx, baseOffset int, prev2, prev parser.Token, isArrow bool, a *funcScopeAnalysis) parenFrame {
 	f := parenFrame{}
 
 	switch {
 	case isArrow:
-		collectClosureParamNames(toks, lpIdx, a.catchVars)
+		a.collectClosureParams(toks, lpIdx, baseOffset)
 	case prev.Kind == parser.TokRBracket || prev.Kind == parser.TokRParen || prev.Kind == parser.TokString:
 		f.callName = "<call>"
 	case prev.Kind == parser.TokIdent:
@@ -759,13 +760,13 @@ func classifyScriptLParen(toks []parser.Token, lpIdx int, prev2, prev parser.Tok
 		case lowPrev == "catch":
 			collectCatchVarName(toks, lpIdx, a.catchVars)
 		case lowPrev == "function":
-			collectClosureParamNames(toks, lpIdx, a.catchVars)
+			a.collectClosureParams(toks, lpIdx, baseOffset)
 
 			f.isClosureParams = true
 		case prev2.Kind == parser.TokIdent && strings.EqualFold(prev2.Value, "function"):
 			// Named function declaration inside a .cfm <cfscript> block:
 			// `function helper(any a, any b) { ... }`.
-			collectClosureParamNames(toks, lpIdx, a.catchVars)
+			a.collectClosureParams(toks, lpIdx, baseOffset)
 		case !controlParenKeywords[lowPrev]:
 			f.callName = lowPrev
 		}
@@ -1218,8 +1219,9 @@ func collectCatchVarName(toks []parser.Token, lpIdx int, dst map[string]bool) {
 }
 
 // collectClosureParamNames extracts parameter names from a `function(...)`
-// token sequence starting at the `(` token index lpIdx.
-func collectClosureParamNames(toks []parser.Token, lpIdx int, dst map[string]bool) {
+// token sequence starting at the `(` token index lpIdx, and returns the index
+// of the `)` that ends it, or len(toks).
+func collectClosureParamNames(toks []parser.Token, lpIdx int, dst map[string]bool) (closing int) {
 	depth := 1
 
 	var param []parser.Token
@@ -1256,9 +1258,11 @@ func collectClosureParamNames(toks []parser.Token, lpIdx int, dst map[string]boo
 			depth--
 			if depth == 0 {
 				flush()
-			} else {
-				param = append(param, t)
+
+				return j
 			}
+
+			param = append(param, t)
 		case parser.TokComma:
 			if depth == 1 {
 				flush()
@@ -1269,6 +1273,8 @@ func collectClosureParamNames(toks []parser.Token, lpIdx int, dst map[string]boo
 			param = append(param, t)
 		}
 	}
+
+	return len(toks)
 }
 
 // isAssignLHS reports whether the identifier at toks[idx] is the root of an
@@ -1429,7 +1435,7 @@ func checkUnscopedUses(fc *FileContext, pick func(*funcScopeAnalysis) []identUse
 
 		for _, u := range pick(a) {
 			low := strings.ToLower(u.name)
-			if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.argAssign[low] || a.catchVars[low] || compVars[low] {
+			if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.argAssign[low] || a.boundAt(low, u.offset) || compVars[low] {
 				continue
 			}
 
@@ -1491,7 +1497,7 @@ func checkArgVarMixed(fc *FileContext) []report.Issue {
 
 		for _, r := range all {
 			low := strings.ToLower(r.name)
-			if reported[low] || !a.params[low] {
+			if reported[low] || !a.params[low] || a.closureParams.at(low, r.offset) {
 				continue
 			}
 
@@ -1568,7 +1574,7 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 
 		for _, u := range reads {
 			low := strings.ToLower(u.name)
-			if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.catchVars[low] || compVars[low] || loops.column(u.offset, low) {
+			if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.boundAt(low, u.offset) || compVars[low] || loops.column(u.offset, low) {
 				continue
 			}
 
@@ -1720,7 +1726,7 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, loops quer
 
 	for _, u := range a.implicitReads {
 		low := strings.ToLower(u.name)
-		if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.catchVars[low] || compVars[low] || fromIncluders[low] || loops.column(u.offset, low) {
+		if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.boundAt(low, u.offset) || compVars[low] || fromIncluders[low] || loops.column(u.offset, low) {
 			continue
 		}
 

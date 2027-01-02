@@ -882,9 +882,13 @@ one `it()` passed because another `it()` had `var target`, though it writes the 
 **Effect:** over six open-source projects, 79 findings more, nearly all in specs, and none fewer: 66
 `UNUSED_LOCAL_VARIABLE`, 12 `MISSING_VAR` and one `IMPLICIT_SCOPE`.
 
-**Limit:** a closure's parameters, and a `catch`'s variable, still count for the whole function.
+A closure's parameters are its own too (`closureParams`): `item = 1` after `each( function( item ) {…} )` is reported,
+and a callback's `key` read bare is not the argument `key` of the function around it (`ARG_VAR_MIXED`).
 
-**Test:** `TestACallbacksVariablesAreItsOwn`.
+**Limit:** a `catch`'s variable counts for the whole function, since it outlives its block. So do the parameters of a
+closure in a template, or of an arrow whose end is not found within 512 tokens.
+
+**Tests:** `TestACallbacksVariablesAreItsOwn`, `TestACallbacksParametersAreItsOwn`.
 
 ## FUNCTION_TOO_COMPLEX: operators count however they are spelled
 

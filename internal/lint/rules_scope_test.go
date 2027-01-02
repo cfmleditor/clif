@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -127,6 +128,35 @@ func TestACallbacksVariablesAreItsOwn(t *testing.T) {
 
 	if got := variablesOf(t, "UNUSED_LOCAL_VARIABLE", src); got != "target used" {
 		t.Errorf("UNUSED_LOCAL_VARIABLE: %s", got)
+	}
+}
+
+// A callback's parameter is its own: the same name elsewhere in the function is
+// another variable. A catch's variable outlives its block.
+func TestACallbacksParametersAreItsOwn(t *testing.T) {
+	const src = `component {
+	function f( items, name ) {
+		items.each( function( item, any index = 1 ) localmode=true { item = 2; index = 3; items.each( () => { item = 4; } ); } );
+		items.each( ( row ) => { row = 1; } );
+		items.each( one => one = 1 );
+		items.map( ( two, three ) => two + ( three = 1 ) );
+		items.each( function( name ) { h( name ); } );
+		try { h(); } catch ( any e ) { h( e ); }
+		e = "";
+		%s
+	}
+}`
+
+	for name, want := range map[string]string{
+		"item": "item", "index": "index", "row": "row", "one": "one", "two": "two", "three": "three", "e": "",
+	} {
+		if got := variablesOf(t, "MISSING_VAR", fmt.Sprintf(src, name+" = 1;")); got != want {
+			t.Errorf("MISSING_VAR with %s written after the callbacks: %q, want %q", name, got, want)
+		}
+	}
+
+	if got := variablesOf(t, "ARG_VAR_MIXED", fmt.Sprintf(src, "")); got != "items" {
+		t.Errorf("ARG_VAR_MIXED: %q, want items", got)
 	}
 }
 
