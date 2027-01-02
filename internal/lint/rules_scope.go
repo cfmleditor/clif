@@ -97,6 +97,7 @@ type funcScopeAnalysis struct {
 	params          map[string]bool
 	vars            map[string]int // lowercased name -> first var decl offset
 	localAssign     map[string]bool
+	locals          scopedNames // vars and localAssign, by the callback declaring each
 	argAssign       map[string]bool
 	catchVars       map[string]bool
 	bareWrites      []identUse
@@ -145,6 +146,21 @@ var scriptTagOutputAttrs = func() map[string]map[string]bool {
 
 var outputBindingTagNames = slices.Sorted(maps.Keys(scriptTagOutputAttrs))
 
+// addVar records `var name` at offset, name lowercased.
+func (a *funcScopeAnalysis) addVar(name string, offset int) {
+	if _, exists := a.vars[name]; !exists {
+		a.vars[name] = offset
+	}
+
+	a.locals.declare(name, offset)
+}
+
+// addLocalAssign records `local.name = …` at offset, name lowercased.
+func (a *funcScopeAnalysis) addLocalAssign(name string, offset int) {
+	a.localAssign[name] = true
+	a.locals.declare(name, offset)
+}
+
 func hasModernLocalMode(header string) bool {
 	low := strings.ToLower(header)
 
@@ -181,7 +197,7 @@ func isIdentChar(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-func analyzeFunctionScope(tokens *tokenCache, content string, span *parser.FunctionSpan) *funcScopeAnalysis {
+func analyzeFunctionScope(tokens *tokenCache, content string, span *parser.FunctionSpan, closures *closureTree) *funcScopeAnalysis {
 	a := &funcScopeAnalysis{
 		tokens:          tokens,
 		funcName:        span.Name,
@@ -189,6 +205,7 @@ func analyzeFunctionScope(tokens *tokenCache, content string, span *parser.Funct
 		params:          make(map[string]bool),
 		vars:            make(map[string]int),
 		localAssign:     make(map[string]bool),
+		locals:          newScopedNames(closures),
 		argAssign:       make(map[string]bool),
 		catchVars:       make(map[string]bool),
 		argScoped:       make(map[string]bool),
@@ -284,7 +301,7 @@ func recordOutputVarName(raw string, offset int, a *funcScopeAnalysis) {
 	low := strings.ToLower(val)
 	if prefix, after, found := strings.Cut(low, "."); found {
 		if prefix == "local" && after != "" {
-			a.localAssign[after] = true
+			a.addLocalAssign(after, offset)
 		}
 
 		// `<cfparam name="VARIABLES.x">` sets x, which the page then reads
@@ -835,9 +852,7 @@ func recordScriptIdent(toks []parser.Token, idx, baseOffset int, prev2, prev, cu
 
 	// `var x` declaration.
 	if prev.Kind == parser.TokIdent && strings.EqualFold(prev.Value, "var") {
-		if _, exists := a.vars[low]; !exists {
-			a.vars[low] = baseOffset + cur.Offset
-		}
+		a.addVar(low, baseOffset+cur.Offset)
 
 		return
 	}
@@ -1003,7 +1018,7 @@ func recordScopedMemberIdent(toks []parser.Token, idx, baseOffset int, prev2, pr
 		inParam := endsStatement(cur, next) && strings.EqualFold(tokAt(toks, idx-4).Value, "param") // param numeric local.x;
 
 		if inFor || inParam || isAssignLHS(toks, idx) {
-			a.localAssign[strings.ToLower(cur.Value)] = true
+			a.addLocalAssign(strings.ToLower(cur.Value), baseOffset+cur.Offset)
 		} else {
 			a.localOrVarReads = append(a.localOrVarReads, identUse{name: cur.Value, offset: baseOffset + cur.Offset})
 		}
@@ -1414,11 +1429,7 @@ func checkUnscopedUses(fc *FileContext, pick func(*funcScopeAnalysis) []identUse
 
 		for _, u := range pick(a) {
 			low := strings.ToLower(u.name)
-			if reported[low] || a.params[low] || a.localAssign[low] || a.argAssign[low] || a.catchVars[low] || compVars[low] {
-				continue
-			}
-
-			if _, hasVar := a.vars[low]; hasVar {
+			if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.argAssign[low] || a.catchVars[low] || compVars[low] {
 				continue
 			}
 
@@ -1557,15 +1568,11 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 
 		for _, u := range reads {
 			low := strings.ToLower(u.name)
-			if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || loops.column(u.offset, low) {
+			if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.catchVars[low] || compVars[low] || loops.column(u.offset, low) {
 				continue
 			}
 
 			if wOff, ok := firstWrite[low]; ok && wOff <= u.offset {
-				continue
-			}
-
-			if _, hasVar := a.vars[low]; hasVar {
 				continue
 			}
 
@@ -1600,6 +1607,7 @@ func computeCFMScope(fc *FileContext) *funcScopeAnalysis {
 		params:      make(map[string]bool),
 		vars:        make(map[string]int),
 		localAssign: make(map[string]bool),
+		locals:      newScopedNames(nil),
 		argAssign:   make(map[string]bool),
 		catchVars:   make(map[string]bool),
 		argScoped:   make(map[string]bool),
@@ -1712,7 +1720,7 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, loops quer
 
 	for _, u := range a.implicitReads {
 		low := strings.ToLower(u.name)
-		if reported[low] || a.params[low] || a.localAssign[low] || a.catchVars[low] || compVars[low] || fromIncluders[low] || loops.column(u.offset, low) {
+		if reported[low] || a.params[low] || a.locals.declaredAt(low, u.offset) || a.catchVars[low] || compVars[low] || fromIncluders[low] || loops.column(u.offset, low) {
 			continue
 		}
 
@@ -1720,10 +1728,6 @@ func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, loops quer
 		// read in a template's function is established by a page write
 		// anywhere in the template, after the function as well as before.
 		if wOff, ok := firstWrite[low]; ok && (wOff <= u.offset || bodies.inBody(u.offset)) {
-			continue
-		}
-
-		if _, hasVar := a.vars[low]; hasVar {
 			continue
 		}
 

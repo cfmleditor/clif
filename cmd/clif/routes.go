@@ -192,10 +192,11 @@ func writeRoutesOutput(outPath, format, matchQuery string, onlyUnresolved bool, 
 			declarative = slices.DeleteFunc(slices.Clone(declarative), func(d declarativeRouteFinding) bool { return d.Resolved })
 		}
 
+		// A script reads these as lists: an empty one is [], never null.
 		payload := map[string]any{
 			"scanned":    res.scanned,
-			"resolved":   resolved,
-			"unresolved": res.unresolved,
+			"resolved":   append([]routeFinding{}, resolved...),
+			"unresolved": append([]routeFinding{}, res.unresolved...),
 		}
 		if matchQuery != "" {
 			payload["match"] = matchQuery

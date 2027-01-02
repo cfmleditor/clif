@@ -48,76 +48,92 @@ func (s *Server) handleExport(kind string) (any, error) {
 	}
 
 	s.safeGo("export:"+kind, func() {
-		defer s.exporting.Delete(kind)
-
 		// context.Background: this goroutine outlives the handler, whose ctx
 		// is pooled and reset on return.
 		ctx := context.Background()
-		started := time.Now()
 
-		s.notifyInfo(ctx, "Scanning the workspace for the "+kind+" report…")
+		msg, ok := func() (string, bool) {
+			defer s.exporting.Delete(kind)
 
-		files := collectWorkspaceCFMLFiles(s, roots)
+			return s.export(ctx, kind, roots, targets, writeRoots)
+		}()
 
-		var (
-			reports []report
-			left    int
-			err     error
-		)
-
-		switch kind {
-		case config.GenerateLint, config.GenerateCFLint:
-			reports, left, err = s.cflintReports(ctx, files, targets)
-		default:
-			reports, left, err = s.unresolvedReports(files, targets)
-		}
-
-		if err != nil {
-			s.notifyError(ctx, "The "+kind+" report failed: "+err.Error())
+		// Said only once another export may start: whoever reads that this one
+		// ended, and asks again at once, was told it was still running.
+		if !ok {
+			s.notifyError(ctx, msg)
 
 			return
 		}
 
-		var written, unlisted []string
-
-		for _, r := range reports {
-			// Not writeReport, which refuses any symlink at the name: the
-			// known-issues file is named in the config, and a project may keep
-			// it behind a symlink on purpose. confine follows such a link only
-			// while it stays inside writeRoots, so a cloned repository's link to
-			// ~/.zshrc is refused at the moment of writing as well as by
-			// exportScope.
-			if err := confine.WriteFile(r.path, []byte(r.content), reportPerm, writeRoots); err != nil {
-				s.notifyError(ctx, "Could not write "+r.path+": "+err.Error())
-
-				return
-			}
-
-			written = append(written, fmt.Sprintf("%s (%d)", r.path, r.entries))
-
-			// The file watcher would reload it too, but not every client
-			// watches, and the export should show its result either way.
-			if s.isKnownIssuesFile(r.path) {
-				s.loadKnownIssuesFile(ctx, r.path)
-			} else {
-				unlisted = append(unlisted, filepath.Base(r.path))
-			}
-		}
-
-		msg := fmt.Sprintf("The %s report: %s in %s.", kind, strings.Join(written, ", "), time.Since(started).Round(time.Millisecond))
-		if left > 0 {
-			msg += fmt.Sprintf(" %d findings under no report's directory were left out.", left)
-		}
-
-		if len(unlisted) > 0 {
-			msg += fmt.Sprintf(` List %s under knownIssues in .clif.json to see the entries as diagnostics.`, strings.Join(unlisted, ", "))
-		}
-
-		s.log.Info("known issues exported", cflog.String("kind", kind), cflog.Strings("files", written), cflog.Int("leftOut", left))
 		s.notifyInfo(ctx, msg)
 	})
 
 	return map[string]any{"paths": targets, "started": true}, nil
+}
+
+// export scans roots and writes the findings to targets. It returns what to
+// tell the user of it, and whether it succeeded.
+func (s *Server) export(ctx context.Context, kind string, roots, targets, writeRoots []string) (msg string, ok bool) {
+	started := time.Now()
+
+	s.notifyInfo(ctx, "Scanning the workspace for the "+kind+" report…")
+
+	files := collectWorkspaceCFMLFiles(s, roots)
+
+	var (
+		reports []report
+		left    int
+		err     error
+	)
+
+	switch kind {
+	case config.GenerateLint, config.GenerateCFLint:
+		reports, left, err = s.cflintReports(ctx, files, targets)
+	default:
+		reports, left, err = s.unresolvedReports(files, targets)
+	}
+
+	if err != nil {
+		return "The " + kind + " report failed: " + err.Error(), false
+	}
+
+	var written, unlisted []string
+
+	for _, r := range reports {
+		// Not writeReport, which refuses any symlink at the name: the
+		// known-issues file is named in the config, and a project may keep
+		// it behind a symlink on purpose. confine follows such a link only
+		// while it stays inside writeRoots, so a cloned repository's link to
+		// ~/.zshrc is refused at the moment of writing as well as by
+		// exportScope.
+		if err := confine.WriteFile(r.path, []byte(r.content), reportPerm, writeRoots); err != nil {
+			return "Could not write " + r.path + ": " + err.Error(), false
+		}
+
+		written = append(written, fmt.Sprintf("%s (%d)", r.path, r.entries))
+
+		// The file watcher would reload it too, but not every client
+		// watches, and the export should show its result either way.
+		if s.isKnownIssuesFile(r.path) {
+			s.loadKnownIssuesFile(ctx, r.path)
+		} else {
+			unlisted = append(unlisted, filepath.Base(r.path))
+		}
+	}
+
+	msg = fmt.Sprintf("The %s report: %s in %s.", kind, strings.Join(written, ", "), time.Since(started).Round(time.Millisecond))
+	if left > 0 {
+		msg += fmt.Sprintf(" %d findings under no report's directory were left out.", left)
+	}
+
+	if len(unlisted) > 0 {
+		msg += fmt.Sprintf(` List %s under knownIssues in .clif.json to see the entries as diagnostics.`, strings.Join(unlisted, ", "))
+	}
+
+	s.log.Info("known issues exported", cflog.String("kind", kind), cflog.Strings("files", written), cflog.Int("leftOut", left))
+
+	return msg, true
 }
 
 // exportScope is what an export scans and the files it writes. The unresolved

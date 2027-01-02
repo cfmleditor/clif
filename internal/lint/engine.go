@@ -163,6 +163,9 @@ type FileContext struct {
 	bodiesOnce sync.Once
 	bodies     *spanIndex
 
+	closuresOnce sync.Once
+	closureTree  *closureTree
+
 	scopesOnce sync.Once
 	scopes     []*funcScopeAnalysis
 
@@ -222,6 +225,15 @@ func (fc *FileContext) CodeCalls() []CodeCall {
 	return fc.codeCalls
 }
 
+// closures is how the file's closures nest, found once.
+func (fc *FileContext) closures() *closureTree {
+	fc.closuresOnce.Do(func() {
+		fc.closureTree = newClosureTree(fc.ParseResult().ClosureBodies())
+	})
+
+	return fc.closureTree
+}
+
 // functionScopes lazily analyzes every FunctionSpan in the file once so all
 // scope rules (MISSING_VAR, IMPLICIT_SCOPE, ARG_VAR_CONFLICT, ARG_VAR_MIXED)
 // share a single pass.
@@ -232,7 +244,7 @@ func (fc *FileContext) functionScopes() []*funcScopeAnalysis {
 		out := make([]*funcScopeAnalysis, len(spans))
 
 		for i := range spans {
-			out[i] = analyzeFunctionScope(&fc.tokens, src, &spans[i])
+			out[i] = analyzeFunctionScope(&fc.tokens, src, &spans[i], fc.closures())
 		}
 
 		fc.scopes = out
@@ -255,7 +267,7 @@ func (fc *FileContext) unusedAnalyses() []*unusedFuncAnalysis {
 				continue
 			}
 
-			out = append(out, analyzeFuncUnused(&fc.tokens, src, sp))
+			out = append(out, analyzeFuncUnused(&fc.tokens, src, sp, fc.closures()))
 		}
 
 		fc.unused = out

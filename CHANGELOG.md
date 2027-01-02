@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- Lint keeps a callback's variables to that callback. `target = 1` in one `it()` is reported by `MISSING_VAR` when only
+  another `it()` declares `var target`, and a `var` that only another callback's variable of the same name is used for
+  is reported by `UNUSED_LOCAL_VARIABLE`. `IMPLICIT_SCOPE` and `UNSCOPED_LOCAL` follow the same rule.
+- `FUNCTION_TOO_COMPLEX` counts `&&`, `||`, `?:` and the ternary `a ? b : c` as it counts `and`, `or` and `if`, so more
+  functions pass its limit of 10. Raise `SimpleComplexityChecker.maximum` in `.cflintrc` to allow them.
+- Completion offers component and layout names inside `getInstance( "` where an apostrophe stands earlier on the line, as
+  in a comment or text, `don't`, and the string is not closed yet.
+- `clif routes --format json` writes `[]`, not `null`, for `unresolved` and `resolved` when there are none.
+- Exporting a lint or unresolved report again, as soon as the message says the last one is done, is no longer refused as
+  "already running".
+- Go to definition, hover, references and rename work on a named argument of a method called on a new component,
+  `new User().save( name = "a" )`.
 - An argument can be renamed, from its declaration, a use, or a call that names it: in the method, its doc comment, its
   overrides, and every call that passes it by name. It refuses where a name could be missed, such as a call with an
   `argumentCollection`. The argument of a closure given to `each()`, `map()` and the like is renamed too.

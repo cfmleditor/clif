@@ -484,7 +484,7 @@ func checkArgHintMissingScript(fc *FileContext) []report.Issue {
 		}
 
 		doc := precedingDocComment(src, sp.Start)
-		a := &unusedFuncAnalysis{localSeen: map[string]bool{}, used: map[string]bool{}, paramNames: map[string]bool{}}
+		a := &unusedFuncAnalysis{localSeen: newScopedNames(nil), used: newScopedNames(nil), paramNames: map[string]bool{}}
 		collectUnusedScriptParams(pText, sp.Params, a)
 
 		for _, p := range a.params {
