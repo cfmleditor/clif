@@ -154,6 +154,12 @@ func (cs *configSet) build(dir string) codemap.FileConfig {
 	}
 
 	cs.mu.Lock()
+	if existing, exists := cs.byPath[found.Path]; exists {
+		cs.mu.Unlock()
+
+		return existing
+	}
+
 	cs.byPath[found.Path] = cfg
 	cs.seen[found.Path] = hash
 	cs.mu.Unlock()

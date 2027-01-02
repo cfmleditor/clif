@@ -149,10 +149,11 @@ type supervisor struct {
 	order       []string // docs' URIs in the order they were opened
 	notice      string   // a restart notice held until the editor's initialize is answered
 
-	registered    map[string]bool          // registration ids the editor has accepted
-	registering   map[jsonrpc2.ID][]string // registration ids sent to the editor, by request, until it answers
-	editorPending map[jsonrpc2.ID]string   // editor requests the server has not answered
-	serverPending map[jsonrpc2.ID]int      // server requests the editor has not answered, by generation
+	registered    map[string]bool                   // registration ids the editor has accepted
+	registering   map[jsonrpc2.ID][]string          // registration ids sent to the editor, by rewritten request ID, until it answers
+	editorPending map[jsonrpc2.ID]string            // editor requests the server has not answered
+	serverPending map[jsonrpc2.ID]pendingServerCall // server requests the editor has not answered, by rewritten ID
+	serverSeq     uint64                            // monotonic counter for unique rewritten server-to-client IDs
 	replayID      jsonrpc2.ID
 	replayDone    chan struct{}
 
@@ -160,6 +161,11 @@ type supervisor struct {
 	editorClosed bool
 	restarts     []time.Time
 	exits        chan exitEvent
+}
+
+type pendingServerCall struct {
+	gen    int
+	origID jsonrpc2.ID
 }
 
 // Run relays the session until it ends, restarting the server when it dies
@@ -185,7 +191,7 @@ func Run(ctx context.Context, opts Options) int {
 		opts:          opts,
 		docs:          map[string]*document{},
 		editorPending: map[jsonrpc2.ID]string{},
-		serverPending: map[jsonrpc2.ID]int{},
+		serverPending: map[jsonrpc2.ID]pendingServerCall{},
 		registered:    map[string]bool{},
 		registering:   map[jsonrpc2.ID][]string{},
 		configuring:   map[jsonrpc2.ID]bool{},
@@ -227,6 +233,12 @@ func (s *supervisor) watch(ctx context.Context, editorDone <-chan struct{}) (cod
 
 		select {
 		case ev = <-s.exits:
+		case <-ctx.Done():
+			s.closeChild()
+
+			_ = s.awaitExit()
+
+			return 0
 		case <-editorDone:
 			// The editor has gone: let the server see its stdin close and
 			// end as it would have with no supervisor. If it ignores stdin
@@ -267,7 +279,17 @@ func (s *supervisor) watch(ctx context.Context, editorDone <-chan struct{}) (cod
 			return ev.code
 		}
 
-		if !s.restart(ctx, ev.code) {
+		if !s.restart(ctx, editorDone, ev.code) {
+			if ctx.Err() != nil {
+				return 0
+			}
+
+			select {
+			case <-editorDone:
+				return 0
+			default:
+			}
+
 			return max(ev.code, 1)
 		}
 	}
@@ -349,7 +371,11 @@ func (s *supervisor) killChild() {
 
 // restart starts a new server after one exited with code, and replays the
 // session to it; it reports false when the supervisor gives up.
-func (s *supervisor) restart(ctx context.Context, code int) bool {
+func (s *supervisor) restart(ctx context.Context, editorDone <-chan struct{}, code int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+
 	now := time.Now()
 
 	s.mu.Lock()
@@ -397,7 +423,12 @@ func (s *supervisor) restart(ctx context.Context, code int) bool {
 		s.logf("the language server exited (code %d); restarted it", code)
 	}
 
-	if !s.replay(ctx, child) {
+	ok, abort := s.replay(ctx, editorDone, child)
+	if abort {
+		return false
+	}
+
+	if !ok {
 		// The new server died, or was killed for not answering, during
 		// the replay: its exit restarts it again, within the limit.
 		return true
@@ -461,7 +492,7 @@ func (s *supervisor) noticeOnce(ctx context.Context, message string) {
 // editor said meanwhile. The writes are made without s.mu (see its comment);
 // pumpEditor queues while s.restarting holds, and skips the state the
 // snapshot already carries.
-func (s *supervisor) replay(ctx context.Context, child Child) bool {
+func (s *supervisor) replay(ctx context.Context, editorDone <-chan struct{}, child Child) (ok, abort bool) {
 	stream := child.Stream()
 
 	s.mu.Lock()
@@ -476,8 +507,10 @@ func (s *supervisor) replay(ctx context.Context, child Child) bool {
 		_, _ = stream.Write(ctx, jsonrpc2.NewCall(initID, protocol.MethodInitialize, params))
 	}
 
-	if params != nil && answered && !s.replayInitialize(ctx, child, gen) {
-		return false
+	if params != nil && answered {
+		if initOK, initAbort := s.replayInitialize(ctx, editorDone, child, gen); !initOK {
+			return false, initAbort
+		}
 	}
 
 	for _, m := range s.takeSnapshot() {
@@ -490,7 +523,7 @@ func (s *supervisor) replay(ctx context.Context, child Child) bool {
 		if gen != s.gen {
 			s.mu.Unlock()
 
-			return false
+			return false, false
 		}
 
 		queued := s.queue
@@ -500,7 +533,7 @@ func (s *supervisor) replay(ctx context.Context, child Child) bool {
 			s.restarting, s.snapshot, s.initRead = false, false, false
 			s.mu.Unlock()
 
-			return true
+			return true, false
 		}
 
 		s.mu.Unlock()
@@ -519,7 +552,7 @@ func (s *supervisor) replay(ctx context.Context, child Child) bool {
 // replayInitialize sends the editor's initialize to the new server under an
 // id of the supervisor's own and waits for, and swallows, its answer. A server
 // that does not answer in time is killed, and its exit restarts it.
-func (s *supervisor) replayInitialize(ctx context.Context, child Child, gen int) bool {
+func (s *supervisor) replayInitialize(ctx context.Context, editorDone <-chan struct{}, child Child, gen int) (ok, abort bool) {
 	done := make(chan struct{})
 
 	s.mu.Lock()
@@ -529,20 +562,32 @@ func (s *supervisor) replayInitialize(ctx context.Context, child Child, gen int)
 
 	_, _ = child.Stream().Write(ctx, jsonrpc2.NewCall(id, protocol.MethodInitialize, params))
 
+	timer := time.NewTimer(s.opts.ReplayTimeout)
+	defer timer.Stop()
+
 	select {
 	case <-done:
-		return true
+		return true, false
 	case <-dead:
 		// It died before answering: its exit restarts it now, not after
 		// the timeout.
-		return false
-	case <-time.After(s.opts.ReplayTimeout):
+		return false, false
+	case <-timer.C:
 		s.logf("the restarted language server did not answer initialize in %v; ending it", s.opts.ReplayTimeout)
 		child.Kill()
 
-		return false
+		return false, false
+	case <-editorDone:
+		s.closeChild()
+		_ = s.awaitExit()
+
+		return false, true
 	case <-ctx.Done():
-		return false
+		child.Kill()
+
+		_ = s.awaitExit()
+
+		return false, true
 	}
 }
 
@@ -637,7 +682,7 @@ func (s *supervisor) failPending(ctx context.Context) {
 
 	// registering is kept: the editor may yet accept a dead server's
 	// registration, and then holds its ids when the next server asks again.
-	s.serverPending = map[jsonrpc2.ID]int{}
+	s.serverPending = map[jsonrpc2.ID]pendingServerCall{}
 	s.mu.Unlock()
 
 	for _, id := range ids {
@@ -787,11 +832,14 @@ func (s *supervisor) fromEditor(msg jsonrpc2.Message) (out jsonrpc2.Message, str
 			}
 		}
 
-		if gen, ok := s.serverPending[m.ID()]; !ok || gen != s.gen {
+		pending, ok := s.serverPending[m.ID()]
+		if !ok || pending.gen != s.gen {
 			return nil, nil, false // an answer for a server that has gone
 		}
 
 		delete(s.serverPending, m.ID())
+
+		msg = jsonrpc2.NewResponse(pending.origID, clone(m.Result()), m.Err())
 	}
 
 	if s.restarting {
@@ -1012,16 +1060,24 @@ func (s *supervisor) routeFromChild(msg jsonrpc2.Message, gen int) (out, toServe
 				return nil, jsonrpc2.NewResponse(m.ID(), jsonrpc2.RawMessage("null"), nil), ""
 			}
 
-			s.registering[m.ID()] = ids
+			s.serverSeq++
+			wireID := jsonrpc2.NewStringID(fmt.Sprintf("clif-srv-%d-%d", gen, s.serverSeq))
+			s.registering[wireID] = ids
+			s.serverPending[wireID] = pendingServerCall{gen: gen, origID: m.ID()}
+
+			return jsonrpc2.NewCall(wireID, method, clone(m.Params())), nil, ""
 		}
+
+		s.serverSeq++
+		wireID := jsonrpc2.NewStringID(fmt.Sprintf("clif-srv-%d-%d", gen, s.serverSeq))
 
 		if method == protocol.MethodWorkspaceConfiguration && asksForSettings(m.Params()) {
-			s.configuring[m.ID()] = true
+			s.configuring[wireID] = true
 		}
 
-		s.serverPending[m.ID()] = gen
+		s.serverPending[wireID] = pendingServerCall{gen: gen, origID: m.ID()}
 
-		return jsonrpc2.NewCall(m.ID(), method, clone(m.Params())), nil, ""
+		return jsonrpc2.NewCall(wireID, method, clone(m.Params())), nil, ""
 	case *jsonrpc2.Notification:
 		return jsonrpc2.NewNotification(strings.Clone(m.Method()), clone(m.Params())), nil, ""
 	}

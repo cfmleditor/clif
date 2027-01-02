@@ -33,19 +33,28 @@ func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Positio
 		return nil
 	}
 
-	winStart := max(0, at-maxNameLookback)
-	if winStart > 0 {
-		if nl := strings.LastIndexByte(content[:winStart], '\n'); nl >= 0 {
-			winStart = nl + 1
+	reg, ok := parser.EnclosingRegion(content, at)
+	if !ok || reg.Kind == parser.RegionSkip {
+		return nil
+	}
+
+	regEnd := reg.Offset + len(reg.Text)
+
+	winStart := max(reg.Offset, at-maxNameLookback)
+	if winStart > reg.Offset {
+		if nl := strings.LastIndexByte(content[reg.Offset:winStart], '\n'); nl >= 0 {
+			winStart = reg.Offset + nl + 1
+		} else {
+			winStart = reg.Offset
 		}
 	}
 
-	winEnd := min(len(content), at+maxNameLookback)
-	if winEnd < len(content) {
-		if nl := strings.IndexByte(content[winEnd:], '\n'); nl >= 0 {
+	winEnd := min(regEnd, at+maxNameLookback)
+	if winEnd < regEnd {
+		if nl := strings.IndexByte(content[winEnd:regEnd], '\n'); nl >= 0 {
 			winEnd += nl + 1
 		} else {
-			winEnd = len(content)
+			winEnd = regEnd
 		}
 	}
 
@@ -80,7 +89,7 @@ func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Positio
 		}
 	}
 
-	names := parser.InjectedNames(text)
+	names := parser.InjectedNamesInRegion(text, 0, reg.Kind)
 	for i := range names {
 		if n := &names[i]; !n.Implied && n.Start <= relAt && relAt <= n.Start+len(n.Name) {
 			return s.nameItems(s.namesOf(n, file, text), text[n.Start:relAt], pos)

@@ -89,10 +89,13 @@ func TestSeverity(t *testing.T) {
 func TestTaggedEntriesCarryTheirCodeAndSeverity(t *testing.T) {
 	var b strings.Builder
 
-	Write(&b, []string{"report"}, []Row{
+	err := Write(&b, []string{"report"}, []Row{
 		{Path: "b.cfm", Line: 3, Col: 5, Severity: "error", Code: "MISSING_VAR", Message: "Variable x is\nnot declared"},
 		{Path: "a.cfc", Line: 1, Code: "TODO", Message: "tidy"},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	want := "# report\na.cfc:1: [TODO] tidy\nb.cfm:3:5: [error MISSING_VAR] Variable x is not declared\n"
 	if b.String() != want {

@@ -12,14 +12,28 @@ import (
 // and its callers', whose arguments CallArguments reads.
 
 // NamedFunctionAt is the innermost named function of spans that holds at, its
-// parameters and its body, or nil.
+// parameters and its body (or parameters alone for interface/abstract methods),
+// or nil.
 func NamedFunctionAt(spans []FunctionSpan, at int) *FunctionSpan {
-	if fn := innermostScriptSpan(spans, at); fn != nil {
-		if fn.Name == "" {
+	var best *FunctionSpan
+
+	for i := range spans {
+		s := &spans[i]
+		if s.Kind == FunctionTag || (s.Body < 0 && s.Params < 0) || at < s.Start || at > s.End {
+			continue
+		}
+
+		if best == nil || s.End-s.Start < best.End-best.Start {
+			best = s
+		}
+	}
+
+	if best != nil {
+		if best.Name == "" {
 			return nil
 		}
 
-		return fn
+		return best
 	}
 
 	if fn := innermostTagSpan(spans, at); fn != nil && fn.Name != "" {
@@ -27,6 +41,94 @@ func NamedFunctionAt(spans []FunctionSpan, at int) *FunctionSpan {
 	}
 
 	return nil
+}
+
+// nonCallableParamTypes are CFML parameter types whose values cannot be invoked
+// as functions, so a bare call `name(...)` must resolve to a BIF or method.
+var nonCallableParamTypes = map[string]bool{
+	"numeric": true, "string": true, "boolean": true, "date": true,
+	"array": true, "query": true, "xml": true, "binary": true,
+	"uuid": true, "guid": true,
+}
+
+func argHasNonCallableTypeInParams(paramsText, name string) bool {
+	for _, p := range parseParams(paramsText) {
+		if strings.EqualFold(p.name, name) {
+			return nonCallableParamTypes[strings.ToLower(strings.TrimSpace(p.typ))]
+		}
+	}
+
+	return false
+}
+
+func argHasNonCallableType(content string, fn *FunctionSpan, name string) bool {
+	if fn.Kind != FunctionTag {
+		return argHasNonCallableTypeInParams(fn.ParamsText(content), name)
+	}
+
+	if fn.Body < 0 {
+		return false
+	}
+
+	for _, tag := range CFTags(content[fn.Body:fn.BodyEnd]) {
+		if tag.Name == "cfargument" && !tag.Close {
+			if argName, ok := tag.Attr("name"); ok && strings.EqualFold(strings.TrimSpace(argName), name) {
+				if typ, ok := tag.Attr("type"); ok {
+					return nonCallableParamTypes[strings.ToLower(strings.TrimSpace(typ))]
+				}
+
+				return false
+			}
+		}
+	}
+
+	return false
+}
+
+// IsArgumentCursor reports whether byte offset at inside fn lies on the
+// declaration or an actual reference to argument name (including
+// `arguments.name` and `arguments["name"]`), rather than on a member access
+// (`obj.name`), struct key (`{ name: 1 }`), named call label, comment, or
+// unrelated string literal.
+func IsArgumentCursor(content string, spans []FunctionSpan, fn *FunctionSpan, at int, name string) bool {
+	if fn == nil || name == "" {
+		return false
+	}
+
+	w := &renameWalk{name: name, argument: true, mentionOnly: true, taken: map[string]string{}}
+	if fn.Body >= 0 {
+		w.nested = nestedRanges(spans, fn.Body, fn.BodyEnd)
+	}
+
+	if fn.Kind == FunctionTag {
+		walkTagFunction(content, fn, w)
+	} else {
+		w.params(fn.ParamsText(content), fn.Params)
+
+		if fn.Body >= 0 {
+			w.walk(content[fn.Body:fn.BodyEnd], fn.Body, false)
+		}
+	}
+
+	return slices.ContainsFunc(w.ranges, func(rg [2]int) bool { return at >= rg[0] && at <= rg[1] })
+}
+
+func isScopeArgumentCursor(content string, spans []FunctionSpan, sc renameScope, at int, name string) bool {
+	if name == "" {
+		return false
+	}
+
+	w := &renameWalk{
+		name:        name,
+		argument:    true,
+		mentionOnly: true,
+		taken:       map[string]string{},
+		nested:      nestedRanges(spans, sc.body, sc.bodyEnd),
+	}
+	w.params(sc.params, sc.paramsAt)
+	w.walk(content[sc.body:sc.bodyEnd], sc.body, false)
+
+	return slices.ContainsFunc(w.ranges, func(rg [2]int) bool { return at >= rg[0] && at <= rg[1] })
 }
 
 // TakesArgument reports whether fn declares the argument name.
@@ -65,7 +167,12 @@ func PlanArgumentRename(content string, spans []FunctionSpan, fn *FunctionSpan, 
 		return nil, NotAVariable("'" + name + "' is not an argument of " + fn.Name + "()")
 	}
 
-	w := &renameWalk{name: name, argument: true, taken: map[string]string{}}
+	w := &renameWalk{
+		name:        name,
+		argument:    true,
+		nonCallable: argHasNonCallableType(content, fn, name),
+		taken:       map[string]string{},
+	}
 
 	// A method of an interface has no body.
 	if fn.Body >= 0 {
@@ -102,6 +209,8 @@ func (w *renameWalk) argumentPlan(content string, spans []FunctionSpan, start in
 		return nil, w.err
 	case w.called && method:
 		return nil, refuse("'" + w.name + "' is also called, and the component has a function of that name")
+	case w.called && w.nonCallable:
+		return nil, refuse("'" + w.name + "' is also called, and its declared type is not callable")
 	case len(w.ranges) == 0:
 		return nil, refuse("no use of '" + w.name + "' found")
 	}
@@ -112,7 +221,13 @@ func (w *renameWalk) argumentPlan(content string, spans []FunctionSpan, start in
 
 	slices.SortFunc(w.ranges, func(a, b [2]int) int { return a[0] - b[0] })
 
-	return &LocalRename{Name: w.name, Ranges: slices.Compact(w.ranges), Taken: w.taken, StatementStart: w.statementStart}, nil
+	return &LocalRename{
+		Name:           w.name,
+		Ranges:         slices.Compact(w.ranges),
+		Taken:          w.taken,
+		StatementStart: w.statementStart,
+		Called:         w.called,
+	}, nil
 }
 
 // docCommentArgument is where the doc comment that ends before the function at
@@ -130,32 +245,33 @@ func docCommentArgument(content string, start int, name string) [][2]int {
 
 	var found [][2]int
 
-	add := func(at int) bool {
+	add := func(at int) {
 		end := at + len(name)
-		if end > len(before) || !strings.EqualFold(before[at:end], name) || lex.IsIdent(before[end]) {
-			return false
+		if end > len(before) || !strings.EqualFold(before[at:end], name) || (end < len(before) && lex.IsIdent(before[end])) {
+			return
 		}
 
 		found = append(found, [2]int{at, end})
-
-		return true
 	}
 
 	for at := open; at < len(before); at++ {
-		if before[at] != '@' || lex.IsIdent(before[at-1]) {
+		if before[at] != '@' || (at > 0 && lex.IsIdent(before[at-1])) {
 			continue
 		}
 
-		if add(at+1) || !lex.HasPrefixFold(before[at:], "@param ") {
+		if lex.HasPrefixFold(before[at:], "@param") && at+len("@param") < len(before) &&
+			(before[at+len("@param")] == ' ' || before[at+len("@param")] == '\t') {
+			at += len("@param")
+			for at < len(before) && (before[at] == ' ' || before[at] == '\t') {
+				at++
+			}
+
+			add(at)
+
 			continue
 		}
 
-		at += len("@param")
-		for before[at] == ' ' {
-			at++
-		}
-
-		add(at)
+		add(at + 1)
 	}
 
 	return found
@@ -253,8 +369,10 @@ func (w *renameWalk) argumentString(text string, toks []Token, i, base int, st *
 
 	switch {
 	case key == "":
-		if QueriesQueries(text) && lex.IndexFold(toks[i].Value, "arguments."+w.name) >= 0 {
-			w.fail("the function runs a query of queries, whose SQL may read '" + w.name + "' in a way no rename can follow")
+		if !isEvaluated(toks, i) && toks[i].Value != "" && hasQualifiedSQL(toks[i].Value, "arguments", w.name, toks[i].Value[0]) {
+			if use := usedBySQL(text, toks, i); use == sqlRenames || use == sqlRefuses {
+				w.fail("the function runs a query of queries, whose SQL may read '" + w.name + "' in a way no rename can follow")
+			}
 		}
 
 		return false
@@ -356,8 +474,17 @@ func givenToAnIterator(content string, from int, sc *renameScope) bool {
 // iterator calls.
 func planClosureArgument(content string, spans []FunctionSpan, sc *renameScope, name string) (*LocalRename, error) {
 	body := content[sc.body:sc.bodyEnd]
+	if strings.Contains(body, "```") || lex.IndexFold(body, "<cf") >= 0 {
+		return nil, refuse("the function holds CF tags")
+	}
 
-	w := &renameWalk{name: name, argument: true, taken: map[string]string{}, nested: nestedRanges(spans, sc.body, sc.bodyEnd)}
+	w := &renameWalk{
+		name:        name,
+		argument:    true,
+		nonCallable: argHasNonCallableTypeInParams(sc.params, name),
+		taken:       map[string]string{},
+		nested:      nestedRanges(spans, sc.body, sc.bodyEnd),
+	}
 	w.params(sc.params, sc.paramsAt)
 	w.walk(body, sc.body, false)
 

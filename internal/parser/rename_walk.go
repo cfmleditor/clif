@@ -42,8 +42,9 @@ type renameWalk struct {
 	mentionOnly bool
 	// argument is set when the name is an argument, written `arguments.x` with
 	// its scope and declared in the parameters.
-	argument bool
-	err      error
+	argument    bool
+	nonCallable bool
+	err         error
 }
 
 // fail refuses the rename for why, unless the walk only collects names.
@@ -96,13 +97,12 @@ type bracketState struct {
 	// types are the tokens that are a type, `string` in `var string s`, which
 	// is no name the function uses.
 	types map[int]bool
-	// arrows are the token ranges of the braced bodies of arrow functions,
+	// arrows are the token ranges of the bodies of arrow functions,
 	// which are scopes of their own that are not pushed as frames.
 	arrows [][2]int
 }
 
-// inArrow reports whether toks[i] stands in the braced body of an arrow
-// function.
+// inArrow reports whether toks[i] stands in the body of an arrow function.
 func (b *bracketState) inArrow(i int) bool {
 	for _, r := range b.arrows {
 		if i > r[0] && i < r[1] {
@@ -249,6 +249,8 @@ func (w *renameWalk) walk(text string, base int, hash bool) {
 					}
 
 					st.arrows = append(st.arrows, [2]int{i + 2, end})
+				} else {
+					st.arrows = append(st.arrows, [2]int{i + 1, arrowBodyEnd(toks, i)})
 				}
 			}
 
@@ -310,8 +312,8 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 	case "local":
 		// `local.x` names one variable; `local` or `local[k]` alone is the
 		// whole scope, whose keys are read by name. (`arguments` holds the
-		// arguments only, which are not renamed here.)
-		if prev.Kind != TokDot && next.Kind != TokDot {
+		// arguments only, and a closure's `local` is its own.)
+		if !w.argument && st.fnDepth == 0 && !st.inArrow(i) && prev.Kind != TokDot && next.Kind != TokDot && classifyWord(toks, i, st) != wordOther {
 			w.fail("the function uses the whole " + lower + " scope, which reads variables by name")
 
 			return
@@ -343,9 +345,9 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 
 	if strings.EqualFold(t.Value, w.name) && w.name != "" {
 		switch {
-		case next.Kind == TokLParen && prev.Kind != TokDot && !declaresOrCreates(prev):
+		case next.Kind == TokLParen && prev.Kind != TokDot && prev.Kind != TokDoubleColon && !declaresOrCreates(prev):
 			w.called = true
-		case next.Kind == TokEquals && !equalsPair(toks, i+1) && i+2 < len(toks) && toks[i+2].Kind == TokIdent && strings.EqualFold(toks[i+2].Value, "function"):
+		case next.Kind == TokEquals && !equalsPair(toks, i+1) && rhsIsFunction(toks, i+2):
 			w.assignedFn = true
 		}
 	}
@@ -462,4 +464,28 @@ func (w *renameWalk) nestedParameter(toks []Token, i int) {
 	}
 
 	w.take(t.Value, takenArgument)
+}
+
+// rhsIsFunction reports whether toks[start:] starts with a function expression
+// (`function(...)`) or an arrow function (`x => ...` or `(x, y) => ...`).
+func rhsIsFunction(toks []Token, start int) bool {
+	if start >= len(toks) {
+		return false
+	}
+
+	if toks[start].Kind == TokIdent {
+		if strings.EqualFold(toks[start].Value, "function") {
+			return true
+		}
+
+		return start+1 < len(toks) && isArrow(toks, start+1)
+	}
+
+	if toks[start].Kind == TokLParen {
+		rparen := matching(toks, start, TokLParen, TokRParen)
+
+		return rparen >= 0 && rparen+1 < len(toks) && isArrow(toks, rparen+1)
+	}
+
+	return false
 }

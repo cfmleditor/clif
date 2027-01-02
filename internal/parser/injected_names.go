@@ -50,6 +50,56 @@ func MayInject(text string) bool {
 	return slices.ContainsFunc(nameWords, func(word string) bool { return lex.IndexFold(text, word) >= 0 })
 }
 
+// EnclosingRegion returns the region of content that contains byte offset at.
+func EnclosingRegion(content string, at int) (Region, bool) {
+	var fallback Region
+
+	hasFallback := false
+
+	for _, reg := range ClassifyRegions(content) {
+		end := reg.Offset + len(reg.Text)
+		if at >= reg.Offset && at < end {
+			return reg, true
+		}
+
+		if at == end {
+			fallback, hasFallback = reg, true
+		}
+	}
+
+	return fallback, hasFallback
+}
+
+// InjectedNamesInRegion scans a slice text starting at byte offset base whose
+// region kind has already been classified as kind.
+func InjectedNamesInRegion(text string, base int, kind RegionKind) []InjectedName {
+	if !MayInject(text) {
+		return nil
+	}
+
+	names := injectedInRegion(nil, text, base, kind)
+	slices.SortStableFunc(names, func(a, b InjectedName) int { return cmp.Compare(a.Start, b.Start) })
+
+	return names
+}
+
+func injectedInRegion(names []InjectedName, text string, base int, kind RegionKind) []InjectedName {
+	switch kind {
+	case RegionScript:
+		names = injectedTokens(names, text, base, false)
+		names = injectedDocs(names, text, base)
+	case RegionTag:
+		for _, tag := range CFTags(text, "cfset", "cfreturn", "cfif", "cfelseif", "cfargument", "cfproperty") {
+			if !tag.Close {
+				names = injectedTokens(names, tag.Text(), base+tag.Start, true)
+			}
+		}
+	case RegionSkip:
+	}
+
+	return names
+}
+
 // InjectedNames is every place content names a component to a framework or
 // the ORM, in order. Whether it does is the caller's to ask: a name is read by
 // the function it is given to. Of WireBox's injection DSL it reads what names a
@@ -62,18 +112,7 @@ func InjectedNames(content string) []InjectedName {
 	}
 
 	for _, reg := range ClassifyRegions(content) {
-		switch reg.Kind {
-		case RegionScript:
-			names = injectedTokens(names, reg.Text, reg.Offset)
-			names = injectedDocs(names, reg.Text, reg.Offset)
-		case RegionTag:
-			for _, tag := range CFTags(reg.Text, "cfset", "cfreturn", "cfif", "cfelseif", "cfargument", "cfproperty") {
-				if !tag.Close {
-					names = injectedTokens(names, tag.Text(), reg.Offset+tag.Start)
-				}
-			}
-		case RegionSkip:
-		}
+		names = injectedInRegion(names, reg.Text, reg.Offset, reg.Kind)
 	}
 
 	slices.SortStableFunc(names, func(a, b InjectedName) int { return cmp.Compare(a.Start, b.Start) })
@@ -82,7 +121,7 @@ func InjectedNames(content string) []InjectedName {
 }
 
 // injectedTokens reads the calls and the inject attributes of src.
-func injectedTokens(names []InjectedName, src string, base int) []InjectedName {
+func injectedTokens(names []InjectedName, src string, base int, inTag bool) []InjectedName {
 	tokens := allTokens(src)
 	property := "" // the name of the property whose statement this is
 
@@ -96,8 +135,12 @@ func injectedTokens(names []InjectedName, src string, base int) []InjectedName {
 		default:
 		}
 
-		if property != "" && i > 0 && LineEndsStatement(tokens[i-1], *t) {
-			property = ""
+		if !inTag && property != "" && i > 0 && LineEndsStatement(tokens[i-1], *t) {
+			continuesProperty := t.Kind == TokIdent && (len(rest) > 0 && rest[0].Kind == TokEquals ||
+				strings.EqualFold(t.Value, "inject") && (len(rest) == 0 || rest[0].Kind != TokLParen))
+			if !continuesProperty {
+				property = ""
+			}
 		}
 
 		if t.Kind != TokIdent {

@@ -555,7 +555,7 @@ func mcpCheckFormat(root string, paths []string, includeDiff bool, limit int) (a
 		includeDiff = true
 	}
 
-	optsFor := formatOptionsFor(root, false)
+	optsFor := formatOptionsFor("", false)
 
 	var (
 		changed []formatCheckEntry

@@ -66,17 +66,20 @@ func newMatcher(r *resolve.Resolver, file, content string, names []string, other
 // (ok), and whether it was followed there. One that is not resolved is a
 // candidate: a call of that name on something whose type is not known.
 func (m *matcher) match(call *parser.CallSite, opts *Options) (resolved, ok bool) {
-	// What a receiver already typed answers is the same for each call of the
-	// method on it. A chained call's answer is its own.
-	repeats := call.Component != "" && len(call.Chain) == 0
+	// What a concrete receiver component already answers is the same for each
+	// call of the method on it. Sentinel markers (`$any`, `$dynamic`, etc.) and
+	// chained calls depend on each call site.
+	repeats := call.Component != "" && !strings.HasPrefix(call.Component, "$") && len(call.Chain) == 0
 
 	if repeats && call.Component == m.lastComponent && call.FuncName == m.lastMethod && opts.SourceFile == m.lastSource {
 		resolved, ok = m.lastResolved, m.lastMatch
 	} else {
-		resolved, ok = m.follow(call, opts)
+		var cacheable bool
+
+		resolved, ok, cacheable = m.follow(call, opts)
 
 		m.lastComponent = ""
-		if repeats {
+		if repeats && cacheable {
 			m.lastComponent, m.lastMethod, m.lastSource = call.Component, call.FuncName, opts.SourceFile
 			m.lastResolved, m.lastMatch = resolved, ok
 		}
@@ -103,44 +106,44 @@ func (m *matcher) kind(call *parser.CallSite) useKind {
 	return m.other[call.StartByte]
 }
 
-func (m *matcher) follow(call *parser.CallSite, opts *Options) (resolved, ok bool) {
+func (m *matcher) follow(call *parser.CallSite, opts *Options) (resolved, ok, cacheable bool) {
 	dir := filepath.Dir(m.file)
 
-	if call.Component != "" && len(call.Chain) == 0 && opts.componentCalls(call.Component, call.FuncName, dir) {
-		return true, true
+	if call.Component != "" && !strings.HasPrefix(call.Component, "$") && len(call.Chain) == 0 && opts.componentCalls(call.Component, call.FuncName, dir) {
+		return true, true, true
 	}
 
 	target, reason := m.resolver.ResolveCallTarget(call, m.pr, dir)
 
 	switch {
 	case reason == "" && target.Component != "" && opts.componentCalls(target.Component, call.FuncName, dir):
-		return true, true
+		return true, true, false
 	case reason == "" && target.Kind.Definite():
-		return true, opts.SourceFile == "" || target.URI.IsFile() && opts.isSource(fileuri.Path(target.URI))
+		return true, opts.SourceFile == "" || target.URI.IsFile() && opts.isSource(fileuri.Path(target.URI)), false
 	case target.Kind == resolve.TargetBuiltin:
-		return true, false // a method of a built-in value, or of a Java object
+		return true, false, false // a method of a built-in value, or of a Java object
 	case call.Variable == "" && call.Component == "" && len(call.Chain) == 0:
-		return false, false // a built-in function, or one nothing declares
+		return false, false, false // a built-in function, or one nothing declares
 	case reason == "" && target.Kind == resolve.TargetDynamic && m.resolver.ComponentPath(target.Component, dir) == "":
 		// Accepted without knowing what answers it, such as a bean's id that
 		// names no file: it may be the function. A configured resolver may say.
 	case len(call.Chain) == 0 && m.isOther(call.Component, dir, opts), m.isOther(target.Component, dir, opts):
-		return false, false
+		return false, false, false
 	}
 
 	// Not followed. A configured resolver may still name the component where
 	// the function called declares that it returns any.
 	if named := m.byResolvers(call); named != nil {
 		if opts.componentCalls(named.Component, call.FuncName, dir) {
-			return true, true
+			return true, true, false
 		}
 
 		if m.resolver.ResolveFunc(named.Component, call.FuncName, dir) != nil {
-			return true, false
+			return true, false, false
 		}
 	}
 
-	return false, true
+	return false, true, false
 }
 
 // heldKey is a variable, lowercased, as seen in the function starting at a line.

@@ -113,7 +113,7 @@ func reports(found map[string][]protocol.Diagnostic, targets []string, version, 
 	for _, t := range targets {
 		var b strings.Builder
 
-		knownissues.Write(&b, []string{
+		_ = knownissues.Write(&b, []string{
 			"Lint issues across the project, one per line: path:line:col: [severity RULE] message.",
 			"Paths are relative to this file's directory. Listed under knownIssues in .clif.json",
 			`with "generate": "lint", the entries show as lint diagnostics, and a file's give way`,

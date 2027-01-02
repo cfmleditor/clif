@@ -88,6 +88,7 @@ type Server struct {
 	trace      *tracer
 	jdwp       string
 	allThreads bool
+	suspendAll bool
 	javaFrames bool
 	engine     cfdebug.Engine
 	exiting    bool
@@ -234,6 +235,7 @@ func readBoundedHeaderLine(br *bufio.Reader) (string, error) {
 
 func readMessage(br *bufio.Reader) ([]byte, error) {
 	n := -1
+	seenLength := false
 
 	for count := 0; ; count++ {
 		if count >= maxDAPHeaders {
@@ -250,13 +252,19 @@ func readMessage(br *bufio.Reader) ([]byte, error) {
 		}
 
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(k, "Content-Length") {
-			if n >= 0 {
+			if seenLength {
 				return nil, errors.New("duplicate Content-Length")
 			}
+
+			seenLength = true
 
 			n, err = strconv.Atoi(strings.TrimSpace(v))
 			if err != nil {
 				return nil, err
+			}
+
+			if n < 0 {
+				return nil, errors.New("bad Content-Length")
 			}
 		}
 	}
@@ -356,18 +364,17 @@ func (s *Server) handle(r *request) {
 	switch r.Command {
 	case "initialize":
 		s.reply(r, map[string]any{
-			"supportsConfigurationDoneRequest":      true,
-			"supportsConditionalBreakpoints":        true,
-			"supportsHitConditionalBreakpoints":     true,
-			"supportsFunctionBreakpoints":           true,
-			"supportsLogPoints":                     true,
-			"supportsSetVariable":                   true,
-			"supportsExceptionInfoRequest":          true,
-			"supportsDataBreakpoints":               true,
-			"supportsEvaluateForHovers":             true,
-			"supportsExceptionFilterOptions":        true,
-			"supportsTerminateRequest":              false,
-			"supportsSingleThreadExecutionRequests": true,
+			"supportsConfigurationDoneRequest":  true,
+			"supportsConditionalBreakpoints":    true,
+			"supportsHitConditionalBreakpoints": true,
+			"supportsFunctionBreakpoints":       true,
+			"supportsLogPoints":                 true,
+			"supportsSetVariable":               true,
+			"supportsExceptionInfoRequest":      true,
+			"supportsDataBreakpoints":           true,
+			"supportsEvaluateForHovers":         true,
+			"supportsExceptionFilterOptions":    true,
+			"supportsTerminateRequest":          false,
 			"exceptionBreakpointFilters": []map[string]any{
 				{"filter": "custom", "label": "ColdFusion custom exceptions (cfthrow)", "default": false},
 				{"filter": "throwable", "label": "Every Java Throwable (noisy)", "default": false},
@@ -457,7 +464,7 @@ func (s *Server) doAttach(r *request) error {
 	}
 
 	s.mu.Lock()
-	s.dbg, s.maps, s.roots, s.allThreads, s.javaFrames = d, opts.PathMaps, a.SourceRoots, a.AllThreads, a.JavaFrames
+	s.dbg, s.maps, s.roots, s.allThreads, s.suspendAll, s.javaFrames = d, opts.PathMaps, a.SourceRoots, a.AllThreads, a.SuspendAll, a.JavaFrames
 	s.mu.Unlock()
 
 	s.wg.Go(func() {
@@ -560,10 +567,11 @@ func (s *Server) toRemote(p string) string {
 			continue
 		}
 
-		lSegs := splitCleanSegs(localClean)
-		if len(lSegs) == 0 && !strings.HasPrefix(slash, "/") {
+		if strings.HasPrefix(slash, "/") != strings.HasPrefix(localClean, "/") {
 			continue
 		}
+
+		lSegs := splitCleanSegs(localClean)
 
 		if matchSegPrefixFold(pSegs, lSegs) {
 			remote := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(m.Remote), "\\", "/"), "/")
@@ -587,10 +595,11 @@ func (s *Server) toRemote(p string) string {
 			continue
 		}
 
-		rSegs := splitCleanSegs(rtClean)
-		if len(rSegs) == 0 && !strings.HasPrefix(slash, "/") {
+		if strings.HasPrefix(slash, "/") != strings.HasPrefix(rtClean, "/") {
 			continue
 		}
+
+		rSegs := splitCleanSegs(rtClean)
 
 		if matchSegPrefixFold(pSegs, rSegs) {
 			return strings.Join(pSegs[len(rSegs):], "/")

@@ -415,7 +415,12 @@ func pluralS(n int) string {
 func relativePath(path string, roots []string) string {
 	rel := path
 	for _, root := range roots {
-		if r, err := filepath.Rel(root, path); err == nil && len(r) < len(rel) {
+		r, err := filepath.Rel(root, path)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			continue
+		}
+
+		if len(r) < len(rel) {
 			rel = r
 		}
 	}

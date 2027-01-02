@@ -63,6 +63,7 @@ type Session struct {
 	bpsByDAPID map[int]*breakpoint
 	nextBP     int
 	stops      []*cfdebug.Stop
+	stopGen    uint64
 	frames     map[cfdebug.ThreadID][]frame
 	srcLine    map[string][]string
 	emitMu     sync.Mutex
@@ -70,6 +71,7 @@ type Session struct {
 	once       sync.Once
 	closed     bool
 
+	attached  atomic.Bool
 	detaching atomic.Bool
 }
 
@@ -114,6 +116,11 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 		}
 
 		<-ready
+
+		if !s.attached.Load() {
+			return
+		}
+
 		s.onEvent(e)
 	})
 	if err != nil {
@@ -122,20 +129,22 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 
 	s.c = c
 
+	if err := s.handshake(ctx, initialized); err != nil {
+		// Attach reports the error; the connection closing is not news.
+		s.detaching.Store(true)
+		close(ready)
+		s.c.Close()
+
+		return nil, err
+	}
+
+	s.attached.Store(true)
 	close(ready)
 
 	go func() {
 		<-c.Done()
 		s.finish("The debugger's connection closed.")
 	}()
-
-	if err := s.handshake(ctx, initialized); err != nil {
-		// Attach reports the error; the connection closing is not news.
-		s.detaching.Store(true)
-		s.c.Close()
-
-		return nil, err
-	}
 
 	return s, nil
 }
@@ -302,7 +311,19 @@ func (s *Session) onEvent(e dapclient.Event) {
 	}
 }
 
+func (s *Session) hasStopLocked(t cfdebug.ThreadID) bool {
+	for _, st := range s.stops {
+		if st.Thread == t {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (s *Session) dropLocked(t cfdebug.ThreadID, all bool) {
+	s.stopGen++
+
 	if all {
 		clear(s.frames)
 		s.stops = s.stops[:0]
@@ -328,7 +349,7 @@ func (s *Session) stopped(reason *string, text, desc string, t cfdebug.ThreadID,
 	// thread, and saying nothing would leave the request stuck unseen.
 	var where cfdebug.Location
 
-	frames, err := s.loadFrames(t)
+	frames, err := s.fetchFrames(t)
 	if err != nil || len(frames) == 0 {
 		s.emit(cfdebug.Event{Kind: cfdebug.EventMessage, Message: fmt.Sprintf("thread %d stopped, but its stack could not be read", t)})
 	} else {
@@ -399,8 +420,8 @@ func (s *Session) threadName(t cfdebug.ThreadID) string {
 	return ""
 }
 
-// loadFrames fetches and caches a thread's stack.
-func (s *Session) loadFrames(t cfdebug.ThreadID) ([]frame, error) {
+// fetchFrames fetches a thread's stack without modifying the cache.
+func (s *Session) fetchFrames(t cfdebug.ThreadID) ([]frame, error) {
 	var out struct {
 		Frames []struct {
 			Source *struct {
@@ -430,8 +451,26 @@ func (s *Session) loadFrames(t cfdebug.ThreadID) ([]frame, error) {
 		fs = append(fs, frame{loc: loc, id: f.ID})
 	}
 
+	return fs, nil
+}
+
+// loadFrames fetches and caches a thread's stack if the thread remained
+// stopped across the RPC.
+func (s *Session) loadFrames(t cfdebug.ThreadID) ([]frame, error) {
 	s.mu.Lock()
-	s.frames[t] = fs
+	gen := s.stopGen
+	wasStopped := s.hasStopLocked(t)
+	s.mu.Unlock()
+
+	fs, err := s.fetchFrames(t)
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	if wasStopped && s.stopGen == gen && s.hasStopLocked(t) {
+		s.frames[t] = fs
+	}
 	s.mu.Unlock()
 
 	return fs, nil
@@ -472,7 +511,11 @@ func (s *Session) Done() <-chan struct{} { return s.done }
 
 // Detach disconnects from the adapter, leaving the server running.
 func (s *Session) Detach() {
-	s.detaching.Store(true)
+	if !s.detaching.CompareAndSwap(false, true) {
+		<-s.done
+
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -480,6 +523,7 @@ func (s *Session) Detach() {
 	_ = s.c.Call(ctx, "disconnect", map[string]any{"terminateDebuggee": false}, nil)
 
 	s.c.Close()
+	s.finish("")
 }
 
 // CompiledClasses is not something a DAP debugger lists.
@@ -618,7 +662,9 @@ func (s *Session) SetBreakpointWith(file string, line int, o cfdebug.BreakpointO
 	s.mu.Unlock()
 
 	if err := s.sendBreakpoints(path); err != nil {
-		s.DeleteBreakpoint(bp.id)
+		s.mu.Lock()
+		s.removeBreakpointLocked(bp.id)
+		s.mu.Unlock()
 
 		return cfdebug.BreakpointInfo{}, err
 	}
@@ -768,10 +814,7 @@ func (s *Session) Breakpoints() []cfdebug.BreakpointInfo {
 	return out
 }
 
-// DeleteBreakpoint removes one breakpoint, or every one when id is 0.
-func (s *Session) DeleteBreakpoint(id int) int {
-	s.mu.Lock()
-
+func (s *Session) removeBreakpointLocked(id int) (int, map[string]bool) {
 	n := 0
 	paths := map[string]bool{}
 
@@ -815,6 +858,13 @@ func (s *Session) DeleteBreakpoint(id int) int {
 		}
 	}
 
+	return n, paths
+}
+
+// DeleteBreakpoint removes one breakpoint, or every one when id is 0.
+func (s *Session) DeleteBreakpoint(id int) int {
+	s.mu.Lock()
+	n, paths := s.removeBreakpointLocked(id)
 	s.mu.Unlock()
 
 	for p := range paths {
@@ -846,6 +896,7 @@ func (s *Session) release(t cfdebug.ThreadID) (undo func()) {
 
 	return func() {
 		s.mu.Lock()
+		s.stopGen++
 		s.stops = append(s.stops, stops...)
 
 		if frames != nil {

@@ -45,10 +45,11 @@ func localPath(src string, maps []PathMap, roots []string) string {
 			continue
 		}
 
-		remSegs := splitPathSegs(remClean)
-		if len(remSegs) == 0 && !strings.HasPrefix(srcClean, "/") {
+		if strings.HasPrefix(srcClean, "/") != strings.HasPrefix(remClean, "/") {
 			continue
 		}
+
+		remSegs := splitPathSegs(remClean)
 
 		if matchPrefixFold(srcSegs, remSegs) {
 			rest := filepath.Join(srcSegs[len(remSegs):]...)

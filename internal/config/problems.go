@@ -61,7 +61,7 @@ func keyProblems(data []byte, typ reflect.Type, at string, problems *[]string) {
 		for _, key := range slices.Sorted(maps.Keys(object)) {
 			name := strings.TrimPrefix(at+"."+key, ".")
 
-			field, known := fieldFor(typ, key)
+			field, canonical, known := fieldFor(typ, key)
 			if !known {
 				if !strings.HasPrefix(key, "$") && !strings.HasPrefix(key, "_") && !strings.HasPrefix(key, "//") {
 					*problems = append(*problems, fmt.Sprintf("%q is not a setting, so it does nothing", name))
@@ -70,7 +70,7 @@ func keyProblems(data []byte, typ reflect.Type, at string, problems *[]string) {
 				continue
 			}
 
-			keyProblems(object[key], field, name, problems)
+			keyProblems(object[key], field, strings.TrimPrefix(at+"."+canonical, "."), problems)
 		}
 	case reflect.String:
 		var value string
@@ -91,17 +91,17 @@ func keyProblems(data []byte, typ reflect.Type, at string, problems *[]string) {
 	}
 }
 
-// fieldFor is the type of the field encoding/json would decode key into, which
-// it matches whatever its case.
-func fieldFor(typ reflect.Type, key string) (reflect.Type, bool) {
+// fieldFor is the type and canonical JSON tag name of the field encoding/json
+// would decode key into, which it matches whatever its case.
+func fieldFor(typ reflect.Type, key string) (reflect.Type, string, bool) {
 	for field := range typ.Fields() {
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if name != "" && name != "-" && strings.EqualFold(name, key) {
-			return field.Type, true
+			return field.Type, name, true
 		}
 	}
 
-	return nil, false
+	return nil, "", false
 }
 
 var problemReporter atomic.Pointer[func(path, problem string)]

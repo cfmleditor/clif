@@ -125,6 +125,10 @@ func (s *Session) SetValue(t cfdebug.ThreadID, frame int, expr, value string) er
 		return errors.New("nothing to set")
 	}
 
+	if len(segs) == 1 && cfdebug.IsScope(segs[0]) {
+		return fmt.Errorf("cannot assign to scope %s", segs[0])
+	}
+
 	var cont cfdebug.Variable
 
 	switch {
@@ -141,6 +145,10 @@ func (s *Session) SetValue(t cfdebug.ThreadID, frame int, expr, value string) er
 	}
 
 	for _, seg := range segs[:len(segs)-1] {
+		if cont.Ref == 0 {
+			return fmt.Errorf("cannot set %s here", expr)
+		}
+
 		kids, err := s.Children(t, cont.Ref, 0)
 		if err != nil {
 			return err
@@ -152,6 +160,10 @@ func (s *Session) SetValue(t cfdebug.ThreadID, frame int, expr, value string) er
 		}
 
 		cont = *next
+	}
+
+	if cont.Ref == 0 {
+		return fmt.Errorf("cannot set %s here", expr)
 	}
 
 	return s.call(context.Background(), "setVariable", map[string]any{

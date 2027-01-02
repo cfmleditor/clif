@@ -72,19 +72,28 @@ func (s *Server) injectedFile(n *parser.InjectedName, file string) string {
 func (s *Server) injectedAt(content string, line, char int, docURI uri.URI) (n parser.InjectedName, path string) {
 	at := parser.PositionToOffset(content, line, char)
 
-	winStart := max(0, at-maxNameLookback)
-	if winStart > 0 {
-		if nl := strings.LastIndexByte(content[:winStart], '\n'); nl >= 0 {
-			winStart = nl + 1
+	reg, ok := parser.EnclosingRegion(content, at)
+	if !ok || reg.Kind == parser.RegionSkip {
+		return n, ""
+	}
+
+	regEnd := reg.Offset + len(reg.Text)
+
+	winStart := max(reg.Offset, at-maxNameLookback)
+	if winStart > reg.Offset {
+		if nl := strings.LastIndexByte(content[reg.Offset:winStart], '\n'); nl >= 0 {
+			winStart = reg.Offset + nl + 1
+		} else {
+			winStart = reg.Offset
 		}
 	}
 
-	winEnd := min(len(content), at+maxNameLookback)
-	if winEnd < len(content) {
-		if nl := strings.IndexByte(content[winEnd:], '\n'); nl >= 0 {
+	winEnd := min(regEnd, at+maxNameLookback)
+	if winEnd < regEnd {
+		if nl := strings.IndexByte(content[winEnd:regEnd], '\n'); nl >= 0 {
 			winEnd += nl + 1
 		} else {
-			winEnd = len(content)
+			winEnd = regEnd
 		}
 	}
 
@@ -93,14 +102,11 @@ func (s *Server) injectedAt(content string, line, char int, docURI uri.URI) (n p
 		return n, ""
 	}
 
-	relAt := at - winStart
-
-	for _, n := range parser.InjectedNames(window) {
-		if n.Implied || relAt < n.Start || relAt > n.Start+len(n.Name) {
+	for _, n := range parser.InjectedNamesInRegion(window, winStart, reg.Kind) {
+		if n.Implied || at < n.Start || at > n.Start+len(n.Name) {
 			continue
 		}
 
-		n.Start += winStart
 		if path := s.injectedFile(&n, cfpath.FromURI(string(docURI))); path != "" {
 			return n, path
 		}

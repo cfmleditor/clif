@@ -324,6 +324,7 @@ func (s *Session) handleStop(es *jdwp.EventSet) {
 	st := Stop{
 		Thread: ThreadID(h.thread), ThreadName: name, Reason: h.reason,
 		Location: s.location(h.loc), ConditionError: condErr,
+		AllThreads: es.SuspendPolicy == jdwp.SuspendAll,
 	}
 
 	if h.bp != nil && h.reason == "breakpoint" {
@@ -424,6 +425,35 @@ func (s *Session) clearStep(th jdwp.ThreadID) {
 	delete(s.watchOut, th)
 }
 
+func (s *Session) acquirePin(obj jdwp.ObjectID) error {
+	if s.pinCount == nil {
+		s.pinCount = map[jdwp.ObjectID]int{}
+	}
+
+	if s.pinCount[obj] == 0 {
+		if err := s.conn.DisableCollection(obj); err != nil {
+			return err
+		}
+	}
+
+	s.pinCount[obj]++
+
+	return nil
+}
+
+func (s *Session) releasePin(obj jdwp.ObjectID) {
+	if s.pinCount[obj] == 0 {
+		return
+	}
+
+	s.pinCount[obj]--
+
+	if s.pinCount[obj] == 0 {
+		delete(s.pinCount, obj)
+		_ = s.conn.EnableCollection(obj)
+	}
+}
+
 func (s *Session) pin(th, obj jdwp.ObjectID) {
 	if obj == 0 {
 		return
@@ -434,7 +464,7 @@ func (s *Session) pin(th, obj jdwp.ObjectID) {
 		return
 	}
 
-	if err := s.conn.DisableCollection(obj); err == nil {
+	if err := s.acquirePin(obj); err == nil {
 		if set == nil {
 			set = map[jdwp.ObjectID]struct{}{}
 			s.pinned[th] = set
@@ -446,9 +476,7 @@ func (s *Session) pin(th, obj jdwp.ObjectID) {
 
 func (s *Session) releasePins(th jdwp.ThreadID) {
 	for o := range s.pinned[th] {
-		if s.watchPins[o] == 0 {
-			_ = s.conn.EnableCollection(o)
-		}
+		s.releasePin(o)
 	}
 
 	delete(s.pinned, th)
@@ -491,6 +519,17 @@ func (s *Session) heldLive(t ThreadID) (*stopped, error) {
 
 // resumeHeld lets a held thread run again. The caller holds mu.
 func (s *Session) resumeHeld(st *stopped) {
+	if st.policy == jdwp.SuspendAll {
+		for _, other := range s.stopped {
+			s.releasePins(other.thread)
+		}
+
+		s.stopped = nil
+		s.resume(st.policy, st.thread)
+
+		return
+	}
+
 	s.releasePins(st.thread)
 	s.dropStopped(st.thread)
 	s.resume(st.policy, st.thread)
