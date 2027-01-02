@@ -891,6 +891,12 @@ func stringsInCall(content string, open int) ([]argString, int, bool) {
 
 	for j := open; j < limit; j++ {
 		switch c := content[j]; c {
+		case '/':
+			if next, ok := skipCallComment(content, j, limit); ok {
+				j = next
+
+				continue
+			}
 		case '(':
 			depth++
 		case ')':
@@ -919,16 +925,10 @@ func stringsInCall(content string, open int) ([]argString, int, bool) {
 				}
 			}
 		case '"', '\'':
-			// A quoted string ends at its own quote or at a newline: an unclosed
-			// quote is a broken fragment, not a string running to the next one.
 			start := j + 1
 
-			k := start
-			for k < limit && content[k] != c && content[k] != '\n' {
-				k++
-			}
-
-			if k >= limit || content[k] != c {
+			k, ok := scanCallString(content, start, limit, c)
+			if !ok {
 				return nil, 0, false
 			}
 
@@ -941,6 +941,58 @@ func stringsInCall(content string, open int) ([]argString, int, bool) {
 	}
 
 	return nil, 0, false
+}
+
+// skipCallComment advances past a // or /* ... */ comment starting at j,
+// returning the index of its final byte (so the caller's j++ moves past it).
+func skipCallComment(content string, j, limit int) (int, bool) {
+	if j+1 >= limit {
+		return j, false
+	}
+
+	if content[j+1] == '/' {
+		j += 2
+		for j < limit && content[j] != '\n' {
+			j++
+		}
+
+		return j, true
+	}
+
+	if content[j+1] == '*' {
+		j += 2
+		for j+1 < limit && (content[j] != '*' || content[j+1] != '/') {
+			j++
+		}
+
+		if j+1 < limit {
+			return j + 1, true
+		}
+
+		return limit, true
+	}
+
+	return j, false
+}
+
+// scanCallString finds the closing unescaped quote for a single-line CFML
+// string literal (handling doubled-quote escapes) starting at start.
+func scanCallString(content string, start, limit int, quote byte) (int, bool) {
+	for k := start; k < limit && content[k] != '\n'; k++ {
+		if content[k] != quote {
+			continue
+		}
+
+		if k+1 < limit && content[k+1] == quote {
+			k++
+
+			continue
+		}
+
+		return k, true
+	}
+
+	return 0, false
 }
 
 func isURLDelimiter(c byte) bool {

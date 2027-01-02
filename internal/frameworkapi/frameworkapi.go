@@ -516,6 +516,8 @@ func newPrivateStubDir() string {
 	return dir
 }
 
+var materializeMu sync.Mutex
+
 // MaterializeStub writes the embedded stub at p (under Root) into cacheRoot as
 // a read-only file and returns its disk path, skipping the write when the
 // cached file already has the exact same bytes.
@@ -541,37 +543,109 @@ func MaterializeStub(p, cacheRoot string) (string, bool) {
 	rel := strings.TrimPrefix(e, "stubs/")
 	dst := filepath.Join(cacheRoot, filepath.FromSlash(rel))
 
-	// Anything there that is not a file (a pipe, a device) is left alone.
-	existing, err := vfs.ReadRegular(dst)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", false
-	}
-
-	if err == nil && string(existing) == text {
-		if fi, err := os.Stat(dst); err == nil && fi.Mode().Perm()&0o222 == 0 {
+	if ready, stop := stubReady(dst, text); stop {
+		if ready {
 			return dst, true
 		}
 
-		return dst, os.Chmod(dst, 0o400) == nil
-	}
-
-	// Only this user's: the stand-in directory is refused if others can open
-	// it, and this may be what creates it again.
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", false
 	}
 
-	// Existing read-only copy from an older clif build must be writable before replacement.
-	_ = os.Chmod(dst, 0o600)
+	materializeMu.Lock()
+	defer materializeMu.Unlock()
 
-	if err := os.WriteFile(dst, []byte(text), 0o400); err != nil {
+	if ready, stop := stubReady(dst, text); stop {
+		if ready {
+			return dst, true
+		}
+
 		return "", false
 	}
 
-	// WriteFile only applies the requested mode when creating a new file.
-	if err := os.Chmod(dst, 0o400); err != nil {
+	if !writeStubAtomic(dst, text) {
 		return "", false
 	}
 
 	return dst, true
+}
+
+// stubReady checks whether dst already holds text as a read-only regular file
+// (ready=true, stop=true), or is a non-regular entry such as a pipe that must
+// be left alone (ready=false, stop=true).
+func stubReady(dst, text string) (ready, stop bool) {
+	existing, err := vfs.ReadRegular(dst)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, false
+		}
+
+		return false, true
+	}
+
+	if string(existing) != text {
+		return false, false
+	}
+
+	if fi, err := os.Stat(dst); err == nil && fi.Mode().Perm()&0o222 == 0 {
+		return true, true
+	}
+
+	return os.Chmod(dst, 0o400) == nil, true
+}
+
+func writeStubAtomic(dst, text string) bool {
+	// Only this user's: the stand-in directory is refused if others can open
+	// it, and this may be what creates it again.
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false
+	}
+
+	tmp, err := os.CreateTemp(dir, filepath.Base(dst)+".*.tmp")
+	if err != nil {
+		return false
+	}
+
+	tmpPath := tmp.Name()
+	cleanup := true
+
+	defer func() {
+		if cleanup {
+			_ = os.Chmod(tmpPath, 0o600)
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.WriteString(text); err != nil {
+		_ = tmp.Close()
+
+		return false
+	}
+
+	if err := tmp.Close(); err != nil {
+		return false
+	}
+
+	// Use os.Chmod by path after closing: (*os.File).Chmod returns EWINDOWS on Windows.
+	if err := os.Chmod(tmpPath, 0o400); err != nil {
+		return false
+	}
+
+	if err := os.Rename(tmpPath, dst); err != nil {
+		// On Windows, replacing a read-only destination requires making it writable first.
+		_ = os.Chmod(dst, 0o600)
+
+		if err := os.Rename(tmpPath, dst); err != nil {
+			// Another process may have materialized the same bytes concurrently.
+			if cur, rerr := vfs.ReadRegular(dst); rerr == nil && string(cur) == text {
+				return true
+			}
+
+			return false
+		}
+	}
+
+	cleanup = false
+
+	return true
 }

@@ -103,7 +103,7 @@ func collapseTarget(n *Node, level Level) Node {
 
 		return Node{
 			ID: FileID(n.File), Kind: KindFile, Name: path.Base(n.File),
-			File: n.File, Component: n.Component, Entry: n.Entry && n.Kind != KindFunction,
+			File: n.File, Component: n.Component, Entry: n.Entry,
 			Utility: n.Utility,
 		}
 	case LevelPackage:

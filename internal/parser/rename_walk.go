@@ -354,12 +354,8 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 
 	// `{ x }` is the shorthand of `{ x: x }`: the key is the name, which a
 	// rename would change.
-	if strings.EqualFold(t.Value, w.name) && (prev.Kind == TokLBrace || prev.Kind == TokComma) && (next.Kind == TokRBrace || next.Kind == TokComma) {
-		if f := st.top(); f != nil && f.kind == rnStruct || destructures(toks, i) {
-			w.fail("'" + w.name + "' stands alone in a struct, where it is the key as well")
-
-			return
-		}
+	if w.structShorthand(toks, i, prev, next, st, base) {
+		return
 	}
 
 	// `thread name="t" count=count`, `http url="a" result=result`: after a
@@ -397,6 +393,26 @@ func (w *renameWalk) word(toks []Token, i int, st *bracketState, base int) {
 	if strings.EqualFold(t.Value, w.name) {
 		w.occurrence(toks, i, st, base)
 	}
+}
+
+func (w *renameWalk) structShorthand(toks []Token, i int, prev, next Token, st *bracketState, base int) bool {
+	t := toks[i]
+	if !strings.EqualFold(t.Value, w.name) || (prev.Kind != TokLBrace && prev.Kind != TokComma) || (next.Kind != TokRBrace && next.Kind != TokComma) {
+		return false
+	}
+
+	f := st.top()
+	if (f == nil || f.kind != rnStruct) && !destructures(toks, i) {
+		return false
+	}
+
+	if w.mentionOnly {
+		w.ranges = append(w.ranges, [2]int{base + t.Offset, base + t.Offset + len(t.Value)})
+	} else {
+		w.fail("'" + w.name + "' stands alone in a struct, where it is the key as well")
+	}
+
+	return true
 }
 
 // evaluatesStrings are the functions that read a string as code. Lint flags

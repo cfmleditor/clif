@@ -282,45 +282,11 @@ func checkScriptArgTypes(fc *FileContext, text string, baseOffset int) []report.
 func checkFunctionAccessRemote(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
-	for _, tag := range fc.Tags("cffunction") {
-		if tag.Close {
-			continue
-		}
-
-		if access, ok := tag.Attr("access"); ok && strings.EqualFold(strings.TrimSpace(access), "remote") {
-			name, _ := tag.Attr("name")
-			out = append(out, fc.IssueAt(tag.Start, fmt.Sprintf("Function %s has remote access.", name), name))
-		}
-	}
-
-	for _, r := range fc.Regions() {
-		if r.Kind != parser.RegionScript || parser.IndexFold(r.Text, "remote") < 0 {
-			continue
-		}
-
-		sc := parser.NewSourceScanner(r.Text)
-
-		for cur := sc.NextSkipComments(); cur.Kind != parser.TokEOF; cur = sc.NextSkipComments() {
-			if cur.Kind != parser.TokIdent || !strings.EqualFold(cur.Value, "remote") {
-				continue
-			}
-
-			// Look ahead up to 3 tokens for `function` (e.g. `remote string function foo` or `remote function foo`).
-			for range 3 {
-				t := sc.NextSkipComments()
-				if t.Kind == parser.TokEOF || t.Kind == parser.TokSemicolon || t.Kind == parser.TokLBrace {
-					break
-				}
-
-				if t.Kind == parser.TokIdent && strings.EqualFold(t.Value, "function") {
-					nameTok := sc.NextSkipComments()
-					name := nameTok.Value
-
-					out = append(out, fc.IssueAt(r.Offset+cur.Offset, fmt.Sprintf("Function %s has remote access.", name), name))
-
-					break
-				}
-			}
+	spans := fc.ParseResult().FunctionSpans()
+	for i := range spans {
+		sp := &spans[i]
+		if strings.EqualFold(strings.TrimSpace(sp.Access), "remote") {
+			out = append(out, fc.IssueAt(sp.Start, fmt.Sprintf("Function %s has remote access.", sp.Name), sp.Name))
 		}
 	}
 

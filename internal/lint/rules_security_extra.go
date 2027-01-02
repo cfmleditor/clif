@@ -193,20 +193,23 @@ func collectCodeCalls(fc *FileContext) []CodeCall {
 }
 
 // scanPoundExprs scans `#expr#` interpolations inside a <cfoutput> body
-// (skipping `##` escapes and `<cf...>` tags) and passes each expression to fn.
+// (skipping CFML comments, `##` escapes, `<cfscript>` blocks, and `<cf...>` tags)
+// and passes each expression to fn.
 func scanPoundExprs(body string, baseOffset int, fn func(code string, base int)) {
 	n := len(body)
 	i := 0
 
 	for i < n {
-		// Skip CFML tags inside <cfoutput> so <cfset>/<cfif> aren't double-scanned.
-		if body[i] == '<' && i+3 < n && (body[i+1] == 'c' || body[i+1] == 'C') && (body[i+2] == 'f' || body[i+2] == 'F') {
-			end := i + 3
-			for end < n && body[end] != '>' {
-				end++
-			}
+		if strings.HasPrefix(body[i:], "<!---") {
+			i = parser.SkipCFMLComment(body, i)
 
-			i = end + 1
+			continue
+		}
+
+		// Skip <cfscript> blocks and CFML tags inside <cfoutput> so script code
+		// and <cfset>/<cfif> aren't double-scanned as #...# text.
+		if next, ok := skipCFTagInOutput(body, i, false); ok {
+			i = next
 
 			continue
 		}
@@ -228,6 +231,64 @@ func scanPoundExprs(body string, baseOffset int, fn func(code string, base int))
 
 		i++
 	}
+}
+
+// skipCFTagInOutput skips a `<cf...>` / `</cf...>` tag starting at body[i]
+// using quote-aware parser.CFTagEnd. For `<cfscript>` (and `<cfquery>` when
+// skipQuery is true), it skips the entire block up through its closing tag.
+func skipCFTagInOutput(body string, i int, skipQuery bool) (int, bool) {
+	n := len(body)
+	if i >= n || body[i] != '<' {
+		return i, false
+	}
+
+	isClose := i+1 < n && body[i+1] == '/'
+
+	nameStart := i + 1
+	if isClose {
+		nameStart++
+	}
+
+	if nameStart+2 > n || (body[nameStart]|0x20) != 'c' || (body[nameStart+1]|0x20) != 'f' {
+		return i, false
+	}
+
+	nameEnd := nameStart + 2
+	for nameEnd < n && (body[nameEnd] == '_' || (body[nameEnd]|0x20) >= 'a' && (body[nameEnd]|0x20) <= 'z' || body[nameEnd] >= '0' && body[nameEnd] <= '9') {
+		nameEnd++
+	}
+
+	name := body[nameStart:nameEnd]
+
+	tagEnd := parser.CFTagEnd(body[i:])
+	if tagEnd < 0 {
+		return n, true
+	}
+
+	after := i + tagEnd + 1
+	if isClose || (tagEnd > 0 && body[i+tagEnd-1] == '/') {
+		return after, true
+	}
+
+	var closeTag string
+	if strings.EqualFold(name, "cfscript") {
+		closeTag = "</cfscript"
+	} else if skipQuery && strings.EqualFold(name, "cfquery") {
+		closeTag = "</cfquery"
+	}
+
+	if closeTag != "" {
+		if rel := parser.IndexFold(body[after:], closeTag); rel >= 0 {
+			closePos := after + rel
+			if end := parser.CFTagEnd(body[closePos:]); end >= 0 {
+				return closePos + end + 1, true
+			}
+		}
+
+		return n, true
+	}
+
+	return after, true
 }
 
 // unquoteSimpleLiteral returns the unquoted text and true if expr is a single

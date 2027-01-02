@@ -50,21 +50,34 @@ func MayInject(text string) bool {
 	return slices.ContainsFunc(nameWords, func(word string) bool { return lex.IndexFold(text, word) >= 0 })
 }
 
-// EnclosingRegion returns the region of content that contains byte offset at.
+// EnclosingRegion returns the narrowest region of content that contains byte offset at.
 func EnclosingRegion(content string, at int) (Region, bool) {
-	var fallback Region
-
-	hasFallback := false
+	var (
+		best        Region
+		hasBest     bool
+		fallback    Region
+		hasFallback bool
+	)
 
 	for _, reg := range ClassifyRegions(content) {
 		end := reg.Offset + len(reg.Text)
 		if at >= reg.Offset && at < end {
-			return reg, true
+			if !hasBest || len(reg.Text) < len(best.Text) {
+				best, hasBest = reg, true
+			}
+
+			continue
 		}
 
 		if at == end {
-			fallback, hasFallback = reg, true
+			if !hasFallback || len(reg.Text) < len(fallback.Text) {
+				fallback, hasFallback = reg, true
+			}
 		}
+	}
+
+	if hasBest {
+		return best, true
 	}
 
 	return fallback, hasFallback

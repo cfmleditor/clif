@@ -449,6 +449,10 @@ func withoutReplayedState(queue []jsonrpc2.Message) []jsonrpc2.Message {
 	out := queue[:0]
 
 	for _, m := range queue {
+		if _, ok := m.(*jsonrpc2.Response); ok {
+			continue
+		}
+
 		if n, ok := m.(*jsonrpc2.Notification); ok && replayedMethod(n.Method()) {
 			continue
 		}

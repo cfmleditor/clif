@@ -116,7 +116,7 @@ func bootstrapMappings(appDir string, initial map[string]string, read func(strin
 			continue
 		}
 
-		if _, explicit := out[key]; !explicit {
+		if _, explicit := lookupFold(out, key); !explicit {
 			out[key] = value
 		}
 	}

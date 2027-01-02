@@ -924,6 +924,12 @@ func skipSpaceAndComments(s string, i, line int) (nextIdx, nextLine int) {
 
 			if i+1 < n {
 				i += 2
+			} else {
+				if i < n && s[i] == '\n' {
+					line++
+				}
+
+				i = n
 			}
 
 			continue

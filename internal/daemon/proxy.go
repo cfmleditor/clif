@@ -115,7 +115,14 @@ func proxy(sockPath string, input io.Reader, output io.Writer) error {
 
 		select {
 		case err = <-fromEditor:
+			if watch.exited.Load() {
+				return nil
+			}
 		case <-time.After(editorGrace):
+			if watch.exited.Load() {
+				return nil
+			}
+
 			return ErrDaemonGone
 		}
 	}

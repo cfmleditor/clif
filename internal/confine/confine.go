@@ -78,7 +78,12 @@ func resolve(abs string, depth int) (string, error) {
 		}
 
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(abs), target)
+			dir, err := resolve(filepath.Dir(abs), depth)
+			if err != nil {
+				return "", err
+			}
+
+			target = filepath.Join(dir, target)
 		}
 
 		return resolve(filepath.Clean(target), depth+1)

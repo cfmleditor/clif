@@ -520,12 +520,13 @@ func (s *Session) heldLive(t ThreadID) (*stopped, error) {
 // resumeHeld lets a held thread run again. The caller holds mu.
 func (s *Session) resumeHeld(st *stopped) {
 	if st.policy == jdwp.SuspendAll {
-		for _, other := range s.stopped {
-			s.releasePins(other.thread)
-		}
-
+		stopped := s.stopped
 		s.stopped = nil
-		s.resume(st.policy, st.thread)
+
+		for _, other := range stopped {
+			s.releasePins(other.thread)
+			s.resume(other.policy, other.thread)
+		}
 
 		return
 	}

@@ -277,7 +277,7 @@ const maxTreeDepth = 1000
 const maxLayoutNesting = 64
 
 // layoutKinds are the nodes maxLayoutNesting counts.
-var layoutKinds = []string{"arguments", "array", "object"}
+var layoutKinds = []string{"arguments", "array", "object", "object_pattern", "query_expression"}
 
 // maxFormatTime bounds one Format call. Nothing found in the corpus comes near
 // it; it is there so that whatever still makes the formatter slow on some

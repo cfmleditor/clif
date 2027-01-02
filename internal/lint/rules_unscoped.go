@@ -177,12 +177,8 @@ func findUnscopedUses(fc *FileContext) []unscopedUse {
 		}
 	}
 
-	own := len(page.bareWrites)
-
-	recordCallerWrites(fc, page)
-	recordIncludedWrites(fc, page)
-
-	for _, w := range page.bareWrites[own:] {
+	extraWrites := slices.Concat(callerWrites(fc), fileIncludedWrites(fc))
+	for _, w := range extraWrites {
 		f.other[strings.ToLower(w.name)] = true
 	}
 
@@ -210,10 +206,10 @@ func findUnscopedUses(fc *FileContext) []unscopedUse {
 
 	// The expressions in tags, which a function's own scan leaves out, and the
 	// page's.
-	readQueryBodies(fc, page)
+	queryReads := readQueryBodies(fc)
 
 	// The page's own code knows none of the names its functions declare.
-	outer := &funcScopeAnalysis{bareWrites: page.bareWrites}
+	outer := &funcScopeAnalysis{bareWrites: slices.Concat(page.bareWrites, extraWrites)}
 
 	for _, u := range page.bareReads {
 		if at := bodies.around(u.offset); at >= 0 {
@@ -223,9 +219,17 @@ func findUnscopedUses(fc *FileContext) []unscopedUse {
 		}
 	}
 
+	for _, u := range queryReads {
+		if at := bodies.around(u.offset); at >= 0 {
+			f.use(u, scopes[at], false)
+		} else {
+			f.outside(u, outer, bodies, false)
+		}
+	}
+
 	// A page's writes are left out: `<cfset x = 1>` is how one declares x.
 	if !isPage {
-		for _, u := range page.bareWrites[:own] {
+		for _, u := range page.bareWrites {
 			if f.unqualified(u) {
 				f.outside(u, outer, bodies, true)
 			}
@@ -436,9 +440,19 @@ func isDottedName(s string) bool {
 	return s != ""
 }
 
-// readQueryBodies adds to a the reads in the #...# of queries and mails, which
+// readQueryBodies returns the reads in the #...# of queries and mails, which
 // are evaluated without a <cfoutput>.
-func readQueryBodies(fc *FileContext, a *funcScopeAnalysis) {
+func readQueryBodies(fc *FileContext) []identUse {
+	a := &funcScopeAnalysis{
+		tokens:      &fc.tokens,
+		params:      map[string]bool{},
+		vars:        map[string]int{},
+		localAssign: map[string]bool{},
+		argAssign:   map[string]bool{},
+		catchVars:   map[string]bool{},
+		argScoped:   map[string]bool{},
+	}
+
 	text := fc.BlankedText()
 	open := -1
 
@@ -450,4 +464,6 @@ func readQueryBodies(fc *FileContext, a *funcScopeAnalysis) {
 			open = -1
 		}
 	}
+
+	return a.bareReads
 }

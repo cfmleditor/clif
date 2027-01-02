@@ -42,7 +42,7 @@ func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Positio
 
 	winStart := max(reg.Offset, at-maxNameLookback)
 	if winStart > reg.Offset {
-		if nl := strings.LastIndexByte(content[reg.Offset:winStart], '\n'); nl >= 0 {
+		if nl := strings.LastIndexByte(reg.Text[:winStart-reg.Offset], '\n'); nl >= 0 {
 			winStart = reg.Offset + nl + 1
 		} else {
 			winStart = reg.Offset
@@ -51,14 +51,14 @@ func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Positio
 
 	winEnd := min(regEnd, at+maxNameLookback)
 	if winEnd < regEnd {
-		if nl := strings.IndexByte(content[winEnd:regEnd], '\n'); nl >= 0 {
+		if nl := strings.IndexByte(reg.Text[winEnd-reg.Offset:], '\n'); nl >= 0 {
 			winEnd += nl + 1
 		} else {
 			winEnd = regEnd
 		}
 	}
 
-	before := content[winStart:at]
+	before := reg.Text[winStart-reg.Offset : at-reg.Offset]
 
 	layout := lex.IndexFold(before, "layout") >= 0 || lex.IndexFold(before, "view") >= 0
 	if !parser.MayInject(before) && !layout {
@@ -66,7 +66,7 @@ func (s *Server) namedItems(content string, docURI uri.URI, pos protocol.Positio
 	}
 
 	relAt := at - winStart
-	window := content[winStart:winEnd]
+	window := reg.Text[winStart-reg.Offset : winEnd-reg.Offset]
 	text := window[:relAt] + unnamed + window[relAt:]
 
 	line := content[at:]

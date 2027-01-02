@@ -1529,12 +1529,12 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 	var out []report.Issue
 
 	page := analyzeCFMScope(fc)
-	own := len(page.bareWrites)
 
-	recordCallerWrites(fc, page)
-	recordIncludedWrites(fc, page)
+	for _, w := range callerWrites(fc) {
+		compVars[strings.ToLower(w.name)] = true
+	}
 
-	for _, w := range page.bareWrites[own:] {
+	for _, w := range fileIncludedWrites(fc) {
 		compVars[strings.ToLower(w.name)] = true
 	}
 
@@ -1582,7 +1582,8 @@ func checkImplicitScope(fc *FileContext) []report.Issue {
 // analyzeCFMScope reads a template's writes and unscoped reads: the tags
 // binding a name, its script blocks, its expression tags and its `#expr#`
 // interpolations, as ImplicitScopeChecker's file-wide mode does. The result is
-// cached on fc so multiple scope rules share one pass per file.
+// cached on fc so multiple scope rules share one pass per file. Callers must
+// treat the returned value as read-only.
 func analyzeCFMScope(fc *FileContext) *funcScopeAnalysis {
 	fc.cfmScopeOnce.Do(func() {
 		fc.cfmScope = computeCFMScope(fc)
@@ -1698,12 +1699,11 @@ func collectionNames(fc *FileContext) map[string]bool {
 func checkCFMImplicitScope(fc *FileContext, compVars map[string]bool, loops queryLoopSet) []report.Issue {
 	a := analyzeCFMScope(fc)
 
-	recordCallerWrites(fc, a)
-	recordIncludedWrites(fc, a)
+	allWrites := slices.Concat(a.bareWrites, callerWrites(fc), fileIncludedWrites(fc))
 
 	fromIncluders := includerWrites(fc)
 
-	firstWrite := firstWriteOffsets(a.bareWrites)
+	firstWrite := firstWriteOffsets(allWrites)
 	bodies := fc.functionBodies()
 
 	var out []report.Issue

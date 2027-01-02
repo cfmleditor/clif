@@ -228,18 +228,19 @@ func nodeID(name string) string {
 	return b.String()
 }
 
-func escapeMermaid(s string) string {
-	r := strings.NewReplacer(
+var (
+	mermaidEscaper = strings.NewReplacer(
 		`"`, `#quot;`, `[`, `#lsqb;`, `]`, `#rsqb;`, `#`, `#35;`,
 		`:`, `#colon;`, `-`, `#45;`, `(`, `#40;`, `)`, `#41;`,
 		`{`, `#123;`, `}`, `#125;`, `;`, `#59;`, `>`, `#gt;`, `<`, `#lt;`,
 	)
+	dotEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+)
 
-	return r.Replace(s)
+func escapeMermaid(s string) string {
+	return mermaidEscaper.Replace(s)
 }
 
 func escapeDOT(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-
-	return r.Replace(s)
+	return dotEscaper.Replace(s)
 }

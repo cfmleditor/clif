@@ -324,7 +324,7 @@ func BuildContext(ctx context.Context, opts *Options) *Map {
 	}
 
 	if ctxDone() {
-		return m
+		return &Map{Root: root, Level: LevelFunction, Fingerprint: fingerprint}
 	}
 
 	// The index holds everything the scan reached now, so the calls whose
@@ -332,7 +332,7 @@ func BuildContext(ctx context.Context, opts *Options) *Map {
 	// workers were scheduled.
 	for _, r := range open {
 		if ctxDone() {
-			return m
+			return &Map{Root: root, Level: LevelFunction, Fingerprint: fingerprint}
 		}
 
 		r.settle(opts)

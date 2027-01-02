@@ -225,6 +225,10 @@ func (r *Resolver) layout(file, content string, start, end int, module string) (
 			in = r.rootOf(dir)
 		}
 
+		if in == "" {
+			continue
+		}
+
 		if path := r.in(dir, in).Lookups.FindFile(rel); path != "" {
 			return Layout{Path: path, Start: start, End: end}, true
 		}

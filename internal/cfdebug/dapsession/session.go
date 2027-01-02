@@ -71,7 +71,6 @@ type Session struct {
 	once       sync.Once
 	closed     bool
 
-	attached  atomic.Bool
 	detaching atomic.Bool
 }
 
@@ -103,7 +102,13 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 	}
 
 	initialized := make(chan struct{}, 1)
-	ready := make(chan struct{})
+
+	var (
+		evMu     sync.Mutex
+		attached bool
+		aborted  bool
+		pending  []dapclient.Event
+	)
 
 	c, err := dapclient.Dial(ctx, opts.Addr, opts.Timeout, func(e dapclient.Event) {
 		if e.Name == "initialized" {
@@ -115,11 +120,20 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 			return
 		}
 
-		<-ready
+		evMu.Lock()
+		if aborted {
+			evMu.Unlock()
 
-		if !s.attached.Load() {
 			return
 		}
+
+		if !attached {
+			pending = append(pending, e)
+			evMu.Unlock()
+
+			return
+		}
+		evMu.Unlock()
 
 		s.onEvent(e)
 	})
@@ -132,14 +146,37 @@ func Attach(ctx context.Context, o *Options) (*Session, error) {
 	if err := s.handshake(ctx, initialized); err != nil {
 		// Attach reports the error; the connection closing is not news.
 		s.detaching.Store(true)
-		close(ready)
+
+		evMu.Lock()
+		aborted = true
+		pending = nil
+		evMu.Unlock()
+
 		s.c.Close()
 
 		return nil, err
 	}
 
-	s.attached.Store(true)
-	close(ready)
+	// Drain any events that arrived during the handshake in FIFO order before
+	// handing off directly to dapclient's eventLoop. Keeping attached=false
+	// while draining guarantees s.onEvent is never invoked concurrently.
+	for {
+		evMu.Lock()
+		if len(pending) == 0 {
+			attached = true
+			evMu.Unlock()
+
+			break
+		}
+
+		batch := pending
+		pending = nil
+		evMu.Unlock()
+
+		for _, e := range batch {
+			s.onEvent(e)
+		}
+	}
 
 	go func() {
 		<-c.Done()

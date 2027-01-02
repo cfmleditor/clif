@@ -335,6 +335,12 @@ func scanHashXSS(fc *FileContext, body string, baseOffset int) []report.Issue {
 			continue
 		}
 
+		if next, ok := skipCFTagInOutput(body, i, true); ok {
+			i = next
+
+			continue
+		}
+
 		if body[i] == '#' {
 			if i+1 < n && body[i+1] == '#' {
 				i += 2

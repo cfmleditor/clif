@@ -3,6 +3,7 @@ package cfdap
 import (
 	"errors"
 	"fmt"
+	"math"
 	posixpath "path"
 	"strconv"
 	"strings"
@@ -563,7 +564,11 @@ func (s *Server) variables(d debugger, r *request) (any, error) {
 
 	want := a.Count
 	if want > 0 {
-		want += a.Start
+		if a.Start > math.MaxInt-want {
+			want = math.MaxInt
+		} else {
+			want += a.Start
+		}
 	}
 
 	var (
@@ -674,7 +679,9 @@ func (s *Server) variable(parent *handle, v *cfdebug.Variable) map[string]any {
 		m["variablesReference"] = 0
 	}
 
-	if v.Len >= 0 && v.Ref != 0 {
+	// Only advertise indexed/named counts when the debugger can serve the full
+	// container; larger containers are fetched unpaged with a truncation entry.
+	if v.Len >= 0 && v.Len <= cfdebug.MaxShown && v.Ref != 0 {
 		if strings.EqualFold(v.Type, "array") {
 			m["indexedVariables"] = v.Len
 			m["namedVariables"] = 0
@@ -813,9 +820,10 @@ func (s *Server) resume(d debugger, r *request) (any, error) {
 	s.mu.Unlock()
 
 	// What the thread's ids stood for goes before it runs: it can stop again,
-	// and be asked about, before this returns.
+	// and be asked about, before this returns. Under SuspendAll, stepping or
+	// continuing resumes every stopped thread and releases all pins.
 	var undo func()
-	if r.Command == "continue" && suspendAll {
+	if suspendAll {
 		undo = s.forgetAllUndo()
 	} else {
 		undo = s.forget(t)
